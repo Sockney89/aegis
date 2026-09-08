@@ -1,0 +1,26 @@
+@module bank
+
+state OrderState {
+    Pending, Paid, Shipped
+}
+
+struct BankAccount {
+    owner: String,
+    mut balance: Int
+}
+
+impl BankAccount {
+    requires amount > 0
+    ensures self.balance == old(self.balance) + amount
+    fn deposit(mut self, amount: Int) -> Result[Empty, Error] {
+        self.balance = self.balance + amount
+        return ok
+    }
+}
+
+impl Order @ OrderState::Pending {
+    fn process_payment(mut self) {
+        emit OrderPaid(self)
+        self.transition(OrderState::Paid)
+    }
+}

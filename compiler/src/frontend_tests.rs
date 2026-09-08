@@ -1,0 +1,166 @@
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+use crate::token::TokenKind;
+
+fn parse_source(src: &str) -> crate::ast::Program {
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    parser.parse_program().expect("parsing failed")
+}
+
+fn lex_source(src: &str) -> Vec<TokenKind> {
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    tokens.into_iter().map(|t| t.kind).collect()
+}
+
+#[test]
+fn lexes_keywords_and_symbols() {
+    let kinds = lex_source("@module foo\n");
+    assert!(kinds.contains(&TokenKind::At));
+    assert!(kinds.contains(&TokenKind::Ident("foo".to_string())));
+    assert!(kinds.contains(&TokenKind::Newline));
+}
+
+#[test]
+fn lexes_numbers() {
+    let kinds = lex_source("42 3.14\n");
+    assert!(kinds.contains(&TokenKind::Int(42)));
+    assert!(kinds.contains(&TokenKind::Float(3.14)));
+}
+
+#[test]
+fn lexes_arrow_and_paths() {
+    let kinds = lex_source("a -> b OrderState::Pending\n");
+    assert!(kinds.contains(&TokenKind::Arrow));
+    assert!(kinds.contains(&TokenKind::ColonColon));
+}
+
+#[test]
+fn lexes_comments() {
+    let kinds = lex_source("// line comment\n/* block\ncomment */ fn\n");
+    assert!(kinds.contains(&TokenKind::Fn));
+}
+
+#[test]
+fn rejects_unknown_character() {
+    let mut lexer = Lexer::new("@");
+    assert!(lexer.tokenize().is_ok());
+    let mut lexer2 = Lexer::new("$");
+    assert!(lexer2.tokenize().is_err());
+}
+
+#[test]
+fn parses_module_and_state() {
+    let program = parse_source("@module app\nstate Color { Red, Green, Blue }\n");
+    assert_eq!(program.items.len(), 2);
+}
+
+#[test]
+fn parses_struct_with_mutable_field() {
+    let program = parse_source("struct Point { mut x: Int, y: Int }\n");
+    let crate::ast::Item::Struct(s) = &program.items[0] else {
+        panic!("expected struct");
+    };
+    assert_eq!(s.fields.len(), 2);
+    assert!(s.fields[0].mutable);
+}
+
+#[test]
+fn parses_impl_with_contracts() {
+    let program = parse_source(
+        "struct Acct { mut balance: Int }\n\
+         impl Acct {\n\
+             requires amount > 0\n\
+             ensures self.balance == old(self.balance) + amount\n\
+             fn deposit(mut self, amount: Int) -> Result[Empty, Error] {\n\
+                 self.balance = self.balance + amount\n\
+                 return ok\n\
+             }\n\
+         }\n",
+    );
+    assert_eq!(program.items.len(), 2);
+    let crate::ast::Item::Impl(imp) = &program.items[1] else {
+        panic!("expected impl");
+    };
+    let m = &imp.methods[0];
+    assert_eq!(m.name, "deposit");
+    assert!(m.requires.is_some());
+    assert!(m.ensures.is_some());
+    assert_eq!(m.params[0].name, "self");
+    assert!(m.params[0].is_mut);
+}
+
+#[test]
+fn parses_state_gated_impl() {
+    let program =
+        parse_source("impl Order @ OrderState { fn ship(mut self) { self.transition(OrderState::Shipped) } }\n");
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    assert_eq!(imp.state.as_deref(), Some("OrderState"));
+}
+
+#[test]
+fn parses_event_emit_and_on() {
+    let program = parse_source(
+        "impl Machine {\n\
+             fn run(mut self) {\n\
+                 emit Started(self)\n\
+                 on Started(self) { }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    let body = &imp.methods[0].body;
+    assert!(matches!(body[0], crate::ast::Stmt::Emit(_)));
+    assert!(matches!(body[1], crate::ast::Stmt::On(_)));
+}
+
+#[test]
+fn parses_loop_variants() {
+    let program = parse_source(
+        "impl S {\n\
+             fn a(mut self) {\n\
+                 loop { break }\n\
+             }\n\
+             fn b(mut self) {\n\
+                 loop item in items { continue }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    assert!(matches!(&imp.methods[0].body[0], crate::ast::Stmt::Loop(l) if l.item.is_none()));
+    assert!(matches!(&imp.methods[1].body[0], crate::ast::Stmt::Loop(l) if l.item.as_deref() == Some("item")));
+}
+
+#[test]
+fn requires_semicolons_are_not_needed() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(mut self) {\n\
+                 let x = 1\n\
+                 let y: Int = x + 2\n\
+                 return ok\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    assert_eq!(imp.methods[0].body.len(), 3);
+}
+
+#[test]
+fn rejects_statement_on_same_line() {
+    let src = "impl S { fn f(mut self) { let a = 1 let b = 2 } }\n";
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    assert!(parser.parse_program().is_err());
+}
