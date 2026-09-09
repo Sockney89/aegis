@@ -1,4 +1,5 @@
 mod ast;
+mod codegen;
 mod lexer;
 mod parser;
 mod semantic;
@@ -29,8 +30,13 @@ fn main() {
             "-h" | "--help" => {
                 println!("aegis-compiler v0.1");
                 println!("Usage: aegis [options] <file.aegis>");
-                println!("  --help   Show this help");
-                println!("(Phase 1: lexing & parsing only)");
+                println!("  --help            Show this help");
+                println!("  --backend-check   Exercise the LLVM backend and report status");
+                println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend)");
+                return;
+            }
+            "--backend-check" => {
+                run_backend_check();
                 return;
             }
             _ => {
@@ -90,4 +96,18 @@ fn main() {
         process::exit(1);
     }
     println!("Semantic analysis passed ({} checks)", analyzer.checks);
+}
+
+fn run_backend_check() {
+    match codegen::check_backend() {
+        Ok((ir, obj_bytes)) => {
+            println!("LLVM backend OK (inkwell llvm22-1, LLVM 22.1.8)");
+            println!("emitted object: {} bytes", obj_bytes);
+            println!("sample IR:\n{}", ir);
+        }
+        Err(e) => {
+            eprintln!("LLVM backend error: {}", e);
+            process::exit(1);
+        }
+    }
 }

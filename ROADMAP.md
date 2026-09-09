@@ -11,7 +11,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Cargo project scaffolded at `compiler/` (binary "compiler")
 - [x] Project layout: `compiler/src/{main,token,lexer,ast,parser,frontend_tests}.rs`, `examples/demo.aegis`
 - [x] Example program `examples/demo.aegis` covering module tags, state machines, contracts, emit, loops, if/else
-- [x] LLVM runtime installed (22.1.8, `C:\Program Files\LLVM`) & clang on PATH; note: official Windows distro has NO `llvm-config.exe` -> inkwell feature pin / `LLVM_SYS_<>_PREFIX` strategy TBD at Phase 3 kickoff
+- [x] LLVM dev toolchain resolved: official Windows installer lacks `llvm-config.exe` + dev import libs, so MSVC prebuilt tarball used at `C:\LLVM`; `LLVM_SYS_221_PREFIX` set; inkwell `llvm22-1` + `crt-static` workaround chain complete (see DEPENDENCIES.md §2)
 
 ## Phase 1 - Frontend (Lexer & Parser)
 
@@ -73,6 +73,8 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Phase 3 - LLVM IR Generation (The Backend)
 
+- [~] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md §2)
+- [~] `codegen.rs` + `--backend-check`: Context/Module -> `fn add(i32,i32)` -> `verify()` -> object emission smoke test verified end-to-end (356-byte COFF object; EXIT=0; 40 tests still green)
 - [ ] map Aegis AST -> LLVM IR (inkwell, version-locked to installed LLVM)
 - [ ] ARC injection: retain on assignment, release on scope exit
 - [ ] Built-in Event/Message loop runtime generation
@@ -123,9 +125,9 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Build & Verify Commands
 
-- `cargo build` (in `compiler/`)
-- `cargo test` (13 tests)
+- `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
+- `cargo test` (14 frontend + 26 semantic = 40)
+- `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis`
-- 14 frontend tests + 26 semantic tests = 40 total (`cargo test`)
 
 See `DEPENDENCIES.md` for full environment reproduction.

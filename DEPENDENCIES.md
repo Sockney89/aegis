@@ -5,9 +5,12 @@ Recipe for recreating the Aegis compiler build environment on another machine (e
 ## Current State (as committed)
 
 - Project root: `D:\opencode\aegis` equivalent (copy the repo contents)
-- Compiler crate lives in `compiler/` with ZERO third-party dependencies (stdlib only)
+- Compiler crate lives in `compiler/`
+- Frontend (lexer/parser/semantic, Phases 1-2): **stdlib only**
+- LLVM backend (Phase 3 kickoff): `inkwell 0.10.0` with feature `llvm22-1` (pulls `llvm-sys 221.x`), matching LLVM 22.1.8
 - Rust edition 2024 -> requires **rustc >= 1.85**
 - Verified versions: rustc 1.98.1, cargo 1.98.1
+- **Mandatory build flag: `-C target-feature=+crt-static`** — see section 2.4. This is already set in `compiler/.cargo/config.toml`.
 
 ## 1. Install Rust (rustup)
 
@@ -27,33 +30,102 @@ cargo --version
 
 Note: PATH must be re-added per PowerShell session (or set permanently via System Environment Variables: `%USERPROFILE%\.cargo\bin`).
 
-## 2. Install LLVM (required only for Phase 3 backend / inkwell)
+## 2. Install LLVM (required for Phase 3 backend / inkwell)
+
+The official LLVM Windows **installer** is NOT sufficient: it ships clang/lld but **no `llvm-config.exe`** and only a handful of import libs (`LLVM-C.lib`, `LTO.lib`, `Remarks.lib`) — not the per-component static libs inkwell/llvm-sys need. Use the official **MSVC prebuilt tarball** from the LLVM GitHub release instead.
+
+### 2.1 Download the MSVC prebuilt tarball
 
 ```powershell
-winget install LLVM.LLVM --accept-source-agreements --accept-package-agreements --silent
-# or run the installer manually from https://llvm.org (LLVM 22.1.8 used at time of writing)
-
-# Verify (installs to "C:\Program Files\LLVM"):
-& "C:\Program Files\LLVM\bin\clang.exe" --version
+# LLVM 22.1.8 (must match the inkwell "llvm22-1" feature -> llvm-sys 221)
+# Asset: clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
+# URL:  https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/
+#       clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
+# (~822 MB, verified at time of writing)
 ```
 
-IMPORTANT — version pin: the `inkwell` crate pins a specific LLVM major version via a feature flag (e.g. `llvm18-0`, `llvm22-0`). The installed LLVM runtime and the chosen inkwell feature must match exactly.
+Important: the extraction path must contain **no spaces** (llvm-sys probes path strings). Use `C:\LLVM`.
 
-IMPORTANT — no `llvm-config.exe`: the official LLVM Windows installer ships clang/opt/lld but NOT `llvm-config.exe`, which `inkwell`/`llvm-sys` normally use to locate the toolchain. Mitigation strategy to evaluate at Phase 3 kickoff:
-  - `LLVM_SYS_221_PREFIX=C:\Program Files\LLVM` env var for llvm-sys (header/lib discovery),
-  - and/or a hand-written `llvm-config.exe` shim bin in the prefix dir,
-  - confirm the import libs present (`LLVM-C.lib`, `LTO.lib`) link with the `msvc` Rust target.
-Update this doc when the approach is confirmed.
+### 2.2 Extract
 
-## 3. No crate dependencies yet (Phase 1-2 are std-only)
+```powershell
+New-Item -ItemType Directory -Path C:\LLVM -Force
+tar.exe -xf clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -C C:\LLVM --strip-components=1
+& C:\LLVM\bin\llvm-config.exe --version   # expect: 22.1.8
+```
 
-Current `compiler/Cargo.toml` dependencies section is empty. This keeps the frontend buildable anywhere.
+### 2.3 Point llvm-sys at it (persist for all shells)
 
-Planned additions (NOT yet committed, add when their phases start):
+```powershell
+setx LLVM_SYS_221_PREFIX C:\LLVM
+$env:LLVM_SYS_221_PREFIX = "C:\LLVM"     # current session too
+```
+
+(The `221` in the var name = llvm-sys major; must match the `llvm22-1` feature.)
+
+### 2.4 Build the static-CRT alignment (`crt-static`) -- MANDATORY
+
+The LLVM release binaries are compiled with the **static CRT** (`/MT` -> `libcmt`/`libcpmt`), while Rust defaults to the dynamic CRT (`/MD` -> `msvcrt`). Linking both CRTs into one process causes cross-heap `free()` corruption — `LLVMVerifyModule` then returns a non-null error string whose disposal crashes with `STATUS_ACCESS_VIOLATION`. Fix: build Rust with the static CRT so the whole exe uses one CRT:
+
+```toml
+# compiler/.cargo/config.toml  (already committed)
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]
+```
+
+Note: under `crt-static`, llvm-sys emits system libs as `static=X`, and rustc then requires those `.lib` files on its search path. They are **not** in the tarball, so copies of the SDK import libs must be placed in `C:\LLVM\lib` (llvm-sys adds that dir to its link-search):
+
+```powershell
+$um64 = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
+foreach ($l in @('psapi','shell32','ole32','uuid','advapi32','ws2_32','ntdll')) {
+  Copy-Item "$um64\$l.lib" "C:\LLVM\lib\$l.lib"
+}
+```
+
+### 2.5 Missing pieces in the MSVC tarball (two stub workarounds)
+
+(a) **`xml2s.lib`** — `llvm-config --system-libs` lists it (libxml2 was enabled in the MSVC build) but the archive does not ship it. Create an empty COFF lib containing one empty object (an empty file alone is an invalid archive that fails with `LNK1107`):
+
+```powershell
+# 1) empty .c -> .obj via clang
+Set-Content C:\temp\empty.c '// empty'
+& C:\LLVM\bin\clang.exe -c C:\temp\empty.c -o C:\temp\empty.obj
+# 2) real MSVC lib.exe with that member (llvm-lib produces a GNU archive MSVC can't read)
+$lib = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231\bin\Hostx64\x64\lib.exe"
+& $lib /NOLOGO /OUT:C:\LLVM\lib\xml2s.lib C:\temp\empty.obj
+```
+
+(b) **Missing target-initializer symbols** — the MSVC archive only ships a subset of backends (x86, ARM, AArch64, RISCV, WebAssembly, BPF, NVPTX). `inkwell` statically references `LLVMInitialize<X>Target*` for every target, so linking an inkwell binary fails with `LNK2019` for AMDGPU/Hexagon/SystemZ/LoongArch/Mips/MSP430/PowerPC/Sparc/XCore/Lanai (55 symbols at LLVM 21/22). Since Aegis only targets x86_64 and these initializers are never invoked, provide empty stubs and merge them into `LLVMSupport.lib` (always linked):
+
+```powershell
+# missing_targets.c: `void LLVMInitialize<X><Part>(void){}` for each missing <X>/<Part>
+& C:\LLVM\bin\clang.exe -c missing_targets.c -o missing_targets.obj
+$lib = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231\bin\Hostx64\x64\lib.exe"
+& $lib /NOLOGO /MACHINE:X64 /OUT:C:\LLVM\lib\LLVMSupport.lib C:\LLVM\lib\LLVMSupport.lib missing_targets.obj
+# (a maintenance script llvm_toolchain_setup.ps1 is planned to automate 2.4/2.5)
+```
+
+Verify with a scratch crate before trusting the environment:
+
+```powershell
+cd $env:TEMP; cargo new llvm-smoke; cd llvm-smoke
+cargo add inkwell --features llvm22-1
+# write main.rs that: Context::create -> module -> fn add(i32,i32) -> verify() -> write_to_memory_buffer(Object)
+cargo run   # expect: module.verify() OK and "emit object: N bytes"; a crash = CRT mismatch or missing stub
+```
+
+## 3. Crate dependencies
+
+Committed:
+
+| Crate | Version/Feature | Purpose |
+|---|---|---|
+| `inkwell` | 0.10.0, feature `llvm22-1` | LLVM IR backend (Phase 3) |
+
+Planned (add when their phases start):
 
 | Phase | Crate | Purpose |
 |---|---|---|
-| Phase 3 | `inkwell` (feature = installed LLVM version) | LLVM IR backend |
 | S3/S6 | `serde` + `serde_json` | JSON AST wire schema, --json errors, C-WAL records |
 | S6 | `tokio` + `tokio-tungstenite` | WebSocket daemon |
 
@@ -64,17 +136,20 @@ cargo add serde --features derive
 cargo add serde_json
 cargo add tokio --features full
 cargo add tokio-tungstenite
-# inkwell MUST match your LLVM install, e.g.:
-cargo add inkwell --features llvm22-0
+# inkwell MUST match your LLVM install, e.g. (already done):
+# cargo add inkwell --features llvm22-1
 ```
 
 ## 4. Recreate & verify the build
 
 ```powershell
 cd compiler
+setx LLVM_SYS_221_PREFIX C:\LLVM   # first time only
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+$env:LLVM_SYS_221_PREFIX = "C:\LLVM"
 cargo build
 cargo test          # 40 tests expected (14 frontend + 26 semantic)
+cargo run -- --backend-check   # expect: "LLVM backend OK (inkwell llvm22-1, LLVM 22.1.8)" + object bytes + sample IR
 cargo run -- ..\examples\demo.aegis   # should print "Parsed 6 top-level items" + "Semantic analysis passed (8 checks)"
 ```
 
