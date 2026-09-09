@@ -3,6 +3,13 @@ use crate::parser::Parser;
 use crate::semantic::Analyzer;
 
 fn analyze(src: &str) -> Vec<(String, String)> {
+    analyze_full(src)
+        .into_iter()
+        .map(|(c, m, _, _)| (c, m))
+        .collect()
+}
+
+fn analyze_full(src: &str) -> Vec<(String, String, usize, usize)> {
     let mut lexer = Lexer::new(src);
     let tokens = lexer.tokenize().expect("lexing failed");
     let mut parser = Parser::new(tokens);
@@ -12,7 +19,7 @@ fn analyze(src: &str) -> Vec<(String, String)> {
     analyzer
         .diagnostics
         .iter()
-        .map(|d| (d.category.to_string(), d.message.clone()))
+        .map(|d| (d.category.to_string(), d.message.clone(), d.line, d.col))
         .collect()
 }
 
@@ -159,4 +166,74 @@ fn accepts_match_on_result() {
     let src = "struct S { }\nimpl S {\n  fn make(mut self) -> Result[Int, Error] { return err }\n  fn f(mut self) {\n    match self.make() {\n      res => { }\n    }\n  }\n}\n";
     let diags = analyze(src);
     assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_transition_between_states() {
+    let src = "state A { X }\nstate B { Y }\nstruct T { }\nimpl T @ A::X { fn f(mut self) { self.transition(B::Y) } }\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "state" && m.contains("leaves gated state 'A'")));
+}
+
+#[test]
+fn rejects_transition_target_missing_colonpath() {
+    let src = "state A { X }\nstruct T { }\nimpl T @ A { fn f(mut self) { self.transition(SomeState) } }\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "state" && m.contains("State::Variant")));
+}
+
+#[test]
+fn rejects_transition_to_unknown_state() {
+    let src = "state A { X }\nstruct T { }\nimpl T @ A { fn f(mut self) { self.transition(GhostState::X) } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "state" && m.contains("unknown state")));
+}
+
+#[test]
+fn diagnostics_carry_positions() {
+    let src = "struct S { }\nimpl S {\n  fn f(mut self) {\n    let x = missing_value\n  }\n}\n";
+    let diags = analyze_full(src);
+    let (c, _, line, col) = diags.iter().find(|(c, _, _, _)| c == "name").expect("expected an undefined-variable diagnostic");
+    assert_eq!(*c, "name");
+    assert!(*line > 0, "undefined-variable diagnostic should carry a line, got 0");
+    assert!(*col > 0, "undefined-variable diagnostic should carry a col, got 0");
+}
+
+#[test]
+fn transition_diagnostic_carries_position() {
+    let src = "state A { X }\nstruct T { }\nimpl T @ A { fn f(mut self) {\n  self.transition(GhostState::X)\n} }\n";
+    let diags = analyze_full(src);
+    let (_, _, line, col) = diags
+        .iter()
+        .find(|(c, _, _, _)| c == "state")
+        .expect("expected a state diagnostic");
+    assert!(*line > 0, "transition diagnostic should carry a line, got 0");
+    assert!(*col > 0, "transition diagnostic should carry a col, got 0");
+}
+
+#[test]
+fn rejects_assign_to_immutable_field() {
+    let src = "struct S { x: Int }\nimpl S { fn f(mut self) { self.x = 5 } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "mutability" && m.contains("field 'x'")));
+}
+
+#[test]
+fn accepts_assign_to_mutable_field() {
+    let src = "struct S { mut x: Int }\nimpl S { fn f(mut self) { self.x = 5 } }\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_field_mutation_through_immutable_self() {
+    let src = "struct S { mut x: Int }\nimpl S { fn f(self) { self.x = 5 } }\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "mutability" && m.contains("immutable 'self'")));
 }

@@ -157,6 +157,30 @@ fn requires_semicolons_are_not_needed() {
 }
 
 #[test]
+fn parses_match_with_arrow_arms() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(mut self) {\n\
+                 match self.kind {\n\
+                     ok_val => {\n\
+                     }\n\
+                     err_val => {\n\
+                     }\n\
+                 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    let crate::ast::Stmt::Match(ms) = &imp.methods[0].body[0] else {
+        panic!("expected match statement");
+    };
+    assert_eq!(ms.arms.len(), 2);
+    assert!(matches!(ms.arms[0].pattern, crate::ast::Expr::Ident(_)));
+}
+
+#[test]
 fn rejects_statement_on_same_line() {
     let src = "impl S { fn f(mut self) { let a = 1 let b = 2 } }\n";
     let mut lexer = Lexer::new(src);

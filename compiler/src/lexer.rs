@@ -1,6 +1,7 @@
 use crate::token::{Token, TokenKind};
 
 pub struct Lexer<'a> {
+    #[allow(dead_code)]
     source: &'a str,
     chars: Vec<char>,
     pos: usize,
@@ -221,7 +222,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn read_ident(&mut self, line: usize, col: usize, offset: usize) -> TokenKind {
+    fn read_ident(&mut self, _line: usize, _col: usize, _offset: usize) -> TokenKind {
         let mut s = String::new();
         while let Some(c) = self.peek() {
             if c.is_alphanumeric() || c == '_' {
@@ -261,7 +262,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn read_number(&mut self, line: usize, col: usize, offset: usize) -> Result<TokenKind, LexError> {
+    fn read_number(&mut self, _line: usize, _col: usize, _offset: usize) -> Result<TokenKind, LexError> {
         let mut s = String::new();
         let mut is_float = false;
         while let Some(c) = self.peek() {
@@ -285,7 +286,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn read_string(&mut self, line: usize, col: usize, offset: usize) -> Result<TokenKind, LexError> {
+    fn read_string(&mut self, _line: usize, _col: usize, _offset: usize) -> Result<TokenKind, LexError> {
         self.advance(); // opening quote
         let mut s = String::new();
         loop {

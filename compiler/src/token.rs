@@ -77,6 +77,7 @@ pub struct Token {
     pub kind: TokenKind,
     pub line: usize,
     pub col: usize,
+    #[allow(dead_code)]
     pub offset: usize,
 }
 

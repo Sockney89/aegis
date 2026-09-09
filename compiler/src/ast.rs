@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<Item>,
@@ -96,7 +98,7 @@ pub enum Stmt {
     Loop(LoopStmt),
     If(IfStmt),
     Match(MatchStmt),
-    Expr(Expr),
+    Expr(Expr, usize, usize),
     Break,
     Continue,
     Transition(Expr),

@@ -59,6 +59,7 @@ impl RType {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct StructInfo {
     pub module: Option<String>,
     pub fields: Vec<FieldInfo>,
@@ -74,6 +75,7 @@ pub struct FieldInfo {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct StateInfo {
     pub variants: Vec<String>,
     pub line: usize,
@@ -81,6 +83,7 @@ pub struct StateInfo {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct MethodInfo {
     pub name: String,
     pub params: Vec<ParamInfo>,
@@ -93,6 +96,7 @@ pub struct MethodInfo {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct ParamInfo {
     pub name: String,
     pub ty: RType,
@@ -108,6 +112,8 @@ pub struct Analyzer {
     impl_gates: HashMap<String, Option<String>>,
     modules: Vec<String>,
     imports: Vec<String>,
+    cur_pos: (usize, usize),
+    current_gate: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +157,8 @@ impl Analyzer {
             impl_gates: HashMap::new(),
             modules: Vec::new(),
             imports: Vec::new(),
+            cur_pos: (0, 0),
+            current_gate: None,
         }
     }
 
@@ -265,7 +273,14 @@ impl Analyzer {
         self.diagnostics.push(Diag::new(category, msg, line, col));
     }
 
+    fn err_at(&mut self, category: &'static str, msg: impl Into<String>) {
+        let (line, col) = self.cur_pos;
+        self.diagnostics.push(Diag::new(category, msg, line, col));
+    }
+
     fn check_method(&mut self, m: &Method, target: &RType, gated_state: &Option<String>) {
+        let prev_gate = self.current_gate.take();
+        self.current_gate = gated_state.clone();
         let mut scope = Scope::new(None);
         for p in &m.params {
             scope.push(p.name.clone(), RType::from_ast(&p.ty, target), p.is_mut);
@@ -273,14 +288,17 @@ impl Analyzer {
         let ret_ty = m.ret_ty.as_ref().map(|t| RType::from_ast(t, target));
 
         if let Some(req) = &m.requires {
+            self.cur_pos = (m.line, m.col);
             self.check_expr(req, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
         if let Some(ens) = &m.ensures {
+            self.cur_pos = (m.line, m.col);
             self.check_expr(ens, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
         for stmt in &m.body {
             self.check_stmt(stmt, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
+        self.current_gate = prev_gate;
     }
 
     fn check_stmt(
@@ -291,6 +309,7 @@ impl Analyzer {
         target: &RType,
         gated: &Option<String>,
     ) {
+        self.cur_pos = stmt_pos(stmt);
         match stmt {
             Stmt::Let(l) => {
                 let value_ty = self.check_expr(&l.value, scope, ret_ty, target, gated);
@@ -330,11 +349,9 @@ impl Analyzer {
                 }
             }
             Stmt::Return(e) => match (ret_ty, e) {
-                (None, Some(_)) => self.err(
+                (None, Some(_)) => self.err_at(
                     "type",
                     "return with a value in a method with no return type",
-                    0,
-                    0,
                 ),
                 (Some(ret), Some(expr)) => {
                     let ok_err = matches!(expr, Expr::Ok(_) | Expr::Err(_));
@@ -349,11 +366,9 @@ impl Analyzer {
                             types_compatible(ret, &t)
                         };
                         if !compatible {
-                            self.err(
+                            self.err_at(
                                 "type",
                                 format!("return type mismatch: expected {:?}, got {:?}", ret, t),
-                                0,
-                                0,
                             );
                         }
                     }
@@ -445,14 +460,12 @@ impl Analyzer {
                     }
                 }
             }
-            Stmt::Expr(e) => {
+            Stmt::Expr(e, _line, _col) => {
                 let t = self.check_expr(e, scope, ret_ty, target, gated);
                 if let Some(RType::Result(..)) = t {
-                    self.err(
+                    self.err_at(
                         "result",
                         "unhandled Result value (must be matched, returned, or bound)",
-                        0,
-                        0,
                     );
                 }
             }
@@ -465,49 +478,56 @@ impl Analyzer {
             Expr::Ident(name) => match scope.lookup(name) {
                 Some(v) => {
                     if !v.mutable {
-                        self.err(
+                        self.err_at(
                             "mutability",
                             format!("cannot assign to immutable '{}'", name),
-                            0,
-                            0,
                         );
                     }
                     Some(v.ty.clone())
                 }
                 None => {
-                    self.err("name", format!("undefined variable '{}'", name), 0, 0);
+                    self.err_at("name", format!("undefined variable '{}'", name));
                     None
                 }
             },
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
+                self.check_field_receiver_mut(base, scope);
                 match resolve_field(self, &base_ty, fname) {
-                    Some(ft) => Some(ft),
+                    Some((ft, mutable)) => {
+                        if !mutable {
+                            self.err_at(
+                                "mutability",
+                                format!("cannot assign to immutable field '{}'", fname),
+                            );
+                        }
+                        Some(ft)
+                    }
                     None => {
-                        self.err(
-                            "name",
-                            format!("no field '{}' on type {:?}", fname, base_ty),
-                            0,
-                            0,
-                        );
+                        self.err_at("name", format!("no field '{}' on type {:?}", fname, base_ty));
                         None
                     }
                 }
             }
             Expr::Index(_, _) => Some(RType::Any),
             _ => {
-                self.err("mutability", "invalid assignment target", 0, 0);
+                self.err_at("mutability", "invalid assignment target");
                 None
             }
         }
     }
 
-    fn check_field_mut(&mut self, base: &Expr, fname: &str) {
-        // field mutation requires a `mut` field AND a `mut self` receiver when accessed through self
-        if let Expr::Ident(s) = base {
-            if s == "self" {
-                // mutability of self handled at param declaration; field-level mut recorded at collect
-                let _ = fname;
+    fn check_field_receiver_mut(&mut self, base: &Expr, scope: &Scope) {
+        let name = match base {
+            Expr::Ident(n) => n.as_str(),
+            _ => return,
+        };
+        if let Some(v) = scope.lookup(name) {
+            if !v.mutable {
+                self.err_at(
+                    "mutability",
+                    format!("cannot mutate fields of immutable '{}'", name),
+                );
             }
         }
     }
@@ -556,7 +576,7 @@ impl Analyzer {
                     (UnaryOp::Not, RType::Bool) => RType::Bool,
                     (UnaryOp::Neg, RType::Any) | (UnaryOp::Not, RType::Any) => t,
                     _ => {
-                        self.err("type", format!("unary {:?} on {:?} not allowed", op, t), 0, 0);
+                        self.err_at("type", format!("unary {:?} on {:?} not allowed", op, t));
                         RType::Any
                     }
                 }
@@ -572,7 +592,7 @@ impl Analyzer {
                 }
                 if let Expr::Ident(name) = callee.as_ref() {
                     if scope.lookup(name).is_none() {
-                        self.err("name", format!("unknown function '{}'", name), 0, 0);
+                        self.err_at("name", format!("unknown function '{}'", name));
                     }
                 }
                 RType::Any
@@ -580,14 +600,12 @@ impl Analyzer {
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
                 match resolve_field(self, &base_ty, fname) {
-                    Some(t) => t,
+                    Some((t, _)) => t,
                     None => {
                         if base_ty != RType::Any {
-                            self.err(
+                            self.err_at(
                                 "name",
                                 format!("no field '{}' on type {:?}", fname, base_ty),
-                                0,
-                                0,
                             );
                         }
                         RType::Any
@@ -605,11 +623,9 @@ impl Analyzer {
                     if elem == RType::Any {
                         elem = t;
                     } else if !types_compatible(&elem, &t) {
-                        self.err(
+                        self.err_at(
                             "type",
                             format!("heterogeneous list: {:?} vs {:?}", elem, t),
-                            0,
-                            0,
                         );
                     }
                 }
@@ -658,12 +674,7 @@ impl Analyzer {
             Some(t) => t,
             None => {
                 if base_ty != RType::Any {
-                    self.err(
-                        "name",
-                        format!("no method '{}' on type {:?}", name, base_ty),
-                        0,
-                        0,
-                    );
+                    self.err_at("name", format!("no method '{}' on type {:?}", name, base_ty));
                 }
                 RType::Any
             }
@@ -676,16 +687,48 @@ impl Analyzer {
             _ => None,
         });
         let Some(path) = some_variant else {
-            self.err("state", "transition requires a State::Variant argument", 0, 0);
+            self.err_at("state", "transition requires a State::Variant argument");
             return;
         };
-        let empty_scope = Scope::new(None);
-        self.resolve_ident(&path, &empty_scope);
+        // 1. transitions are only legal inside a state-gated impl
+        let Some(gate) = self.current_gate.clone() else {
+            self.err_at(
+                "state",
+                "transition() is only allowed inside a state-gated impl (@ State or @ State::Variant)",
+            );
+            return;
+        };
+        let (state, variant) = match path.split_once("::") {
+            Some(pair) => pair,
+            None => {
+                self.err_at(
+                    "state",
+                    "transition target must be a State::Variant (e.g. State::Paid)",
+                );
+                return;
+            }
+        };
+        // 2. the state and variant must exist
+        let gated_state = gate.split_once("::").map(|(s, _)| s).unwrap_or(gate.as_str());
+        if gated_state != state {
+            self.err_at(
+                "state",
+                format!("transition to '{}' leaves gated state '{}'", path, gated_state),
+            );
+            return;
+        }
+        let Some(info) = self.states.get(state) else {
+            self.err_at("state", format!("unknown state '{}' in transition target", state));
+            return;
+        };
+        if !info.variants.iter().any(|v| v == variant) {
+            self.err_at("state", format!("state '{}' has no variant '{}'", state, variant));
+        }
     }
 
     fn check_struct_init(&mut self, name: &str, fields: &[(String, Expr)]) -> RType {
         let Some(info) = self.structs.get(name) else {
-            self.err("name", format!("unknown struct '{}'", name), 0, 0);
+            self.err_at("name", format!("unknown struct '{}'", name));
             return RType::Any;
         };
         let unknown: Vec<&str> = fields
@@ -694,12 +737,7 @@ impl Analyzer {
             .map(|(fname, _)| fname.as_str())
             .collect();
         for fname in unknown {
-            self.err(
-                "name",
-                format!("struct '{}' has no field '{}'", name, fname),
-                0,
-                0,
-            );
+            self.err_at("name", format!("struct '{}' has no field '{}'", name, fname));
         }
         RType::Named(name.to_string())
     }
@@ -713,18 +751,16 @@ impl Analyzer {
                         if info.variants.iter().any(|v| v == variant) {
                             return RType::Named(state.to_string());
                         }
-                        self.err(
+                        self.err_at(
                             "state",
                             format!("state '{}' has no variant '{}'", state, variant),
-                            0,
-                            0,
                         );
                         return RType::Any;
                     }
-                    self.err("state", format!("unknown state '{}'", state), 0, 0);
+                    self.err_at("state", format!("unknown state '{}'", state));
                     RType::Any
                 } else {
-                    self.err("name", format!("undefined variable '{}'", name), 0, 0);
+                    self.err_at("name", format!("undefined variable '{}'", name));
                     RType::Any
                 }
             }
@@ -741,11 +777,9 @@ impl Analyzer {
             if *lt == RType::Bool && *rt == RType::Bool {
                 return RType::Bool;
             }
-            self.err(
+            self.err_at(
                 "type",
                 format!("logical op {:?} needs Bool operands, got {:?} and {:?}", op, lt, rt),
-                0,
-                0,
             );
             return RType::Any;
         }
@@ -755,14 +789,12 @@ impl Analyzer {
             {
                 return lt.clone();
             }
-            self.err(
+            self.err_at(
                 "type",
                 format!(
                     "arithmetic op {:?} needs matching numeric operands, got {:?} and {:?}",
                     op, lt, rt
                 ),
-                0,
-                0,
             );
             return RType::Any;
         }
@@ -770,7 +802,7 @@ impl Analyzer {
             if lt == rt || *lt == RType::Any || *rt == RType::Any {
                 return RType::Bool;
             }
-            self.err("type", format!("cannot compare {:?} with {:?}", lt, rt), 0, 0);
+            self.err_at("type", format!("cannot compare {:?} with {:?}", lt, rt));
             return RType::Any;
         }
         RType::Any
@@ -784,14 +816,28 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
     declared == &RType::Any || actual == &RType::Any
 }
 
-fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<RType> {
+fn stmt_pos(stmt: &Stmt) -> (usize, usize) {
+    match stmt {
+        Stmt::Let(l) => (l.line, l.col),
+        Stmt::Assign(a) => (a.line, a.col),
+        Stmt::If(f) => (f.line, f.col),
+        Stmt::Loop(l) => (l.line, l.col),
+        Stmt::Match(ms) => (ms.line, ms.col),
+        Stmt::Emit(e) => (e.line, e.col),
+        Stmt::On(o) => (o.line, o.col),
+        Stmt::Expr(_e, line, col) => (*line, *col),
+        Stmt::Return(_) | Stmt::Break | Stmt::Continue | Stmt::Transition(_) => (0, 0),
+    }
+}
+
+fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<(RType, bool)> {
     if let RType::Named(name) = base {
         if let Some(info) = analyzer.structs.get(name) {
             return info
                 .fields
                 .iter()
                 .find(|f| f.name == fname)
-                .map(|f| f.ty.clone());
+                .map(|f| (f.ty.clone(), f.mutable));
         }
     }
     None

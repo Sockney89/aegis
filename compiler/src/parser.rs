@@ -277,7 +277,7 @@ impl Parser {
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
         let is_mut = self.advance_if(&TokenKind::Mut);
-        let t = self.peek().clone();
+        let _t = self.peek().clone();
         let name = self.expect_ident("parameter name")?;
         if name == "self" && !self.check(&TokenKind::Colon) {
             // implicit self receiver, type is the impl target
@@ -384,13 +384,13 @@ impl Parser {
             TokenKind::If => self.parse_if(),
             TokenKind::Match => self.parse_match(),
             TokenKind::Break => {
-                let t = self.peek().clone();
+                let _t = self.peek().clone();
                 self.advance();
                 self.expect_stmt_end()?;
                 Ok(Stmt::Break)
             }
             TokenKind::Continue => {
-                let t = self.peek().clone();
+                let _t = self.peek().clone();
                 self.advance();
                 self.expect_stmt_end()?;
                 Ok(Stmt::Continue)
@@ -494,6 +494,7 @@ impl Parser {
     }
 
     fn parse_expr_stmt(&mut self) -> Result<Stmt, ParseError> {
+        let t = self.peek().clone();
         let expr = self.parse_expr()?;
         // transition(...) is expr; assignments
         match self.peek_kind() {
@@ -501,11 +502,11 @@ impl Parser {
                 self.advance();
                 let value = self.parse_expr()?;
                 self.expect_stmt_end()?;
-                Ok(Stmt::Assign(AssignStmt { target: expr, value, line: 0, col: 0 }))
+                Ok(Stmt::Assign(AssignStmt { target: expr, value, line: t.line, col: t.col }))
             }
             _ => {
                 self.expect_stmt_end()?;
-                Ok(Stmt::Expr(expr))
+                Ok(Stmt::Expr(expr, t.line, t.col))
             }
         }
     }

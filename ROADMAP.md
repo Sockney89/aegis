@@ -61,13 +61,15 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 - [x] Module registry: flat namespace keyed by @module tags, import resolution (`semantic.rs::check_imports`)
 - [x] Type checker: strict structural typing, no implicit casting (Option/Result/List/Map) (`check_expr`, `check_binary`, `types_compatible`)
-- [x] Variable/scope analysis, mutable-vs-immutable enforcement (`Scope`, `check_lvalue`, `check_stmt` Assign/Let)
-- [~] Contract Resolver: requires/ensures parsed into MethodInfo and checked present; assertion codegen deferred to Phase 3
-- [~] State Machine Enforcer: `transition()` validates declared State + variant at compile time; full graph transition-table checking deferred (`check_transition`, `resolve_ident`)
+- [x] Variable/scope analysis, mutable-vs-immutable enforcement (local vars AND struct fields: `FieldInfo.mutable` + `mut self` receiver checked on field assignment)
+- [~] Contract Resolver: requires/ensures parsed and checked for type validity; assertion codegen deferred to Phase 3
+- [x] State Machine Enforcer: `transition()` validated at compile time — must live in a state-gated impl, target a `State::Variant` of the GATED state (cannot leave the machine), variant must exist (`check_transition` + `current_gate`)
 - [x] Result handling enforcement: unhandled Result value in statement position halts with `[result]` diagnostic (matched/returned/bound values are exempt)
 - [x] Symbol Table foundation via Analyzer registries (structs/states/methods per impl gate); Unresolved placeholder entries deferred to S5
-- [x] 18 semantic tests passing (`compiler/src/semantic_tests.rs`); `examples/demo.aegis` passes semantic analysis (`Semantic analysis passed (8 checks)`)
-- [ ] Wire line/col through diagnostics (currently 0,0 for many categories)
+- [x] Diagnostics carry line/col: statements carry their own position; position threads into expr-level errors via `cur_pos`; `Stmt::Expr` gained line/col in the AST; full expr spans deferred to S5 NodeID work
+- [x] Zero-compiler-warning build (`cargo build` clean)
+- [x] 26 semantic tests passing (`compiler/src/semantic_tests.rs`); `examples/demo.aegis` passes semantic analysis (`Semantic analysis passed (8 checks)`)
+- [x] `=>` lexing fixed (match-arms now parse; arms tolerate newlines; patterns bind identifiers in arm scope)
 
 ## Phase 3 - LLVM IR Generation (The Backend)
 
@@ -124,6 +126,6 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - `cargo build` (in `compiler/`)
 - `cargo test` (13 tests)
 - `cargo run -- ..\examples\demo.aegis`
-- 18 semantic tests + 13 frontend tests = 31 total (`cargo test`)
+- 14 frontend tests + 26 semantic tests = 40 total (`cargo test`)
 
 See `DEPENDENCIES.md` for full environment reproduction.

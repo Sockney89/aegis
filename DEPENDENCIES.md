@@ -74,7 +74,7 @@ cargo add inkwell --features llvm22-0
 cd compiler
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 cargo build
-cargo test          # 31 tests expected (13 frontend + 18 semantic)
+cargo test          # 40 tests expected (14 frontend + 26 semantic)
 cargo run -- ..\examples\demo.aegis   # should print "Parsed 6 top-level items" + "Semantic analysis passed (8 checks)"
 ```
 
