@@ -18,6 +18,10 @@ impl BankAccount {
     }
 }
 
+struct Order {
+    mut is_paid: Bool
+}
+
 impl Order @ OrderState::Pending {
     fn process_payment(mut self) {
         emit OrderPaid(self)

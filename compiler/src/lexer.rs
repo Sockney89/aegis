@@ -113,7 +113,10 @@ impl<'a> Lexer<'a> {
             '%' => { self.advance(); TokenKind::Percent }
             '=' => {
                 self.advance();
-                if self.peek() == Some('=') {
+                if self.peek() == Some('>') {
+                    self.advance();
+                    TokenKind::Arrow
+                } else if self.peek() == Some('=') {
                     self.advance();
                     TokenKind::Eq
                 } else {

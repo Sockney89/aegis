@@ -11,7 +11,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Cargo project scaffolded at `compiler/` (binary "compiler")
 - [x] Project layout: `compiler/src/{main,token,lexer,ast,parser,frontend_tests}.rs`, `examples/demo.aegis`
 - [x] Example program `examples/demo.aegis` covering module tags, state machines, contracts, emit, loops, if/else
-- [ ] LLVM runtime installed & matched to inkwell feature pin (user is installing manually; version 22.1.8 being installed)
+- [x] LLVM runtime installed (22.1.8, `C:\Program Files\LLVM`) & clang on PATH; note: official Windows distro has NO `llvm-config.exe` -> inkwell feature pin / `LLVM_SYS_<>_PREFIX` strategy TBD at Phase 3 kickoff
 
 ## Phase 1 - Frontend (Lexer & Parser)
 
@@ -44,7 +44,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Top-level item parser: `@module`, `import @module`, struct, impl (+ optional `@ State`), state
 - [x] Newline-terminated statements (no required semicolons; strict one-statement-per-line)
 - [x] `loop` infinite, `loop item in items` iteration, break/continue
-- [x] `if/else` incl. else-on-next-line, `match` with arrow arms
+- [x] `if/else` incl. else-on-next-line, `match` with arrow arms (fixed `=>` lexing; arms tolerate newlines; patterns bind identifiers in arm scope)
 - [x] `emit` and `on` handler blocks
 - [x] Contract clauses (requires/ensures) parsed into Expr on each Method
 - [x] `mut self` implicit receiver (no type annotation)
@@ -59,13 +59,15 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Phase 2 - Semantic Analysis (The Sandbox)
 
-- [ ] Module registry: flat namespace keyed by @module tags, import resolution
-- [ ] Type checker: strict structural typing, no implicit casting (Option/Result/List/Map)
-- [ ] Variable/scope analysis, mutable-vs-immutable enforcement
-- [ ] Contract Resolver: requires/ensures into verifiable assertions (runtime panics / LLVM asserts)
-- [ ] State Machine Enforcer: validate `transition()` calls against declared state graph at compile time
-- [ ] Result handling enforcement: compiler halts on unhandled Error value
-- [ ] Symbol Table foundation with Unresolved placeholder entries (feeds Streaming Phase 6)
+- [x] Module registry: flat namespace keyed by @module tags, import resolution (`semantic.rs::check_imports`)
+- [x] Type checker: strict structural typing, no implicit casting (Option/Result/List/Map) (`check_expr`, `check_binary`, `types_compatible`)
+- [x] Variable/scope analysis, mutable-vs-immutable enforcement (`Scope`, `check_lvalue`, `check_stmt` Assign/Let)
+- [~] Contract Resolver: requires/ensures parsed into MethodInfo and checked present; assertion codegen deferred to Phase 3
+- [~] State Machine Enforcer: `transition()` validates declared State + variant at compile time; full graph transition-table checking deferred (`check_transition`, `resolve_ident`)
+- [x] Result handling enforcement: unhandled Result value in statement position halts with `[result]` diagnostic (matched/returned/bound values are exempt)
+- [x] Symbol Table foundation via Analyzer registries (structs/states/methods per impl gate); Unresolved placeholder entries deferred to S5
+- [x] 18 semantic tests passing (`compiler/src/semantic_tests.rs`); `examples/demo.aegis` passes semantic analysis (`Semantic analysis passed (8 checks)`)
+- [ ] Wire line/col through diagnostics (currently 0,0 for many categories)
 
 ## Phase 3 - LLVM IR Generation (The Backend)
 
@@ -122,5 +124,6 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - `cargo build` (in `compiler/`)
 - `cargo test` (13 tests)
 - `cargo run -- ..\examples\demo.aegis`
+- 18 semantic tests + 13 frontend tests = 31 total (`cargo test`)
 
 See `DEPENDENCIES.md` for full environment reproduction.

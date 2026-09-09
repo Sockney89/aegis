@@ -34,10 +34,16 @@ winget install LLVM.LLVM --accept-source-agreements --accept-package-agreements 
 # or run the installer manually from https://llvm.org (LLVM 22.1.8 used at time of writing)
 
 # Verify (installs to "C:\Program Files\LLVM"):
-& "C:\Program Files\LLVM\bin\llvm-config.exe" --version
+& "C:\Program Files\LLVM\bin\clang.exe" --version
 ```
 
-IMPORTANT — version pin: the `inkwell` crate pins a specific LLVM major version via a feature flag (e.g. `llvm18-0`, `llvm22-0`). The installed LLVM runtime and the chosen inkwell feature must match exactly. Update this doc when the LLVM version is confirmed and inkwell is added.
+IMPORTANT — version pin: the `inkwell` crate pins a specific LLVM major version via a feature flag (e.g. `llvm18-0`, `llvm22-0`). The installed LLVM runtime and the chosen inkwell feature must match exactly.
+
+IMPORTANT — no `llvm-config.exe`: the official LLVM Windows installer ships clang/opt/lld but NOT `llvm-config.exe`, which `inkwell`/`llvm-sys` normally use to locate the toolchain. Mitigation strategy to evaluate at Phase 3 kickoff:
+  - `LLVM_SYS_221_PREFIX=C:\Program Files\LLVM` env var for llvm-sys (header/lib discovery),
+  - and/or a hand-written `llvm-config.exe` shim bin in the prefix dir,
+  - confirm the import libs present (`LLVM-C.lib`, `LTO.lib`) link with the `msvc` Rust target.
+Update this doc when the approach is confirmed.
 
 ## 3. No crate dependencies yet (Phase 1-2 are std-only)
 
@@ -68,8 +74,8 @@ cargo add inkwell --features llvm22-0
 cd compiler
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 cargo build
-cargo test          # 13 frontend tests expected
-cargo run -- ..\examples\demo.aegis   # should print "Parsed 5 top-level items" + AST
+cargo test          # 31 tests expected (13 frontend + 18 semantic)
+cargo run -- ..\examples\demo.aegis   # should print "Parsed 6 top-level items" + "Semantic analysis passed (8 checks)"
 ```
 
 ## 5. Windows-specific notes

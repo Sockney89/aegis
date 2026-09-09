@@ -1,0 +1,162 @@
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+use crate::semantic::Analyzer;
+
+fn analyze(src: &str) -> Vec<(String, String)> {
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse_program().expect("parsing failed");
+    let mut analyzer = Analyzer::new();
+    analyzer.check_program(&program);
+    analyzer
+        .diagnostics
+        .iter()
+        .map(|d| (d.category.to_string(), d.message.clone()))
+        .collect()
+}
+
+#[test]
+fn accepts_valid_bank_example() {
+    let src = r#"
+@module bank
+state OrderState { Pending, Paid, Shipped }
+struct BankAccount { owner: String, mut balance: Int }
+impl BankAccount {
+    requires amount > 0
+    ensures self.balance == old(self.balance) + amount
+    fn deposit(mut self, amount: Int) -> Result[Empty, Error] {
+        self.balance = self.balance + amount
+        return ok
+    }
+}
+struct OrderStack { }
+impl OrderStack @ OrderState {
+    fn process_payment(mut self) {
+        self.transition(OrderState::Paid)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn rejects_unknown_struct_in_impl() {
+    let src = "impl Ghost { fn f(mut self) {} }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "module" && m.contains("Ghost")));
+}
+
+#[test]
+fn rejects_undefined_variable() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let x = missing_value } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "name"));
+}
+
+#[test]
+fn rejects_assign_to_immutable() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let x = 1\nx = 2 } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "mutability" && m.contains("x")));
+}
+
+#[test]
+fn allows_assign_to_mutable() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let mut x = 1\nx = 2 } }\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_type_mismatch_in_let() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let x: Int = \"hello\" } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "type"));
+}
+
+#[test]
+fn rejects_arithmetic_on_strings() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let x = \"a\" + \"b\" } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "type"));
+}
+
+#[test]
+fn rejects_if_non_bool_condition() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { if 1 { } } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Bool")));
+}
+
+#[test]
+fn rejects_unknown_method() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { self.does_not_exist() } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "name"));
+}
+
+#[test]
+fn allows_valid_method_call() {
+    let src = "struct S { }\nimpl S {\n  fn g(mut self) { }\n  fn f(mut self) { self.g() }\n}\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_invalid_field_access() {
+    let src = "struct S { x: Int }\nimpl S { fn f(mut self) { self.missing } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "name" && m.contains("missing")));
+}
+
+#[test]
+fn rejects_transition_outside_gated_impl() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { self.transition(StateX::A) } }\n";
+    let diags = analyze(src);
+    // StateX is unknown -> state error
+    assert!(diags.iter().any(|(c, _)| c == "state"));
+}
+
+#[test]
+fn rejects_bad_state_variant() {
+    let src = "state S { A }\nstruct T { }\nimpl T @ S { fn f(mut self) { self.transition(S::B) } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "state" && m.contains("B")));
+}
+
+#[test]
+fn rejects_unknown_module_import() {
+    let src = "import @ghost_land\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "module"));
+}
+
+#[test]
+fn rejects_return_value_no_return_type() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { return 5 } }\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "type"));
+}
+
+#[test]
+fn rejects_unhandled_result() {
+    let src = "struct S { }\nimpl S {\n  fn make(mut self) -> Result[Empty, Error] { return ok }\n  fn f(mut self) { self.make() }\n}\n";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "result"));
+}
+
+#[test]
+fn accepts_result_returned() {
+    let src = "struct S { }\nimpl S {\n  fn make(mut self) -> Result[Empty, Error] { return ok }\n  fn f(mut self) -> Result[Empty, Error] { return self.make() }\n}\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn accepts_match_on_result() {
+    let src = "struct S { }\nimpl S {\n  fn make(mut self) -> Result[Int, Error] { return err }\n  fn f(mut self) {\n    match self.make() {\n      res => { }\n    }\n  }\n}\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}

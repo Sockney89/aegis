@@ -479,6 +479,7 @@ impl Parser {
         let value = self.parse_expr()?;
         self.expect(&TokenKind::LBrace)?;
         let mut arms = Vec::new();
+        self.skip_newlines();
         while !self.check(&TokenKind::RBrace) {
             let pattern = self.parse_expr()?;
             self.expect(&TokenKind::Arrow)?;
@@ -486,6 +487,7 @@ impl Parser {
             let body = self.parse_stmt_block_until_rbrace()?;
             self.expect(&TokenKind::RBrace)?;
             arms.push(MatchArm { pattern, body });
+            self.skip_newlines();
         }
         self.expect(&TokenKind::RBrace)?;
         Ok(Stmt::Match(MatchStmt { value, arms, line: t.line, col: t.col }))
