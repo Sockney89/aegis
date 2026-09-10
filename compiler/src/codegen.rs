@@ -90,11 +90,19 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
 
 /// Compile an analyzed program to a native COFF object (x86_64-pc-windows-msvc).
 /// Returns the pretty-printed IR and the object bytes.
-pub fn compile(program: &Program, analyzer: &Analyzer) -> Result<(String, Vec<u8>), String> {
+pub fn compile(
+    program: &Program,
+    analyzer: &Analyzer,
+    main: Option<&str>,
+) -> Result<(String, Vec<u8>), String> {
     let context = Context::create();
     let mut backend = Backend::new(&context, analyzer);
+    if let Some(spec) = main {
+        backend.set_main(spec)?;
+    }
     backend.declare_types(program)?;
     backend.compile_items(program)?;
+    backend.compile_entry_point(program)?;
     let module = &backend.module;
     module
         .verify()
@@ -148,6 +156,13 @@ struct Backend<'ctx, 'p> {
     method_fns: HashMap<String, FunctionValue<'ctx>>,
     method_returns: HashMap<String, Option<RType>>,
     event_fns: HashMap<String, FunctionValue<'ctx>>,
+    // `--main Struct::method` turns `emit` into an enqueue and makes the
+    // compiler generate an `aegis_main` entry point that drains the queue.
+    main_spec: Option<(String, String)>,
+    // event name -> stable queue id and slot-typed payload signature
+    event_ids: HashMap<String, u64>,
+    event_payloads: HashMap<String, Vec<RType>>,
+    event_next_id: u64,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -221,6 +236,10 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             method_fns: HashMap::new(),
             method_returns: HashMap::new(),
             event_fns: HashMap::new(),
+            main_spec: None,
+            event_ids: HashMap::new(),
+            event_payloads: HashMap::new(),
+            event_next_id: 1,
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -233,6 +252,40 @@ block_terminated: false,
             old_slots: HashMap::new(),
             cur_ensures: None,
         }
+    }
+
+    // ----- entry point / event queue -------------------------------------
+
+    fn set_main(&mut self, spec: &str) -> Result<(), String> {
+        let mut parts = spec.splitn(2, "::");
+        let struct_name = parts.next().unwrap_or("").trim();
+        let method_name = parts.next().unwrap_or("").trim();
+        if struct_name.is_empty() || method_name.is_empty() {
+            return Err(format!(
+                "codegen: --main expects 'Struct::method', got '{}'",
+                spec
+            ));
+        }
+        self.main_spec = Some((struct_name.to_string(), method_name.to_string()));
+        Ok(())
+    }
+
+    /// Stable queue id for an event name (assigned in source order).
+    fn event_id(&mut self, name: &str) -> u64 {
+        if let Some(id) = self.event_ids.get(name) {
+            return *id;
+        }
+        let id = self.event_next_id;
+        self.event_next_id += 1;
+        self.event_ids.insert(name.to_string(), id);
+        id
+    }
+
+    /// Payloads that can cross the event queue by value. Handles and struct
+    /// references are excluded: they would dangle once the emitting frame
+    /// unwinds and the loop dispatches later.
+    fn queueable(rt: &RType) -> bool {
+        matches!(rt, RType::Int | RType::Bool | RType::Float | RType::Str)
     }
 
     // ----- types ---------------------------------------------------------
@@ -371,9 +424,13 @@ block_terminated: false,
     }
 
     fn compile_items(&mut self, program: &'p Program) -> Result<(), String> {
+        // Declare every event handler before any body is lowered: methods emit
+        // events, and handler bodies may call methods, so each direction needs
+        // its callee to exist first. Handler bodies are filled in afterwards.
+        let mut pending: Vec<(FunctionValue<'ctx>, crate::ast::OnStmt)> = Vec::new();
         for item in &program.items {
             if let Item::Impl(im) = item {
-                self.compile_on_handlers(im)?;
+                self.declare_event_handlers(im, &mut pending)?;
             }
         }
         for item in &program.items {
@@ -383,11 +440,17 @@ block_terminated: false,
                 }
             }
         }
+        for (fnv, on) in &pending {
+            self.compile_event_body(*fnv, on)?;
+        }
         Ok(())
     }
 
-    fn compile_on_handlers(&mut self, im: &'p ImplDef) -> Result<(), String> {
-        let mut handlers = Vec::new();
+    fn declare_event_handlers(
+        &mut self,
+        im: &'p ImplDef,
+        pending: &mut Vec<(FunctionValue<'ctx>, crate::ast::OnStmt)>,
+    ) -> Result<(), String> {
         for m in &im.methods {
             for stmt in &m.body {
                 if let Stmt::On(on) = stmt {
@@ -398,8 +461,10 @@ block_terminated: false,
                         ));
                     };
                     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+                    let mut payloads: Vec<RType> = Vec::new();
                     for p in &on.params {
                         let rt = self.rtype_of(&p.ty, Some(&im.target));
+                        payloads.push(rt.clone());
                         match &rt {
                             RType::List(_) => {
                                 param_tys.push(self.ctx.i64_type().into());
@@ -417,14 +482,236 @@ block_terminated: false,
                         param_tys,
                         None,
                     )?;
-                    handlers.push((name, fnv, on.clone()));
+                    self.event_id(&name);
+                    self.event_payloads.insert(name.clone(), payloads);
+                    self.event_fns.insert(name, fnv);
+                    pending.push((fnv, on.clone()));
                 }
             }
         }
-        for (name, fnv, on) in handlers {
-            self.event_fns.insert(name, fnv);
-            self.compile_event_body(fnv, &on)?;
+        Ok(())
+    }
+
+    /// One shim per event whose payload can cross the queue: it reads the
+    /// slot-encoded payload out of the runtime's current event and calls the
+    /// real handler with natively typed arguments. Events whose payload is not
+    /// queueable (or that have no handler at all) get no shim; `emit` of those
+    /// is rejected in async mode, and handler-less events are dropped.
+    fn compile_event_shims(&mut self) -> Result<Vec<(u64, FunctionValue<'ctx>)>, String> {
+        let mut events: Vec<(u64, String)> = self
+            .event_ids
+            .iter()
+            .map(|(name, id)| (*id, name.clone()))
+            .collect();
+        events.sort();
+        let i64t = self.ctx.i64_type();
+        let mut out = Vec::new();
+        for (id, name) in events {
+            let payloads = match self.event_payloads.get(&name) {
+                Some(p) => p.clone(),
+                None => continue,
+            };
+            if !payloads.iter().all(Self::queueable) {
+                continue;
+            }
+            let Some(handler) = self.event_fns.get(&name).copied() else {
+                continue;
+            };
+            let arg_fn =
+                self.ensure_function("aegis_event_arg", vec![i64t.into()], Some(i64t.into()))?;
+            let shim = self.module.add_function(
+                &format!("aegis_shim_{}", name),
+                self.ctx.void_type().fn_type(&[], false),
+                Some(Linkage::External),
+            );
+            self.begin_function(shim);
+            let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+            for (idx, rt) in payloads.iter().enumerate() {
+                let raw = self
+                    .builder
+                    .build_call(
+                        arg_fn,
+                        &[i64t.const_int(idx as u64, false).into()],
+                        "ev_arg",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let native = self.from_slot64(raw, rt)?;
+                call_args.push(native.into());
+            }
+            self.builder
+                .build_call(handler, &call_args, "")
+                .map_err(|e| e.to_string())?;
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+            out.push((id, shim));
         }
+        Ok(out)
+    }
+
+    /// Generate `aegis_main` for `--main Struct::method`: call the entry method
+    /// on a zeroed instance, then drain the event queue through the shims until
+    /// it is empty (handlers that emit in turn are drained by the same loop).
+    /// The entry method's Int result becomes the returned exit code.
+    fn compile_entry_point(&mut self, program: &'p Program) -> Result<(), String> {
+        let Some((sname, mname)) = self.main_spec.clone() else {
+            return Ok(());
+        };
+        let mut target: Option<&'p Method> = None;
+        for item in &program.items {
+            if let Item::Impl(im) = item {
+                if im.target == sname {
+                    for m in &im.methods {
+                        if m.name == mname {
+                            target = Some(m);
+                        }
+                    }
+                }
+            }
+        }
+        let m = target.ok_or_else(|| {
+            format!("codegen: --main target '{}::{}' does not exist", sname, mname)
+        })?;
+        if m.params.len() != 1 || m.params[0].name != "self" {
+            return Err(format!(
+                "codegen: --main target '{}::{}' must take only `self`; aegis_main builds the instance",
+                sname, mname
+            ));
+        }
+        let key = format!("{}::{}", sname, mname);
+        let ret_rt = self.method_returns.get(&key).cloned().flatten();
+        match &ret_rt {
+            None | Some(RType::Int) => {}
+            Some(other) => {
+                return Err(format!(
+                    "codegen: --main target '{}::{}' must return nothing or Int, returns {:?}",
+                    sname, mname, other
+                ))
+            }
+        }
+        let callee = *self
+            .method_fns
+            .get(&key)
+            .ok_or_else(|| format!("codegen: entry method '{}' was not compiled", key))?;
+        let self_ty = self
+            .layouts
+            .get(&sname)
+            .map(|l| l.ty)
+            .ok_or_else(|| format!("codegen: unknown struct '{}' for --main", sname))?;
+
+        let shims = self.compile_event_shims()?;
+
+        let i32t = self.ctx.i32_type();
+        let i64t = self.ctx.i64_type();
+        let main_fn = self.module.add_function(
+            "aegis_main",
+            i32t.fn_type(&[], false),
+            Some(Linkage::External),
+        );
+        self.begin_function(main_fn);
+
+        let shift = self.ensure_function("aegis_event_shift", vec![], Some(i32t.into()))?;
+        let id_fn = self.ensure_function("aegis_event_id", vec![], Some(i64t.into()))?;
+
+        let self_ptr = self.entry_alloca(self_ty.into(), "main_self")?;
+        self.builder
+            .build_store(self_ptr, self_ty.const_zero())
+            .map_err(|e| e.to_string())?;
+        let seed = self
+            .builder
+            .build_call(callee, &[self_ptr.into()], "seed")
+            .map_err(|e| e.to_string())?;
+        let seed_code = match &ret_rt {
+            Some(RType::Int) => Some(seed.try_as_basic_value().unwrap_basic().into_int_value()),
+            _ => None,
+        };
+
+        let loop_bb = self.append_block("ev_loop");
+        let done_bb = self.append_block("ev_done");
+        self.builder
+            .build_unconditional_branch(loop_bb)
+            .map_err(|e| e.to_string())?;
+
+        self.move_to(loop_bb);
+        let got = self
+            .builder
+            .build_call(shift, &[], "ev_got")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let have = self
+            .builder
+            .build_int_compare(IntPredicate::NE, got, i32t.const_zero(), "ev_have")
+            .map_err(|e| e.to_string())?;
+        let dispatch_bb = self.append_block("ev_dispatch");
+        self.builder
+            .build_conditional_branch(have, dispatch_bb, done_bb)
+            .map_err(|e| e.to_string())?;
+
+        // Route the popped id with an icmp chain (the same shape `match`
+        // lowers to); unknown ids fall through and are ignored.
+        self.move_to(dispatch_bb);
+        let id_val = self
+            .builder
+            .build_call(id_fn, &[], "ev_id")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let ignore_bb = self.append_block("ev_ignore");
+        let mut next = ignore_bb;
+        let mut cases = shims;
+        cases.sort_by_key(|(id, _)| *id);
+        for (id, shim) in cases.iter().rev() {
+            let case_bb = self.append_block(&format!("ev_case_{}", id));
+            self.move_to(case_bb);
+            self.builder
+                .build_call(*shim, &[], "")
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_unconditional_branch(loop_bb)
+                .map_err(|e| e.to_string())?;
+
+            let cmp_bb = self.append_block(&format!("ev_cmp_{}", id));
+            self.move_to(cmp_bb);
+            let eq = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    id_val,
+                    i64t.const_int(*id, false),
+                    "ev_match",
+                )
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_conditional_branch(eq, case_bb, next)
+                .map_err(|e| e.to_string())?;
+            next = cmp_bb;
+        }
+        self.move_to(dispatch_bb);
+        self.builder
+            .build_unconditional_branch(next)
+            .map_err(|e| e.to_string())?;
+
+        self.move_to(ignore_bb);
+        self.builder
+            .build_unconditional_branch(loop_bb)
+            .map_err(|e| e.to_string())?;
+
+        self.move_to(done_bb);
+        let code = match seed_code {
+            Some(v) => self
+                .builder
+                .build_int_truncate(v, i32t, "exit_code")
+                .map_err(|e| e.to_string())?,
+            None => i32t.const_zero(),
+        };
+        self.builder
+            .build_return(Some(&code))
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
         Ok(())
     }
 
@@ -901,7 +1188,7 @@ block_terminated: false,
                         self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
                     }
                 }
-                Stmt::Return(Some(e)) => {
+                Stmt::Return(Some(e), ..) => {
                     self.emit_ensures()?;
                     let v = self.lower_expr(e)?;
                     let skip = if Self::container_ty(&v.1) {
@@ -924,7 +1211,7 @@ block_terminated: false,
                     self.arc_release_all(skip)?;
                     self.emit_ret(Some(v.0))?;
                 }
-                Stmt::Return(None) => {
+                Stmt::Return(None, ..) => {
                     self.emit_ensures()?;
                     self.arc_release_all(None)?;
                     self.emit_ret(None)?;
@@ -1372,6 +1659,9 @@ block_terminated: false,
             let v = self.lower_expr(a)?;
             arg_vals.push((v.0, v.1));
         }
+        if self.main_spec.is_some() {
+            return self.lower_emit_async(&name, &arg_vals);
+        }
         let fnv = if let Some(f) = self.event_fns.get(&name) {
             *f
         } else {
@@ -1413,6 +1703,68 @@ block_terminated: false,
         }
         self.builder
             .build_call(fnv, &call_args, "")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Queue the event for `aegis_main` instead of calling the handler inline.
+    /// Payloads are slot-encoded into the fixed 8-argument enqueue call.
+    fn lower_emit_async(
+        &mut self,
+        name: &str,
+        arg_vals: &[(BasicValueEnum<'ctx>, RType)],
+    ) -> Result<(), String> {
+        let id = self.event_id(name);
+        let mut payloads: Vec<RType> = Vec::new();
+        for (_, rt) in arg_vals {
+            if !Self::queueable(rt) {
+                return Err(format!(
+                    "codegen: event '{}' payload {:?} cannot be queued by aegis_main; \
+                     async emit supports Int, Bool, Float and String payloads",
+                    name, rt
+                ));
+            }
+            payloads.push(rt.clone());
+        }
+        if payloads.len() > 8 {
+            return Err(format!(
+                "codegen: event '{}' has {} payload arguments; the event queue holds at most 8",
+                name,
+                payloads.len()
+            ));
+        }
+        match self.event_payloads.get(name) {
+            Some(existing) if *existing != payloads => {
+                return Err(format!(
+                    "codegen: event '{}' queued with payload {:?} but its handler declares {:?}",
+                    name, payloads, existing
+                ));
+            }
+            Some(_) => {}
+            None => {
+                self.event_payloads.insert(name.to_string(), payloads.clone());
+            }
+        }
+
+        let i64t = self.ctx.i64_type();
+        let enqueue = self.ensure_function(
+            "aegis_event_enqueue",
+            vec![i64t.into(); 10],
+            None,
+        )?;
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
+            Vec::with_capacity(10);
+        call_args.push(i64t.const_int(id, false).into());
+        call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
+        for (v, rt) in arg_vals {
+            let slot = self.to_slot64(*v, rt)?;
+            call_args.push(slot.into());
+        }
+        while call_args.len() < 10 {
+            call_args.push(i64t.const_zero().into());
+        }
+        self.builder
+            .build_call(enqueue, &call_args, "")
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -2421,8 +2773,8 @@ fn collect_olds_stmt<'a>(s: &'a Stmt, out: &mut Vec<(usize, &'a Expr)>) {
         Stmt::Assign(a) => {
             collect_olds_expr(&a.value, out);
         }
-        Stmt::Return(Some(e)) => collect_olds_expr(e, out),
-        Stmt::Return(None) => {}
+        Stmt::Return(Some(e), ..) => collect_olds_expr(e, out),
+        Stmt::Return(None, ..) => {}
         Stmt::Expr(e, _, _, _) | Stmt::Transition(e) => collect_olds_expr(e, out),
         Stmt::Emit(em) => collect_olds_expr(&em.event, out),
         Stmt::On(o) => {

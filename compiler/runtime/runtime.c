@@ -363,3 +363,112 @@ int64_t aegis_map_rc(int64_t *m) {
     aegis_map *map = (aegis_map *)m;
     return map == NULL ? 0 : map->rc;
 }
+
+/* ------------------------------------------------------------------ */
+/* Event queue                                                         */
+/*                                                                     */
+/* `emit` normally lowers to a direct synchronous call into the        */
+/* generated `aegis_event_<Name>` handler. With an entry point         */
+/* (`--main Struct::method`) the compiler instead enqueues a copy of   */
+/* the slot-encoded payload, and the generated `aegis_main` drains the */
+/* queue through per-event shims, so handlers run after the emitting   */
+/* frame has unwound. Handlers that emit in turn append to the same    */
+/* queue and are drained by the same loop.                             */
+/*                                                                     */
+/* Payloads travel as raw int64 slots (codegen does the typing), so    */
+/* the queue itself stays type-agnostic.                               */
+/* ------------------------------------------------------------------ */
+
+#define AEGIS_EVENT_MAX_ARGS 8
+
+typedef struct {
+    int64_t id;
+    int64_t n;
+    int64_t args[AEGIS_EVENT_MAX_ARGS];
+} aegis_event;
+
+static aegis_event *event_queue = NULL;
+static size_t event_cap = 0;
+static size_t event_head = 0;
+static size_t event_len = 0;
+static aegis_event event_current;
+static int64_t event_popped = 0;
+
+void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                         int64_t a4, int64_t a5, int64_t a6, int64_t a7) {
+    if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
+        fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
+                AEGIS_EVENT_MAX_ARGS);
+        fflush(stderr);
+        abort();
+    }
+    if (event_len == event_cap) {
+        size_t ncap = event_cap ? event_cap * 2 : 16;
+        aegis_event *grown = (aegis_event *)malloc(ncap * sizeof(aegis_event));
+        if (grown == NULL) {
+            fprintf(stderr, "AEGIS EVENT QUEUE ALLOC FAILED\n");
+            fflush(stderr);
+            abort();
+        }
+        for (size_t i = 0; i < event_len; i++) {
+            grown[i] = event_queue[(event_head + i) % event_cap];
+        }
+        free(event_queue);
+        event_queue = grown;
+        event_cap = ncap;
+        event_head = 0;
+    }
+    aegis_event *slot = &event_queue[(event_head + event_len) % event_cap];
+    slot->id = id;
+    slot->n = n;
+    slot->args[0] = a0;
+    slot->args[1] = a1;
+    slot->args[2] = a2;
+    slot->args[3] = a3;
+    slot->args[4] = a4;
+    slot->args[5] = a5;
+    slot->args[6] = a6;
+    slot->args[7] = a7;
+    event_len++;
+}
+
+/* Pop the front event into the current-event slot; 1 when one was popped. */
+int32_t aegis_event_shift(void) {
+    if (event_len == 0) {
+        return 0;
+    }
+    event_current = event_queue[event_head];
+    event_head = (event_head + 1) % event_cap;
+    event_len--;
+    event_popped++;
+    return 1;
+}
+
+int64_t aegis_event_id(void) {
+    return event_current.id;
+}
+
+int64_t aegis_event_arg(int64_t i) {
+    if (i < 0 || i >= event_current.n) {
+        fprintf(stderr, "AEGIS EVENT ARG OUT OF RANGE: %lld\n", (long long)i);
+        fflush(stderr);
+        abort();
+    }
+    return event_current.args[i];
+}
+
+int64_t aegis_event_count(void) {
+    return (int64_t)event_len;
+}
+
+/* Total events popped since the last reset: how many the loop dispatched. */
+int64_t aegis_event_popped(void) {
+    return event_popped;
+}
+
+void aegis_event_reset(void) {
+    event_head = 0;
+    event_len = 0;
+    event_popped = 0;
+    memset(&event_current, 0, sizeof(event_current));
+}

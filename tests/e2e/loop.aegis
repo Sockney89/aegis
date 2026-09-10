@@ -1,0 +1,36 @@
+@module pipeloop
+
+struct Pip {
+  ticks: Int
+}
+
+struct Guard {
+  value: Int
+}
+
+impl Guard {
+  requires self.value == 20
+  fn check(self) {
+  }
+}
+
+impl Pip {
+  fn run(self) -> Int {
+    emit Start(1)
+
+    on Start(n: Int) {
+      emit Step(n + 1)
+    }
+
+    on Step(n: Int) {
+      emit Done(n * 10)
+    }
+
+    on Done(code: Int) {
+      let g = Guard { value: code }
+      g.check()
+    }
+
+    return 0
+  }
+}

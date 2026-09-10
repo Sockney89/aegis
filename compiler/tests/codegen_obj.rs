@@ -169,3 +169,112 @@ fn codegen_compiles_map_operations() {
     let bytes = std::fs::read(&out).expect("read object");
     assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
 }
+
+const PIPELINE_SRC: &str = "struct Pip { ticks: Int }\n\
+     impl Pip {\n  fn run(self) -> Int {\n    emit Start(1)\n\
+     \n    on Start(n: Int) {\n      emit Step(n + 1)\n    }\n\
+     \n    on Step(total: Int) {\n      emit Done(total * 10)\n    }\n\
+     \n    on Done(code: Int) {\n      let seen = code\n    }\n\
+     \n    return 0\n  }\n}\n";
+
+fn compile_src(name: &str, src: &str, extra: &[&str]) -> (bool, String, String) {
+    let dir = temp_dir();
+    let file = dir.join(name);
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join(format!("{}.o", name));
+    let res = Command::new(compiler())
+        .arg(&file)
+        .args(extra)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    (
+        res.status.success(),
+        String::from_utf8_lossy(&res.stdout).to_string(),
+        String::from_utf8_lossy(&res.stderr).to_string(),
+    )
+}
+
+#[test]
+fn codegen_generates_event_loop_entry_point_with_main() {
+    let (ok, text, err) = compile_src("loop_main.aegis", PIPELINE_SRC, &["--main", "Pip::run"]);
+    assert!(ok, "compiler failed: {}{}", err, text);
+
+    // entry point: seed call, then drain the queue
+    assert!(text.contains("define i32 @aegis_main()"), "no aegis_main:\n{}", text);
+    assert!(text.contains("declare i32 @aegis_event_shift()"));
+    assert!(text.contains("declare i64 @aegis_event_id()"));
+    assert!(text.contains("call void @aegis_Pip_run(ptr"), "seed call missing");
+
+    // `emit` enqueues a slot-encoded payload instead of calling the handler
+    assert!(
+        text.contains("call void @aegis_event_enqueue(i64 1, i64 1, i64 1,"),
+        "seed emit did not enqueue Start(1):\n{}",
+        text
+    );
+
+    // one shim per queueable event, each unpacking slots into the handler
+    for name in ["Start", "Step", "Done"] {
+        assert!(
+            text.contains(&format!("define void @aegis_shim_{}()", name)),
+            "missing shim for {}",
+            name
+        );
+    }
+    assert!(text.contains("call i64 @aegis_event_arg(i64 0)"));
+    let main_text = &text[text.find("define i32 @aegis_main()").unwrap()..];
+    for name in ["Start", "Step", "Done"] {
+        assert!(
+            main_text.contains(&format!("call void @aegis_shim_{}()", name)),
+            "aegis_main does not dispatch {}",
+            name
+        );
+    }
+}
+
+#[test]
+fn codegen_keeps_emit_synchronous_without_main() {
+    let (ok, text, err) = compile_src("loop_sync.aegis", PIPELINE_SRC, &[]);
+    assert!(ok, "compiler failed: {}{}", err, text);
+    // direct call into the handler, no queue and no entry point
+    assert!(
+        text.contains("call void @aegis_event_Start(i64 1)"),
+        "sync emit missing:\n{}",
+        text
+    );
+    assert!(!text.contains("aegis_event_enqueue"), "emit queued without --main");
+    assert!(!text.contains("aegis_main"), "entry point generated without --main");
+    assert!(!text.contains("aegis_shim_"), "shims generated without --main");
+}
+
+#[test]
+fn codegen_rejects_unqueueable_async_payload() {
+    let src = "struct Pip { ticks: Int }\n\
+         impl Pip {\n  fn run(self) -> Int {\n    let xs = [1, 2]\n    emit Batch(xs)\n\
+         \n    on Batch(items: List[Int]) {\n      let n = items.length()\n    }\n\
+         \n    return 0\n  }\n}\n";
+    let (ok, out, err) = compile_src("loop_bad_payload.aegis", src, &["--main", "Pip::run"]);
+    assert!(!ok, "a List payload must not be queueable");
+    let combined = format!("{}{}", err, out);
+    assert!(
+        combined.contains("cannot be queued"),
+        "expected a queueability error, got: {}",
+        combined
+    );
+}
+
+#[test]
+fn codegen_rejects_main_with_extra_params() {
+    let src =
+        "struct Pip { ticks: Int }\nimpl Pip {\n  fn run(self, n: Int) -> Int {\n    return n\n  }\n}\n";
+    let (ok, out, err) = compile_src("loop_bad_main.aegis", src, &["--main", "Pip::run"]);
+    assert!(!ok, "an entry point must build its own instance");
+    let combined = format!("{}{}", err, out);
+    assert!(
+        combined.contains("must take only `self`"),
+        "expected an entry-point arity error, got: {}",
+        combined
+    );
+}
