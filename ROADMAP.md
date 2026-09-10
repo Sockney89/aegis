@@ -73,13 +73,22 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Phase 3 - LLVM IR Generation (The Backend)
 
-- [~] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md §2)
-- [~] `codegen.rs` + `--backend-check`: Context/Module -> `fn add(i32,i32)` -> `verify()` -> object emission smoke test verified end-to-end (356-byte COFF object; EXIT=0; 40 tests still green)
-- [ ] map Aegis AST -> LLVM IR (inkwell, version-locked to installed LLVM)
+- [x] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md §2)
+- [x] `codegen.rs` + `--backend-check`: Context/Module -> `fn add(i32,i32)` -> `verify()` -> object emission smoke test verified end-to-end (356-byte COFF object; EXIT=0; 40 tests still green)
+- [x] map Aegis AST -> LLVM IR (inkwell 0.10 opaque-pointer API; type lowering, method mangling `aegis_<Struct>_<method>`, state-gated structs gain trailing `__state: i64` field, contracts -> `requires`/`ensures` asserts calling `@aegis_assert_fail`, `old()` snapshot slots, events -> `@aegis_event_<Name>` no-op, `transition()` writes the state discriminant)
 - [ ] ARC injection: retain on assignment, release on scope exit
 - [ ] Built-in Event/Message loop runtime generation
 - [ ] `--json` structured error emitter (node ID, violated constraint, suggested fix)
-- [ ] End-to-end compile of demo.aegis to native object
+- [ ] `on Event(...)` with event payloads (currently an explicit codegen error)
+- [ ] match with non-Int patterns, `loop item in items`, string/list/map lowering
+
+### Phase 3.1 - Object emission & runtime (added)
+- [x] `--emit-obj [path]` (default `{input}.o`) + `--ir` flags; module triple pinned to `x86_64-pc-windows-msvc`
+- [x] Aggregate-returning methods use an explicit out-pointer first parameter (deterministic win64 sret-style ABI; registers would otherwise disagree with clang C callers)
+- [x] `compiler/runtime/runtime.c`: `aegis_assert_fail` runtime hook (prints + aborts)
+- [x] End-to-end native demo: examples/demo.aegis -> COFF object -> clang + lld-link -> runs (deposit honors requires/ensures incl. `old()`, returns ok; `OrderPaid` emit + `transition(Paid)` set state 1)
+- [x] `tests/e2e.ps1` (positive + requires-violation) and portable `tests/codegen_obj.rs` regression (IR contents + COFF magic; 42 tests total)
+- [x] Zero-compiler-warning build (`cargo build` clean)
 
 ## Phase 4 - Agentic Loop Interface
 
@@ -126,8 +135,9 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (14 frontend + 26 semantic = 40)
+- `cargo test` (14 frontend + 26 semantic + 2 codegen = 42)
 - `cargo run -- --backend-check` (LLVM backend smoke)
-- `cargo run -- ..\examples\demo.aegis`
+- `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
+- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition; plus requires-violation abort)
 
 See `DEPENDENCIES.md` for full environment reproduction.

@@ -7,10 +7,11 @@ Recipe for recreating the Aegis compiler build environment on another machine (e
 - Project root: `D:\opencode\aegis` equivalent (copy the repo contents)
 - Compiler crate lives in `compiler/`
 - Frontend (lexer/parser/semantic, Phases 1-2): **stdlib only**
-- LLVM backend (Phase 3 kickoff): `inkwell 0.10.0` with feature `llvm22-1` (pulls `llvm-sys 221.x`), matching LLVM 22.1.8
+- LLVM backend (Phase 3): `inkwell 0.10.0` with feature `llvm22-1` (pulls `llvm-sys 221.x`), matching LLVM 22.1.8
 - Rust edition 2024 -> requires **rustc >= 1.85**
 - Verified versions: rustc 1.98.1, cargo 1.98.1
 - **Mandatory build flag: `-C target-feature=+crt-static`** — see section 2.4. This is already set in `compiler/.cargo/config.toml`.
+- Native end-to-end test (`tests/e2e.ps1`) additionally requires `C:\LLVM\bin\clang.exe` + `lld` (included in the MSVC tarball) to link and run the compiled demo object.
 
 ## 1. Install Rust (rustup)
 
@@ -148,9 +149,10 @@ setx LLVM_SYS_221_PREFIX C:\LLVM   # first time only
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $env:LLVM_SYS_221_PREFIX = "C:\LLVM"
 cargo build
-cargo test          # 40 tests expected (14 frontend + 26 semantic)
+cargo test          # 42 tests expected (14 frontend + 26 semantic + 2 codegen)
 cargo run -- --backend-check   # expect: "LLVM backend OK (inkwell llvm22-1, LLVM 22.1.8)" + object bytes + sample IR
-cargo run -- ..\examples\demo.aegis   # should print "Parsed 6 top-level items" + "Semantic analysis passed (8 checks)"
+cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir  # compile demo to a COFF object
+..\tests\e2e.ps1   # full native link+run (needs clang/lld from C:\LLVM) — positive + requires-violation
 ```
 
 ## 5. Windows-specific notes

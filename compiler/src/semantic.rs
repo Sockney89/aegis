@@ -162,6 +162,18 @@ impl Analyzer {
         }
     }
 
+    pub fn structs(&self) -> &HashMap<String, StructInfo> {
+        &self.structs
+    }
+
+    pub fn states(&self) -> &HashMap<String, StateInfo> {
+        &self.states
+    }
+
+    pub fn impl_gates(&self) -> &HashMap<String, Option<String>> {
+        &self.impl_gates
+    }
+
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
         self.check_imports();
