@@ -237,3 +237,53 @@ fn rejects_field_mutation_through_immutable_self() {
         .iter()
         .any(|(c, m)| c == "mutability" && m.contains("immutable 'self'")));
 }
+
+#[test]
+fn accepts_event_payload_matching_handler() {
+    let src = "struct M { n: Int }\nimpl M {\n  fn run(mut self) {\n    emit Scored(7, self)\n    on Scored(amount: Int, src: M) { let x = amount }\n  }\n}\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_event_payload_arity_mismatch() {
+    let src = "struct M { n: Int }\nimpl M {\n  fn run(mut self) {\n    emit Scored(7)\n    on Scored(amount: Int, src: M) { }\n  }\n}\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "event" && m.contains("arity")));
+}
+
+#[test]
+fn rejects_conflicting_on_handler_payloads() {
+    let src = "struct M { n: Int }\nimpl M {\n  fn a(mut self) { on Scored(amount: Int) { } }\n  fn b(mut self) { on Scored(flag: Bool) { } }\n}\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "event" && m.contains("conflicting")));
+}
+
+#[test]
+fn accepts_map_literal_and_operations() {
+    let src = "struct M { scores: Map[String, Int] }\nimpl M {\n  fn run(mut self) -> Int {\n    let mut m = {\"a\": 1, \"b\": 2}\n    let n = m.length()\n    let hit = m.contains(\"a\")\n    let v = m[\"a\"]\n    m.insert(\"c\", 3)\n    return m[\"c\"]\n  }\n}\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn rejects_unsupported_map_key_type() {
+    let src = "struct M { }\nimpl M {\n  fn run(mut self) {\n    let mut m = {1.5: 1}\n  }\n}\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "type" && m.contains("map key")));
+}
+
+#[test]
+fn rejects_insert_into_immutable_map() {
+    let src = "struct M { }\nimpl M {\n  fn run(mut self) {\n    let m = {\"a\": 1}\n    m.insert(\"b\", 2)\n  }\n}\n";
+    let diags = analyze(src);
+    assert!(diags
+        .iter()
+        .any(|(c, m)| c == "mut" && m.contains("insert requires mutable map")));
+}

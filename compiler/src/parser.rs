@@ -6,6 +6,7 @@ pub struct Parser {
     pos: usize,
     module_name: Option<String>,
     suppress_struct_init: bool,
+    nodes: NodeIdGen,
 }
 
 #[derive(Debug)]
@@ -17,7 +18,7 @@ pub struct ParseError {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0, module_name: None, suppress_struct_init: false }
+        Self { tokens, pos: 0, module_name: None, suppress_struct_init: false, nodes: NodeIdGen::new() }
     }
 
     fn peek(&self) -> &Token {
@@ -146,7 +147,7 @@ impl Parser {
             }
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Impl => self.parse_impl(),
-            TokenKind::State => self.parse_state(),
+            TokenKind::Ident(s) if s == "state" => self.parse_state(),
             k => {
                 let t = self.peek().clone();
                 Err(ParseError {
@@ -190,7 +191,15 @@ impl Parser {
     }
 
     fn parse_state(&mut self) -> Result<Item, ParseError> {
-        let t = self.expect(&TokenKind::State)?;
+        let first = self.peek().clone();
+        let t = self.expect_ident("state")?;
+        if t != "state" {
+            return Err(ParseError {
+                message: format!("expected 'state', found '{}'", t),
+                line: self.peek().line,
+                col: self.peek().col,
+            });
+        }
         let name = self.expect_ident("state name")?;
         self.expect(&TokenKind::LBrace)?;
         let mut variants = Vec::new();
@@ -210,7 +219,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Item::State(StateDef { name, variants, line: t.line, col: t.col }))
+        Ok(Item::State(StateDef { name, variants, line: first.line, col: first.col }))
     }
 
     fn parse_impl(&mut self) -> Result<Item, ParseError> {
@@ -239,6 +248,7 @@ impl Parser {
     }
 
     fn parse_method(&mut self) -> Result<Method, ParseError> {
+        let method_id = self.nodes.fresh();
         let mut requires = None;
         let mut ensures = None;
 
@@ -272,7 +282,7 @@ impl Parser {
         let body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
 
-        Ok(Method { name, params, ret_ty, body, requires, ensures, line: t.line, col: t.col })
+        Ok(Method { id: method_id, name, params, ret_ty, body, requires, ensures, line: t.line, col: t.col })
     }
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
@@ -351,6 +361,7 @@ impl Parser {
                 self.advance();
                 let mutable = self.advance_if(&TokenKind::Mut);
                 let t = self.peek().clone();
+                let id = self.nodes.fresh();
                 let name = self.expect_ident("variable name")?;
                 let ty = if self.advance_if(&TokenKind::Colon) {
                     Some(self.parse_type()?)
@@ -360,9 +371,10 @@ impl Parser {
                 self.expect(&TokenKind::Assign)?;
                 let value = self.parse_expr()?;
                 self.expect_stmt_end()?;
-                Ok(Stmt::Let(LetStmt { mutable, name, ty, value, line: t.line, col: t.col }))
+                Ok(Stmt::Let(LetStmt { id, mutable, name, ty, value, line: t.line, col: t.col }))
             }
             TokenKind::Return => {
+                let t = self.peek().clone();
                 self.advance();
                 let value = if self.check(&TokenKind::Newline) || self.check(&TokenKind::RBrace) || self.check(&TokenKind::Eof) {
                     None
@@ -370,14 +382,15 @@ impl Parser {
                     Some(self.parse_expr()?)
                 };
                 self.expect_stmt_end()?;
-                Ok(Stmt::Return(value))
+                Ok(Stmt::Return(value, self.nodes.fresh(), t.line, t.col))
             }
             TokenKind::Emit => {
                 let t = self.peek().clone();
+                let id = self.nodes.fresh();
                 self.advance();
                 let event = self.parse_expr()?;
                 self.expect_stmt_end()?;
-                Ok(Stmt::Emit(EmitStmt { event, line: t.line, col: t.col }))
+                Ok(Stmt::Emit(EmitStmt { id, event, line: t.line, col: t.col }))
             }
             TokenKind::On => self.parse_on(),
             TokenKind::Loop => self.parse_loop(),
@@ -401,16 +414,32 @@ impl Parser {
 
     fn parse_on(&mut self) -> Result<Stmt, ParseError> {
         let t = self.peek().clone();
+        let id = self.nodes.fresh();
         self.expect(&TokenKind::On)?;
-        let event = self.parse_expr()?;
+        let name = self.expect_ident("event name")?;
+        let event = Expr::Ident(name);
+        let mut params = Vec::new();
+        // `on Event(...)` may declare typed payload params; bare `on Event` has none
+        if self.advance_if(&TokenKind::LParen) {
+            if !self.check(&TokenKind::RParen) {
+                loop {
+                    params.push(self.parse_param()?);
+                    if !self.advance_if(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(&TokenKind::RParen)?;
+        }
         self.expect(&TokenKind::LBrace)?;
         let body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
-        Ok(Stmt::On(OnStmt { event, params: Vec::new(), body, line: t.line, col: t.col }))
+        Ok(Stmt::On(OnStmt { id, event, params, body, line: t.line, col: t.col }))
     }
 
     fn parse_loop(&mut self) -> Result<Stmt, ParseError> {
         let t = self.peek().clone();
+        let id = self.nodes.fresh();
         self.expect(&TokenKind::Loop)?;
         // loop item in items { }
         if let TokenKind::Ident(item) = self.peek_kind().clone() {
@@ -426,6 +455,7 @@ impl Parser {
                 let body = self.parse_stmt_block_until_rbrace()?;
                 self.expect(&TokenKind::RBrace)?;
                 return Ok(Stmt::Loop(LoopStmt {
+                    id,
                     item: Some(item),
                     iterable: Some(iterable),
                     body,
@@ -439,11 +469,12 @@ impl Parser {
         self.expect(&TokenKind::LBrace)?;
         let body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
-        Ok(Stmt::Loop(LoopStmt { item: None, iterable: None, body, line: t.line, col: t.col }))
+        Ok(Stmt::Loop(LoopStmt { id, item: None, iterable: None, body, line: t.line, col: t.col }))
     }
 
     fn parse_if(&mut self) -> Result<Stmt, ParseError> {
         let t = self.peek().clone();
+        let id = self.nodes.fresh();
         self.expect(&TokenKind::If)?;
         let condition = self.parse_expr()?;
         self.expect(&TokenKind::LBrace)?;
@@ -470,11 +501,12 @@ impl Parser {
         } else {
             None
         };
-        Ok(Stmt::If(IfStmt { condition, then_body, else_body, line: t.line, col: t.col }))
+        Ok(Stmt::If(IfStmt { id, condition, then_body, else_body, line: t.line, col: t.col }))
     }
 
     fn parse_match(&mut self) -> Result<Stmt, ParseError> {
         let t = self.peek().clone();
+        let id = self.nodes.fresh();
         self.expect(&TokenKind::Match)?;
         let value = self.parse_expr()?;
         self.expect(&TokenKind::LBrace)?;
@@ -490,7 +522,7 @@ impl Parser {
             self.skip_newlines();
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Stmt::Match(MatchStmt { value, arms, line: t.line, col: t.col }))
+        Ok(Stmt::Match(MatchStmt { id, value, arms, line: t.line, col: t.col }))
     }
 
     fn parse_expr_stmt(&mut self) -> Result<Stmt, ParseError> {
@@ -502,11 +534,11 @@ impl Parser {
                 self.advance();
                 let value = self.parse_expr()?;
                 self.expect_stmt_end()?;
-                Ok(Stmt::Assign(AssignStmt { target: expr, value, line: t.line, col: t.col }))
+                Ok(Stmt::Assign(AssignStmt { id: self.nodes.fresh(), target: expr, value, line: t.line, col: t.col }))
             }
             _ => {
                 self.expect_stmt_end()?;
-                Ok(Stmt::Expr(expr, t.line, t.col))
+                Ok(Stmt::Expr(expr, self.nodes.fresh(), t.line, t.col))
             }
         }
     }
@@ -782,6 +814,22 @@ impl Parser {
                 }
                 self.expect(&TokenKind::RBracket)?;
                 Ok(Expr::List(items))
+            }
+            TokenKind::LBrace => {
+                // Map literal: { key: value, ... } (empty {} is a valid map).
+                // Struct inits are parsed in the Ident branch above, so a
+                // bare brace here is unambiguous.
+                self.advance();
+                let mut kvs = Vec::new();
+                while !self.check(&TokenKind::RBrace) {
+                    let k = self.parse_expr()?;
+                    self.expect(&TokenKind::Colon)?;
+                    let v = self.parse_expr()?;
+                    kvs.push((k, v));
+                    self.advance_if(&TokenKind::Comma);
+                }
+                self.expect(&TokenKind::RBrace)?;
+                Ok(Expr::Map(kvs))
             }
             k => Err(ParseError {
                 message: format!("unexpected token {:?} in expression", k),

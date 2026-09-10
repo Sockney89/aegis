@@ -4,7 +4,6 @@ pub enum TokenKind {
     Struct,
     Impl,
     Fn,
-    State,
     Loop,
     Break,
     Continue,

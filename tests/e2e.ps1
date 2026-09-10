@@ -33,4 +33,20 @@ if ($LASTEXITCODE -ne 0) { throw "e2e positive run failed with exit $LASTEXITCOD
 $failCode = $LASTEXITCODE
 if ($failCode -eq 90) { throw "requires contract did not abort the call" }
 
-Write-Output "E2E PASSED (positive exit 0, requires violation aborted)"
+# --- second scenario: state machine + match + List/Str features (test.aegis) ---
+
+$obj2 = Join-Path $tmp "test.o"
+& $compiler (Join-Path $root "tests\e2e\test.aegis") --emit-obj $obj2 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis compile (test.aegis) failed" }
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\testmain.c") -o (Join-Path $tmp "testmain.obj")
+if ($LASTEXITCODE -ne 0) { throw "clang compile (testmain.c) failed" }
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "testmain.obj") $obj2 -o (Join-Path $tmp "test_e2e.exe")
+if ($LASTEXITCODE -ne 0) { throw "link failed (test.e2e)" }
+
+$exe2 = Join-Path $tmp "test_e2e.exe"
+& $exe2
+if ($LASTEXITCODE -ne 0) { throw "e2e (test.aegis) failed with exit $LASTEXITCODE" }
+
+Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0)"

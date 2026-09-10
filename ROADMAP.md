@@ -76,18 +76,33 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md §2)
 - [x] `codegen.rs` + `--backend-check`: Context/Module -> `fn add(i32,i32)` -> `verify()` -> object emission smoke test verified end-to-end (356-byte COFF object; EXIT=0; 40 tests still green)
 - [x] map Aegis AST -> LLVM IR (inkwell 0.10 opaque-pointer API; type lowering, method mangling `aegis_<Struct>_<method>`, state-gated structs gain trailing `__state: i64` field, contracts -> `requires`/`ensures` asserts calling `@aegis_assert_fail`, `old()` snapshot slots, events -> `@aegis_event_<Name>` no-op, `transition()` writes the state discriminant)
-- [ ] ARC injection: retain on assignment, release on scope exit
-- [ ] Built-in Event/Message loop runtime generation
+- [x] Maps: `{k: v, ...}` literals (incl. `{}`), slot64 open-addressing runtime (`aegis_map_alloc/set/get/contains/len`, String keys hashed + compared by bytes), `m[k]` index read (aborts on missing key), builtins `.length()/.contains(k)/.insert(k,v)` with mutable-check, ARC retain/release on map handles — Key types: Int/Bool/String (String by content equality)
+- [x] ARC injection: retain on List-value assignment, release owned List locals (literal-init) at every method/event exit; runtime refcount in `aegis_list` (`aegis_list_rc`) — String literals are static (skipped); Map refs and struct-field ownership pending
+- [ ] Built-in Event/Message loop runtime generation (needs an aegis entry-point/main; sync dispatch is in place)
 - [ ] `--json` structured error emitter (node ID, violated constraint, suggested fix)
-- [ ] `on Event(...)` with event payloads (currently an explicit codegen error)
-- [ ] match with non-Int patterns, `loop item in items`, string/list/map lowering
+- [x] `on Event(...)` with event payloads: `on Name(typed: params)` parsed; semantic registry enforces first-declared handler payload (+ arity/type checks on `emit`); codegen emits real `aegis_event_<Name>` handlers with scalar/aggregate/List payload params (previously an explicit codegen error)
+- [x] match with non-Int patterns: `match self.state` over `State::Variant` arms (const discriminant equality; binding catch-all rebound with real type; dangling match blocks terminated)
+- [x] `loop item in items` iteration over `List[T]` (runtime-length loop across `aegis_list_len`/`aegis_list_get`; break/continue; per-element slot decoding via `from_slot64`)
+- [x] String lowering: `Str::length`, `<`/`>`/`==` via `aegis_str_eq/lt/gt` runtime hooks
+- [x] List lowering: literals, `xs[i]` index read, `.length()`, `.append(v)` (returns new length), `List[T]` locals/fields/params
+- [x] Map lowering: `{k: v, ...}` literals, `m[k]` read (aborts on missing key), `.length()/.contains(k)/.insert(k,v)`, slot64 runtime with String-key byte hashing/equality, ARC couple on handles
 
 ### Phase 3.1 - Object emission & runtime (added)
 - [x] `--emit-obj [path]` (default `{input}.o`) + `--ir` flags; module triple pinned to `x86_64-pc-windows-msvc`
 - [x] Aggregate-returning methods use an explicit out-pointer first parameter (deterministic win64 sret-style ABI; registers would otherwise disagree with clang C callers)
 - [x] `compiler/runtime/runtime.c`: `aegis_assert_fail` runtime hook (prints + aborts)
 - [x] End-to-end native demo: examples/demo.aegis -> COFF object -> clang + lld-link -> runs (deposit honors requires/ensures incl. `old()`, returns ok; `OrderPaid` emit + `transition(Paid)` set state 1)
-- [x] `tests/e2e.ps1` (positive + requires-violation) and portable `tests/codegen_obj.rs` regression (IR contents + COFF magic; 42 tests total)
+- [x] `tests/e2e.ps1` (positive + requires-violation) and portable `tests/codegen_obj.rs` regression (IR contents + COFF magic; 53 tests total)
+
+### Phase 3.2 - State, Lists & Strings (added)
+- [x] `self.state` pseudo-field: GEP to trailing `__state` field, typed `RType::Named(<State>)` (immutable); `State::Variant` idents lower to `(i64 disc, RType::Named)` so comparisons/`match` typecheck
+- [x] `state` de-keyworded: lexer yields `Ident("state")`; parser dispatches to `parse_state()` on `Ident("state")`; `TokenKind::State` removed
+- [x] `match` lowering: const `State::Variant` arms -> chained `icmp eq` discriminant tests; no-catch-all matches have a terminated fall-through block returning the impl-implied value (was: LLVM verification error "block does not have terminator")
+- [x] List ABI fix: `List[T]` crosses C as TWO scalar params `(i64 len, ptr handle)` — win64 passes >8-byte aggregates by hidden reference, so a single by-value `{i64, ptr}` param read garbage (-4) from clang callers (found via register-dumped access violation; fixed and regression-tested)
+- [x] Runtime hooks: `aegis_list_alloc/free/set/get/len/append`, `aegis_str_eq/lt/gt/len` (list value = `{i64 len, ptr runtime}`; all reads via hooks, `list_resync` mirrors IR-written state)
+- [x] `tests/e2e/test.aegis` + `testmain.c` scenario (state machine + `kind` match + sum/avg loops + append/length + string equality + event-payload handler) wired into `tests/e2e.ps1`
+- [x] ARC: `aegis_list_retain/release/rc` runtime hooks; literal-init list locals are owned and released at method/event exit; assignment retains before overwriting and releases the replaced owned slot (retain-before-release ordering makes `x = x` self-consistent)
+- [x] Zero-compiler-warning build; `cargo test` now 53 tests (48 unit + 5 codegen_obj)
 - [x] Zero-compiler-warning build (`cargo build` clean)
 
 ## Phase 4 - Agentic Loop Interface
@@ -135,9 +150,9 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (14 frontend + 26 semantic + 2 codegen = 42)
+- `cargo test` (48 unit + 5 codegen_obj = 53)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
-- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition; plus requires-violation abort)
+- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; plus requires-violation abort)
 
 See `DEPENDENCIES.md` for full environment reproduction.

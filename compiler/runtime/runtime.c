@@ -1,8 +1,365 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+/* ------------------------------------------------------------------ */
+/* Contract assertions                                                 */
+/* ------------------------------------------------------------------ */
 
 void aegis_assert_fail(const char *msg) {
     fprintf(stderr, "AEGIS ASSERT FAILED: %s\n", msg);
     fflush(stderr);
     abort();
+}
+
+/* ------------------------------------------------------------------ */
+/* List[T] runtime                                                     */
+/*                                                                     */
+/* A list value in Aegis is `{ i64 len, i64* data }`, each element     */
+/* occupying one 64-bit slot. Runtime-side structs mirror that layout: */
+/*                                                                     */
+/*   typedef struct { size_t len; size_t cap; int64_t* data; }         */
+/*                                                                     */
+/* `aegis_list_from` materialises the runtime bookkeeping around an    */
+/* already-built value struct it is handed a pointer to.               */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    size_t len;
+    size_t cap;
+    int64_t *data;
+    int64_t rc;
+} aegis_list;
+
+static void list_grow(aegis_list *l, size_t need) {
+    if (need <= l->cap)
+        return;
+    size_t cap = l->cap ? l->cap : 8;
+    while (cap < need)
+        cap *= 2;
+    l->data = (int64_t *)realloc(l->data, cap * sizeof(int64_t));
+    if (l->data == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    l->cap = cap;
+}
+
+/* Allocate the backing array for a new list literal. The caller owns one
+ * reference (rc = 1). */
+int64_t *aegis_list_alloc(int64_t n) {
+    aegis_list *l = (aegis_list *)malloc(sizeof(aegis_list));
+    if (l == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    l->len = (size_t)n;
+    l->cap = (size_t)n;
+    l->data = (int64_t *)calloc((size_t)n, sizeof(int64_t));
+    if (n > 0 && l->data == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    l->rc = 1;
+    return (int64_t *)l;
+}
+
+void aegis_list_free(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL)
+        return;
+    free(l->data);
+    free(l);
+}
+
+/* ARC: retain a reference to a shared list handle. */
+void aegis_list_retain(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL)
+        return;
+    l->rc++;
+}
+
+/* ARC: drop one reference; free when it reaches zero. */
+void aegis_list_release(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL)
+        return;
+    if (--l->rc <= 0) {
+        aegis_list_free(list);
+    }
+}
+
+/* ARC: current reference count (for tests / diagnostics). */
+int64_t aegis_list_rc(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    return l == NULL ? 0 : l->rc;
+}
+
+/* Ensure the runtime mirror (in the struct pointed to by `list`) is up
+ * to date with the len/data fields the IR wrote directly. */
+static void list_resync(aegis_list *l) {
+    l->cap = l->len;
+    if (l->len > 0 && l->data == NULL) {
+        l->data = (int64_t *)calloc(l->len, sizeof(int64_t));
+        if (l->data == NULL) {
+            fprintf(stderr, "AEGIS OOM\n");
+            abort();
+        }
+    }
+}
+
+void aegis_list_set(int64_t *list, int64_t i, int64_t v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    if (i < 0 || (size_t)i >= l->len) {
+        fprintf(stderr, "AEGIS LIST INDEX %lld OUT OF BOUNDS (len %zu)\n", (long long)i, l->len);
+        abort();
+    }
+    l->data[i] = v;
+}
+
+int64_t aegis_list_get(int64_t *list, int64_t i) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    if (i < 0 || (size_t)i >= l->len) {
+        fprintf(stderr, "AEGIS LIST INDEX %lld OUT OF BOUNDS (len %zu)\n", (long long)i, l->len);
+        abort();
+    }
+    return l->data[i];
+}
+
+int64_t aegis_list_len(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    return (int64_t)l->len;
+}
+
+int64_t aegis_list_append(int64_t *list, int64_t v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    list_grow(l, l->len + 1);
+    l->data[l->len++] = v;
+    return (int64_t)l->len;
+}
+
+/* ------------------------------------------------------------------ */
+/* String helpers (literals are static, so these only compare)        */
+/* ------------------------------------------------------------------ */
+
+int64_t aegis_str_eq(const char *a, const char *b) {
+    return strcmp(a == NULL ? "" : a, b == NULL ? "" : b) == 0 ? 1 : 0;
+}
+
+int64_t aegis_str_lt(const char *a, const char *b) {
+    return strcmp(a == NULL ? "" : a, b == NULL ? "" : b) < 0 ? 1 : 0;
+}
+
+int64_t aegis_str_gt(const char *a, const char *b) {
+    return strcmp(a == NULL ? "" : a, b == NULL ? "" : b) > 0 ? 1 : 0;
+}
+
+int64_t aegis_str_len(const char *a) {
+    return (int64_t)strlen(a == NULL ? "" : a);
+}
+
+/* ------------------------------------------------------------------ */
+/* Map[K, V] runtime                                                   */
+/*                                                                     */
+/* A map value in Aegis is a single pointer to this bookkeeping        */
+/* struct. Keys are slot-encoded as `{ kind, a, b }`:                  */
+/*   kind 1 = Int    (value lives in `a`)                              */
+/*   kind 2 = Bool   (0/1 in `a`)                                      */
+/*   kind 3 = String (`a` = char*, `b` = length)                       */
+/* Values are plain 64-bit slots, so Map[Int, Int] / Map[Str, Int]     */
+/* / etc. mirror the list slot encoding. Open addressing with linear   */
+/* probing; grows when the table exceeds half full.                    */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    int64_t kind;
+    int64_t a;
+    int64_t b;
+} aegis_map_key;
+
+typedef struct {
+    size_t len;
+    size_t cap;      /* power of two, number of slots */
+    aegis_map_key *keys;
+    int64_t *vals;
+    uint8_t *used;
+    int64_t rc;
+} aegis_map;
+
+static uint64_t map_hash(const aegis_map_key *k) {
+    uint64_t h = 1469598103934665603ULL;
+    if (k->kind == 3) {
+        const unsigned char *p = (const unsigned char *)k->a;
+        size_t n = (size_t)k->b;
+        for (size_t i = 0; i < n; i++) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
+        }
+    } else {
+        h ^= (uint64_t)k->kind;
+        h *= 1099511628211ULL;
+        h ^= (uint64_t)k->a ^ ((uint64_t)k->b << 32);
+        h *= 1099511628211ULL;
+    }
+    /* mix the low bits out for sparse capacities */
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+}
+
+static int map_keys_eq(const aegis_map_key *x, const aegis_map_key *y) {
+    if (x->kind != y->kind)
+        return 0;
+    if (x->kind == 3) {
+        if (x->b != y->b)
+            return 0;
+        return memcmp((const void *)x->a, (const void *)y->a, (size_t)x->b) == 0;
+    }
+    return x->a == y->a;
+}
+
+static void map_grow(aegis_map *m, size_t need) {
+    size_t cap = m->cap ? m->cap : 4;
+    while (cap / 2 < need)
+        cap *= 2;
+    if (cap == m->cap)
+        return;
+    aegis_map_key *keys = (aegis_map_key *)calloc(cap, sizeof(aegis_map_key));
+    int64_t *vals = (int64_t *)calloc(cap, sizeof(int64_t));
+    uint8_t *used = (uint8_t *)calloc(cap, 1);
+    if (keys == NULL || vals == NULL || used == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    for (size_t i = 0; i < m->cap; i++) {
+        if (!m->used[i])
+            continue;
+        size_t idx = (size_t)(map_hash(&m->keys[i]) & (uint64_t)(cap - 1));
+        while (used[idx])
+            idx = (idx + 1) & (cap - 1);
+        used[idx] = 1;
+        keys[idx] = m->keys[i];
+        vals[idx] = m->vals[i];
+    }
+    free(m->keys);
+    free(m->vals);
+    free(m->used);
+    m->keys = keys;
+    m->vals = vals;
+    m->used = used;
+    m->cap = cap;
+}
+
+static void map_resync(aegis_map *m) {
+    map_grow(m, m->len + 1);
+}
+
+/* Allocate an empty map that can hold at least `n` entries. The caller owns
+ * one reference (rc = 1). */
+int64_t *aegis_map_alloc(int64_t n) {
+    aegis_map *m = (aegis_map *)malloc(sizeof(aegis_map));
+    if (m == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    m->len = 0;
+    m->cap = 0;
+    m->keys = NULL;
+    m->vals = NULL;
+    m->used = NULL;
+    m->rc = 1;
+    map_grow(m, (size_t)n);
+    return (int64_t *)m;
+}
+
+void aegis_map_retain(int64_t *m) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL)
+        return;
+    map->rc++;
+}
+
+void aegis_map_release(int64_t *m) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL)
+        return;
+    if (--map->rc <= 0) {
+        free(map->keys);
+        free(map->vals);
+        free(map->used);
+        free(map);
+    }
+}
+
+static int64_t *map_find_slot(aegis_map *m, const aegis_map_key *k) {
+    size_t idx = (size_t)(map_hash(k) & (uint64_t)(m->cap - 1));
+    while (m->used[idx]) {
+        if (map_keys_eq(&m->keys[idx], k))
+            return &m->vals[idx];
+        idx = (idx + 1) & (m->cap - 1);
+    }
+    return NULL;
+}
+
+int64_t aegis_map_set(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t v) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL) {
+        fprintf(stderr, "AEGIS MAP SET ON NULL\n");
+        abort();
+    }
+    aegis_map_key k = { kind, a, b };
+    int64_t *slot = map_find_slot(map, &k);
+    if (slot != NULL) {
+        *slot = v;
+        return (int64_t)map->len;
+    }
+    map_resync(map);
+    size_t idx = (size_t)(map_hash(&k) & (uint64_t)(map->cap - 1));
+    while (map->used[idx])
+        idx = (idx + 1) & (map->cap - 1);
+    map->keys[idx] = k;
+    map->vals[idx] = v;
+    map->used[idx] = 1;
+    map->len++;
+    return (int64_t)map->len;
+}
+
+int64_t aegis_map_contains(int64_t *m, int64_t kind, int64_t a, int64_t b) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL)
+        return 0;
+    aegis_map_key k = { kind, a, b };
+    return map_find_slot(map, &k) != NULL ? 1 : 0;
+}
+
+int64_t aegis_map_get(int64_t *m, int64_t kind, int64_t a, int64_t b) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL) {
+        fprintf(stderr, "AEGIS MAP GET ON NULL\n");
+        abort();
+    }
+    aegis_map_key k = { kind, a, b };
+    int64_t *slot = map_find_slot(map, &k);
+    if (slot == NULL) {
+        fprintf(stderr, "AEGIS MAP KEY MISSING\n");
+        abort();
+    }
+    return *slot;
+}
+
+int64_t aegis_map_len(int64_t *m) {
+    aegis_map *map = (aegis_map *)m;
+    return map == NULL ? 0 : (int64_t)map->len;
+}
+
+int64_t aegis_map_rc(int64_t *m) {
+    aegis_map *map = (aegis_map *)m;
+    return map == NULL ? 0 : map->rc;
 }

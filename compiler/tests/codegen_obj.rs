@@ -54,6 +54,69 @@ fn codegen_emits_demo_object_and_ir() {
 }
 
 #[test]
+fn codegen_emits_list_abi_as_two_scalar_params() {
+    let src = "struct S { x: Int }\nimpl S {\n  fn total(mut self, xs: List[Int]) -> Int { return xs.length() }\n}\n";
+    let dir = temp_dir();
+    let file = dir.join("listabi.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("listabi.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+
+    // A List[T] crosses the C ABI as {i64 len, ptr handle}, NOT a by-value
+    // { i64, ptr } aggregate (win64 passes >8-byte aggregates by reference).
+    assert!(
+        text.contains("define i64 @aegis_S_total(ptr %0, i64 %1, ptr %2)"),
+        "expected split list ABI, got:\n{}",
+        text
+    );
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+}
+
+#[test]
+fn codegen_emits_arc_retain_and_release() {
+    let src = "struct S { x: Int }\nimpl S {\n  fn pair(mut self) -> Int {\n    let mut a = [1, 2, 3]\n    let b = a\n    a = b\n    return a[0]\n  }\n}\n";
+    let dir = temp_dir();
+    let file = dir.join("arc.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("arc.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+    let fn_text = &text[text.find("aegis_S_pair").unwrap()..];
+
+    // literal init owns (rc=1); `let b = a` retains; `a = b` retains the new
+    // handle and releases the old one; exit releases both locals exactly once.
+    assert!(fn_text.contains("call void @aegis_list_retain"), "missing retain: {fn_text}");
+    assert!(fn_text.contains("call void @aegis_list_release"), "missing release: {fn_text}");
+
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+}
+
+#[test]
 fn codegen_rejects_unknown_struct_type() {
     let src = "struct Foo { x: Int }\nimpl Foo {\n  fn f() -> MissingType { return 0 }\n}\n";
     let dir = temp_dir();
@@ -70,4 +133,39 @@ fn codegen_rejects_unknown_struct_type() {
     assert!(!ir.status.success());
     let err = String::from_utf8_lossy(&ir.stderr);
     assert!(err.to_lowercase().contains("missingtype"), "got: {}", err);
+}
+
+#[test]
+fn codegen_compiles_map_operations() {
+    let src = "struct M { scores: Map[String, Int] }\nimpl M {\n  fn probe(mut self) -> Int {\n    let mut m = {\"a\": 10, \"b\": 20}\n    m.insert(\"c\", 30)\n    let hit = m.contains(\"b\")\n    if hit && m.length() == 3 {\n      return m[\"c\"] + m[\"a\"]\n    }\n    return 99\n  }\n}\n";
+    let dir = temp_dir();
+    let file = dir.join("maps.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("maps.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+    // literal alloc + inserts + contains + length + index reads
+    assert!(text.contains("call ptr @aegis_map_alloc(i64 2)"));
+    assert!(text.contains("@aegis_map_set"));
+    assert!(text.contains("@aegis_map_contains"));
+    assert!(text.contains("@aegis_map_len"));
+    assert!(text.contains("@aegis_map_get"));
+    // owned map literal must be released at exit (one per return path)
+    let fn_text = &text[text.find("aegis_M_probe").unwrap()..];
+    let releases = fn_text.matches("call void @aegis_map_release").count();
+    assert!(releases >= 1, "expected a map release: {fn_text}");
+
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
 }

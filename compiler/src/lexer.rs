@@ -236,7 +236,6 @@ impl<'a> Lexer<'a> {
             "struct" => TokenKind::Struct,
             "impl" => TokenKind::Impl,
             "fn" => TokenKind::Fn,
-            "state" => TokenKind::State,
             "loop" => TokenKind::Loop,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,

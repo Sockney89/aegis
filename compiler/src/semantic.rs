@@ -7,11 +7,18 @@ pub struct Diag {
     pub message: String,
     pub line: usize,
     pub col: usize,
+    pub node: Option<NodeId>,
 }
 
 impl Diag {
-    fn new(category: &'static str, message: impl Into<String>, line: usize, col: usize) -> Self {
-        Self { category, message: message.into(), line, col }
+    fn new(
+        category: &'static str,
+        message: impl Into<String>,
+        line: usize,
+        col: usize,
+        node: Option<NodeId>,
+    ) -> Self {
+        Self { category, message: message.into(), line, col, node }
     }
 }
 
@@ -110,10 +117,12 @@ pub struct Analyzer {
     states: HashMap<String, StateInfo>,
     methods: HashMap<String, Vec<MethodInfo>>,
     impl_gates: HashMap<String, Option<String>>,
+    on_handlers: HashMap<String, Vec<RType>>,
     modules: Vec<String>,
     imports: Vec<String>,
     cur_pos: (usize, usize),
     current_gate: Option<String>,
+    cur_node: Option<NodeId>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,10 +164,12 @@ impl Analyzer {
             states: HashMap::new(),
             methods: HashMap::new(),
             impl_gates: HashMap::new(),
+            on_handlers: HashMap::new(),
             modules: Vec::new(),
             imports: Vec::new(),
             cur_pos: (0, 0),
             current_gate: None,
+            cur_node: None,
         }
     }
 
@@ -176,9 +187,47 @@ impl Analyzer {
 
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
+        self.collect_event_handlers(program);
         self.check_imports();
         self.check_bodies(program);
         self.checks = program.items.len() + self.methods.values().map(|v| v.len()).sum::<usize>();
+    }
+
+    /// Register `on Event(...)` payload signatures (first declaration wins).
+    fn collect_event_handlers(&mut self, program: &Program) {
+        for item in &program.items {
+            let Item::Impl(im) = item else { continue };
+            let target_ty = RType::Named(im.target.clone());
+            for m in &im.methods {
+                for stmt in &m.body {
+                    let Stmt::On(o) = stmt else { continue };
+                    let Some(name) = event_expr_name(&o.event) else { continue };
+                    let tys: Vec<RType> = o
+                        .params
+                        .iter()
+                        .map(|p| RType::from_ast(&p.ty, &target_ty))
+                        .collect();
+                    match self.on_handlers.get(&name) {
+                        None => {
+                            self.on_handlers.insert(name, tys);
+                        }
+                        Some(existing) if *existing != tys => {
+                            self.diagnostics.push(Diag::new(
+                                "event",
+                                format!(
+                                    "'{}' has conflicting on-handler payloads ({:?} vs {:?})",
+                                    name, existing, tys
+                                ),
+                                o.line,
+                                o.col,
+                                Some(o.id),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     fn collect(&mut self, program: &Program) {
@@ -226,6 +275,7 @@ impl Analyzer {
                 format!("impl target '{}' is not a declared struct", name),
                 im.line,
                 im.col,
+                None,
             ));
         }
         self.impl_gates.insert(name.clone(), im.state.clone());
@@ -282,17 +332,19 @@ impl Analyzer {
     }
 
     fn err(&mut self, category: &'static str, msg: impl Into<String>, line: usize, col: usize) {
-        self.diagnostics.push(Diag::new(category, msg, line, col));
+        self.diagnostics.push(Diag::new(category, msg, line, col, self.cur_node));
     }
 
     fn err_at(&mut self, category: &'static str, msg: impl Into<String>) {
         let (line, col) = self.cur_pos;
-        self.diagnostics.push(Diag::new(category, msg, line, col));
+        self.diagnostics.push(Diag::new(category, msg, line, col, self.cur_node));
     }
 
     fn check_method(&mut self, m: &Method, target: &RType, gated_state: &Option<String>) {
         let prev_gate = self.current_gate.take();
+        let prev_node = self.cur_node;
         self.current_gate = gated_state.clone();
+        self.cur_node = Some(m.id);
         let mut scope = Scope::new(None);
         for p in &m.params {
             scope.push(p.name.clone(), RType::from_ast(&p.ty, target), p.is_mut);
@@ -311,6 +363,7 @@ impl Analyzer {
             self.check_stmt(stmt, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
         self.current_gate = prev_gate;
+        self.cur_node = prev_node;
     }
 
     fn check_stmt(
@@ -322,6 +375,7 @@ impl Analyzer {
         gated: &Option<String>,
     ) {
         self.cur_pos = stmt_pos(stmt);
+        self.cur_node = stmt_node_id(stmt);
         match stmt {
             Stmt::Let(l) => {
                 let value_ty = self.check_expr(&l.value, scope, ret_ty, target, gated);
@@ -360,7 +414,7 @@ impl Analyzer {
                     }
                 }
             }
-            Stmt::Return(e) => match (ret_ty, e) {
+            Stmt::Return(e, _, _, _) => match (ret_ty, e) {
                 (None, Some(_)) => self.err_at(
                     "type",
                     "return with a value in a method with no return type",
@@ -388,7 +442,7 @@ impl Analyzer {
                 _ => {}
             },
             Stmt::Emit(e) => {
-                self.check_emit(&e.event);
+                self.check_emit(&e.event, scope);
             }
             Stmt::On(o) => {
                 let mut inner = Scope::new(Some(Box::new(scope.clone())));
@@ -472,7 +526,7 @@ impl Analyzer {
                     }
                 }
             }
-            Stmt::Expr(e, _line, _col) => {
+            Stmt::Expr(e, _id, _line, _col) => {
                 let t = self.check_expr(e, scope, ret_ty, target, gated);
                 if let Some(RType::Result(..)) = t {
                     self.err_at(
@@ -544,10 +598,54 @@ impl Analyzer {
         }
     }
 
-    fn check_emit(&mut self, event: &Expr) {
-        match event {
-            Expr::Call(_, _) | Expr::MethodCall(_, _, _) => {}
-            _ => self.err("event", "emit requires an event expression", 0, 0),
+    fn check_emit(&mut self, event: &Expr, scope: &Scope) {
+        let (name, args) = match event {
+            Expr::Call(callee, args) => {
+                let Expr::Ident(n) = &**callee else {
+                    self.err("event", "emit requires a named event call", 0, 0);
+                    return;
+                };
+                (n.clone(), args)
+            }
+            Expr::Ident(n) => (n.clone(), &Vec::new()),
+            _ => {
+                self.err("event", "emit requires a named event call", 0, 0);
+                return;
+            }
+        };
+        let arg_tys: Vec<RType> = args
+            .iter()
+            .filter_map(|a| self.check_expr_inner(a, scope))
+            .collect();
+        if let Some(expected) = self.on_handlers.get(&name) {
+            let expected = expected.clone();
+            self.check_event_payload(&name, &arg_tys, &expected);
+        }
+    }
+
+    fn check_event_payload(&mut self, name: &str, arg_tys: &[RType], expected: &[RType]) {
+        if arg_tys.len() != expected.len() {
+            self.err_at(
+                "event",
+                format!(
+                    "emit {} payload arity mismatch: handler expects {}, got {}",
+                    name,
+                    expected.len(),
+                    arg_tys.len()
+                ),
+            );
+            return;
+        }
+        for (i, (got, want)) in arg_tys.iter().zip(expected.iter()).enumerate() {
+            if got != want {
+                self.err_at(
+                    "event",
+                    format!(
+                        "emit {} payload arg {} type mismatch: handler expects {:?}, got {:?}",
+                        name, i, want, got
+                    ),
+                );
+            }
         }
     }
 
@@ -643,12 +741,40 @@ impl Analyzer {
                 }
                 RType::List(Box::new(elem))
             }
-            Expr::Map(_) => RType::Any,
+            Expr::Map(kvs) => {
+                let mut kt = RType::Any;
+                let mut vt = RType::Any;
+                for (k, v) in kvs {
+                    let kty = self.check_expr_inner(k, scope).unwrap_or(RType::Any);
+                    if !matches!(kty, RType::Int | RType::Bool | RType::Str) {
+                        self.err_at(
+                            "type",
+                            format!(
+                                "map key type {:?} not supported (v1: Int, Bool, String)",
+                                kty
+                            ),
+                        );
+                    }
+                    if kt == RType::Any {
+                        kt = kty.clone();
+                    } else if !types_compatible(&kt, &kty) {
+                        self.err_at("type", format!("heterogeneous map keys: {:?} vs {:?}", kt, kty));
+                    }
+                    let vty = self.check_expr_inner(v, scope).unwrap_or(RType::Any);
+                    if vt == RType::Any {
+                        vt = vty.clone();
+                    } else if !types_compatible(&vt, &vty) {
+                        self.err_at("type", format!("heterogeneous map values: {:?} vs {:?}", vt, vty));
+                    }
+                }
+                RType::Map(Box::new(kt), Box::new(vt))
+            }
             Expr::Index(base, idx) => {
                 let bt = self.check_expr_inner(base, scope)?;
                 self.check_expr_inner(idx, scope);
                 match bt {
                     RType::List(inner) => *inner,
+                    RType::Map(_, v) => *v,
                     RType::Option(inner) => *inner,
                     _ => RType::Any,
                 }
@@ -674,6 +800,10 @@ impl Analyzer {
             return RType::Empty;
         }
 
+        if let Some(ret) = self.check_builtin_method(base, &base_ty, name, args, scope) {
+            return ret;
+        }
+
         let method_ret = if let RType::Named(sn) = &base_ty {
             self.methods
                 .get(sn)
@@ -690,6 +820,39 @@ impl Analyzer {
                 }
                 RType::Any
             }
+        }
+    }
+
+    fn check_builtin_method(
+        &mut self,
+        base: &Expr,
+        base_ty: &RType,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+    ) -> Option<RType> {
+        match (base_ty, name) {
+            (RType::Str, "length") if args.is_empty() => Some(RType::Int),
+            (RType::List(_), "length") if args.is_empty() => Some(RType::Int),
+            (RType::List(_), "append") if args.len() == 1 => {
+                if let Expr::Ident(n) = base {
+                    if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
+                        self.err_at("mut", format!("append requires mutable list '{}'", n));
+                    }
+                }
+                Some(RType::Int)
+            }
+            (RType::Map(_, _), "length") if args.is_empty() => Some(RType::Int),
+            (RType::Map(_, _), "contains") if args.len() == 1 => Some(RType::Bool),
+            (RType::Map(_, _), "insert") if args.len() == 2 => {
+                if let Expr::Ident(n) = base {
+                    if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
+                        self.err_at("mut", format!("insert requires mutable map '{}'", n));
+                    }
+                }
+                Some(RType::Int)
+            }
+            _ => None,
         }
     }
 
@@ -821,6 +984,17 @@ impl Analyzer {
     }
 }
 
+fn event_expr_name(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Call(callee, _) => match &**callee {
+            Expr::Ident(n) => Some(n.clone()),
+            _ => None,
+        },
+        Expr::Ident(n) => Some(n.clone()),
+        _ => None,
+    }
+}
+
 fn types_compatible(declared: &RType, actual: &RType) -> bool {
     if declared == actual {
         return true;
@@ -837,13 +1011,35 @@ fn stmt_pos(stmt: &Stmt) -> (usize, usize) {
         Stmt::Match(ms) => (ms.line, ms.col),
         Stmt::Emit(e) => (e.line, e.col),
         Stmt::On(o) => (o.line, o.col),
-        Stmt::Expr(_e, line, col) => (*line, *col),
-        Stmt::Return(_) | Stmt::Break | Stmt::Continue | Stmt::Transition(_) => (0, 0),
+        Stmt::Expr(_e, _id, line, col) => (*line, *col),
+        Stmt::Return(_, _, line, col) => (*line, *col),
+        Stmt::Break | Stmt::Continue | Stmt::Transition(_) => (0, 0),
+    }
+}
+
+fn stmt_node_id(stmt: &Stmt) -> Option<NodeId> {
+    match stmt {
+        Stmt::Let(l) => Some(l.id),
+        Stmt::Assign(a) => Some(a.id),
+        Stmt::If(f) => Some(f.id),
+        Stmt::Loop(l) => Some(l.id),
+        Stmt::Match(ms) => Some(ms.id),
+        Stmt::Emit(e) => Some(e.id),
+        Stmt::On(o) => Some(o.id),
+        Stmt::Expr(_e, id, _line, _col) => Some(*id),
+        Stmt::Return(_v, id, _line, _col) => Some(*id),
+        Stmt::Break | Stmt::Continue | Stmt::Transition(_) => None,
     }
 }
 
 fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<(RType, bool)> {
     if let RType::Named(name) = base {
+        if fname == "state" {
+            if let Some(Some(gate)) = analyzer.impl_gates.get(name) {
+                let state = gate.split("::").next().unwrap_or("").to_string();
+                return Some((RType::Named(state), false));
+            }
+        }
         if let Some(info) = analyzer.structs.get(name) {
             return info
                 .fields

@@ -121,6 +121,29 @@ fn parses_event_emit_and_on() {
 }
 
 #[test]
+fn parses_on_with_typed_payload_params() {
+    let program = parse_source(
+        "impl Machine {\n\
+             fn run(mut self) {\n\
+                 emit Scored(7)\n\
+                 on Scored(amount: Int) {\n\
+                     let x = amount\n\
+                 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    let crate::ast::Stmt::On(on) = &imp.methods[0].body[1] else {
+        panic!("expected on stmt");
+    };
+    assert_eq!(on.params.len(), 1);
+    assert_eq!(on.params[0].name, "amount");
+    assert!(matches!(on.params[0].ty, crate::ast::Type::Named(ref n) if n == "Int"));
+}
+
+#[test]
 fn parses_loop_variants() {
     let program = parse_source(
         "impl S {\n\
@@ -187,4 +210,40 @@ fn rejects_statement_on_same_line() {
     let tokens = lexer.tokenize().expect("lexing failed");
     let mut parser = Parser::new(tokens);
     assert!(parser.parse_program().is_err());
+}
+
+#[test]
+fn parses_map_literal_with_key_value_pairs() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(mut self) {\n\
+                 let m = {\"a\": 1, \"b\": 2}\n\
+                 let empty = {}\n\
+                 let n = m[\"a\"]\n\
+                 let len = m.length()\n\
+                 let hit = m.contains(\"b\")\n\
+                 let next = m.insert(\"c\", 3)\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    let body = &imp.methods[0].body;
+    assert!(matches!(
+        &body[0],
+        crate::ast::Stmt::Let(ls) if matches!(ls.value, crate::ast::Expr::Map(_))
+    ));
+    assert!(matches!(
+        &body[1],
+        crate::ast::Stmt::Let(ls) if matches!(ls.value, crate::ast::Expr::Map(_))
+    ));
+    match &body[2] {
+        crate::ast::Stmt::Let(ls) if matches!(&ls.value, crate::ast::Expr::Index(_, _)) => {}
+        _ => panic!("expected let with map index"),
+    }
+    assert!(matches!(
+        &body[3],
+        crate::ast::Stmt::Let(ls) if matches!(ls.value, crate::ast::Expr::MethodCall(_, ref n, _) if n == "length")
+    ));
 }

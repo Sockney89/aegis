@@ -139,6 +139,7 @@ struct Backend<'ctx, 'p> {
     builder: Builder<'ctx>,
     layouts: HashMap<String, StructLayout<'ctx>>,
     states: HashMap<String, Vec<String>>,
+    gates: HashMap<String, Option<String>>,
     unit_ty: StructType<'ctx>,
     assert_fail: FunctionValue<'ctx>,
     string_globals: HashMap<Vec<u8>, PointerValue<'ctx>>,
@@ -159,6 +160,9 @@ struct Backend<'ctx, 'p> {
     scopes: Vec<HashMap<String, VarValue<'ctx>>>,
     loop_stack: Vec<LoopCtx<'ctx>>,
     alloca_seq: usize,
+    // alloca slots of List/Map locals that own a runtime handle (inited by a
+    // literal). Released exactly once per method exit.
+    owned_containers: Vec<(PointerValue<'ctx>, RType)>,
     // old(expr) address -> (slot, value type)
     old_slots: HashMap<usize, (PointerValue<'ctx>, RType)>,
     cur_ensures: Option<(&'p Expr, String)>,
@@ -178,8 +182,12 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
         );
         let mut layouts = HashMap::new();
         let mut states = HashMap::new();
+        let mut gates = HashMap::new();
         for (name, info) in analyzer.states() {
             states.insert(name.clone(), info.variants.clone());
+        }
+        for (name, gate) in analyzer.impl_gates() {
+            gates.insert(name.clone(), gate.clone());
         }
         for (name, info) in analyzer.structs() {
             layouts.insert(
@@ -197,6 +205,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             if let Some(layout) = layouts.get_mut(name) {
                 layout.gated = gate.is_some();
             }
+            gates.insert(name.clone(), gate.clone());
         }
         Backend {
             ctx,
@@ -204,6 +213,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             builder,
             layouts,
             states,
+            gates,
             unit_ty,
             assert_fail,
             string_globals: HashMap::new(),
@@ -219,6 +229,7 @@ block_terminated: false,
     scopes: Vec::new(),
             loop_stack: Vec::new(),
             alloca_seq: 0,
+            owned_containers: Vec::new(),
             old_slots: HashMap::new(),
             cur_ensures: None,
         }
@@ -270,11 +281,15 @@ block_terminated: false,
             RType::Empty => self.unit_ty.into(),
             RType::Error => self.ctx.i64_type().into(),
             RType::Named(name) => {
-                let l = self
-                    .layouts
-                    .get(name)
-                    .ok_or_else(|| format!("codegen: unknown struct type '{}'", name))?;
-                l.ty.into()
+                if self.states.contains_key(name) {
+                    self.ctx.i64_type().into()
+                } else {
+                    let l = self
+                        .layouts
+                        .get(name)
+                        .ok_or_else(|| format!("codegen: unknown struct type '{}'", name))?;
+                    l.ty.into()
+                }
             }
             RType::Option(inner) => self
                 .ctx
@@ -382,15 +397,14 @@ block_terminated: false,
                             on.line, on.col
                         ));
                     };
-                    if on.params.is_empty() {
-                        return Err(String::from(
-                            "codegen: 'on Event(...)' with event payloads is not yet implemented",
-                        ));
-                    }
                     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
                     for p in &on.params {
                         let rt = self.rtype_of(&p.ty, Some(&im.target));
                         match &rt {
+                            RType::List(_) => {
+                                param_tys.push(self.ctx.i64_type().into());
+                                param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                            }
                             RType::Named(_) => {
                                 param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into())
                             }
@@ -432,6 +446,14 @@ block_terminated: false,
                 self.rtype_of(&p.ty, Some(&struct_name))
             };
             match &rt {
+                // A List[T] crosses the C ABI as two scalars: {i64 len, ptr handle}.
+                // The Microsoft x64 convention passes >8-byte aggregates by hidden
+                // reference, so a single by-value {i64, ptr} param would receive
+                // garbage from a clang-compiled caller.
+                RType::List(_) => {
+                    param_tys.push(self.ctx.i64_type().into());
+                    param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                }
                 RType::Named(_) => param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into()),
                 RType::Empty => {}
                 other => param_tys.push(self.basic_ty(other)?.into()),
@@ -478,11 +500,9 @@ block_terminated: false,
             .as_ref()
             .map(|e| (e, format!("{}.{}: ensures failed", struct_name, m.name)));
 
-        for (i, p) in m.params.iter().enumerate() {
-            let offset = if is_agg { 1 } else { 0 };
-            let param = fnv
-                .get_nth_param((i + offset) as u32)
-                .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
+        let mut abi_idx = if is_agg { 1 } else { 0 };
+        for (_i, p) in m.params.iter().enumerate() {
+            let abi_i = abi_idx;
             let rt = if p.name == "self" {
                 RType::Named(struct_name.clone())
             } else {
@@ -490,16 +510,42 @@ block_terminated: false,
             };
             match &rt {
                 RType::Empty => {}
+                RType::List(_) => {
+                    let pty = self.basic_ty(&rt)?;
+                    let slot = self.entry_alloca(pty, &p.name)?;
+                    let len = fnv
+                        .get_nth_param(abi_i as u32)
+                        .ok_or_else(|| format!("codegen: list len param missing ({})", p.name))?;
+                    let handle = fnv
+                        .get_nth_param((abi_i + 1) as u32)
+                        .ok_or_else(|| format!("codegen: list handle param missing ({})", p.name))?;
+                    let mut agg = pty.const_zero().into_struct_value();
+                    agg = self.insert_struct(agg, len.into(), 0)?.into_struct_value();
+                    agg = self.insert_struct(agg, handle.into(), 1)?.into_struct_value();
+                    self.builder
+                        .build_store(slot, agg)
+                        .map_err(|e| e.to_string())?;
+                    self.define_var(&p.name, slot, rt, false);
+                    abi_idx += 2;
+                }
                 RType::Named(_) => {
                     // self / by-pointer struct params
+                    let param = fnv
+                        .get_nth_param(abi_i as u32)
+                        .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
                     let ptr = param.into_pointer_value();
                     self.define_var(&p.name, ptr, rt, true);
+                    abi_idx += 1;
                 }
                 other => {
                     let pty = self.basic_ty(other)?;
                     let slot = self.entry_alloca(pty, &p.name)?;
+                    let param = fnv
+                        .get_nth_param(abi_i as u32)
+                        .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
                     self.builder.build_store(slot, param).map_err(|e| e.to_string())?;
                     self.define_var(&p.name, slot, rt, false);
+                    abi_idx += 1;
                 }
             }
         }
@@ -527,6 +573,7 @@ block_terminated: false,
 
         if !self.block_terminated {
             self.emit_ensures()?;
+            self.arc_release_all(None)?;
             self.emit_ret_implied(&ret_rt)?;
         }
         Ok(())
@@ -571,6 +618,7 @@ block_terminated: false,
         self.scopes.clear();
         self.loop_stack.clear();
         self.alloca_seq = 0;
+        self.owned_containers.clear();
         self.block_terminated = false;
         self.result_ptr = None;
         let entry = self.ctx.append_basic_block(fnv, "entry");
@@ -705,6 +753,94 @@ block_terminated: false,
         Ok(())
     }
 
+    // ----- ARC (reference-counted List/Map handles) -----------------------
+
+    /// A `List[T]` value is `{ i64 len, ptr runtime }`; a `Map[K,V]` value is
+    /// a bare handle (`ptr`). Return the runtime handle for either.
+    fn container_handle(&self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<PointerValue<'ctx>, String> {
+        match rt {
+            RType::List(_) => self
+                .builder
+                .build_extract_value(v.into_struct_value(), 1, "l.rt")
+                .map_err(|e| e.to_string())
+                .map(|b| b.into_pointer_value()),
+            RType::Map(_, _) => Ok(v.into_pointer_value()),
+            other => Err(format!("codegen: {:?} is not a container", other)),
+        }
+    }
+
+    fn container_ty(rt: &RType) -> bool {
+        matches!(rt, RType::List(_) | RType::Map(_, _))
+    }
+
+    fn container_retain_fn(&self, rt: &RType) -> Result<FunctionValue<'ctx>, String> {
+        let name = match rt {
+            RType::List(_) => "aegis_list_retain",
+            RType::Map(_, _) => "aegis_map_retain",
+            other => return Err(format!("codegen: {:?} is not a container", other)),
+        };
+        self.ensure_function(
+            name,
+            vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+            None,
+        )
+    }
+
+    fn container_release_fn(&self, rt: &RType) -> Result<FunctionValue<'ctx>, String> {
+        let name = match rt {
+            RType::List(_) => "aegis_list_release",
+            RType::Map(_, _) => "aegis_map_release",
+            other => return Err(format!("codegen: {:?} is not a container", other)),
+        };
+        self.ensure_function(
+            name,
+            vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+            None,
+        )
+    }
+
+    fn arc_list_ty(&self) -> Result<BasicTypeEnum<'ctx>, String> {
+        self.basic_ty(&RType::List(Box::new(RType::Any)))
+    }
+
+    /// Retain the handle of a freshly-loaded container value.
+    fn arc_retain_value(&mut self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<(), String> {
+        let f = self.container_retain_fn(rt)?;
+        let handle = self.container_handle(v, rt)?;
+        self.builder
+            .build_call(f, &[handle.into()], "arc.retain")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Release every owned container local, optionally keeping one slot alive
+    /// (e.g. the slot being returned by value).
+    fn arc_release_all(&mut self, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
+        let owned: Vec<(PointerValue<'ctx>, RType)> = self.owned_containers.clone();
+        for (slot, rt) in owned {
+            if skip == Some(slot) {
+                continue;
+            }
+            let loaded = match &rt {
+                RType::List(_) => self
+                    .builder
+                    .build_load(self.arc_list_ty()?, slot, "arc.l")
+                    .map_err(|e| e.to_string())?,
+                RType::Map(_, _) => self
+                    .builder
+                    .build_load(self.basic_ty(&rt)?, slot, "arc.m")
+                    .map_err(|e| e.to_string())?,
+                _ => continue,
+            };
+            let f = self.container_release_fn(&rt)?;
+            let handle = self.container_handle(loaded, &rt)?;
+            self.builder
+                .build_call(f, &[handle.into()], "arc.release")
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     // ----- statements -------------------------------------------------------
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
@@ -714,20 +850,83 @@ block_terminated: false,
                     let (val, rt) = self.lower_expr(&ls.value)?;
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
+                    if Self::container_ty(&rt) {
+                        if matches!(ls.value, Expr::List(_) | Expr::Map(_)) {
+                            // Literal init allocates a fresh handle (rc = 1):
+                            // this local owns it.
+                            self.owned_containers.push((slot, rt.clone()));
+                        } else {
+                            // Borrowing another handle: retain so both sides
+                            // hold a reference.
+                            self.arc_retain_value(val, &rt)?;
+                        }
+                    }
                     self.define_var(&ls.name, slot, rt, false);
                 }
                 Stmt::Assign(a) => {
                     let (ptr, _t) = self.lower_lvalue(&a.target)?;
-                    let v = self.lower_expr(&a.value)?;
-                    self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
+                    if let Some(owned_rt) = self
+                        .owned_containers
+                        .iter()
+                        .find(|(p, _)| *p == ptr)
+                        .map(|(_, rt)| rt.clone())
+                    {
+                        let v = self.lower_expr(&a.value)?;
+                        // retain first: if src == dst the old handle must not
+                        // drop below 1 before the new value is stored.
+                        if Self::container_ty(&v.1) {
+                            self.arc_retain_value(v.0, &v.1)?;
+                            let old = self.builder
+                                .build_load(
+                                    match &owned_rt {
+                                        RType::List(_) => self.arc_list_ty()?,
+                                        other => self.basic_ty(other)?,
+                                    },
+                                    ptr,
+                                    "arc.old",
+                                )
+                                .map_err(|e| e.to_string())?;
+                            let f = self.container_release_fn(&owned_rt)?;
+                            let handle = self.container_handle(old, &owned_rt)?;
+                            self.builder
+                                .build_call(f, &[handle.into()], "")
+                                .map_err(|e| e.to_string())?;
+                        }
+                        self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
+                    } else {
+                        let v = self.lower_expr(&a.value)?;
+                        if Self::container_ty(&v.1) {
+                            self.arc_retain_value(v.0, &v.1)?;
+                        }
+                        self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
+                    }
                 }
                 Stmt::Return(Some(e)) => {
                     self.emit_ensures()?;
                     let v = self.lower_expr(e)?;
+                    let skip = if Self::container_ty(&v.1) {
+                        if let Expr::Ident(name) = e {
+                            if let Some(cv) = self.lookup_var(name) {
+                                if self.owned_containers.iter().any(|(p, _)| *p == cv.ptr) {
+                                    Some(cv.ptr)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    self.arc_release_all(skip)?;
                     self.emit_ret(Some(v.0))?;
                 }
                 Stmt::Return(None) => {
                     self.emit_ensures()?;
+                    self.arc_release_all(None)?;
                     self.emit_ret(None)?;
                 }
                 Stmt::Emit(em) => {
@@ -737,7 +936,7 @@ block_terminated: false,
                 Stmt::Loop(ls) => self.compile_loop(ls)?,
                 Stmt::If(ifs) => self.compile_if(ifs)?,
                 Stmt::Match(ms) => self.compile_match(ms)?,
-                Stmt::Expr(e, _, _) | Stmt::Transition(e) => {
+                Stmt::Expr(e, _, _, _) | Stmt::Transition(e) => {
                     let _ = self.lower_expr(e)?;
                 }
                 Stmt::Break => {
@@ -808,10 +1007,16 @@ block_terminated: false,
     }
 
     fn compile_loop(&mut self, ls: &crate::ast::LoopStmt) -> Result<(), String> {
-        if ls.item.is_some() {
-            return Err(String::from(
-                "codegen: 'loop item in expr' iteration is not yet implemented",
-            ));
+        match (&ls.item, &ls.iterable) {
+            (Some(item), Some(iterable)) => {
+                return self.compile_for_loop(item, iterable, &ls.body)
+            }
+            (None, None) => {}
+            _ => {
+                return Err(String::from(
+                    "codegen: malformed loop (item must be paired with an iterable)",
+                ))
+            }
         }
         let header = self.fresh_block("loop.header");
         let _ = header;
@@ -845,13 +1050,144 @@ block_terminated: false,
         Ok(())
     }
 
+    /// `loop item in <List> { body }` — iterates the runtime list by index.
+    fn compile_for_loop(
+        &mut self,
+        item: &str,
+        iterable: &crate::ast::Expr,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let (iter_v, iter_rt) = self.lower_expr(iterable)?;
+        let RType::List(elem_rt) = &iter_rt else {
+            return Err(format!(
+                "codegen: 'loop item in' expects a list, got {}",
+                describe_rt(&iter_rt)
+            ));
+        };
+        let elem_rt: RType = (**elem_rt).clone();
+        let elem_ty = self.list_elem_ty(&elem_rt)?;
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+
+        // Materialize the list value at an address; slide 1 = runtime handle.
+        let iter_slot = self.entry_alloca(iter_v.get_type(), "_it")?;
+        self.builder.build_store(iter_slot, iter_v).map_err(|e| e.to_string())?;
+        let it_struct = self
+            .builder
+            .build_load(iter_v.get_type(), iter_slot, "it")
+            .map_err(|e| e.to_string())?;
+        let runtime_ptr = self
+            .builder
+            .build_extract_value(it_struct.into_struct_value(), 1, "it.rt")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+
+        let idx_ptr = self.entry_alloca(i64t.into(), "_i")?;
+        self.builder
+            .build_store(idx_ptr, i64t.const_zero())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("loop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("loop.body");
+        let inc_b = self.append_block("loop.inc");
+        let exit = self.append_block("loop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        // cond: i < len(runtime)
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let len_fn = self.ensure_function(
+            "aegis_list_len",
+            vec![ptr.into()],
+            Some(i64t.into()),
+        )?;
+        let len = self
+            .builder
+            .build_call(len_fn, &[runtime_ptr.into()], "len")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, len, "has")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(has_more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        // body: item = from_slot(runtime[i])
+        self.move_to(body_b);
+        let i_b = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let get_fn = self.ensure_function(
+            "aegis_list_get",
+            vec![ptr.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let raw = self
+            .builder
+            .build_call(get_fn, &[runtime_ptr.into(), i_b.into()], "item")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let item_v = self.from_slot64(raw, &elem_rt)?;
+        let item_slot = self.entry_alloca(elem_ty, item)?;
+        self.builder
+            .build_store(item_slot, item_v)
+            .map_err(|e| e.to_string())?;
+        self.define_var(item, item_slot, elem_rt.clone(), false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        // inc: i += 1; -> cond
+        self.move_to(inc_b);
+        let i_c = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let one = i64t.const_int(1, false);
+        let i_n = self.builder.build_int_add(i_c, one, "i+1").map_err(|e| e.to_string())?;
+        self.builder.build_store(idx_ptr, i_n).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
     fn compile_match(&mut self, ms: &crate::ast::MatchStmt) -> Result<(), String> {
-        let (val, _) = self.lower_expr(&ms.value)?;
+        let (val, val_rt) = self.lower_expr(&ms.value)?;
         let join = self.append_block("match.join");
 
-        // Only Int/State-discriminant matches are lowered today: equality
-        // tests in declaration order. Binding patterns (`x => ...`) are the
-        // final catch-all.
+        // Lowered today: Int and State::Variant equality tests in declaration
+        // order, plus a final binding catch-all (`x => ...`).
         let mut cur = self.cur_block.unwrap().clone();
         let mut cur_terminated = self.block_terminated;
 
@@ -881,17 +1217,49 @@ block_terminated: false,
                     }
                     cur_terminated = false;
                 }
-                Expr::Ident(name) => {
-                    // catch-all binding pattern
+                Expr::Ident(name) if name.contains("::") => {
+                    // State::Variant constant pattern (comparison vs the
+                    // i64 discriminant carried by `val`).
+                    if !self.states.get(name.split("::").next().unwrap_or("")).is_some() {
+                        return Err(format!("codegen: unknown state path '{}'", name));
+                    }
                     let body = self.append_block("match.arm");
                     if !cur_terminated {
                         self.builder.position_at_end(cur);
-                        self.builder.build_unconditional_branch(body).map_err(|e| e.to_string())?;
+                        let k_val = self.ctx.i64_type().const_int(
+                            self.lower_state_ref(name)? as u64,
+                            false,
+                        );
+                        let eq = self
+                            .builder
+                            .build_int_compare(IntPredicate::EQ, val.into_int_value(), k_val, "")
+                            .map_err(|e| e.to_string())?;
+                        let next = self.append_block("match.test");
+                        self.builder
+                            .build_conditional_branch(eq, body, next)
+                            .map_err(|e| e.to_string())?;
+                        cur = next;
                     }
                     self.move_to(body);
+                    self.compile_stmts(&arm.body)?;
+                    if !self.block_terminated {
+                        self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
+                        self.block_terminated = true;
+                    }
+                    cur_terminated = false;
+                }
+                Expr::Ident(name) => {
+                    // catch-all binding pattern
+                    if !cur_terminated {
+                        let body = self.append_block("match.arm");
+                        self.builder.position_at_end(cur);
+                        self.builder.build_unconditional_branch(body).map_err(|e| e.to_string())?;
+                        cur = body;
+                        self.move_to(body);
+                    }
                     let slot = self.entry_alloca(val.get_type(), name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
-                    self.define_var(name, slot, RType::Int, false);
+                    self.define_var(name, slot, val_rt.clone(), false);
                     if i != ms.arms.len() - 1 {
                         return Err(String::from(
                             "codegen: a binding match arm must be the last arm",
@@ -913,8 +1281,16 @@ block_terminated: false,
             }
         }
 
+        // terminate any dangling match.test block (no arm matched)
+        if !cur_terminated {
+            self.builder.position_at_end(cur);
+            self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
+        }
+
         self.move_to(join);
-        self.scopes.pop();
+        if !self.scopes.is_empty() {
+            self.scopes.pop();
+        }
         Ok(())
     }
 
@@ -924,16 +1300,50 @@ block_terminated: false,
         on: &crate::ast::OnStmt,
     ) -> Result<(), String> {
         self.begin_function(fnv);
-        for (i, p) in on.params.iter().enumerate() {
-            let param = fnv
-                .get_nth_param(i as u32)
-                .ok_or_else(|| format!("codegen: event param {} missing", p.name))?;
+        let mut abi_idx = 0u32;
+        for p in &on.params {
             let rt = self.rtype_of(&p.ty, None);
-            let ptr = param.into_pointer_value();
-            self.define_var(&p.name, ptr, rt, true);
+            match &rt {
+                RType::Empty => {}
+                RType::List(_) => {
+                    let pty = self.basic_ty(&rt)?;
+                    let slot = self.entry_alloca(pty, &p.name)?;
+                    let len = fnv
+                        .get_nth_param(abi_idx)
+                        .ok_or_else(|| format!("codegen: event list len param missing ({})", p.name))?;
+                    let handle = fnv
+                        .get_nth_param(abi_idx + 1)
+                        .ok_or_else(|| format!("codegen: event list handle param missing ({})", p.name))?;
+                    let mut agg = pty.const_zero().into_struct_value();
+                    agg = self.insert_struct(agg, len.into(), 0)?.into_struct_value();
+                    agg = self.insert_struct(agg, handle.into(), 1)?.into_struct_value();
+                    self.builder.build_store(slot, agg).map_err(|e| e.to_string())?;
+                    self.define_var(&p.name, slot, rt, false);
+                    abi_idx += 2;
+                }
+                RType::Named(_) => {
+                    let param = fnv
+                        .get_nth_param(abi_idx)
+                        .ok_or_else(|| format!("codegen: event param {} missing", p.name))?;
+                    let ptr = param.into_pointer_value();
+                    self.define_var(&p.name, ptr, rt, true);
+                    abi_idx += 1;
+                }
+                other => {
+                    let pty = self.basic_ty(other)?;
+                    let slot = self.entry_alloca(pty, &p.name)?;
+                    let param = fnv
+                        .get_nth_param(abi_idx)
+                        .ok_or_else(|| format!("codegen: event param {} missing", p.name))?;
+                    self.builder.build_store(slot, param).map_err(|e| e.to_string())?;
+                    self.define_var(&p.name, slot, rt, false);
+                    abi_idx += 1;
+                }
+            }
         }
         self.compile_stmts(&on.body)?;
         if !self.block_terminated {
+            self.arc_release_all(None)?;
             self.builder.build_return(None).map_err(|e| e.to_string())?;
             self.block_terminated = true;
         }
@@ -1025,6 +1435,27 @@ block_terminated: false,
                         field
                     ));
                 };
+                if field == "state" {
+                    let Some(Some(gate)) = self.gates.get(&sname).cloned() else {
+                        return Err(format!(
+                            "codegen: '{}' has no state machine (no @ State gate)",
+                            sname
+                        ));
+                    };
+                    let state = gate.split("::").next().unwrap_or("").to_string();
+                    if !self.states.contains_key(&state) {
+                        return Err(format!("codegen: unknown state '{}'", state));
+                    }
+                    let layout = self.layouts.get(&sname).unwrap();
+                    let state_idx = layout
+                        .state_idx
+                        .ok_or_else(|| format!("codegen: '{}' has no state field", sname))?;
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(layout.ty, bptr, state_idx, "state")
+                        .map_err(|e| e.to_string())?;
+                    return Ok((fptr, RType::Named(state)));
+                }
                 let idx = self.field_index(&sname, field)?;
                 let sty = self.struct_ty(&sname)?;
                 let fptr = self
@@ -1056,7 +1487,11 @@ block_terminated: false,
             Expr::Ident(name) => {
                 if name.contains("::") {
                     let disc = self.lower_state_ref(name)?;
-                    return Ok((self.ctx.i64_type().const_int(disc as u64, false).into(), RType::Int));
+                    let state = name.split("::").next().unwrap_or("").to_string();
+                    return Ok((
+                        self.ctx.i64_type().const_int(disc as u64, false).into(),
+                        RType::Named(state),
+                    ));
                 }
                 let var = self
                     .lookup_var(name)
@@ -1151,9 +1586,71 @@ block_terminated: false,
                 let r = self.builder.build_not(i1, "not").map_err(|e| e.to_string())?;
                 Ok((r.into(), RType::Bool))
             }
-            Expr::List(_) => Err(String::from("codegen: list literals are not yet implemented")),
-            Expr::Map(_) => Err(String::from("codegen: map literals are not yet implemented")),
-            Expr::Index(_, _) => Err(String::from("codegen: indexing is not yet implemented")),
+            Expr::List(items) => self.lower_list_literal(items),
+            Expr::Map(kvs) => self.lower_map_literal(kvs),
+            Expr::Index(base, idx) => {
+                let (bv, bt) = self.lower_expr(base)?;
+                match &bt {
+                    RType::List(elem_rt) => {
+                        let elem_rt: RType = (**elem_rt).clone();
+                        let slot = self.entry_alloca(bv.get_type(), "_ix")?;
+                        self.builder.build_store(slot, bv).map_err(|e| e.to_string())?;
+                        let st = self
+                            .builder
+                            .build_load(bv.get_type(), slot, "ix.l")
+                            .map_err(|e| e.to_string())?;
+                        let runtime_ptr = self
+                            .builder
+                            .build_extract_value(st.into_struct_value(), 1, "ix.rt")
+                            .map_err(|e| e.to_string())?
+                            .into_pointer_value();
+                        let (iv, irt) = self.lower_expr(idx)?;
+                        if irt != RType::Int {
+                            return Err(String::from("codegen: list index must be an Int"));
+                        }
+                        let f = self.ensure_function(
+                            "aegis_list_get",
+                            vec![self.ctx.ptr_type(AddressSpace::default()).into(), iv.get_type().into()],
+                            Some(self.ctx.i64_type().into()),
+                        )?;
+                        let got = self
+                            .builder
+                            .build_call(f, &[runtime_ptr.into(), iv.into()], "list.get")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        let out = self.from_slot64(got, &elem_rt)?;
+                        Ok((out, elem_rt))
+                    }
+                    RType::Map(_, v_rt) => {
+                        let v_rt: RType = (**v_rt).clone();
+                        let m = bv.into_pointer_value();
+                        let (kind, a, b, _) = self.map_key_slot(idx)?;
+                        let f = self.ensure_function(
+                            "aegis_map_get",
+                            vec![
+                                self.ctx.ptr_type(AddressSpace::default()).into(),
+                                kind.get_type().into(),
+                                a.get_type().into(),
+                                b.get_type().into(),
+                            ],
+                            Some(self.ctx.i64_type().into()),
+                        )?;
+                        let got = self
+                            .builder
+                            .build_call(f, &[m.into(), kind.into(), a.into(), b.into()], "map.get")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        let out = self.from_slot64(got, &v_rt)?;
+                        Ok((out, v_rt))
+                    }
+                    other => Err(format!(
+                        "codegen: '[]' requires a list or map, got {}",
+                        describe_rt(other)
+                    )),
+                }
+            }
         }
     }
 
@@ -1207,6 +1704,179 @@ block_terminated: false,
             }
         }
         let (base_ptr, base_ty) = self.lower_lvalue(base)?;
+        match (base_ty.clone(), name) {
+            (RType::Str, "length") => {
+                let p = self
+                    .builder
+                    .build_load(self.basic_ty(&RType::Str)?, base_ptr, "s")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into()], "len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::List(_), "length") => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into()], "len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::List(elem), "append") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: append needs one argument"));
+                };
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (av, art) = self.lower_expr(arg)?;
+                if art != *elem {
+                    return Err(format!(
+                        "codegen: append type mismatch ({:?} vs {:?})",
+                        art, elem
+                    ));
+                }
+                let sv = self.to_slot64(av, &art)?;
+                let f = self.ensure_function(
+                    "aegis_list_append",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        sv.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into(), sv.into()], "append")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+(RType::Map(_, _), "length") => {
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_map_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[mp.into()], "len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::Map(_, _), "contains") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: contains needs one argument"));
+                };
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (kind, a, b, _) = self.map_key_slot(arg)?;
+                let f = self.ensure_function(
+                    "aegis_map_contains",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        kind.get_type().into(),
+                        a.get_type().into(),
+                        b.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[mp.into(), kind.into(), a.into(), b.into()], "contains")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let b = self
+                    .builder
+                    .build_int_truncate(r.into_int_value(), self.ctx.bool_type(), "b")
+                    .map_err(|e| e.to_string())?;
+                return Ok((b.into(), RType::Bool));
+            }
+            (RType::Map(_, vty), "insert") => {
+                let (Some(karg), Some(varg)) = (args.first(), args.get(1)) else {
+                    return Err(String::from("codegen: insert needs two arguments"));
+                };
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (kind, a, b, _) = self.map_key_slot(karg)?;
+                let (vv, vrt) = self.lower_expr(varg)?;
+                if vrt != *vty {
+                    return Err(format!(
+                        "codegen: insert value type mismatch ({:?} vs {:?})",
+                        vrt, vty
+                    ));
+                }
+                let sv = self.to_slot64(vv, &vrt)?;
+                let f = self.ensure_function(
+                    "aegis_map_set",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        kind.get_type().into(),
+                        a.get_type().into(),
+                        b.get_type().into(),
+                        sv.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(
+                        f,
+                        &[mp.into(), kind.into(), a.into(), b.into(), sv.into()],
+                        "insert",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            _ => {}
+        }
         let RType::Named(sname) = base_ty else {
             return Err(format!("codegen: method '{}' called on non-struct", name));
         };
@@ -1223,7 +1893,21 @@ block_terminated: false,
             if v.1 == RType::Empty {
                 continue;
             }
-            call_args.push(v.0.into());
+            if let RType::List(_) = &v.1 {
+                let sv = v.0.into_struct_value();
+                let len = self
+                    .builder
+                    .build_extract_value(sv, 0, "arg.len")
+                    .map_err(|e| e.to_string())?;
+                let handle = self
+                    .builder
+                    .build_extract_value(sv, 1, "arg.rt")
+                    .map_err(|e| e.to_string())?;
+                call_args.push(len.into());
+                call_args.push(handle.into());
+            } else {
+                call_args.push(v.0.into());
+            }
         }
         let result = self
             .builder
@@ -1278,6 +1962,264 @@ block_terminated: false,
         self.builder
             .build_insert_value(agg, val, idx, "")
             .map_err(|e| e.to_string())
+    }
+
+    /// A List[T] value is `{ i64 len, ptr runtime }`. The runtime handle is
+    /// the `aegis_list` bookkeeping struct; slide 0 is a best-effort length
+    /// mirror. All reads go through the runtime hooks.
+    fn lower_list_literal(
+        &mut self,
+        items: &[Expr],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let lowered: Vec<(BasicValueEnum<'ctx>, RType)> = items
+            .iter()
+            .map(|e| self.lower_expr(e))
+            .collect::<Result<_, _>>()?;
+        let elem_rt = match lowered.first() {
+            Some((_, rt)) => rt.clone(),
+            None => RType::Empty,
+        };
+        for (_, rt) in &lowered {
+            if *rt != elem_rt {
+                return Err(format!(
+                    "codegen: heterogeneous list ({:?} vs {:?})",
+                    elem_rt, rt
+                ));
+            }
+        }
+        let list_rt = RType::List(Box::new(elem_rt));
+        let wrapper = self.basic_ty(&list_rt)?;
+        let i64t = self.ctx.i64_type();
+        let alloc = self.ensure_function(
+            "aegis_list_alloc",
+            vec![i64t.into()],
+            Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+        )?;
+        let n = i64t.const_int(items.len() as u64, false);
+        let runtime = self
+            .builder
+            .build_call(alloc, &[n.into()], "list.alloc")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+        let mut agg = wrapper.const_zero().into_struct_value();
+        agg = self.insert_struct(agg, n.into(), 0)?.into_struct_value();
+        agg = self.insert_struct(agg, runtime.into(), 1)?.into_struct_value();
+        let set = self.ensure_function(
+            "aegis_list_set",
+            vec![
+                self.ctx.ptr_type(AddressSpace::default()).into(),
+                i64t.into(),
+                i64t.into(),
+            ],
+            None,
+        )?;
+        for (i, (v, rt)) in lowered.iter().enumerate() {
+            let sv = self.to_slot64(*v, rt)?;
+            let idx = i64t.const_int(i as u64, false);
+            self.builder
+                .build_call(set, &[runtime.into(), idx.into(), sv.into()], "list.set")
+                .map_err(|e| e.to_string())?;
+        }
+        Ok((agg.into(), list_rt))
+    }
+
+    /// A `Map[K, V]` value is a single pointer to an `aegis_map`. Keys are
+    /// slot-encoded as `{ i64 kind, i64 a, i64 b }` (kind: 1=Int, 2=Bool,
+    /// 3=Str with `a`=char ptr and `b`=char length).
+    fn map_key_slot(
+        &mut self,
+        key: &Expr,
+    ) -> Result<(IntValue<'ctx>, IntValue<'ctx>, IntValue<'ctx>, RType), String> {
+        let (kv, krt) = self.lower_expr(key)?;
+        let i64t = self.ctx.i64_type();
+        Ok(match krt {
+            RType::Int => (
+                i64t.const_int(1, false),
+                kv.into_int_value(),
+                i64t.const_zero(),
+                krt,
+            ),
+            RType::Bool => (
+                i64t.const_int(2, false),
+                self.builder
+                    .build_int_z_extend(kv.into_int_value(), i64t, "k.bool")
+                    .map_err(|e| e.to_string())?,
+                i64t.const_zero(),
+                krt,
+            ),
+            RType::Str => {
+                let p = kv.into_pointer_value();
+                let len = self.ensure_function(
+                    "aegis_str_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(i64t.into()),
+                )?;
+                let blen = self
+                    .builder
+                    .build_call(len, &[p.into()], "kstr.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let pv = self
+                    .builder
+                    .build_ptr_to_int(p, i64t, "kstr.ptr")
+                    .map_err(|e| e.to_string())?;
+                (i64t.const_int(3, false), pv, blen.into_int_value(), krt)
+            }
+            other => {
+                return Err(format!(
+                    "codegen: key type {:?} not supported (Int, Bool, String)",
+                    other
+                ))
+            }
+        })
+    }
+
+    fn lower_map_literal(
+        &mut self,
+        kvs: &[(Expr, Expr)],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let i64t = self.ctx.i64_type();
+        let alloc = self.ensure_function(
+            "aegis_map_alloc",
+            vec![i64t.into()],
+            Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+        )?;
+        let n = i64t.const_int(kvs.len() as u64, false);
+        let runtime = self
+            .builder
+            .build_call(alloc, &[n.into()], "map.alloc")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+        let mut lowered: Vec<(
+            IntValue<'ctx>,
+            IntValue<'ctx>,
+            IntValue<'ctx>,
+            RType,
+            IntValue<'ctx>,
+            RType,
+        )> = Vec::new();
+        for (k, v) in kvs {
+            let (kind, a, b, krt) = self.map_key_slot(k)?;
+            let (vv, vrt) = self.lower_expr(v)?;
+            let sv = self.to_slot64(vv, &vrt)?;
+            lowered.push((kind, a, b, krt, sv, vrt));
+        }
+        let kt = lowered
+            .first()
+            .map(|(_, _, _, krt, _, _)| krt.clone())
+            .unwrap_or(RType::Any);
+        let vt = lowered
+            .first()
+            .map(|(_, _, _, _, _, vrt)| vrt.clone())
+            .unwrap_or(RType::Any);
+        let set = self.ensure_function(
+            "aegis_map_set",
+            vec![
+                self.ctx.ptr_type(AddressSpace::default()).into(),
+                i64t.into(),
+                i64t.into(),
+                i64t.into(),
+                i64t.into(),
+            ],
+            Some(i64t.into()),
+        )?;
+        for (kind, a, b, _, sv, _) in &lowered {
+            self.builder
+                .build_call(set, &[runtime.into(), (*kind).into(), (*a).into(), (*b).into(), (*sv).into()], "map.set")
+                .map_err(|e| e.to_string())?;
+        }
+        let map_rt = RType::Map(Box::new(kt), Box::new(vt));
+        Ok((runtime.into(), map_rt))
+    }
+
+    fn list_elem_ty(&self, rt: &RType) -> Result<BasicTypeEnum<'ctx>, String> {
+        Ok(match rt {
+            RType::Int => self.ctx.i64_type().into(),
+            RType::Float => self.ctx.f64_type().into(),
+            RType::Bool => self.ctx.bool_type().into(),
+            RType::Str | RType::List(_) | RType::Map(_, _) => {
+                self.ctx.ptr_type(AddressSpace::default()).into()
+            }
+            other => {
+                return Err(format!(
+                    "codegen: cannot store {:?} in a list slot",
+                    other
+                ))
+            }
+        })
+    }
+
+    /// Coerce any slot-encodable value into an i64 slot (pointer slots use
+    /// their address bits, Bool is zero-extended, Float keeps its bit pattern).
+    fn to_slot64(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<IntValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        Ok(match (rt, v) {
+            (RType::Int, BasicValueEnum::IntValue(i)) => i,
+            (RType::Bool, BasicValueEnum::IntValue(i)) => self
+                .builder
+                .build_int_z_extend(i, i64t, "wid")
+                .map_err(|e| e.to_string())?,
+            (RType::Float, BasicValueEnum::FloatValue(f)) => self
+                .builder
+                .build_bit_cast(f, i64t, "bits")
+                .map_err(|e| e.to_string())?
+                .into_int_value(),
+            (RType::Str | RType::List(_) | RType::Map(_, _), BasicValueEnum::PointerValue(p)) => {
+                self.builder
+                    .build_ptr_to_int(p, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
+            other => {
+                return Err(format!(
+                    "codegen: cannot slot {:?} ({})",
+                    other.0,
+                    other.1.get_type()
+                ))
+            }
+        })
+    }
+
+    /// Convert a loaded i64 slot back to the element's native value.
+    fn from_slot64(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let v = v.into_int_value();
+        Ok(match rt {
+            RType::Int => v.into(),
+            RType::Float => {
+                let f = self
+                    .builder
+                    .build_bit_cast(v, self.ctx.f64_type(), "f")
+                    .map_err(|e| e.to_string())?;
+                f.into()
+            }
+            RType::Bool => {
+                let b = self
+                    .builder
+                    .build_int_truncate(v, self.ctx.bool_type(), "b")
+                    .map_err(|e| e.to_string())?;
+                b.into()
+            }
+            RType::Str | RType::List(_) | RType::Map(_, _) => {
+                let p = self
+                    .builder
+                    .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "p")
+                    .map_err(|e| e.to_string())?;
+                p.into()
+            }
+            other => return Err(format!("codegen: cannot un-slot {:?}", other)),
+        })
     }
 
     fn lower_binary(
@@ -1344,8 +2286,66 @@ block_terminated: false,
                     _ => return Err(format!("codegen: unsupported boolean op {:?}", op)),
                 })
             }
-            RType::Str => Err(String::from("codegen: string operations are not yet implemented")),
+            RType::Str => {
+                let (l, r) = (l.into_pointer_value(), r.into_pointer_value());
+                let i1 = self.str_compare(op, l, r)?;
+                Ok((i1.into(), RType::Bool))
+            }
+            RType::Named(n) if self.states.contains_key(&n) => {
+                let (l, r) = (l.into_int_value(), r.into_int_value());
+                Ok(match op {
+                    BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lt => (self.builder.build_int_compare(IntPredicate::SLT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lte => (self.builder.build_int_compare(IntPredicate::SLE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gt => (self.builder.build_int_compare(IntPredicate::SGT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gte => (self.builder.build_int_compare(IntPredicate::SGE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Add | BinaryOp::Sub
+                    | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
+                        return Err(format!("codegen: unsupported op on state '{}'", n))
+                    }
+                })
+            }
             other => Err(format!("codegen: binary op on {:?}", other)),
+        }
+    }
+
+    fn str_compare(
+        &self,
+        op: &BinaryOp,
+        l: PointerValue<'ctx>,
+        r: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, String> {
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let i64t = self.ctx.i64_type();
+        let zero = i64t.const_zero();
+        let (i64l, i64r) = (l.into(), r.into());
+        let call = |name: &str| {
+            let f = self
+                .ensure_function(name, vec![ptr.into(), ptr.into()], Some(i64t.into()))?;
+            self.builder
+                .build_call(f, &[i64l, i64r], "strcmp")
+                .map_err(|e| e.to_string())
+                .map(|c| c.try_as_basic_value().unwrap_basic().into_int_value())
+                .map_err(|e| e)
+        };
+        match op {
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt => {
+                let res = match op {
+                    BinaryOp::Eq => call("aegis_str_eq")?,
+                    BinaryOp::Ne => {
+                        let e = call("aegis_str_eq")?;
+                        self.builder.build_int_sub(zero, e, "ne").map_err(|e| e.to_string())?
+                    }
+                    BinaryOp::Lt => call("aegis_str_lt")?,
+                    BinaryOp::Gt => call("aegis_str_gt")?,
+                    _ => unreachable!(),
+                };
+                self.builder
+                    .build_int_compare(IntPredicate::NE, res, zero, "bool")
+                    .map_err(|e| e.to_string())
+            }
+            _ => Err(format!("codegen: unsupported string op {:?}", op)),
         }
     }
 
@@ -1374,6 +2374,23 @@ fn event_name(e: &Expr) -> Option<String> {
         },
         Expr::Ident(n) => Some(n.clone()),
         _ => None,
+    }
+}
+
+fn describe_rt(rt: &RType) -> String {
+    match rt {
+        RType::Int => "Int".to_string(),
+        RType::Float => "Float".to_string(),
+        RType::Bool => "Bool".to_string(),
+        RType::Str => "String".to_string(),
+        RType::Empty => "Empty".to_string(),
+        RType::Error => "Error".to_string(),
+        RType::Any => "Any".to_string(),
+        RType::Named(n) => n.clone(),
+        RType::Option(i) => format!("Option[{:?}]", i),
+        RType::Result(t, e) => format!("Result[{:?}, {:?}]", t, e),
+        RType::List(i) => format!("List[{:?}]", i),
+        RType::Map(k, v) => format!("Map[{:?}, {:?}]", k, v),
     }
 }
 
@@ -1406,7 +2423,7 @@ fn collect_olds_stmt<'a>(s: &'a Stmt, out: &mut Vec<(usize, &'a Expr)>) {
         }
         Stmt::Return(Some(e)) => collect_olds_expr(e, out),
         Stmt::Return(None) => {}
-        Stmt::Expr(e, _, _) | Stmt::Transition(e) => collect_olds_expr(e, out),
+        Stmt::Expr(e, _, _, _) | Stmt::Transition(e) => collect_olds_expr(e, out),
         Stmt::Emit(em) => collect_olds_expr(&em.event, out),
         Stmt::On(o) => {
             for b in &o.body {

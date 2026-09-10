@@ -1,5 +1,31 @@
 #![allow(dead_code)]
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeId(pub u64);
+
+impl NodeId {
+    pub fn none() -> Self {
+        NodeId(0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeIdGen {
+    next: u64,
+}
+
+impl NodeIdGen {
+    pub fn new() -> Self {
+        Self { next: 1 }
+    }
+
+    pub fn fresh(&mut self) -> NodeId {
+        let id = NodeId(self.next);
+        self.next += 1;
+        id
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<Item>,
@@ -62,6 +88,7 @@ pub struct ImplDef {
 
 #[derive(Debug, Clone)]
 pub struct Method {
+    pub id: NodeId,
     pub name: String,
     pub params: Vec<Param>,
     pub ret_ty: Option<Type>,
@@ -92,13 +119,13 @@ pub enum Type {
 pub enum Stmt {
     Let(LetStmt),
     Assign(AssignStmt),
-    Return(Option<Expr>),
+    Return(Option<Expr>, NodeId, usize, usize),
     Emit(EmitStmt),
     On(OnStmt),
     Loop(LoopStmt),
     If(IfStmt),
     Match(MatchStmt),
-    Expr(Expr, usize, usize),
+    Expr(Expr, NodeId, usize, usize),
     Break,
     Continue,
     Transition(Expr),
@@ -106,6 +133,7 @@ pub enum Stmt {
 
 #[derive(Debug, Clone)]
 pub struct LetStmt {
+    pub id: NodeId,
     pub mutable: bool,
     pub name: String,
     pub ty: Option<Type>,
@@ -116,6 +144,7 @@ pub struct LetStmt {
 
 #[derive(Debug, Clone)]
 pub struct AssignStmt {
+    pub id: NodeId,
     pub target: Expr,
     pub value: Expr,
     pub line: usize,
@@ -124,6 +153,7 @@ pub struct AssignStmt {
 
 #[derive(Debug, Clone)]
 pub struct EmitStmt {
+    pub id: NodeId,
     pub event: Expr,
     pub line: usize,
     pub col: usize,
@@ -131,6 +161,7 @@ pub struct EmitStmt {
 
 #[derive(Debug, Clone)]
 pub struct OnStmt {
+    pub id: NodeId,
     pub event: Expr,
     pub params: Vec<Param>,
     pub body: Vec<Stmt>,
@@ -140,6 +171,7 @@ pub struct OnStmt {
 
 #[derive(Debug, Clone)]
 pub struct LoopStmt {
+    pub id: NodeId,
     pub item: Option<String>,
     pub iterable: Option<Expr>,
     pub body: Vec<Stmt>,
@@ -149,6 +181,7 @@ pub struct LoopStmt {
 
 #[derive(Debug, Clone)]
 pub struct IfStmt {
+    pub id: NodeId,
     pub condition: Expr,
     pub then_body: Vec<Stmt>,
     pub else_body: Option<Vec<Stmt>>,
@@ -158,6 +191,7 @@ pub struct IfStmt {
 
 #[derive(Debug, Clone)]
 pub struct MatchStmt {
+    pub id: NodeId,
     pub value: Expr,
     pub arms: Vec<MatchArm>,
     pub line: usize,

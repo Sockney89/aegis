@@ -1,0 +1,96 @@
+@module test
+
+state OrderState {
+    Pending, Paid, Shipped
+}
+
+struct Order {
+    mut is_paid: Bool
+}
+
+impl Order @ OrderState::Pending {
+    fn process_payment(mut self) {
+        emit OrderPaid(self)
+        self.transition(OrderState::Paid)
+    }
+    fn can_ship(mut self) -> Bool {
+        if self.state == OrderState::Paid {
+            return true
+        }
+        return false
+    }
+    fn kind(mut self) -> Int {
+        match self.state {
+            OrderState::Pending => { return 10 }
+            OrderState::Paid => { return 20 }
+            OrderState::Shipped => { return 30 }
+        }
+    }
+}
+
+struct ListStats {
+    mut total: Int
+}
+
+impl ListStats {
+    fn sum(mut self, xs: List[Int]) -> Int {
+        let mut total = 0
+        loop item in xs {
+            total = total + item
+        }
+        return total
+    }
+    fn avg(mut self, xs: List[Int]) -> Int {
+        let n = xs.length()
+        if n > 0 {
+            return self.sum(xs) / n
+        }
+        return 0
+    }
+}
+
+struct Holder {
+    mut items: List[Int]
+}
+
+impl Holder {
+    fn add(mut self, v: Int) -> Int {
+        self.items.append(v)
+        return self.items.length()
+    }
+    fn check(mut self, name: String) -> Bool {
+        return name == "x" && self.items.length() > 3
+    }
+}
+
+struct ScoreKeeper {
+    mut count: Int
+}
+
+impl ScoreKeeper {
+    fn bump(mut self, delta: Int) {
+        emit Scored(delta, self)
+    }
+    fn watcher(mut self) {
+        on Scored(delta: Int, mut src: ScoreKeeper) {
+            src.count = src.count + delta
+        }
+    }
+}
+
+struct Mapbin {
+    mut scores: Map[String, Int]
+}
+
+impl Mapbin {
+    fn probe(mut self) -> Int {
+        let mut m = {"a": 10, "b": 20}
+        let n1 = m.length()
+        let nn = m.insert("c", 30)
+        let hit = m.contains("b")
+        if hit && n1 == 2 && nn == 3 {
+            return m["c"] + m["a"] + m["b"]
+        }
+        return 99
+    }
+}
