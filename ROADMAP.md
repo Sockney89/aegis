@@ -140,9 +140,10 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] `cargo test` now 99 tests (52 unit incl. wire EoS-marker + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter + 5 wal + 6 wire_cli + 5 materialize + 12 stream) — S5 adds the 12-test stream suite plus the EoS-gating tests (unit counts includes 1 wire EoS-marker round-trip)
 
 ### S6 - Daemon
-- [ ] `--daemon` WS server (single-writer compile thread)
-- [ ] Stream ingestion + immediate non-fatal diagnostics
-- [ ] --- / EoS / SYNC / ROLLBACK command verbs
+- [x] `aegis-daemon` RFC 6455 WS server (`src/bin/daemon.rs`, hand-rolled `ws.rs` — sha1/base64/accept/frame codec, no deps); one connection = one isolated compile `Session`; thread-per-conn single-writer
+- [x] Stream ingestion + immediate non-fatal diagnostics (per-chunk `phase: stream` report; live `unresolved` warnings that clear on definition)
+- [x] EoS / SYNC / ROLLBACK verbs — EoS gate promotes remaining refs to fatal but keeps the session Live for streaming a fix and re-EoS (repair loop); SYNC freezes `StreamSnapshot` to `.aegis/snapshot.json`; ROLLBACK resumes (SUSPENDED round-trip); successful EoS ends the session with a graceful WS close
+- [x] Tests: 4 ws codec units + 4 client-driven integration tests (`tests/daemon.rs`); full suite 115 green, zero warnings
 
 ### S7 - Compiler as a Service (OPTIONAL — not committed)
 > **Status: undecided.** Business model (pay-per-use, margins, market) unproven. Recorded here only so the decision tree survives; S7 must NOT force changes into S1-S6. Everything below stays compatible with the local-first design.

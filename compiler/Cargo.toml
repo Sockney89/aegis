@@ -15,3 +15,7 @@ path = "src/bin/fixloop.rs"
 [[bin]]
 name = "aegis-mat"
 path = "src/bin/materialize.rs"
+
+[[bin]]
+name = "aegis-daemon"
+path = "src/bin/daemon.rs"

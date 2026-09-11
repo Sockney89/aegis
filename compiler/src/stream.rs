@@ -197,6 +197,9 @@ impl StreamCompiler {
         if remaining.is_empty() {
             Ok(Program { items: std::mem::take(&mut self.items) })
         } else {
+            // The EoS gate failed: stay live so the client can stream a fix
+            // and re-EoS (the S6 repair loop).
+            self.eos = false;
             Err(remaining)
         }
     }
