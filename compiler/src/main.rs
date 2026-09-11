@@ -5,6 +5,7 @@ mod lexer;
 mod parser;
 mod semantic;
 mod token;
+mod wire;
 
 use std::env;
 use std::fs;
@@ -29,6 +30,7 @@ fn main() {
     let mut json_mode = false;
     let mut main_spec: Option<String> = None;
     let mut fmt_mode = false;
+    let mut ast_json_mode = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -42,6 +44,7 @@ fn main() {
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");
+                println!("  --ast-json        Print one JSON wire chunk (schema + item) per line");
                 println!(
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
@@ -68,6 +71,9 @@ fn main() {
             }
             "--fmt" => {
                 fmt_mode = true;
+            }
+            "--ast-json" => {
+                ast_json_mode = true;
             }
             "--main" => {
                 i += 1;
@@ -238,6 +244,16 @@ fn main() {
 
     if fmt_mode {
         print!("{}", fmt::format_program(&program));
+        return;
+    }
+
+    if ast_json_mode {
+        for line in wire::encode_program(&program).unwrap_or_else(|e| {
+            eprintln!("{}", e);
+            process::exit(1);
+        }) {
+            println!("{}", line);
+        }
         return;
     }
 
