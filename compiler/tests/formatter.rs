@@ -1,0 +1,116 @@
+//! S1: the deterministic formatter.
+//!
+//! Contract:
+//! - `compiler --fmt <file>` prints the canonical form of the parsed source.
+//! - Round-trip is idempotent: formatting the formatted output changes nothing.
+//! - For clean sample programs the formatted source still passes semantic
+//!   analysis and codegen (no semantic drift).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn compiler_exe() -> &'static str {
+    env!("CARGO_BIN_EXE_compiler")
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn run_fmt(file: &Path, out: &Path) -> bool {
+    let status = Command::new(compiler_exe())
+        .arg(file)
+        .arg("--fmt")
+        .stdout(std::fs::File::create(out).expect("create output"))
+        .status()
+        .expect("run compiler --fmt");
+    status.success()
+}
+
+fn samples() -> Vec<(PathBuf, bool)> {
+    let root = repo_root();
+    vec![
+        ("examples/demo.aegis", true),
+        ("tests/e2e/test.aegis", true),
+        ("tests/e2e/loop.aegis", true),
+        ("tests/e2e/loopbad.aegis", true),
+        ("compiler/testdata/broken/unhandled_result.aegis", false),
+        ("compiler/testdata/broken/return_result_mismatch.aegis", false),
+        ("compiler/testdata/broken/immutable_assign.aegis", false),
+        ("compiler/testdata/broken/unknown_method.aegis", false),
+        ("compiler/testdata/broken/emit_arity.aegis", false),
+    ]
+    .into_iter()
+    .map(|(rel, clean)| (root.join(rel), clean))
+    .collect()
+}
+
+#[test]
+fn format_is_idempotent_across_all_samples() {
+    let tmp = std::env::temp_dir();
+    let pass1 = tmp.join("s1_pass1.aegis");
+    let pass2 = tmp.join("s1_pass2.aegis");
+
+    for (file, _) in samples() {
+        let label = file.to_string_lossy().to_string();
+        assert!(
+            run_fmt(&file, &pass1),
+            "first format should succeed: {}",
+            label
+        );
+        let first = std::fs::read_to_string(&pass1).unwrap_or_default();
+        assert!(run_fmt(&pass1, &pass2), "reparse+format should succeed: {}", label);
+        let second = std::fs::read_to_string(&pass2).unwrap_or_default();
+        assert_eq!(first, second, "format(format(x)) must equal format(x): {}", label);
+    }
+}
+
+#[test]
+fn format_output_is_stable_text() {
+    // Determinism: two runs over the same input produce byte-identical output.
+    let (file, _) = samples().into_iter().next().unwrap();
+    let tmp = std::env::temp_dir();
+    let a = tmp.join("s1_stable_a.aegis");
+    let b = tmp.join("s1_stable_b.aegis");
+    assert!(run_fmt(&file, &a));
+    assert!(run_fmt(&file, &b));
+    assert_eq!(
+        std::fs::read_to_string(&a).unwrap(),
+        std::fs::read_to_string(&b).unwrap()
+    );
+}
+
+#[test]
+fn formatted_clean_samples_still_compile() {
+    let tmp = std::env::temp_dir();
+    let formatted = tmp.join("s1_fmt.aegis");
+    let obj = tmp.join("s1_fmt.o");
+
+    for (file, clean) in samples() {
+        if !clean {
+            continue;
+        }
+        let label = file.to_string_lossy().to_string();
+        assert!(run_fmt(&file, &formatted), "fmt failed: {}", label);
+
+        // Formatted output must pass semantic analysis + codegen end to end.
+        let out = Command::new(compiler_exe())
+            .arg(&formatted)
+            .arg("--json")
+            .arg("--emit-obj")
+            .arg(&obj)
+            .output()
+            .expect("run compiler on formatted source");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains("\"ok\": true"),
+            "formatted source must still compile cleanly: {} (status={})",
+            label,
+            out.status
+        );
+        let _ = std::fs::remove_file(&obj);
+    }
+}

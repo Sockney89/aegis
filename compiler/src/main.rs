@@ -1,5 +1,6 @@
 mod ast;
 mod codegen;
+mod fmt;
 mod lexer;
 mod parser;
 mod semantic;
@@ -27,6 +28,7 @@ fn main() {
     let mut dump_ir = false;
     let mut json_mode = false;
     let mut main_spec: Option<String> = None;
+    let mut fmt_mode = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -39,6 +41,7 @@ fn main() {
                 println!("  --emit-obj [path] Emit a native COFF object (default: <input>.o)");
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
+                println!("  --fmt             Print the canonical (formatted) source after parsing");
                 println!(
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
@@ -62,6 +65,9 @@ fn main() {
             }
             "--json" => {
                 json_mode = true;
+            }
+            "--fmt" => {
+                fmt_mode = true;
             }
             "--main" => {
                 i += 1;
@@ -229,6 +235,11 @@ fn main() {
             process::exit(1);
         }
     };
+
+    if fmt_mode {
+        print!("{}", fmt::format_program(&program));
+        return;
+    }
 
     if !json_mode {
         println!("Parsed {} top-level items", program.items.len());

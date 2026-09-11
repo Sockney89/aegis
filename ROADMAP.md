@@ -102,7 +102,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Runtime hooks: `aegis_list_alloc/free/set/get/len/append`, `aegis_str_eq/lt/gt/len` (list value = `{i64 len, ptr runtime}`; all reads via hooks, `list_resync` mirrors IR-written state)
 - [x] `tests/e2e/test.aegis` + `testmain.c` scenario (state machine + `kind` match + sum/avg loops + append/length + string equality + event-payload handler) wired into `tests/e2e.ps1`
 - [x] ARC: `aegis_list_retain/release/rc` runtime hooks; literal-init list locals are owned and released at method/event exit; assignment retains before overwriting and releases the replaced owned slot (retain-before-release ordering makes `x = x` self-consistent)
-- [x] Zero-compiler-warning build; `cargo test` now 64 tests (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop)
+- [x] Zero-compiler-warning build; `cargo test` now 67 tests (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter)
 - [x] Zero-compiler-warning build (`cargo build` clean)
 
 ## Phase 4 - Agentic Loop Interface
@@ -114,8 +114,8 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Streaming Compiler Extension
 
 ### S1 - Deterministic Formatter (prerequisite for S4, S5)
-- [ ] AST-to-source formatter, canonical "one way to format" output
-- [ ] Round-trip property test: format -> reparse -> identical AST
+- [x] AST-to-source formatter, canonical "one way to format" output: `compiler --fmt` (src/fmt.rs) covers every item, statement, and expression with precedence-aware parenthesization; canonicals — newline statement terminators (no `;` in the grammar), maps as `{ k: v }` (never `[k: v]`), re-escaped string literals, two-space indent
+- [x] Round-trip property test: `tests/formatter.rs` pins idempotence `format(format(x)) == format(x)` across all 9 samples (demo, e2e feature/loop files, all broken fixtures), byte-stable repeated runs, and "formatted clean source still compiles" via `--json` (no semantic drift)
 
 ### S2 - C-WAL
 - [ ] Log store: length-prefixed JSON records, monotonic TX IDs, atomic append
@@ -160,7 +160,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop = 64)
+- `cargo test` (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter = 67)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)

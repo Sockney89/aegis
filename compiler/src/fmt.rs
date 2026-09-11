@@ -1,0 +1,383 @@
+use crate::ast::*;
+
+pub fn format_program(p: &Program) -> String {
+    let mut f = Formatter { out: String::new(), indent: 0 };
+    f.fmt_program(p);
+    f.out
+}
+
+struct Formatter {
+    out: String,
+    indent: usize,
+}
+
+impl Formatter {
+    fn write_indent(&mut self) {
+        for _ in 0..self.indent {
+            self.out.push_str("  ");
+        }
+    }
+
+    fn writeln_indent(&mut self, s: &str) {
+        self.write_indent();
+        self.out.push_str(s);
+        self.out.push('\n');
+    }
+
+    fn fmt_program(&mut self, p: &Program) {
+        for (idx, item) in p.items.iter().enumerate() {
+            if idx > 0 {
+                self.out.push('\n');
+            }
+            self.fmt_item(item);
+        }
+    }
+
+    fn fmt_item(&mut self, item: &Item) {
+        match item {
+            Item::ModuleTag(m) => {
+                self.writeln_indent(&format!("@module {}", m.name));
+            }
+            Item::Import(i) => {
+                self.writeln_indent(&format!("import @{}", i.module));
+            }
+            Item::Struct(s) => {
+                self.write_indent();
+                self.out.push_str(&format!("struct {} {{\n", s.name));
+                self.indent += 1;
+                for f in &s.fields {
+                    let mut prefix = String::new();
+                    if f.mutable {
+                        prefix.push_str("mut ");
+                    }
+                    self.writeln_indent(&format!("{}{}: {}", prefix, f.name, fmt_type(&f.ty)));
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+            Item::State(s) => {
+                self.write_indent();
+                self.out.push_str(&format!("state {} {{\n", s.name));
+                self.indent += 1;
+                for (i, v) in s.variants.iter().enumerate() {
+                    let mut line = v.clone();
+                    if i + 1 < s.variants.len() {
+                        line.push(',');
+                    }
+                    self.writeln_indent(&line);
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+            Item::Impl(imp) => {
+                self.write_indent();
+                if let Some(state) = &imp.state {
+                    self.out.push_str(&format!("impl {} @ {} {{\n", imp.target, state));
+                } else {
+                    self.out.push_str(&format!("impl {} {{\n", imp.target));
+                }
+                self.indent += 1;
+                for (i, m) in imp.methods.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push('\n');
+                    }
+                    self.fmt_method(m);
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+        }
+    }
+
+    fn fmt_method(&mut self, m: &Method) {
+        if let Some(req) = &m.requires {
+            self.writeln_indent(&format!("requires {}", fmt_expr(req, 0)));
+        }
+        if let Some(ens) = &m.ensures {
+            self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
+        }
+        self.write_indent();
+        self.out.push_str(&format!("fn {}(", m.name));
+        self.fmt_params(&m.params);
+        self.out.push(')');
+        if let Some(ret) = &m.ret_ty {
+            self.out.push_str(&format!(" -> {}", fmt_type(ret)));
+        }
+        self.out.push_str(" {\n");
+        self.indent += 1;
+        self.fmt_stmts(&m.body);
+        self.indent -= 1;
+        self.writeln_indent("}");
+    }
+
+    fn fmt_params(&mut self, params: &[Param]) {
+        for (i, p) in params.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(", ");
+            }
+            if p.name == "self" && matches!(p.ty, Type::Named(ref s) if s == "Self") {
+                if p.is_mut {
+                    self.out.push_str("mut ");
+                }
+                self.out.push_str("self");
+            } else {
+                if p.is_mut {
+                    self.out.push_str("mut ");
+                }
+                self.out.push_str(&format!("{}: {}", p.name, fmt_type(&p.ty)));
+            }
+        }
+    }
+
+    fn fmt_stmts(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            self.fmt_stmt(s);
+        }
+    }
+
+    fn fmt_stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let(l) => {
+                self.write_indent();
+                let mut line = "let ".to_string();
+                if l.mutable {
+                    line.push_str("mut ");
+                }
+                line.push_str(&l.name);
+                if let Some(ty) = &l.ty {
+                    line.push_str(&format!(": {}", fmt_type(ty)));
+                }
+                line.push_str(&format!(" = {}", fmt_expr(&l.value, 0)));
+                self.out.push_str(&line);
+                self.out.push('\n');
+            }
+            Stmt::Assign(a) => {
+                self.write_indent();
+                self.out.push_str(&format!("{} = {}", fmt_expr(&a.target, 0), fmt_expr(&a.value, 0)));
+                self.out.push('\n');
+            }
+            Stmt::Return(Some(e), _, _, _) => {
+                self.writeln_indent(&format!("return {}", fmt_expr(e, 0)));
+            }
+            Stmt::Return(None, _, _, _) => {
+                self.writeln_indent("return");
+            }
+            Stmt::Emit(e) => {
+                self.writeln_indent(&format!("emit {}", fmt_expr(&e.event, 0)));
+            }
+            Stmt::On(o) => {
+                self.write_indent();
+                let name = match &o.event {
+                    Expr::Ident(n) => n.clone(),
+                    other => fmt_expr(other, 0),
+                };
+                self.out.push_str(&format!("on {}(", name));
+                self.fmt_params(&o.params);
+                self.out.push_str(") {\n");
+                self.indent += 1;
+                self.fmt_stmts(&o.body);
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+            Stmt::Loop(l) => {
+                self.write_indent();
+                if let (Some(item), Some(iterable)) = (&l.item, &l.iterable) {
+                    self.out.push_str(&format!("loop {} in {} {{\n", item, fmt_expr(iterable, 0)));
+                } else {
+                    self.out.push_str("loop {\n");
+                }
+                self.indent += 1;
+                self.fmt_stmts(&l.body);
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+            Stmt::If(i) => {
+                self.write_indent();
+                self.out.push_str(&format!("if {} {{\n", fmt_expr(&i.condition, 0)));
+                self.indent += 1;
+                self.fmt_stmts(&i.then_body);
+                self.indent -= 1;
+                if let Some(else_body) = &i.else_body {
+                    self.write_indent();
+                    self.out.push_str("} else {\n");
+                    self.indent += 1;
+                    self.fmt_stmts(else_body);
+                    self.indent -= 1;
+                    self.writeln_indent("}");
+                } else {
+                    self.writeln_indent("}");
+                }
+            }
+            Stmt::Match(m) => {
+                self.write_indent();
+                self.out.push_str(&format!("match {} {{\n", fmt_expr(&m.value, 0)));
+                self.indent += 1;
+                for arm in &m.arms {
+                    self.write_indent();
+                    self.out.push_str(&format!("{} => {{\n", fmt_expr(&arm.pattern, 0)));
+                    self.indent += 1;
+                    self.fmt_stmts(&arm.body);
+                    self.indent -= 1;
+                    self.writeln_indent("}");
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+            Stmt::Expr(e, _, _, _) => {
+                self.write_indent();
+                self.out.push_str(&fmt_expr(e, 0));
+                self.out.push('\n');
+            }
+            Stmt::Break => self.writeln_indent("break"),
+            Stmt::Continue => self.writeln_indent("continue"),
+            Stmt::Transition(e) => {
+                self.writeln_indent(&format!("transition {}", fmt_expr(e, 0)));
+            }
+        }
+    }
+}
+
+fn fmt_type(t: &Type) -> String {
+    match t {
+        Type::Named(s) => s.clone(),
+        Type::Option(inner) => format!("Option[{}]", fmt_type(inner)),
+        Type::Result(ok, err) => format!("Result[{}, {}]", fmt_type(ok), fmt_type(err)),
+        Type::List(inner) => format!("List[{}]", fmt_type(inner)),
+        Type::Map(k, v) => format!("Map[{}, {}]", fmt_type(k), fmt_type(v)),
+    }
+}
+
+fn op_prec(op: &BinaryOp) -> u8 {
+    match op {
+        BinaryOp::Or => 0,
+        BinaryOp::And => 1,
+        BinaryOp::Eq | BinaryOp::Ne => 2,
+        BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => 3,
+        BinaryOp::Add | BinaryOp::Sub => 4,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 5,
+    }
+}
+
+fn op_str(op: &BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Mod => "%",
+        BinaryOp::Eq => "==",
+        BinaryOp::Ne => "!=",
+        BinaryOp::Lt => "<",
+        BinaryOp::Lte => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Gte => ">=",
+        BinaryOp::And => "&&",
+        BinaryOp::Or => "||",
+    }
+}
+
+fn wrap_if(cond: bool, s: &str) -> String {
+    if cond {
+        format!("({})", s)
+    } else {
+        s.to_string()
+    }
+}
+
+fn fmt_expr(e: &Expr, prec: u8) -> String {
+    match e {
+        Expr::Int(n) => n.to_string(),
+        Expr::Float(f) => {
+            let s = f.to_string();
+            if s.contains('.') {
+                s
+            } else {
+                format!("{}.0", s)
+            }
+        }
+        Expr::Str(s) => format!("\"{}\"", escape_string(s)),
+        Expr::Bool(b) => b.to_string(),
+        Expr::Ident(s) => s.clone(),
+        Expr::Old(inner) => {
+            let inner_str = fmt_expr(inner, 0);
+            wrap_if(prec > 6, &format!("old({})", inner_str))
+        }
+        Expr::Ok(Some(inner)) => {
+            let inner_str = fmt_expr(inner, 0);
+            wrap_if(prec > 6, &format!("ok({})", inner_str))
+        }
+        Expr::Ok(None) => "ok".to_string(),
+        Expr::Err(Some(inner)) => {
+            let inner_str = fmt_expr(inner, 0);
+            wrap_if(prec > 6, &format!("err({})", inner_str))
+        }
+        Expr::Err(None) => "err".to_string(),
+        Expr::Unary(op, inner) => {
+            let (prefix, child_prec) = match op {
+                UnaryOp::Neg => ("-", 6),
+                UnaryOp::Not => ("!", 6),
+            };
+            let inner_str = fmt_expr(inner, child_prec);
+            wrap_if(prec > 6, &format!("{}{}", prefix, inner_str))
+        }
+        Expr::Binary(op, l, r) => {
+            let parent = op_prec(op);
+            let l_str = fmt_expr(l, parent);
+            let r_str = fmt_expr(r, parent + 1);
+            wrap_if(prec > parent, &format!("{} {} {}", l_str, op_str(op), r_str))
+        }
+        Expr::Call(recv, args) => {
+            let recv_str = fmt_expr(recv, 7);
+            let args_str: Vec<_> = args.iter().map(|a| fmt_expr(a, 0)).collect();
+            wrap_if(prec > 7, &format!("{}({})", recv_str, args_str.join(", ")))
+        }
+        Expr::Field(recv, name) => {
+            let recv_str = fmt_expr(recv, 7);
+            wrap_if(prec > 7, &format!("{}.{}", recv_str, name))
+        }
+        Expr::MethodCall(recv, name, args) => {
+            let recv_str = fmt_expr(recv, 7);
+            let args_str: Vec<_> = args.iter().map(|a| fmt_expr(a, 0)).collect();
+            wrap_if(prec > 7, &format!("{}.{}({})", recv_str, name, args_str.join(", ")))
+        }
+        Expr::StructInit(name, fields) => {
+            let fields_str: Vec<_> = fields
+                .iter()
+                .map(|(f, e)| format!("{}: {}", f, fmt_expr(e, 0)))
+                .collect();
+            wrap_if(prec > 7, &format!("{} {{ {} }}", name, fields_str.join(", ")))
+        }
+        Expr::List(exprs) => {
+            let inner: Vec<_> = exprs.iter().map(|e| fmt_expr(e, 0)).collect();
+            wrap_if(prec > 7, &format!("[{}]", inner.join(", ")))
+        }
+        Expr::Map(pairs) => {
+            let inner: Vec<_> = pairs
+                .iter()
+                .map(|(k, v)| format!("{}: {}", fmt_expr(k, 0), fmt_expr(v, 0)))
+                .collect();
+            wrap_if(prec > 7, &format!("{{ {} }}", inner.join(", ")))
+        }
+        Expr::Index(recv, idx) => {
+            let recv_str = fmt_expr(recv, 7);
+            let idx_str = fmt_expr(idx, 0);
+            wrap_if(prec > 7, &format!("{}[{}]", recv_str, idx_str))
+        }
+    }
+}
+
+fn escape_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\0' => out.push_str("\\0"),
+            c => out.push(c),
+        }
+    }
+    out
+}
