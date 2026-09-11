@@ -247,3 +247,33 @@ fn parses_map_literal_with_key_value_pairs() {
         crate::ast::Stmt::Let(ls) if matches!(ls.value, crate::ast::Expr::MethodCall(_, ref n, _) if n == "length")
     ));
 }
+
+#[test]
+fn lexes_compound_assignment_operators() {
+    let kinds = lex_source("+= -= *= /= %=");
+    assert!(kinds.contains(&TokenKind::PlusAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::MinusAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::StarAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::SlashAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::PercentAssign), "{:?}", kinds);
+}
+
+#[test]
+fn compound_assignment_desugars_to_read_modify_write() {
+    let program = parse_source("impl S { fn f(mut self) { x += 1 } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else {
+        panic!("impl expected");
+    };
+    let crate::ast::Stmt::Assign(a) = &im.methods[0].body[0] else {
+        panic!("assign expected");
+    };
+    assert!(
+        matches!(
+            &a.value,
+            crate::ast::Expr::Binary(crate::ast::BinaryOp::Add, l, r)
+                if matches!(**l, crate::ast::Expr::Ident(ref n) if *n == "x")
+                    && matches!(**r, crate::ast::Expr::Int(1))
+        ),
+        "x += 1 should desugar to x = x + 1"
+    );
+}

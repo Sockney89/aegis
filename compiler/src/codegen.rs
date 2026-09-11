@@ -1932,6 +1932,17 @@ block_terminated: false,
             }
             Expr::MethodCall(base, name, args) => self.lower_method_call(base, name, args),
             Expr::Binary(op, l, r) => {
+                if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                    let (lv, lrt) = self.lower_expr(l)?;
+                    if lrt == RType::Bool {
+                        if let BasicValueEnum::IntValue(i) = lv {
+                            return self.lower_logical(op, i, r);
+                        }
+                    }
+                    // non-Bool LHS: keep the eager path so the error stays precise
+                    let rv = self.lower_expr(r)?;
+                    return self.lower_binary(op, (lv, lrt), rv);
+                }
                 let lv = self.lower_expr(l)?;
                 let rv = self.lower_expr(r)?;
                 self.lower_binary(op, lv, rv)
@@ -2783,6 +2794,66 @@ fn lower_io_builtin(
         }
     }
 
+    /// Short-circuit lowering for Bool `&&` / `||`: the RHS is evaluated only
+    /// when the LHS has not already decided the result.
+    fn lower_logical(
+        &mut self,
+        op: &BinaryOp,
+        lhs: IntValue<'ctx>,
+        rhs: &Expr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let i1t = self.ctx.bool_type();
+        let cur = self.cur_block.ok_or("codegen: no current block")?;
+        let rhs_b = self.append_block("sc.rhs");
+        let skip_b = self.append_block("sc.skip");
+        let join_b = self.append_block("sc.join");
+
+        // skip path: the LHS already decided (false for `&&`, true for `||`)
+        self.move_to(skip_b);
+        let decided = i1t.const_int(if matches!(op, BinaryOp::And) { 0 } else { 1 }, false);
+        self.builder
+            .build_unconditional_branch(join_b)
+            .map_err(|e| e.to_string())?;
+
+        // branch out of the LHS block: `&&` continues on true, `||` on false
+        self.move_to(cur);
+        let cont = match op {
+            BinaryOp::Or => self
+                .builder
+                .build_not(lhs, "sc.not")
+                .map_err(|e| e.to_string())?,
+            _ => lhs,
+        };
+        self.builder
+            .build_conditional_branch(cont, rhs_b, skip_b)
+            .map_err(|e| e.to_string())?;
+
+        // rhs path: evaluate and carry the value into the join
+        self.move_to(rhs_b);
+        let (rv, rrt) = self.lower_expr(rhs)?;
+        if rrt != RType::Bool {
+            return Err(format!(
+                "codegen: right side of {:?} must be Bool, got {:?}",
+                op, rrt
+            ));
+        }
+        let rv1 = rv.into_int_value();
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(join_b)
+                .map_err(|e| e.to_string())?;
+        }
+        let rhs_term = self.block_terminated;
+
+        self.move_to(join_b);
+        let phi = self.builder.build_phi(i1t, "sc").map_err(|e| e.to_string())?;
+        if !rhs_term {
+            phi.add_incoming(&[(&rv1, rhs_b)]);
+        }
+        phi.add_incoming(&[(&decided, skip_b)]);
+        Ok((phi.as_basic_value(), RType::Bool))
+    }
+
     fn lower_binary(
         &self,
         op: &BinaryOp,
@@ -2825,7 +2896,7 @@ fn lower_io_builtin(
                     BinaryOp::Sub => (self.builder.build_float_sub(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Mul => (self.builder.build_float_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Div => (self.builder.build_float_div(l, r, "").map_err(|e| e.to_string())?.into(), rt),
-                    BinaryOp::Mod => return Err(String::from("codegen: float modulo is not supported")),
+                    BinaryOp::Mod => (self.builder.build_float_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Eq => (self.builder.build_float_compare(FloatPredicate::OEQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Ne => (self.builder.build_float_compare(FloatPredicate::ONE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Lt => (self.builder.build_float_compare(FloatPredicate::OLT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
@@ -2920,6 +2991,17 @@ fn lower_io_builtin(
                 };
                 self.builder
                     .build_int_compare(IntPredicate::NE, res, zero, "bool")
+                    .map_err(|e| e.to_string())
+            }
+            // `a <= b` is `!(a > b)`, `a >= b` is `!(a < b)` — the runtime
+            // comparators return 1/0, so equality-to-zero inverts them.
+            BinaryOp::Lte | BinaryOp::Gte => {
+                let res = match op {
+                    BinaryOp::Lte => call("aegis_str_gt")?,
+                    _ => call("aegis_str_lt")?,
+                };
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, res, zero, "bool")
                     .map_err(|e| e.to_string())
             }
             _ => Err(format!("codegen: unsupported string op {:?}", op)),

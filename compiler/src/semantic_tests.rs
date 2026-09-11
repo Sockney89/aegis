@@ -315,3 +315,11 @@ fn io_builtins_reject_bad_args() {
     let diags = analyze("struct S { }\nimpl S { fn f(mut self) { arg(\"x\") } }\n");
     assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Int")), "{:?}", diags);
 }
+
+
+#[test]
+fn allows_string_le_ge_and_float_mod() {
+    let src = "struct S { }\nimpl S { fn f(mut self) {\n  let a = \"x\" <= \"y\"\n  let b = \"x\" >= \"y\"\n  let c = 1.5 % 2.0\n} }";
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "string le/ge + float mod should type-check: {:?}", diags);
+}

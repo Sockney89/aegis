@@ -536,6 +536,25 @@ impl Parser {
                 self.expect_stmt_end()?;
                 Ok(Stmt::Assign(AssignStmt { id: self.nodes.fresh(), target: expr, value, line: t.line, col: t.col }))
             }
+            // compound assignment desugars to `target = target <op> value`
+            kind @ (TokenKind::PlusAssign
+            | TokenKind::MinusAssign
+            | TokenKind::StarAssign
+            | TokenKind::SlashAssign
+            | TokenKind::PercentAssign) => {
+                let op = match kind {
+                    TokenKind::PlusAssign => BinaryOp::Add,
+                    TokenKind::MinusAssign => BinaryOp::Sub,
+                    TokenKind::StarAssign => BinaryOp::Mul,
+                    TokenKind::SlashAssign => BinaryOp::Div,
+                    _ => BinaryOp::Mod,
+                };
+                self.advance();
+                let value = self.parse_expr()?;
+                self.expect_stmt_end()?;
+                let combined = Expr::Binary(op, Box::new(expr.clone()), Box::new(value));
+                Ok(Stmt::Assign(AssignStmt { id: self.nodes.fresh(), target: expr, value: combined, line: t.line, col: t.col }))
+            }
             _ => {
                 self.expect_stmt_end()?;
                 Ok(Stmt::Expr(expr, self.nodes.fresh(), t.line, t.col))

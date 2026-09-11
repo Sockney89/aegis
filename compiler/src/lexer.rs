@@ -99,19 +99,54 @@ impl<'a> Lexer<'a> {
             }
             '\\' => { self.advance(); TokenKind::Backslash }
             '_' => { self.advance(); TokenKind::Underscore }
-            '+' => { self.advance(); TokenKind::Plus }
+            '+' => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    TokenKind::PlusAssign
+                } else {
+                    TokenKind::Plus
+                }
+            }
             '-' => {
                 self.advance();
                 if self.peek() == Some('>') {
                     self.advance();
                     TokenKind::Arrow
+                } else if self.peek() == Some('=') {
+                    self.advance();
+                    TokenKind::MinusAssign
                 } else {
                     TokenKind::Minus
                 }
             }
-            '*' => { self.advance(); TokenKind::Star }
-            '/' => { self.advance(); TokenKind::Slash }
-            '%' => { self.advance(); TokenKind::Percent }
+            '*' => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    TokenKind::StarAssign
+                } else {
+                    TokenKind::Star
+                }
+            }
+            '/' => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    TokenKind::SlashAssign
+                } else {
+                    TokenKind::Slash
+                }
+            }
+            '%' => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    TokenKind::PercentAssign
+                } else {
+                    TokenKind::Percent
+                }
+            }
             '=' => {
                 self.advance();
                 if self.peek() == Some('>') {

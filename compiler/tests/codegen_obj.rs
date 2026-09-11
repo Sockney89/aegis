@@ -311,3 +311,27 @@ fn codegen_lowers_io_builtins() {
     let bytes = std::fs::read(&out).expect("read object");
     assert_eq!(&bytes[0..2], &[0x64, 0x86]);
 }
+
+
+#[test]
+fn short_circuit_and_ops_lower_to_branches() {
+    let src = "struct S { }\nimpl S { fn f(mut self) -> Bool {\n  let x = 0\n  return x != 0 || x < 5\n} }";
+    let dir = temp_dir();
+    let file = dir.join("sc.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("sc.o");
+    let run = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(run.status.success(), "compiler failed: {}", String::from_utf8_lossy(&run.stderr));
+    let text = String::from_utf8_lossy(&run.stdout);
+    // short-circuit: a rhs block + phi join, NOT a flat bitwise and
+    assert!(text.contains("sc.rhs"), "expected short-circuit rhs block:\n{}", text);
+    assert!(text.contains("sc.join"), "expected short-circuit join phi:\n{}", text);
+    assert!(text.contains("phi i1"), "expected i1 phi at join:\n{}", text);
+    assert!(text.contains("sc.not"), "expected invert for &&/|| decision:\n{}", text);
+}
