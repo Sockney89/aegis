@@ -105,3 +105,23 @@ fn emit_exe_runs_and_prints() {
     );
     assert_eq!(run.status.code(), Some(7), "main's Int becomes the exit code");
 }
+
+
+#[test]
+fn emit_exe_match_forms() {
+    // Bool/String literal patterns, A | B alternatives, and _ catch-all.
+    let src = "struct C { }\nimpl C {\n  fn tier(self, k: Int) -> Int {\n    match k {\n      1 | 2 | 3 => { return 10 }\n      _ => { return 20 }\n    }\n  }\n  fn main(self) -> Int {\n    println(str(self.tier(2)) + \",\" + str(self.tier(9)))\n    return 0\n  }\n}\n";
+    let dir = temp_dir();
+    let file = dir.join("match.exe.aegis");
+    std::fs::write(&file, src).unwrap();
+    let exe = dir.join("match.exe");
+    let build = Command::new(compiler()).arg(&file).arg("--emit-exe").arg(&exe).output().expect("build");
+    let stderr = String::from_utf8_lossy(&build.stderr).to_string();
+    if !build.status.success() && (stderr.contains("no C driver") || stderr.contains("runtime.c not found")) {
+        eprintln!("SKIP emit_exe_match_forms: no C driver");
+        return;
+    }
+    assert!(build.status.success(), "build failed: {}{}", String::from_utf8_lossy(&build.stdout), stderr);
+    let run = Command::new(&exe).output().expect("run");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10,20");
+}

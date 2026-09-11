@@ -1719,105 +1719,83 @@ block_terminated: false,
         let (val, val_rt) = self.lower_expr(&ms.value)?;
         let join = self.append_block("match.join");
 
-        // Lowered today: Int and State::Variant equality tests in declaration
-        // order, plus a final binding catch-all (`x => ...`).
+        // Lowered today: Int / Bool / Str literal equality, State::Variant paths,
+        // `A | B` alternatives (one shared body), and a final `_`/binding catch-all.
         let mut cur = self.cur_block.unwrap().clone();
         let mut cur_terminated = self.block_terminated;
 
         for (i, arm) in ms.arms.iter().enumerate() {
-            // pattern forms we can lower
-            match &arm.pattern {
-                Expr::Int(k) => {
-                    let body = self.append_block("match.arm");
-                    if !cur_terminated {
-                        self.builder.position_at_end(cur);
-                        let k_val = self.ctx.i64_type().const_int(*k as u64, false);
-                        let eq = self
-                            .builder
-                            .build_int_compare(IntPredicate::EQ, val.into_int_value(), k_val, "")
-                            .map_err(|e| e.to_string())?;
-                        let next = self.append_block("match.test");
-                        self.builder
-                            .build_conditional_branch(eq, body, next)
-                            .map_err(|e| e.to_string())?;
-                        cur = next;
-                    }
+            let pats: Vec<&Expr> = arm.all_patterns().collect();
+            let catchall = matches!(pats[0], Expr::Ident(n) if !n.contains("::"));
+            if catchall {
+                if pats.len() > 1 {
+                    return Err(String::from(
+                        "codegen: a wildcard/binding arm cannot use `|` alternatives",
+                    ));
+                }
+                if i != ms.arms.len() - 1 {
+                    return Err(String::from(
+                        "codegen: a binding match arm must be the last arm",
+                    ));
+                }
+                let name = match pats[0] {
+                    Expr::Ident(n) => n.clone(),
+                    _ => String::from("?"),
+                };
+                let body = self.append_block("match.arm");
+                if !cur_terminated {
+                    self.builder.position_at_end(cur);
+                    self.builder
+                        .build_unconditional_branch(body)
+                        .map_err(|e| e.to_string())?;
                     self.move_to(body);
-                    self.compile_stmts(&arm.body)?;
-                    if !self.block_terminated {
-                        self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
-                        self.block_terminated = true;
-                    }
-                    cur_terminated = false;
-                }
-                Expr::Ident(name) if name.contains("::") => {
-                    // State::Variant constant pattern (comparison vs the
-                    // i64 discriminant carried by `val`).
-                    if !self.states.get(name.split("::").next().unwrap_or("")).is_some() {
-                        return Err(format!("codegen: unknown state path '{}'", name));
-                    }
-                    let body = self.append_block("match.arm");
-                    if !cur_terminated {
-                        self.builder.position_at_end(cur);
-                        let k_val = self.ctx.i64_type().const_int(
-                            self.lower_state_ref(name)? as u64,
-                            false,
-                        );
-                        let eq = self
-                            .builder
-                            .build_int_compare(IntPredicate::EQ, val.into_int_value(), k_val, "")
-                            .map_err(|e| e.to_string())?;
-                        let next = self.append_block("match.test");
-                        self.builder
-                            .build_conditional_branch(eq, body, next)
-                            .map_err(|e| e.to_string())?;
-                        cur = next;
-                    }
+                } else {
                     self.move_to(body);
-                    self.compile_stmts(&arm.body)?;
-                    if !self.block_terminated {
-                        self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
-                        self.block_terminated = true;
-                    }
-                    cur_terminated = false;
                 }
-                Expr::Ident(name) => {
-                    // catch-all binding pattern
-                    if !cur_terminated {
-                        let body = self.append_block("match.arm");
-                        self.builder.position_at_end(cur);
-                        self.builder.build_unconditional_branch(body).map_err(|e| e.to_string())?;
-                        cur = body;
-                        self.move_to(body);
-                    }
-                    let slot = self.entry_alloca(val.get_type(), name)?;
-                    self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
-                    self.define_var(name, slot, val_rt.clone(), false);
-                    if i != ms.arms.len() - 1 {
-                        return Err(String::from(
-                            "codegen: a binding match arm must be the last arm",
-                        ));
-                    }
-                    self.compile_stmts(&arm.body)?;
-                    if !self.block_terminated {
-                        self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
-                        self.block_terminated = true;
-                    }
-                    cur_terminated = true; // nothing after
+                let slot = self.entry_alloca(val.get_type(), &name)?;
+                self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
+                self.define_var(&name, slot, val_rt.clone(), false);
+                self.compile_stmts(&arm.body)?;
+                if !self.block_terminated {
+                    self.builder
+                        .build_unconditional_branch(join)
+                        .map_err(|e| e.to_string())?;
+                    self.block_terminated = true;
                 }
-                other => {
-                    return Err(format!(
-                        "codegen: unsupported match pattern {}",
-                        describe_expr(other)
-                    ))
+                cur_terminated = true;
+                continue;
+            }
+
+            // equality arm: every pattern branches into one shared body
+            let body = self.append_block("match.arm");
+            if !cur_terminated {
+                for pat in &pats {
+                    self.builder.position_at_end(cur);
+                    let eq = self.match_eq_cond(pat, val)?;
+                    let next = self.append_block("match.test");
+                    self.builder
+                        .build_conditional_branch(eq, body, next)
+                        .map_err(|e| e.to_string())?;
+                    cur = next;
                 }
             }
+            self.move_to(body);
+            self.compile_stmts(&arm.body)?;
+            if !self.block_terminated {
+                self.builder
+                    .build_unconditional_branch(join)
+                    .map_err(|e| e.to_string())?;
+                self.block_terminated = true;
+            }
+            cur_terminated = false;
         }
 
         // terminate any dangling match.test block (no arm matched)
         if !cur_terminated {
             self.builder.position_at_end(cur);
-            self.builder.build_unconditional_branch(join).map_err(|e| e.to_string())?;
+            self.builder
+                .build_unconditional_branch(join)
+                .map_err(|e| e.to_string())?;
         }
 
         self.move_to(join);
@@ -1825,6 +1803,61 @@ block_terminated: false,
             self.scopes.pop();
         }
         Ok(())
+    }
+
+    /// Emit an i1 "does `pat` match `val`" test for a non-binding pattern.
+    fn match_eq_cond(
+        &mut self,
+        pat: &Expr,
+        val: BasicValueEnum<'ctx>,
+    ) -> Result<IntValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        match pat {
+            Expr::Int(k) => {
+                let kv = i64t.const_int(*k as u64, false);
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, val.into_int_value(), kv, "mteq")
+                    .map_err(|e| e.to_string())
+            }
+            Expr::Bool(b) => {
+                let l = self.to_i1(val)?;
+                let r = self.ctx.bool_type().const_int(*b as u64, false);
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, l, r, "mteq")
+                    .map_err(|e| e.to_string())
+            }
+            Expr::Str(s) => {
+                let l = val.into_pointer_value();
+                let r = self.string_ptr(s);
+                let ptr = self.ctx.ptr_type(AddressSpace::default());
+                let f =
+                    self.ensure_function("aegis_str_eq", vec![ptr.into(), ptr.into()], Some(i64t.into()))?;
+                let res = self
+                    .builder
+                    .build_call(f, &[l.into(), r.into()], "mcmp")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                self.builder
+                    .build_int_compare(IntPredicate::NE, res, i64t.const_zero(), "mteq")
+                    .map_err(|e| e.to_string())
+            }
+            Expr::Ident(name) if name.contains("::") => {
+                if !self.states.contains_key(name.split("::").next().unwrap_or("")) {
+                    return Err(format!("codegen: unknown state path '{}'", name));
+                }
+                let d = self.lower_state_ref(name)?;
+                let kv = i64t.const_int(d as u64, false);
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, val.into_int_value(), kv, "mteq")
+                    .map_err(|e| e.to_string())
+            }
+            other => Err(format!(
+                "codegen: unsupported match pattern {}",
+                describe_expr(other)
+            )),
+        }
     }
 
     fn compile_event_body(

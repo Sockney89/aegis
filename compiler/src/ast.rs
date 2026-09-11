@@ -203,7 +203,18 @@ pub struct MatchStmt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchArm {
     pub pattern: Expr,
+    /// `A | B => ...` — extra patterns sharing this arm's body. Empty for a
+    /// single-pattern arm; `#[serde(default)]` keeps it wire-compatible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub or_patterns: Vec<Expr>,
     pub body: Vec<Stmt>,
+}
+
+impl MatchArm {
+    /// All patterns this arm matches, primary first.
+    pub fn all_patterns(&self) -> impl Iterator<Item = &Expr> {
+        std::iter::once(&self.pattern).chain(self.or_patterns.iter())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

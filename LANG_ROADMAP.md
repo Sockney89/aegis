@@ -68,7 +68,8 @@ The small-language features users hit within minutes of real use.
       half-open integer ranges (`Expr::Range`, lowered as counter loop)
 - [x] String indexing `s[i]` and iteration `loop c in s` (per-char Strings)
 - [x] Float `%`; string `<=`/`>=` (via the existing comparators + zero-inversion)
-- [ ] Match patterns for Bool/String literals; multiple patterns per arm (`A | B =>`)
+- [x] Match patterns for Bool/String literals; multiple patterns per arm (`A | B =>`)
+      and a `_` wildcard catch-all (single `|` token added to the lexer)
 - [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
 - [ ] `?` error-propagation operator + `main` returning `Result`
 - [ ] `const` globals (lexer keyword exists, parser has no rule yet)

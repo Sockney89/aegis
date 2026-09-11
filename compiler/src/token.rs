@@ -70,6 +70,7 @@ pub enum TokenKind {
     Gte,
     And,
     Or,
+    Pipe,
     Not,
     At,
     Question,

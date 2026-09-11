@@ -307,3 +307,18 @@ fn if_condition_is_not_a_struct_literal() {
     let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
     assert!(matches!(&im.methods[0].body[0], crate::ast::Stmt::If(_)));
 }
+
+
+#[test]
+fn match_alternatives_and_wildcard_parse() {
+    let program = parse_source("impl S { fn f(mut self) { match k { 1 | 2 => { } _ => { } } } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Match(m) = &im.methods[0].body[0] else { panic!("match") };
+    assert_eq!(m.arms.len(), 2);
+    assert_eq!(m.arms[0].or_patterns.len(), 1, "1 | 2 is two patterns");
+    assert!(matches!(&m.arms[0].pattern, crate::ast::Expr::Int(1)));
+    assert!(matches!(&m.arms[0].or_patterns[0], crate::ast::Expr::Int(2)));
+    // _ is the wildcard binding-ident "_"
+    assert!(matches!(&m.arms[1].pattern, crate::ast::Expr::Ident(n) if n == "_"));
+    assert_eq!(m.arms[1].or_patterns.len(), 0);
+}

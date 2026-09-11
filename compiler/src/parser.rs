@@ -553,16 +553,31 @@ impl Parser {
         let mut arms = Vec::new();
         self.skip_newlines();
         while !self.check(&TokenKind::RBrace) {
-            let pattern = self.parse_expr()?;
+            let pattern = self.parse_pattern()?;
+            let mut or_patterns = Vec::new();
+            while self.advance_if(&TokenKind::Pipe) {
+                self.skip_newlines();
+                or_patterns.push(self.parse_pattern()?);
+            }
             self.expect(&TokenKind::Arrow)?;
             self.expect(&TokenKind::LBrace)?;
             let body = self.parse_stmt_block_until_rbrace()?;
             self.expect(&TokenKind::RBrace)?;
-            arms.push(MatchArm { pattern, body });
+            arms.push(MatchArm { pattern, or_patterns, body });
             self.skip_newlines();
         }
         self.expect(&TokenKind::RBrace)?;
         Ok(Stmt::Match(MatchStmt { id, value, arms, line: t.line, col: t.col }))
+    }
+
+    /// A single match pattern. `_` (Underscore) is the wildcard catch-all,
+    /// represented as the binding-ident "_" (never referenced by name).
+    fn parse_pattern(&mut self) -> Result<Expr, ParseError> {
+        if self.check(&TokenKind::Underscore) {
+            self.advance();
+            return Ok(Expr::Ident("_".to_string()));
+        }
+        self.parse_expr()
     }
 
     fn parse_expr_stmt(&mut self) -> Result<Stmt, ParseError> {

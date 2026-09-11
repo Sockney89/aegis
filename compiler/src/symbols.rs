@@ -307,7 +307,9 @@ fn walk_stmt(
             let node = Some(ms.id);
             walk_expr(&ms.value, receivers, pos, node, out);
             for arm in &ms.arms {
-                walk_expr(&arm.pattern, receivers, pos, node, out);
+                for pat in arm.all_patterns() {
+                    walk_expr(pat, receivers, pos, node, out);
+                }
                 for s in &arm.body {
                     walk_stmt(s, receivers, pos, node, out);
                 }

@@ -201,7 +201,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     TokenKind::Or
                 } else {
-                    return Err(self.error("unexpected '|', expected '||'"));
+                    TokenKind::Pipe
                 }
             }
             '@' => { self.advance(); TokenKind::At }

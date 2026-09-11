@@ -1,0 +1,33 @@
+struct Classifier { }
+
+impl Classifier {
+    fn tier(self, k: Int) -> String {
+        match k {
+            1 | 2 | 3 => { return "low" }
+            7 => { return "lucky" }
+            _ => { return "other" }
+        }
+    }
+
+    fn yesno(self, b: Bool) -> String {
+        match b {
+            true => { return "yes" }
+            false => { return "no" }
+        }
+    }
+
+    fn color(self, s: String) -> Int {
+        match s {
+            "red" => { return 1 }
+            "green" | "blue" => { return 2 }
+            _ => { return 0 }
+        }
+    }
+
+    fn main(self) -> Int {
+        println(self.tier(2) + "/" + self.tier(9))
+        println(self.yesno(true) + "/" + self.yesno(false))
+        println(str(self.color("blue")) + "/" + str(self.color("cyan")))
+        return 0
+    }
+}

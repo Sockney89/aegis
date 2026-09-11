@@ -522,19 +522,21 @@ impl Analyzer {
                 self.check_expr(&ms.value, scope, ret_ty, target, gated);
                 for arm in &ms.arms {
                     let mut inner = Scope::new(Some(Box::new(scope.clone())));
-                    match &arm.pattern {
-                        Expr::Ident(name) => {
-                            inner.push(name.clone(), RType::Any, false);
-                        }
-                        Expr::Ok(Some(p)) | Expr::Err(Some(p)) => {
-                            if let Expr::Ident(name) = p.as_ref() {
+                    for pat in arm.all_patterns() {
+                        match pat {
+                            Expr::Ident(name) => {
                                 inner.push(name.clone(), RType::Any, false);
-                            } else {
-                                self.check_expr(&arm.pattern, &mut inner, ret_ty, target, gated);
                             }
-                        }
-                        _ => {
-                            self.check_expr(&arm.pattern, &mut inner, ret_ty, target, gated);
+                            Expr::Ok(Some(p)) | Expr::Err(Some(p)) => {
+                                if let Expr::Ident(name) = p.as_ref() {
+                                    inner.push(name.clone(), RType::Any, false);
+                                } else {
+                                    self.check_expr(pat, &mut inner, ret_ty, target, gated);
+                                }
+                            }
+                            _ => {
+                                self.check_expr(pat, &mut inner, ret_ty, target, gated);
+                            }
                         }
                     }
                     for s in &arm.body {
