@@ -72,6 +72,12 @@ The small-language features users hit within minutes of real use.
       and a `_` wildcard catch-all (single `|` token added to the lexer)
 - [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
 - [ ] `?` error-propagation operator + `main` returning `Result`
+- [ ] PREREQ (latent bug found in L2): `Result[T,E]` is lowered as `{bool, T}` — the
+      error payload is type-erased, and `return err(...)` with a non-T payload stores a
+      mismatched aggregate through the sret pointer (LLVM verify doesn't catch pointee
+      type). Fix: universal slot-encoded `{bool, i64}` payload via the existing
+      to_slot64/from_slot64 (extend both to Empty/Error/Named-by-pointer), then build
+      `?` and Ok/Err patterns on top. Do this as its own focused increment.
 - [x] `const` globals: `const NAME = <literal>` (Int/Float/Bool/String), optional type
       annotation (mismatch checked), duplicate/assignment/non-literal rejected;
       new `Item::Const` flows through wire chunks + streaming unchanged
