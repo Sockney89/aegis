@@ -206,7 +206,7 @@ fn codegen_generates_event_loop_entry_point_with_main() {
     assert!(text.contains("define i32 @aegis_main()"), "no aegis_main:\n{}", text);
     assert!(text.contains("declare i32 @aegis_event_shift()"));
     assert!(text.contains("declare i64 @aegis_event_id()"));
-    assert!(text.contains("call void @aegis_Pip_run(ptr"), "seed call missing");
+    assert!(text.contains("call i64 @aegis_Pip_run(ptr"), "seed call missing");
 
     // `emit` enqueues a slot-encoded payload instead of calling the handler
     assert!(

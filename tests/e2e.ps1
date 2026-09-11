@@ -49,4 +49,31 @@ $exe2 = Join-Path $tmp "test_e2e.exe"
 & $exe2
 if ($LASTEXITCODE -ne 0) { throw "e2e (test.aegis) failed with exit $LASTEXITCODE" }
 
-Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0)"
+# --- third scenario: event loop with a --main entry point (loop.aegis) ---
+
+$obj3 = Join-Path $tmp "loop.o"
+& $compiler (Join-Path $root "tests\e2e\loop.aegis") --main Pip::run --emit-obj $obj3 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis compile (loop.aegis) failed" }
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\loopmain.c") -o (Join-Path $tmp "loopmain.obj")
+if ($LASTEXITCODE -ne 0) { throw "clang compile (loopmain.c) failed" }
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj3 -o (Join-Path $tmp "loop_e2e.exe")
+if ($LASTEXITCODE -ne 0) { throw "link failed (loop.e2e)" }
+
+$exe3 = Join-Path $tmp "loop_e2e.exe"
+& $exe3
+if ($LASTEXITCODE -ne 0) { throw "e2e (loop.aegis) failed with exit $LASTEXITCODE" }
+
+$obj4 = Join-Path $tmp "loopbad.o"
+& $compiler (Join-Path $root "tests\e2e\loopbad.aegis") --main Pip::run --emit-obj $obj4 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis compile (loopbad.aegis) failed" }
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj4 -o (Join-Path $tmp "loopbad_e2e.exe")
+if ($LASTEXITCODE -ne 0) { throw "link failed (loopbad.e2e)" }
+
+& (Join-Path $tmp "loopbad_e2e.exe")
+$loopBadCode = $LASTEXITCODE
+if ($loopBadCode -eq 0) { throw "loopbad requires violation did not abort (exit 0)" }
+
+Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0, event loop ok + abort)"

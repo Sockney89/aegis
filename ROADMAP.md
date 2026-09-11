@@ -38,7 +38,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Parameter (name/type/is_mut), Type (Named/Option/Result/List/Map, `Self` receiver type)
 - [x] Stmt: Let, Assign, Return, Emit, On, Loop, If, Match, Expr, Break, Continue
 - [x] Expr: literals, Ident (incl. `::` paths), Old/Ok/Err, Binary/Unary, Call, Field, MethodCall, StructInit, List, Index
-- [ ] Stable NodeID on every AST node (needed by --json errors and C-WAL; see Streaming Phase 5)
+- [x] Stable NodeID on every AST node (needed by --json errors and C-WAL; see Streaming Phase 5): parser-assigned 1-based `NodeId` on every Method/Stmt (Let/Assign/Emit/On/Loop/If/Match/Return/Expr), threaded into `Diag.node`; full expr spans deferred to S5
 
 ### 1.4 Parser (`compiler/src/parser.rs`)
 - [x] Top-level item parser: `@module`, `import @module`, struct, impl (+ optional `@ State`), state
@@ -62,7 +62,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Module registry: flat namespace keyed by @module tags, import resolution (`semantic.rs::check_imports`)
 - [x] Type checker: strict structural typing, no implicit casting (Option/Result/List/Map) (`check_expr`, `check_binary`, `types_compatible`)
 - [x] Variable/scope analysis, mutable-vs-immutable enforcement (local vars AND struct fields: `FieldInfo.mutable` + `mut self` receiver checked on field assignment)
-- [~] Contract Resolver: requires/ensures parsed and checked for type validity; assertion codegen deferred to Phase 3
+- [x] Contract Resolver: requires/ensures parsed and checked for type validity; assertion codegen implemented (requires/ensures asserts call `@aegis_assert_fail`, `old()` snapshot slots; violates abort with non-zero exit)
 - [x] State Machine Enforcer: `transition()` validated at compile time — must live in a state-gated impl, target a `State::Variant` of the GATED state (cannot leave the machine), variant must exist (`check_transition` + `current_gate`)
 - [x] Result handling enforcement: unhandled Result value in statement position halts with `[result]` diagnostic (matched/returned/bound values are exempt)
 - [x] Symbol Table foundation via Analyzer registries (structs/states/methods per impl gate); Unresolved placeholder entries deferred to S5
@@ -78,8 +78,8 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] map Aegis AST -> LLVM IR (inkwell 0.10 opaque-pointer API; type lowering, method mangling `aegis_<Struct>_<method>`, state-gated structs gain trailing `__state: i64` field, contracts -> `requires`/`ensures` asserts calling `@aegis_assert_fail`, `old()` snapshot slots, events -> `@aegis_event_<Name>` no-op, `transition()` writes the state discriminant)
 - [x] Maps: `{k: v, ...}` literals (incl. `{}`), slot64 open-addressing runtime (`aegis_map_alloc/set/get/contains/len`, String keys hashed + compared by bytes), `m[k]` index read (aborts on missing key), builtins `.length()/.contains(k)/.insert(k,v)` with mutable-check, ARC retain/release on map handles — Key types: Int/Bool/String (String by content equality)
 - [x] ARC injection: retain on List-value assignment, release owned List locals (literal-init) at every method/event exit; runtime refcount in `aegis_list` (`aegis_list_rc`) — String literals are static (skipped); Map refs and struct-field ownership pending
-- [ ] Built-in Event/Message loop runtime generation (needs an aegis entry-point/main; sync dispatch is in place)
-- [ ] `--json` structured error emitter (node ID, violated constraint, suggested fix)
+- [x] Built-in Event/Message loop runtime generation: `--main Struct::method` entry point — generated `aegis_main` zeroes the struct instance, calls the seed method (must take only `self`, return nothing or Int as exit code), then drains a runtime event queue via shims; payloads travel as i64 slots (`aegis_event_enqueue(id,n,a0..a7)` / `shift` / `id` / `arg`); Int/Bool/Float/Str queueable (Named/List/Map/Empty rejected with a diagnostic — references would dangle); unknown/handler-less events dropped; e2e chain Start→Step→Done validates payload flow at runtime through a `requires` contract (`loop.aegis`/`loopbad.aegis` in `tests/e2e.ps1`)
+- [x] `--json` structured error emitter: single JSON doc `{ok, phase, input, diagnostics[{code,severity,message,line,col,node,suggestedFix}], stats{items,checks}, artifact{path,bytes}, ir?}` on stdout, exit 1 on failure; 9 `suggestedFix` categories; `--json --ir` embeds escaped IR; hand-rolled writer (no serde) + 4 integration tests in `tests/json.rs`
 - [x] `on Event(...)` with event payloads: `on Name(typed: params)` parsed; semantic registry enforces first-declared handler payload (+ arity/type checks on `emit`); codegen emits real `aegis_event_<Name>` handlers with scalar/aggregate/List payload params (previously an explicit codegen error)
 - [x] match with non-Int patterns: `match self.state` over `State::Variant` arms (const discriminant equality; binding catch-all rebound with real type; dangling match blocks terminated)
 - [x] `loop item in items` iteration over `List[T]` (runtime-length loop across `aegis_list_len`/`aegis_list_get`; break/continue; per-element slot decoding via `from_slot64`)
@@ -92,7 +92,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Aggregate-returning methods use an explicit out-pointer first parameter (deterministic win64 sret-style ABI; registers would otherwise disagree with clang C callers)
 - [x] `compiler/runtime/runtime.c`: `aegis_assert_fail` runtime hook (prints + aborts)
 - [x] End-to-end native demo: examples/demo.aegis -> COFF object -> clang + lld-link -> runs (deposit honors requires/ensures incl. `old()`, returns ok; `OrderPaid` emit + `transition(Paid)` set state 1)
-- [x] `tests/e2e.ps1` (positive + requires-violation) and portable `tests/codegen_obj.rs` regression (IR contents + COFF magic; 53 tests total)
+- [x] `tests/e2e.ps1` (positive + requires-violation) and portable `tests/codegen_obj.rs` regression (IR contents + COFF magic; start of the portable regression suite)
 
 ### Phase 3.2 - State, Lists & Strings (added)
 - [x] `self.state` pseudo-field: GEP to trailing `__state` field, typed `RType::Named(<State>)` (immutable); `State::Variant` idents lower to `(i64 disc, RType::Named)` so comparisons/`match` typecheck
@@ -102,7 +102,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Runtime hooks: `aegis_list_alloc/free/set/get/len/append`, `aegis_str_eq/lt/gt/len` (list value = `{i64 len, ptr runtime}`; all reads via hooks, `list_resync` mirrors IR-written state)
 - [x] `tests/e2e/test.aegis` + `testmain.c` scenario (state machine + `kind` match + sum/avg loops + append/length + string equality + event-payload handler) wired into `tests/e2e.ps1`
 - [x] ARC: `aegis_list_retain/release/rc` runtime hooks; literal-init list locals are owned and released at method/event exit; assignment retains before overwriting and releases the replaced owned slot (retain-before-release ordering makes `x = x` self-consistent)
-- [x] Zero-compiler-warning build; `cargo test` now 53 tests (48 unit + 5 codegen_obj)
+- [x] Zero-compiler-warning build; `cargo test` now 61 tests (48 unit + 9 codegen_obj + 4 json)
 - [x] Zero-compiler-warning build (`cargo build` clean)
 
 ## Phase 4 - Agentic Loop Interface
@@ -150,9 +150,9 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (48 unit + 5 codegen_obj = 53)
+- `cargo test` (48 unit + 9 codegen_obj + 4 json = 61)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
-- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; plus requires-violation abort)
+- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
 
 See `DEPENDENCIES.md` for full environment reproduction.
