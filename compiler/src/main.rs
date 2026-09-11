@@ -4,13 +4,17 @@ mod fmt;
 mod lexer;
 mod parser;
 mod semantic;
+mod stream;
+mod symbols;
 mod token;
 mod wire;
 
 use std::env;
 use std::fs;
+use std::io::{self, BufRead};
 use std::process;
 
+use ast::Program;
 use lexer::Lexer;
 use parser::Parser;
 use semantic::Analyzer;
@@ -31,6 +35,7 @@ fn main() {
     let mut main_spec: Option<String> = None;
     let mut fmt_mode = false;
     let mut ast_json_mode = false;
+    let mut stream_mode = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -45,10 +50,11 @@ fn main() {
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");
                 println!("  --ast-json        Print one JSON wire chunk (schema + item) per line");
+                println!("  --stream [file]   Stream JSON wire chunks from stdin (or file); live unresolved warnings, EoS → full compile");
                 println!(
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
-                println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend)");
+                println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
                 return;
             }
             "--backend-check" => {
@@ -75,6 +81,9 @@ fn main() {
             "--ast-json" => {
                 ast_json_mode = true;
             }
+            "--stream" => {
+                stream_mode = true;
+            }
             "--main" => {
                 i += 1;
                 if i < args.len() && !args[i].starts_with('-') {
@@ -86,13 +95,13 @@ fn main() {
                             ok: false,
                             phase: "cli",
                             input: "",
-                            diagnostics: vec![JsonDiag {
-                                code: "cli-error".to_string(),
-                                message: msg,
-                                line: None,
-                                col: None,
-                                node: None,
-                            }],
+                            diagnostics: vec![JsonDiag::error(
+                                "cli-error".into(),
+                                msg,
+                                None,
+                                None,
+                                None,
+                            )],
                             items: None,
                             checks: None,
                             artifact: None,
@@ -111,13 +120,13 @@ fn main() {
                             ok: false,
                             phase: "cli",
                             input: "",
-                            diagnostics: vec![JsonDiag {
-                                code: "cli-error".to_string(),
-                                message: format!("unknown option: {}", args[i]),
-                                line: None,
-                                col: None,
-                                node: None,
-                            }],
+                            diagnostics: vec![JsonDiag::error(
+                                "cli-error".into(),
+                                format!("unknown option: {}", args[i]),
+                                None,
+                                None,
+                                None,
+                            )],
                             items: None,
                             checks: None,
                             artifact: None,
@@ -135,19 +144,30 @@ fn main() {
         i += 1;
     }
 
+    if stream_mode {
+        run_stream(
+            json_mode,
+            emit_obj.clone(),
+            dump_ir,
+            main_spec.clone(),
+            input_file.clone(),
+        );
+        return;
+    }
+
     let Some(file) = input_file else {
         if json_mode {
             print_report(Report {
                 ok: false,
                 phase: "cli",
                 input: "",
-                diagnostics: vec![JsonDiag {
-                    code: "cli-error".to_string(),
-                    message: "no input file".to_string(),
-                    line: None,
-                    col: None,
-                    node: None,
-                }],
+                diagnostics: vec![JsonDiag::error(
+                    "cli-error".into(),
+                    "no input file".into(),
+                    None,
+                    None,
+                    None,
+                )],
                 items: None,
                 checks: None,
                 artifact: None,
@@ -167,13 +187,13 @@ fn main() {
                     ok: false,
                     phase: "io",
                     input: &file,
-                    diagnostics: vec![JsonDiag {
-                        code: "io-error".to_string(),
-                        message: format!("could not read '{}': {}", file, e),
-                        line: None,
-                        col: None,
-                        node: None,
-                    }],
+                    diagnostics: vec![JsonDiag::error(
+                        "io-error".into(),
+                        format!("could not read '{}': {}", file, e),
+                        None,
+                        None,
+                        None,
+                    )],
                     items: None,
                     checks: None,
                     artifact: None,
@@ -195,13 +215,13 @@ fn main() {
                     ok: false,
                     phase: "lex",
                     input: &file,
-                    diagnostics: vec![JsonDiag {
-                        code: "lex-error".to_string(),
-                        message: e.message,
-                        line: Some(e.line),
-                        col: Some(e.col),
-                        node: None,
-                    }],
+                    diagnostics: vec![JsonDiag::error(
+                        "lex-error".into(),
+                        e.message,
+                        Some(e.line),
+                        Some(e.col),
+                        None,
+                    )],
                     items: None,
                     checks: None,
                     artifact: None,
@@ -223,13 +243,13 @@ fn main() {
                     ok: false,
                     phase: "parse",
                     input: &file,
-                    diagnostics: vec![JsonDiag {
-                        code: "parse-error".to_string(),
-                        message: e.message,
-                        line: Some(e.line),
-                        col: Some(e.col),
-                        node: None,
-                    }],
+                    diagnostics: vec![JsonDiag::error(
+                        "parse-error".into(),
+                        e.message,
+                        Some(e.line),
+                        Some(e.col),
+                        None,
+                    )],
                     items: None,
                     checks: None,
                     artifact: None,
@@ -261,25 +281,211 @@ fn main() {
         println!("Parsed {} top-level items", program.items.len());
     }
 
+    let ok = finish_analysis(
+        &program,
+        main_spec.as_deref(),
+        &emit_obj,
+        dump_ir,
+        json_mode,
+        &file,
+    );
+    if !ok {
+        process::exit(1);
+    }
+}
+
+/// Streaming compiler harness: reads wire chunks (JSON-lines) from stdin or
+/// a file, prints live unresolved warnings, then runs the full analysis at EoS.
+fn run_stream(
+    json_mode: bool,
+    emit_obj: Option<String>,
+    dump_ir: bool,
+    main_spec: Option<String>,
+    input_file: Option<String>,
+) {
+    let mut sc = stream::StreamCompiler::new();
+
+    let mut reader: Box<dyn BufRead> = match &input_file {
+        Some(p) => {
+            let f = fs::File::open(p).unwrap_or_else(|e| {
+                eprintln!("stream: cannot open '{}': {}", p, e);
+                process::exit(1);
+            });
+            Box::new(io::BufReader::new(f))
+        }
+        None => Box::new(io::BufReader::new(io::stdin())),
+    };
+
+    let mut eos_seen = false;
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("stream: read error: {}", e);
+                process::exit(1);
+            }
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match wire::decode(trimmed) {
+            Ok((_schema, None)) => {
+                eos_seen = true;
+                break;
+            }
+            Ok((_schema, Some(item))) => {
+                sc.ingest(&item);
+                let missing = sc.missing_list();
+                if json_mode {
+                    let diags: Vec<JsonDiag> = missing
+                        .iter()
+                        .map(|m| {
+                            JsonDiag::warning(
+                                "unresolved".into(),
+                                m.warning_message(),
+                                opt_line(m.line),
+                                opt_col(m.col),
+                                m.node.map(|n| n.0),
+                            )
+                        })
+                        .collect();
+                    print_report(Report {
+                        ok: true,
+                        phase: "stream",
+                        input: "",
+                        diagnostics: diags,
+                        items: Some(sc.item_count()),
+                        checks: Some(sc.checks() as usize),
+                        artifact: None,
+                        ir: None,
+                    });
+                } else {
+                    println!(
+                        "[stream] item ingested ({} item(s), {} unresolved)",
+                        sc.item_count(),
+                        missing.len()
+                    );
+                    for m in &missing {
+                        println!(
+                            "  warning [unresolved] at {}:{}: {}",
+                            m.line, m.col, m.warning_message()
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                if json_mode {
+                    print_report(Report {
+                        ok: false,
+                        phase: "stream",
+                        input: "",
+                        diagnostics: vec![JsonDiag::error(
+                            "cli-error".into(),
+                            e,
+                            None,
+                            None,
+                            None,
+                        )],
+                        items: None,
+                        checks: None,
+                        artifact: None,
+                        ir: None,
+                    });
+                } else {
+                    eprintln!("stream: {}", e);
+                }
+                process::exit(1);
+            }
+        }
+    }
+
+    // End-of-source: if the stream never sent an explicit EoS, treat EOF as one.
+    if !eos_seen && !json_mode {
+        eprintln!("stream: EOF treated as end-of-source (no explicit EoS marker)");
+    }
+
+    let program = match sc.eos() {
+        Ok(p) => p,
+        Err(missing) => {
+            if json_mode {
+                let diags: Vec<JsonDiag> = missing
+                    .iter()
+                    .map(|m| {
+                        JsonDiag::error(
+                            "unresolved".into(),
+                            m.error_message(),
+                            opt_line(m.line),
+                            opt_col(m.col),
+                            m.node.map(|n| n.0),
+                        )
+                    })
+                    .collect();
+                print_report(Report {
+                    ok: false,
+                    phase: "eos",
+                    input: "",
+                    diagnostics: diags,
+                    items: Some(sc.item_count()),
+                    checks: Some(sc.checks() as usize),
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                for m in &missing {
+                    eprintln!(
+                        "eos error [unresolved] at {}:{}: {}",
+                        m.line, m.col, m.error_message()
+                    );
+                }
+            }
+            process::exit(1);
+        }
+    };
+
+    // At EoS with no missing references: run the full batch pipeline.
+    let out_path: Option<String> = emit_obj.as_ref().filter(|s| !s.is_empty()).cloned();
+    let ok = finish_analysis(&program, main_spec.as_deref(), &emit_obj, dump_ir, json_mode, "<stream>");
+    if !ok {
+        process::exit(1);
+    }
+    let _ = out_path;
+}
+
+/// Runs semantic analysis + codegen on a completed program. Returns `true` on
+/// success. Both the batch path (file input) and the streaming path (EoS)
+/// share this tail.
+fn finish_analysis(
+    program: &Program,
+    main_spec: Option<&str>,
+    emit_obj: &Option<String>,
+    dump_ir: bool,
+    json_mode: bool,
+    input_label: &str,
+) -> bool {
     let mut analyzer = Analyzer::new();
-    analyzer.check_program(&program);
+    analyzer.check_program(program);
     if !analyzer.diagnostics.is_empty() {
         if json_mode {
             let diagnostics: Vec<JsonDiag> = analyzer
                 .diagnostics
                 .iter()
-                .map(|d| JsonDiag {
-                    code: d.category.to_string(),
-                    message: d.message.clone(),
-                    line: if d.line == 0 { None } else { Some(d.line) },
-                    col: if d.col == 0 { None } else { Some(d.col) },
-                    node: d.node.map(|n| n.0),
+                .map(|d| {
+                    JsonDiag::error(
+                        d.category.to_string(),
+                        d.message.clone(),
+                        opt_line(d.line),
+                        opt_col(d.col),
+                        d.node.map(|n| n.0),
+                    )
                 })
                 .collect();
             print_report(Report {
                 ok: false,
                 phase: "semantic",
-                input: &file,
+                input: input_label,
                 diagnostics,
                 items: Some(program.items.len()),
                 checks: Some(analyzer.checks),
@@ -294,27 +500,27 @@ fn main() {
                 );
             }
         }
-        process::exit(1);
+        return false;
     }
-    if !json_mode {
+    if !json_mode && !input_label.starts_with('<') {
         println!("Semantic analysis passed ({} checks)", analyzer.checks);
     }
 
-    let (ir, obj) = match codegen::compile(&program, &analyzer, main_spec.as_deref()) {
+    let (ir, obj) = match codegen::compile(program, &analyzer, main_spec) {
         Ok(v) => v,
         Err(e) => {
             if json_mode {
                 print_report(Report {
                     ok: false,
                     phase: "codegen",
-                    input: &file,
-                    diagnostics: vec![JsonDiag {
-                        code: "codegen-error".to_string(),
-                        message: e,
-                        line: None,
-                        col: None,
-                        node: None,
-                    }],
+                    input: input_label,
+                    diagnostics: vec![JsonDiag::error(
+                        "codegen-error".into(),
+                        e,
+                        None,
+                        None,
+                        None,
+                    )],
                     items: Some(program.items.len()),
                     checks: Some(analyzer.checks),
                     artifact: None,
@@ -323,55 +529,67 @@ fn main() {
             } else {
                 eprintln!("codegen error: {}", e);
             }
-            process::exit(1);
+            return false;
         }
     };
 
-    let out_path = match &emit_obj {
-        Some(p) if !p.is_empty() => p.clone(),
-        Some(_) => format!("{}.o", file),
-        None => format!("{}.o", file),
+    let out_path = match emit_obj {
+        Some(p) if !p.is_empty() => Some(p.clone()),
+        Some(_) if input_label.starts_with('<') => None, // stream with no explicit path
+        Some(_) => Some(format!("{}.o", input_label)),
+        None => None,
     };
-    if let Err(e) = fs::write(&out_path, &obj) {
-        if json_mode {
-            print_report(Report {
-                ok: false,
-                phase: "emit",
-                input: &file,
-                diagnostics: vec![JsonDiag {
-                    code: "io-error".to_string(),
-                    message: format!("could not write '{}': {}", out_path, e),
-                    line: None,
-                    col: None,
-                    node: None,
-                }],
-                items: Some(program.items.len()),
-                checks: Some(analyzer.checks),
-                artifact: None,
-                ir: None,
-            });
-        } else {
-            eprintln!("error: could not write '{}': {}", out_path, e);
+
+    if let Some(ref p) = out_path {
+        if let Err(e) = fs::write(p, &obj) {
+            if json_mode {
+                print_report(Report {
+                    ok: false,
+                    phase: "emit",
+                    input: input_label,
+                    diagnostics: vec![JsonDiag::error(
+                        "io-error".into(),
+                        format!("could not write '{}': {}", p, e),
+                        None,
+                        None,
+                        None,
+                    )],
+                    items: Some(program.items.len()),
+                    checks: Some(analyzer.checks),
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                eprintln!("error: could not write '{}': {}", p, e);
+            }
+            return false;
         }
-        process::exit(1);
     }
+
     if json_mode {
         print_report(Report {
             ok: true,
             phase: "done",
-            input: &file,
+            input: input_label,
             diagnostics: vec![],
             items: Some(program.items.len()),
             checks: Some(analyzer.checks),
-            artifact: Some((out_path, obj.len())),
+            artifact: out_path.map(|p| (p, obj.len())),
             ir: if dump_ir { Some(&ir) } else { None },
         });
     } else {
-        println!("Codegen OK: {} ({} bytes)", out_path, obj.len());
+        match &emit_obj {
+            Some(p) if !p.is_empty() => println!("Codegen OK: {} ({} bytes)", p, obj.len()),
+            None if !input_label.starts_with('<') => {
+                println!("Codegen OK: {} ({} bytes)", input_label, obj.len());
+            }
+            _ => {}
+        }
         if dump_ir {
             println!("--- LLVM IR ---\n{}\n--- end IR ---", ir);
         }
     }
+    true
 }
 
 fn run_backend_check() {
@@ -390,10 +608,39 @@ fn run_backend_check() {
 
 struct JsonDiag {
     code: String,
+    severity: &'static str,
     message: String,
     line: Option<usize>,
     col: Option<usize>,
     node: Option<u64>,
+}
+
+impl JsonDiag {
+    fn error(
+        code: String,
+        message: String,
+        line: Option<usize>,
+        col: Option<usize>,
+        node: Option<u64>,
+    ) -> Self {
+        Self { code, severity: "error", message, line, col, node }
+    }
+    fn warning(
+        code: String,
+        message: String,
+        line: Option<usize>,
+        col: Option<usize>,
+        node: Option<u64>,
+    ) -> Self {
+        Self { code, severity: "warning", message, line, col, node }
+    }
+}
+
+fn opt_line(n: usize) -> Option<usize> {
+    if n == 0 { None } else { Some(n) }
+}
+fn opt_col(n: usize) -> Option<usize> {
+    if n == 0 { None } else { Some(n) }
 }
 
 struct Report<'a> {
@@ -420,7 +667,7 @@ fn print_report(r: Report) {
         }
         out.push_str("\n    {\n");
         out.push_str(&format!("      \"code\": \"{}\",\n", json_escape(&d.code)));
-        out.push_str("      \"severity\": \"error\",\n");
+        out.push_str(&format!("      \"severity\": \"{}\",\n", d.severity));
         out.push_str(&format!("      \"message\": \"{}\",\n", json_escape(&d.message)));
         out.push_str(&format!(
             "      \"line\": {},\n",
@@ -511,6 +758,9 @@ fn suggested_fix(code: &str) -> Option<&'static str> {
         "state" => Some("Use a variant declared in the corresponding `state { ... }` block."),
         "result" => Some(
             "Handle the Result with `match` on Ok(...)/Err(...), or propagate it with `return Err(...)`.",
+        ),
+        "unresolved" => Some(
+            "Define the referenced symbol (type, state/variant, method, or module) before end-of-source, or remove the reference.",
         ),
         "lex-error" => Some("Fix the invalid character or token at the reported position."),
         "parse-error" => Some(

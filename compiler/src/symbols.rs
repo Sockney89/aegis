@@ -1,0 +1,413 @@
+//! S5: the live symbol table and reference collector.
+//!
+//! The table is the streaming compiler's incremental registry of *definitions*:
+//! structs, states (and their variants), impl methods, and module tags. It only
+//! grows; never forgets. A reference `SymRef` collected from an AST item is
+//! `resolves`-checked against the table so a stream can answer "is this symbol
+//! defined yet?" at every ingest without re-running full semantic analysis.
+//!
+//! Lookups that fail produce an *unresolved placeholder*: non-fatal while the
+//! stream is live (SUSPENDED), promoted to a hard error only at end-of-source
+//! (S5 `stream.rs` `eos`). The table deliberately mirrors analysis semantics:
+//! builtin types/STATUS methods are never "missing", and method names register
+//! under their impl target struct as soon as the impl chunk arrives, so a
+//! method call on `self` resolves the moment its defining impl is seen.
+
+use crate::ast::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+/// Builtin type names that never need a definition (never emitted as refs).
+pub const BUILTIN_TYPES: &[&str] = &["Int", "Float", "String", "Bool", "Empty", "Error", "Self"];
+
+/// Builtin / pseudo methods that are not user symbols (never emitted as refs).
+pub const BUILTIN_METHODS: &[&str] = &["length", "append", "insert", "contains", "transition"];
+
+/// A symbol reference collected from an item: the smallest unit the live table
+/// can answer "defined yet?" for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SymRef {
+    /// A named struct type use (`Type::Named`, struct-init, impl target).
+    Type(String),
+    /// A `State::Variant` (or bare `State`) reference.
+    /// `variant: None` means the state itself is referenced, not a variant.
+    State { state: String, variant: Option<String> },
+    /// A method call on a statically-known receiver (`self.<name>()` or a
+    /// named-struct-typed parameter/on-handler binding).
+    Method { on: String, name: String },
+    /// `import @<module>` — resolves once an `@module <name>` tag arrives.
+    Module(String),
+}
+
+impl SymRef {
+    /// Stable category label used for diagnostics and the SUSPENDED missing list.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            SymRef::Type(_) => "type",
+            SymRef::State { .. } => "state",
+            SymRef::Method { .. } => "method",
+            SymRef::Module(_) => "module",
+        }
+    }
+
+    /// Display name (symbol part, without the category), e.g. `S.pow()`.
+    pub fn symbol(&self) -> String {
+        match self {
+            SymRef::Type(n) => n.clone(),
+            SymRef::State { state, variant } => match variant {
+                Some(v) => format!("{}::{}", state, v),
+                None => state.clone(),
+            },
+            SymRef::Method { on, name } => format!("{}.{}()", on, name),
+            SymRef::Module(m) => format!("@{}", m),
+        }
+    }
+
+    /// Dedup key for the missing-implementation list.
+    pub fn key(&self) -> (String, String) {
+        (self.kind().to_string(), self.symbol())
+    }
+}
+
+/// A reference + the best position we can attribute it to (the enclosing
+/// statement line/col and NodeID, since expressions do not yet carry spans).
+#[derive(Debug, Clone)]
+pub struct RefSite {
+    pub reference: SymRef,
+    pub line: usize,
+    pub col: usize,
+    pub node: Option<NodeId>,
+}
+
+/// The live registry of definitions. Grows monotonically across ingests.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SymbolTable {
+    pub structs: HashSet<String>,
+    pub states: HashMap<String, HashSet<String>>,
+    pub methods: HashMap<String, HashSet<String>>,
+    pub modules: HashSet<String>,
+}
+
+impl SymbolTable {
+    /// Registers every definition introduced by one top-level item. Method
+    /// names are registered under their impl target even if the struct has not
+    /// been seen yet (declaration-before-use is not guaranteed mid-edit).
+    pub fn register_item(&mut self, item: &Item) {
+        match item {
+            Item::ModuleTag(m) => {
+                self.modules.insert(m.name.clone());
+            }
+            Item::Struct(s) => {
+                self.structs.insert(s.name.clone());
+            }
+            Item::State(s) => {
+                self.states
+                    .entry(s.name.clone())
+                    .or_default()
+                    .extend(s.variants.clone());
+            }
+            Item::Impl(im) => {
+                self.methods
+                    .entry(im.target.clone())
+                    .or_default()
+                    .extend(im.methods.iter().map(|m| m.name.clone()));
+            }
+            Item::Import(_) => {}
+        }
+    }
+
+    /// Whether a symbol reference can currently be satisfied.
+    pub fn resolves(&self, r: &SymRef) -> bool {
+        match r {
+            SymRef::Type(n) => self.structs.contains(n),
+            SymRef::State { state, variant } => match self.states.get(state) {
+                Some(vs) => variant.as_ref().map(|v| vs.contains(v)).unwrap_or(true),
+                None => false,
+            },
+            SymRef::Method { on, name } => self
+                .methods
+                .get(on)
+                .map(|ms| ms.contains(name))
+                .unwrap_or(false),
+            SymRef::Module(m) => self.modules.contains(m),
+        }
+    }
+}
+
+/// Collects every symbol reference in one top-level item, with positions.
+pub fn collect_refs(item: &Item) -> Vec<RefSite> {
+    let mut out = Vec::new();
+    match item {
+        Item::ModuleTag(_) => {}
+        Item::Import(i) => out.push(RefSite {
+            reference: SymRef::Module(i.module.clone()),
+            line: i.line,
+            col: i.col,
+            node: None,
+        }),
+        Item::Struct(s) => {
+            let pos = (s.line, s.col);
+            for f in &s.fields {
+                walk_type(&f.ty, pos, None, &mut out);
+            }
+        }
+        Item::State(_) => {}
+        Item::Impl(im) => {
+            out.push(RefSite { reference: SymRef::Type(im.target.clone()), line: im.line, col: im.col, node: None });
+            if let Some(gate) = &im.state {
+                let (state, variant) = match gate.split_once("::") {
+                    Some((a, b)) => (a.to_string(), Some(b.to_string())),
+                    None => (gate.clone(), None),
+                };
+                out.push(RefSite {
+                    reference: SymRef::State { state, variant },
+                    line: im.line,
+                    col: im.col,
+                    node: None,
+                });
+            }
+            for m in &im.methods {
+                let mpos = (m.line, m.col);
+                let node = Some(m.id);
+                for p in &m.params {
+                    walk_type(&p.ty, mpos, node, &mut out);
+                }
+                if let Some(t) = &m.ret_ty {
+                    walk_type(t, mpos, node, &mut out);
+                }
+                // self is the impl target; named-struct-typed params are
+                // additional receivers we can resolve method calls on mid-stream.
+                let mut r = HashMap::new();
+                r.insert("self".to_string(), im.target.clone());
+                for p in &m.params {
+                    if let Some(n) = named_struct_ty(&p.ty) {
+                        r.insert(p.name.clone(), n);
+                    }
+                }
+                if let Some(req) = &m.requires {
+                    walk_expr(req, &r, mpos, node, &mut out);
+                }
+                if let Some(ens) = &m.ensures {
+                    walk_expr(ens, &r, mpos, node, &mut out);
+                }
+                for s in &m.body {
+                    walk_stmt(s, &mut r, mpos, node, &mut out);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn named_struct_ty(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Named(n) if !BUILTIN_TYPES.contains(&n.as_str()) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+fn split_path(s: &str) -> Option<(&str, Option<&str>)> {
+    s.split_once("::").map(|(a, b)| (a, Some(b)))
+}
+
+fn walk_type(ty: &Type, pos: (usize, usize), node: Option<NodeId>, out: &mut Vec<RefSite>) {
+    match ty {
+        Type::Named(n) => {
+            if !BUILTIN_TYPES.contains(&n.as_str()) {
+                out.push(RefSite { reference: SymRef::Type(n.clone()), line: pos.0, col: pos.1, node });
+            }
+        }
+        Type::Option(t) | Type::List(t) => walk_type(t, pos, node, out),
+        Type::Result(t, e) => {
+            walk_type(t, pos, node, out);
+            walk_type(e, pos, node, out);
+        }
+        Type::Map(k, v) => {
+            walk_type(k, pos, node, out);
+            walk_type(v, pos, node, out);
+        }
+    }
+}
+
+fn walk_stmt(
+    stmt: &Stmt,
+    receivers: &mut HashMap<String, String>,
+    fallback: (usize, usize),
+    fallback_node: Option<NodeId>,
+    out: &mut Vec<RefSite>,
+) {
+    match stmt {
+        Stmt::Let(l) => {
+            let pos = (l.line, l.col);
+            let node = Some(l.id);
+            if let Some(t) = &l.ty {
+                walk_type(t, pos, node, out);
+            }
+            walk_expr(&l.value, receivers, pos, node, out);
+        }
+        Stmt::Assign(a) => {
+            let pos = (a.line, a.col);
+            let node = Some(a.id);
+            walk_expr(&a.target, receivers, pos, node, out);
+            walk_expr(&a.value, receivers, pos, node, out);
+        }
+        Stmt::Return(e, id, line, col) => {
+            let pos = (*line, *col);
+            let node = Some(*id);
+            if let Some(e) = e {
+                walk_expr(e, receivers, pos, node, out);
+            }
+        }
+        Stmt::Emit(e) => {
+            let pos = (e.line, e.col);
+            let node = Some(e.id);
+            walk_expr(&e.event, receivers, pos, node, out);
+        }
+        Stmt::On(o) => {
+            let pos = (o.line, o.col);
+            let node = Some(o.id);
+            for p in &o.params {
+                walk_type(&p.ty, pos, node, out);
+            }
+            let mut r = receivers.clone();
+            for p in &o.params {
+                if let Some(n) = named_struct_ty(&p.ty) {
+                    r.insert(p.name.clone(), n);
+                }
+            }
+            for s in &o.body {
+                walk_stmt(s, &mut r, pos, node, out);
+            }
+        }
+        Stmt::Loop(l) => {
+            let pos = (l.line, l.col);
+            let node = Some(l.id);
+            if let Some(it) = &l.iterable {
+                walk_expr(it, receivers, pos, node, out);
+            }
+            for s in &l.body {
+                walk_stmt(s, receivers, pos, node, out);
+            }
+        }
+        Stmt::If(f) => {
+            let pos = (f.line, f.col);
+            let node = Some(f.id);
+            walk_expr(&f.condition, receivers, pos, node, out);
+            for s in &f.then_body {
+                walk_stmt(s, receivers, pos, node, out);
+            }
+            if let Some(e) = &f.else_body {
+                for s in e {
+                    walk_stmt(s, receivers, pos, node, out);
+                }
+            }
+        }
+        Stmt::Match(ms) => {
+            let pos = (ms.line, ms.col);
+            let node = Some(ms.id);
+            walk_expr(&ms.value, receivers, pos, node, out);
+            for arm in &ms.arms {
+                walk_expr(&arm.pattern, receivers, pos, node, out);
+                for s in &arm.body {
+                    walk_stmt(s, receivers, pos, node, out);
+                }
+            }
+        }
+        Stmt::Expr(e, id, line, col) => {
+            let pos = (*line, *col);
+            let node = Some(*id);
+            walk_expr(e, receivers, pos, node, out);
+        }
+        Stmt::Transition(e) => {
+            // No dedicated statement span: fall back to the method's position.
+            walk_expr(e, receivers, fallback, fallback_node, out);
+        }
+        Stmt::Break | Stmt::Continue => {}
+    }
+}
+
+fn walk_expr(
+    expr: &Expr,
+    receivers: &HashMap<String, String>,
+    pos: (usize, usize),
+    node: Option<NodeId>,
+    out: &mut Vec<RefSite>,
+) {
+    match expr {
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) => {}
+        Expr::Ident(name) => {
+            if let Some((state, variant)) = split_path(name) {
+                out.push(RefSite {
+                    reference: SymRef::State {
+                        state: state.to_string(),
+                        variant: variant.map(|v| v.to_string()),
+                    },
+                    line: pos.0,
+                    col: pos.1,
+                    node,
+                });
+            }
+        }
+        Expr::Old(inner) => walk_expr(inner, receivers, pos, node, out),
+        Expr::Ok(p) | Expr::Err(p) => {
+            if let Some(p) = p {
+                walk_expr(p, receivers, pos, node, out);
+            }
+        }
+        Expr::Unary(_op, e) => walk_expr(e, receivers, pos, node, out),
+        Expr::Binary(_op, l, r) => {
+            walk_expr(l, receivers, pos, node, out);
+            walk_expr(r, receivers, pos, node, out);
+        }
+        Expr::Call(callee, args) => {
+            walk_expr(callee, receivers, pos, node, out);
+            for a in args {
+                walk_expr(a, receivers, pos, node, out);
+            }
+        }
+        Expr::Field(base, _fname) => walk_expr(base, receivers, pos, node, out),
+        Expr::MethodCall(base, name, args) => {
+            if !BUILTIN_METHODS.contains(&name.as_str()) {
+                if let Expr::Ident(r) = base.as_ref() {
+                    if let Some(on) = receivers.get(r) {
+                        out.push(RefSite {
+                            reference: SymRef::Method { on: on.clone(), name: name.clone() },
+                            line: pos.0,
+                            col: pos.1,
+                            node,
+                        });
+                    }
+                }
+            }
+            for a in args {
+                walk_expr(a, receivers, pos, node, out);
+            }
+        }
+        Expr::StructInit(name, fields) => {
+            out.push(RefSite {
+                reference: SymRef::Type(name.clone()),
+                line: pos.0,
+                col: pos.1,
+                node,
+            });
+            for (_fname, e) in fields {
+                walk_expr(e, receivers, pos, node, out);
+            }
+        }
+        Expr::List(items) => {
+            for it in items {
+                walk_expr(it, receivers, pos, node, out);
+            }
+        }
+        Expr::Map(kvs) => {
+            for (k, v) in kvs {
+                walk_expr(k, receivers, pos, node, out);
+                walk_expr(v, receivers, pos, node, out);
+            }
+        }
+        Expr::Index(base, idx) => {
+            walk_expr(base, receivers, pos, node, out);
+            walk_expr(idx, receivers, pos, node, out);
+        }
+    }
+}

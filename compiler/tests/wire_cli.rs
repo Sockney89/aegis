@@ -40,7 +40,9 @@ fn one_schema_chunk_per_top_level_item() {
         let chunks = chunks_of_fixture(name);
         assert!(!chunks.is_empty(), "{} must produce chunks", name);
         for c in &chunks {
-            let (schema, _) = wire::decode(c).expect("decode chunk");
+            let (schema, Some(_item)) = wire::decode(c).expect("decode chunk") else {
+                panic!("item chunk must not decode as EoS: {}", c);
+            };
             assert_eq!(schema, wire::SCHEMA_VERSION, "schema version field: {}", c);
         }
     }
@@ -50,7 +52,9 @@ fn one_schema_chunk_per_top_level_item() {
 fn decode_reencode_is_identity_on_the_wire() {
     for name in ["examples/demo.aegis", "tests/e2e/test.aegis"] {
         for c in chunks_of_fixture(name) {
-            let (_schema, item) = wire::decode(&c).expect("decode chunk");
+            let (_schema, Some(item)) = wire::decode(&c).expect("decode chunk") else {
+                panic!("item chunk must not decode as EoS: {}", c);
+            };
             let re = wire::encode(&item).expect("re-encode chunk");
             assert_eq!(c, re, "decode(encode(x)) == x on the wire for {}: {}", name, c);
         }

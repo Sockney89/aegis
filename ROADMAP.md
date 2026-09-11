@@ -132,9 +132,12 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] EoS-gated materialization + explicit `SYNC` snapshot: `--sync` writes `.aegis/sync.json` (portable forward-slash file paths, item counts; atomic tmp+rename); EoS gating lands with S5
 
 ### S5 - Live Symbol Table & EoS
-- [ ] Live Symbol Table with Unresolved placeholders; non-fatal resolution warnings
-- [ ] SUSPENDED state freeze with missing-implementation list
-- [ ] EoS validation: unresolved symbols + cross-module requires/ensures
+- [x] Live Symbol Table with Unresolved placeholders; non-fatal resolution warnings: `src/symbols.rs` `SymbolTable` (structs/states/methods/modules) + `collect_refs` AST walker (typed params, `self`/Named-param receivers, `State::Variant`/gate refs, `import @m`); every mid-stream report carries `code: unresolved` + `severity: warning`, cleared the moment the defining chunk arrives (retro-satisfaction scan on ingest)
+- [x] SUSPENDED state freeze with missing-implementation list: `src/stream.rs` `StreamCompiler` freeze/resume — `StreamSnapshot` (schema 1, `phase: SUSPENDED|EOS`, items, symbol table, dedup missing list with ref-counts `{items, checks}`), serde round-trip pinned by test
+- [x] EoS validation: unresolved symbols + cross-module requires/ensures: `eos()` promotes remaining missing to hard `error` (exit 1, `phase: eos`), then runs the full semantic pass over the accumulated cross-module program (imports, on-handler receivers, state variants) before codegen
+- [x] `compiler --stream [file]` harness: reads `{"schema":1,"item":?}` JSON-lines (explicit `"item":null` = EoS, EOF fallback), per-item live reports, then batch pipeline at EoS (`finish_analysis`); `--json` diagnostics gained `severity` (batch emitters unchanged, `repair.rs` ignores unknown keys)
+- [x] Codegen fix unlocked by multi-impl streaming: methods are now declared before any body is filled (`declare_method` + `fill_method` in `src/codegen.rs`), so a method may call one from a later impl block (previously "unknown method 'G::pow'"); existing declare-then-fill event/entry pattern preserved
+- [x] `cargo test` now 99 tests (52 unit incl. wire EoS-marker + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter + 5 wal + 6 wire_cli + 5 materialize + 12 stream) — S5 adds the 12-test stream suite plus the EoS-gating tests (unit counts includes 1 wire EoS-marker round-trip)
 
 ### S6 - Daemon
 - [ ] `--daemon` WS server (single-writer compile thread)

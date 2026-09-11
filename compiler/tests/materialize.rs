@@ -64,6 +64,35 @@ fn feed(mat: &mut materialize::Materializer, items: &[ast::Item]) {
 }
 
 #[test]
+fn eos_marker_gates_materialization() {
+    let root = tmp_ws("eos_gate");
+    let mut mat = materialize::Materializer::new(&root);
+
+    // an EoS chunk decodes to no item (end-of-source marker)
+    let mut chunks = vec![chunk(&struct_item("Standalone"))];
+    chunks.push("{\"schema\":1,\"item\":null}".to_string());
+    let mut parsed_items = 0;
+    for c in &chunks {
+        match materialize::parse_stream_chunk(c).expect("parse stream chunk") {
+            None => {}
+            Some(item) => {
+                mat.ingest(item);
+                parsed_items += 1;
+            }
+        }
+    }
+    assert_eq!(parsed_items, 1);
+
+    // gating: nothing is written until EoS is raised
+    assert!(!root.join("src").join("root.ag").exists(), "must stay SUSPENDED before EoS");
+
+    let files = mat.eos().expect("materialize on EoS");
+    assert_eq!(files.len(), 1);
+    assert!(root.join("src").join("root.ag").exists(), "EoS must materialize the buffered items");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn untagged_items_land_in_root_until_first_tag() {
     let root = tmp_ws("root_file");
     let mut mat = materialize::Materializer::new(&root);

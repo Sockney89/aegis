@@ -3,6 +3,11 @@
 //! One wire chunk = schema version + one top-level `Item` (the parser already
 //! assigns NodeIds during construction). Consumers on the streaming side (S6)
 //! emit one chunk per line so a stream is a JSON-lines document.
+//!
+//! `item: null` is the end-of-source (EoS) marker: a chunk that carries no
+//! item. Streams close with it; aegis-mat materializes when it arrives
+//! (S5 EoS-gated materialization), and `compiler --stream` runs the full
+//! semantic + codegen pipeline at that point.
 
 use crate::ast::{Item, Program};
 use serde::{Deserialize, Serialize};
@@ -13,19 +18,26 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireChunk {
     pub schema: u32,
-    pub item: Item,
+    pub item: Option<Item>,
 }
 
 /// Encodes one top-level item as a canonical single-line JSON chunk.
 pub fn encode(item: &Item) -> Result<String, String> {
-    let chunk = WireChunk { schema: SCHEMA_VERSION, item: item.clone() };
+    let chunk = WireChunk { schema: SCHEMA_VERSION, item: Some(item.clone()) };
     serde_json::to_string(&chunk).map_err(|e| format!("wire: encode: {}", e))
 }
 
-/// Decodes one chunk, returning the schema version alongside the item.
-/// (Used by the streaming consumer in S6; only unit tests exercise it today.)
+/// Encodes the end-of-source marker chunk (`{"schema":N,"item":null}`).
 #[allow(dead_code)]
-pub fn decode(s: &str) -> Result<(u32, Item), String> {
+pub fn encode_eos() -> Result<String, String> {
+    let chunk = WireChunk { schema: SCHEMA_VERSION, item: None };
+    serde_json::to_string(&chunk).map_err(|e| format!("wire: encode eos: {}", e))
+}
+
+/// Decodes one chunk, returning the schema version alongside the item
+/// (`None` for the EoS marker).
+#[allow(dead_code)]
+pub fn decode(s: &str) -> Result<(u32, Option<Item>), String> {
     let chunk: WireChunk =
         serde_json::from_str(s).map_err(|e| format!("wire: decode: {}", e))?;
     Ok((chunk.schema, chunk.item))
@@ -60,6 +72,9 @@ mod tests {
         let text = encode(&item).expect("encode");
         let (ver, decoded) = decode(&text).expect("decode");
         assert_eq!(ver, SCHEMA_VERSION);
+        let Some(decoded) = decoded else {
+            panic!("item chunk must not decode as EoS");
+        };
         let text2 = encode(&decoded).expect("re-encode");
         assert_eq!(text, text2, "decode(encode(x)) must re-encode identically");
     }
@@ -71,9 +86,21 @@ mod tests {
     }
 
     #[test]
+    fn eos_marker_roundtrips_as_null_item() {
+        let text = encode_eos().expect("encode eos");
+        assert_eq!(text, "{\"schema\":1,\"item\":null}");
+        let (ver, item) = decode(&text).expect("decode eos");
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert!(item.is_none(), "EoS chunk must carry no item");
+    }
+
+    #[test]
     fn decode_rejects_garbage() {
         assert!(decode("not json").is_err());
-        assert!(decode("{\"schema\":1}").is_err());
         assert!(decode("{\"schema\":1,\"item\":{\"NoSuchKind\":null}}").is_err());
+        // `item` missing decodes leniently to the EoS marker (serde Option)
+        let (ver, item) = decode("{\"schema\":1}").expect("lenient eos");
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert!(item.is_none());
     }
 }

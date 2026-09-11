@@ -1,7 +1,9 @@
-//! aegis-mat: S4 materializer.
+//! aegis-mat: S4 materializer with S5 EoS gating.
 //!
 //! Reads a JSON-lines wire stream (`compiler --ast-json` chunks) from stdin and
 //! materializes it into the workspace: `src/<module>.ag`, untagged -> `src/root.ag`.
+//! Materialization is gated on an explicit EoS marker chunk (`{"schema":N,"item":null}`);
+//! without one, EOF is treated as an implicit end-of-source.
 //! With `--sync` it also writes an explicit SYNC snapshot manifest.
 //!
 //! Usage: aegis-mat <workspace-dir> [--sync] < stream.jsonl
@@ -46,22 +48,26 @@ fn main() {
 
     let mut mat = materialize::Materializer::new(std::path::Path::new(&root));
     let mut ingested = 0usize;
+    let mut eos_seen = false;
     for line in input.lines() {
         if line.trim().is_empty() {
             continue;
         }
-        let item = match materialize::parse_chunk(line) {
-            Ok(item) => item,
+        match materialize::parse_stream_chunk(line) {
+            Ok(None) => { eos_seen = true; }
+            Ok(Some(item)) => { mat.ingest(item); ingested += 1; }
             Err(e) => {
                 eprintln!("aegis-mat: {}", e);
                 exit(1);
             }
-        };
-        mat.ingest(item);
-        ingested += 1;
+        }
     }
 
-    let files = match mat.materialize() {
+    if !eos_seen {
+        eprintln!("aegis-mat: stream ended without explicit EoS marker (treating EOF as end-of-source)");
+    }
+
+    let files = match mat.eos() {
         Ok(files) => files,
         Err(e) => {
             eprintln!("aegis-mat: {}", e);
@@ -69,14 +75,11 @@ fn main() {
         }
     };
 
-    match sync {
-        true => {
-            if let Err(e) = mat.write_sync_manifest(&files) {
-                eprintln!("aegis-mat: {}", e);
-                exit(1);
-            }
+    if sync {
+        if let Err(e) = mat.write_sync_manifest(&files) {
+            eprintln!("aegis-mat: {}", e);
+            exit(1);
         }
-        false => {}
     }
 
     println!("materialized {} item(s) into {} module file(s)", ingested, files.len());

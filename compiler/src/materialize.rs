@@ -96,6 +96,12 @@ impl Materializer {
         Ok(files)
     }
 
+    /// End-of-source: materialize and write all accumulated module files.
+    /// Returns the files written (empty if nothing was ingested).
+    pub fn eos(&mut self) -> Result<Vec<ModuleFile>, String> {
+        self.materialize()
+    }
+
     /// Explicit SYNC snapshot: durably records the set of module files that the
     /// current materialization produced (the "latest known-good view").
     pub fn write_sync_manifest(&self, files: &[ModuleFile]) -> Result<(), String> {
@@ -138,17 +144,25 @@ impl Materializer {
     }
 }
 
-/// Parses one JSON-lines chunk (`{"schema":N,"item":{...}}`) into an `Item`.
-pub fn parse_chunk(line: &str) -> Result<Item, String> {
+/// Parses one JSON-lines chunk (`{"schema":N,"item":{...}}` or the end-of-
+/// source marker `{"schema":N,"item":null}`). Returns `None` for EoS.
+pub fn parse_stream_chunk(line: &str) -> Result<Option<Item>, String> {
     #[derive(Deserialize)]
     struct Chunk {
         #[serde(rename = "schema")]
         _schema: u32,
-        item: Item,
+        item: Option<Item>,
     }
     let chunk: Chunk =
         serde_json::from_str(line).map_err(|e| format!("materialize: chunk: {}", e))?;
     Ok(chunk.item)
+}
+
+/// Parses a chunk that is expected to carry an item (errors on EoS).
+#[allow(dead_code)]
+pub fn parse_chunk(line: &str) -> Result<Item, String> {
+    parse_stream_chunk(line)?
+        .ok_or_else(|| "materialize: expected an item chunk, got end-of-source".into())
 }
 
 fn now_unix() -> u64 {

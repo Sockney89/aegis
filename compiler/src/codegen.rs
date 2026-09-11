@@ -424,9 +424,10 @@ block_terminated: false,
     }
 
     fn compile_items(&mut self, program: &'p Program) -> Result<(), String> {
-        // Declare every event handler before any body is lowered: methods emit
-        // events, and handler bodies may call methods, so each direction needs
-        // its callee to exist first. Handler bodies are filled in afterwards.
+        // Declare every event handler and every method before any body is
+        // lowered: methods emit events, call other methods (possibly defined
+        // in a later impl block), and report state -- each direction needs its
+        // callee to exist first. Bodies are filled in afterwards.
         let mut pending: Vec<(FunctionValue<'ctx>, crate::ast::OnStmt)> = Vec::new();
         for item in &program.items {
             if let Item::Impl(im) = item {
@@ -436,7 +437,14 @@ block_terminated: false,
         for item in &program.items {
             if let Item::Impl(im) = item {
                 for m in &im.methods {
-                    self.compile_method(im, m)?;
+                    self.declare_method(im, m)?;
+                }
+            }
+        }
+        for item in &program.items {
+            if let Item::Impl(im) = item {
+                for m in &im.methods {
+                    self.fill_method(im, m)?;
                 }
             }
         }
@@ -715,7 +723,9 @@ block_terminated: false,
         Ok(())
     }
 
-    fn compile_method(&mut self, im: &'p ImplDef, m: &'p Method) -> Result<(), String> {
+    /// Pass 1: register the method's ABI + function symbol so any other method
+    /// (in this or a later impl block) can already call it by name.
+    fn declare_method(&mut self, im: &'p ImplDef, m: &'p Method) -> Result<(), String> {
         let struct_name = im.target.clone();
         let base = format!("aegis_{}_{}", struct_name, m.name);
         let mut fn_name = base.clone();
@@ -773,6 +783,23 @@ block_terminated: false,
             .insert(format!("{}::{}", struct_name, m.name), fnv);
         self.method_returns
             .insert(format!("{}::{}", struct_name, m.name), ret_rt.clone());
+        Ok(())
+    }
+
+    /// Pass 2: lower a declared method's body.
+    fn fill_method(&mut self, im: &'p ImplDef, m: &'p Method) -> Result<(), String> {
+        let struct_name = im.target.clone();
+        let key = format!("{}::{}", struct_name, m.name);
+        let fnv = self
+            .method_fns
+            .get(&key)
+            .copied()
+            .ok_or_else(|| format!("codegen: method '{}' was never declared", key))?;
+        let ret_rt = self.method_returns.get(&key).cloned().unwrap_or(None);
+        let is_agg = ret_rt.as_ref().is_some_and(|rt| match rt {
+            RType::Result(_, _) | RType::Option(_) | RType::Named(_) => true,
+            _ => false,
+        });
 
         self.begin_function(fnv);
         if is_agg {
