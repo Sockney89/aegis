@@ -394,6 +394,33 @@ impl Parser {
             }
             TokenKind::On => self.parse_on(),
             TokenKind::Loop => self.parse_loop(),
+            TokenKind::While => {
+                // `while cond { body }` desugars to `loop { if !cond { break } body }`
+                let t = self.peek().clone();
+                let id = self.nodes.fresh();
+                self.expect(&TokenKind::While)?;
+                let cond = self.parse_head_expr()?;
+                self.expect(&TokenKind::LBrace)?;
+                let mut body = self.parse_stmt_block_until_rbrace()?;
+                self.expect(&TokenKind::RBrace)?;
+                let guard = Stmt::If(crate::ast::IfStmt {
+                    id: self.nodes.fresh(),
+                    condition: Expr::Unary(UnaryOp::Not, Box::new(cond)),
+                    then_body: vec![Stmt::Break],
+                    else_body: None,
+                    line: t.line,
+                    col: t.col,
+                });
+                body.insert(0, guard);
+                Ok(Stmt::Loop(LoopStmt {
+                    id,
+                    item: None,
+                    iterable: None,
+                    body,
+                    line: t.line,
+                    col: t.col,
+                }))
+            }
             TokenKind::If => self.parse_if(),
             TokenKind::Match => self.parse_match(),
             TokenKind::Break => {
@@ -449,8 +476,21 @@ impl Parser {
             if self.advance_if(&TokenKind::In) {
                 self.suppress_struct_init = true;
                 let iterable = self.parse_expr();
-                self.suppress_struct_init = false;
-                let iterable = iterable?;
+                let mut iterable = match iterable {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.suppress_struct_init = false;
+                        return Err(e);
+                    }
+                };
+                // `loop i in a..b { }` — a bounded integer range iterable
+                if self.advance_if(&TokenKind::DotDot) {
+                    let upper = self.parse_expr();
+                    self.suppress_struct_init = false;
+                    iterable = Expr::Range(Box::new(iterable), Box::new(upper?));
+                } else {
+                    self.suppress_struct_init = false;
+                }
                 self.expect(&TokenKind::LBrace)?;
                 let body = self.parse_stmt_block_until_rbrace()?;
                 self.expect(&TokenKind::RBrace)?;
@@ -476,7 +516,7 @@ impl Parser {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
         self.expect(&TokenKind::If)?;
-        let condition = self.parse_expr()?;
+        let condition = self.parse_head_expr()?;
         self.expect(&TokenKind::LBrace)?;
         let then_body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
@@ -508,7 +548,7 @@ impl Parser {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
         self.expect(&TokenKind::Match)?;
-        let value = self.parse_expr()?;
+        let value = self.parse_head_expr()?;
         self.expect(&TokenKind::LBrace)?;
         let mut arms = Vec::new();
         self.skip_newlines();
@@ -564,6 +604,16 @@ impl Parser {
 
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
         self.parse_or()
+    }
+
+    /// Parses a control-flow head expression (`if`/`while`/`match` scrutinee or
+    /// loop iterable) where the following `{` opens a block, so a trailing
+    /// `Ident` must NOT be read as a struct literal.
+    fn parse_head_expr(&mut self) -> Result<Expr, ParseError> {
+        self.suppress_struct_init = true;
+        let r = self.parse_expr();
+        self.suppress_struct_init = false;
+        r
     }
 
     fn parse_or(&mut self) -> Result<Expr, ParseError> {

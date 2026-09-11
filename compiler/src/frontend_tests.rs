@@ -277,3 +277,33 @@ fn compound_assignment_desugars_to_read_modify_write() {
         "x += 1 should desugar to x = x + 1"
     );
 }
+
+
+#[test]
+fn while_desugars_to_guarded_loop() {
+    let program = parse_source("impl S { fn f(mut self) { while n < 3 { n += 1 } } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Loop(l) = &im.methods[0].body[0] else { panic!("loop") };
+    assert!(l.item.is_none() && l.iterable.is_none(), "while lowers to a bare loop");
+    // first body statement is the injected if !cond { break } guard
+    let crate::ast::Stmt::If(g) = &l.body[0] else { panic!("guard") };
+    assert!(matches!(&g.condition, crate::ast::Expr::Unary(crate::ast::UnaryOp::Not, _)));
+    assert!(matches!(&g.then_body[0], crate::ast::Stmt::Break));
+}
+
+#[test]
+fn range_iterable_parses() {
+    let program = parse_source("impl S { fn f(mut self) { loop i in 0..n { } } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Loop(l) = &im.methods[0].body[0] else { panic!("loop") };
+    assert_eq!(l.item.as_deref(), Some("i"));
+    assert!(matches!(&l.iterable, Some(crate::ast::Expr::Range(_, _))));
+}
+
+#[test]
+fn if_condition_is_not_a_struct_literal() {
+    // regression: if flag { must parse as a condition, not lag { init
+    let program = parse_source("impl S { fn f(mut self) { if flag { } } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    assert!(matches!(&im.methods[0].body[0], crate::ast::Stmt::If(_)));
+}

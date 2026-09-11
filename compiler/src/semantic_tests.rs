@@ -323,3 +323,17 @@ fn allows_string_le_ge_and_float_mod() {
     let diags = analyze_full(src);
     assert!(diags.is_empty(), "string le/ge + float mod should type-check: {:?}", diags);
 }
+
+
+#[test]
+fn range_binds_item_to_int() {
+    // a range loop is well-formed; the item is an Int (no diagnostics).
+    let ok = analyze_full("struct S { }\nimpl S { fn f(mut self) { loop i in 0..3 { let j = i + 1 } } }");
+    assert!(ok.is_empty(), "{:?}", ok);
+}
+
+#[test]
+fn string_index_types_as_string() {
+    let ok = analyze_full("struct S { }\nimpl S { fn f(mut self) { let c = \"abc\"[0] } }");
+    assert!(ok.is_empty(), "{:?}", ok);
+}

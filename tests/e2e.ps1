@@ -99,4 +99,23 @@ if ($fizz -ne "1,2,Fizz,4,Buzz,Fizz,7,8,Fizz,Buzz,11,Fizz,13,14,FizzBuzz") {
     throw "fizzbuzz.exe unexpected output: $fizz"
 }
 
-Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0, event loop ok + abort, L1 emit-exe hello+fizzbuzz)"
+# --- L2 scenario: word-count (string iteration) + graph/range/while traversal ---
+
+$wcExe = Join-Path $tmp "wordcount.exe"
+Remove-Item $wcExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\wordcount.aegis") --emit-exe $wcExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (wordcount.aegis) failed" }
+$wcOut = & $wcExe
+if ($LASTEXITCODE -ne 0) { throw "wordcount.exe failed with exit $LASTEXITCODE" }
+if ($wcOut -ne "words=9") { throw "wordcount.exe unexpected output: $wcOut" }
+
+$gExe = Join-Path $tmp "graph.exe"
+Remove-Item $gExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\graph.aegis") --emit-exe $gExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (graph.aegis) failed" }
+$gOut = & $gExe
+if ($LASTEXITCODE -ne 0) { throw "graph.exe failed with exit $LASTEXITCODE" }
+$g = ($gOut -join ",")
+if ($g -ne "even<10 sum=20,down from 5=5,max=9") { throw "graph.exe unexpected output: $g" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph)"

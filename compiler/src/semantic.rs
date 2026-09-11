@@ -460,15 +460,31 @@ impl Analyzer {
             Stmt::Loop(l) => match &l.item {
                 Some(item) => {
                     let mut inner = Scope::new(Some(Box::new(scope.clone())));
-                    let elem = l
-                        .iterable
-                        .as_ref()
-                        .map(|e| self.check_expr(e, scope, ret_ty, target, gated))
-                        .flatten()
-                        .unwrap_or(RType::Any);
-                    let elem_ty = match elem {
-                        RType::List(inner) => *inner,
-                        _ => RType::Any,
+                    let elem_ty = match &l.iterable {
+                        Some(Expr::Range(lo, hi)) => {
+                            for e in [lo.as_ref(), hi.as_ref()] {
+                                match self.check_expr(e, scope, ret_ty, target, gated) {
+                                    None | Some(RType::Any) | Some(RType::Int) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("range bounds must be Int, got {:?}", other),
+                                    ),
+                                }
+                            }
+                            RType::Int
+                        }
+                        other => {
+                            let elem = other
+                                .as_ref()
+                                .map(|e| self.check_expr(e, scope, ret_ty, target, gated))
+                                .flatten()
+                                .unwrap_or(RType::Any);
+                            match elem {
+                                RType::List(inner) => *inner,
+                                RType::Str => RType::Str,
+                                _ => RType::Any,
+                            }
+                        }
                     };
                     inner.push(item.clone(), elem_ty, false);
                     for s in &l.body {
@@ -820,8 +836,13 @@ impl Analyzer {
                     RType::List(inner) => *inner,
                     RType::Map(_, v) => *v,
                     RType::Option(inner) => *inner,
+                    RType::Str => RType::Str,
                     _ => RType::Any,
                 }
+            }
+            Expr::Range(_, _) => {
+                self.err_at("type", "range expressions are only valid as loop iterables");
+                RType::Any
             }
         })
     }

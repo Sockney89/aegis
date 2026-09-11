@@ -62,15 +62,20 @@ other level (nothing beyond it is testable by humans otherwise).
 
 The small-language features users hit within minutes of real use.
 
-- [ ] Short-circuit `&&`/`||` (currently eager `and`/`or`)
-- [ ] Compound assignment `+=`, `-=`, ...
-- [ ] `while` condition loop; `loop i in a..b` ranges (lexer already reserves `DotDot`)
+- [x] Short-circuit `&&`/`||` (branch + phi lowering, `sc.rhs`/`sc.join`)
+- [x] Compound assignment `+=`, `-=`, `*=`, `/=`, `%=` (parser desugars to read-modify-write)
+- [x] `while` condition loop (parser desugars to a guarded `loop`); `loop i in a..b`
+      half-open integer ranges (`Expr::Range`, lowered as counter loop)
+- [x] String indexing `s[i]` and iteration `loop c in s` (per-char Strings)
+- [x] Float `%`; string `<=`/`>=` (via the existing comparators + zero-inversion)
 - [ ] Match patterns for Bool/String literals; multiple patterns per arm (`A | B =>`)
 - [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
 - [ ] `?` error-propagation operator + `main` returning `Result`
 - [ ] `const` globals (lexer keyword exists, parser has no rule yet)
-- [ ] Float `%`; string `<=`/`>=`; string iteration (`loop c in s`)
-- Gate: word-count and graph-traversal fixtures written idiomatically
+- Gate: word-count and graph-traversal fixtures written idiomatically — **met**
+      (`examples/wordcount.aegis`, `examples/graph.aegis` in `tests/e2e.ps1`;
+      the `if`/`while`/`match` brace-vs-struct-literal ambiguity was resolved via
+      `parse_head_expr`)
 
 ## L3 - Abstraction & Self-Hosting Stdlib
 

@@ -363,6 +363,11 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             let idx_str = fmt_expr(idx, 0);
             wrap_if(prec > 7, &format!("{}[{}]", recv_str, idx_str))
         }
+        Expr::Range(lo, hi) => {
+            let lo_str = fmt_expr(lo, 1);
+            let hi_str = fmt_expr(hi, 1);
+            wrap_if(prec > 0, &format!("{}..{}", lo_str, hi_str))
+        }
     }
 }
 

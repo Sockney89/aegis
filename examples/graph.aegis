@@ -1,0 +1,45 @@
+struct Graph { }
+
+impl Graph {
+    // sum of even indices in the half-open range lo..hi (ranges + compound assign)
+    fn sum_range(self, lo: Int, hi: Int) -> Int {
+        let mut total = 0
+        loop i in lo..hi {
+            if i % 2 == 0 {
+                total += i
+            }
+        }
+        return total
+    }
+
+    // count down with a while loop; `n` is immutable so we bind a mutable copy
+    fn count_down(self, n: Int) -> Int {
+        let mut remaining = n
+        let mut steps = 0
+        while remaining > 0 {
+            remaining -= 1
+            steps += 1
+        }
+        return steps
+    }
+
+    // traverse a List[Int] by index, returning the maximum (short-circuit guard)
+    fn max_of(self, xs: List[Int]) -> Int {
+        if xs.length() == 0 { return 0 }
+        let mut best = xs[0]
+        let n = xs.length()
+        loop i in 1..n {
+            if xs[i] > best {
+                best = xs[i]
+            }
+        }
+        return best
+    }
+
+    fn main(self) -> Int {
+        println("even<10 sum=" + str(self.sum_range(0, 10)))
+        println("down from 5=" + str(self.count_down(5)))
+        println("max=" + str(self.max_of([3, 9, 1, 7])))
+        return 0
+    }
+}

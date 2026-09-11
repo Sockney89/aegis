@@ -1,0 +1,24 @@
+struct Doc { }
+
+impl Doc {
+    fn words(self, s: String) -> Int {
+        let mut n = 0
+        let mut in_word = false
+        loop c in s {
+            if c == " " {
+                in_word = false
+            } else {
+                if !in_word {
+                    n += 1
+                }
+                in_word = true
+            }
+        }
+        return n
+    }
+
+    fn main(self) -> Int {
+        println("words=" + str(self.words("the quick brown fox jumps over the lazy dog")))
+        return 0
+    }
+}

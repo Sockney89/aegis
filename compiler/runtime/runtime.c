@@ -582,3 +582,17 @@ char *aegis_str_cat(const char *a, const char *b) {
     memcpy(out + la, b, lb + 1);
     return out;
 }
+
+/* char at index i as a fresh 1-char string; empty string out of range. */
+char *aegis_str_char(const char *s, int64_t i) {
+    char *out = (char *)malloc(2);
+    if (out == NULL) {
+        return NULL;
+    }
+    out[0] = '\0';
+    out[1] = '\0';
+    if (s != NULL && i >= 0 && (size_t)i < strlen(s)) {
+        out[0] = s[i];
+    }
+    return out;
+}

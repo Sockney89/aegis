@@ -409,5 +409,9 @@ fn walk_expr(
             walk_expr(base, receivers, pos, node, out);
             walk_expr(idx, receivers, pos, node, out);
         }
+        Expr::Range(lo, hi) => {
+            walk_expr(lo, receivers, pos, node, out);
+            walk_expr(hi, receivers, pos, node, out);
+        }
     }
 }

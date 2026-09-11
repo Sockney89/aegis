@@ -272,6 +272,7 @@ impl<'a> Lexer<'a> {
             "impl" => TokenKind::Impl,
             "fn" => TokenKind::Fn,
             "loop" => TokenKind::Loop,
+            "while" => TokenKind::While,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,
             "if" => TokenKind::If,

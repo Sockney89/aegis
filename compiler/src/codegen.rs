@@ -1361,7 +1361,15 @@ block_terminated: false,
         iterable: &crate::ast::Expr,
         body: &[crate::ast::Stmt],
     ) -> Result<(), String> {
+        // `loop i in lo..hi {}` lowers as a counter loop, not a list walk.
+        if let crate::ast::Expr::Range(lo, hi) = iterable {
+            return self.compile_range_loop(item, lo, hi, body);
+        }
         let (iter_v, iter_rt) = self.lower_expr(iterable)?;
+        // `loop c in s {}` walks a String one char at a time.
+        if matches!(iter_rt, RType::Str) {
+            return self.compile_str_loop(item, iter_v, body);
+        }
         let RType::List(elem_rt) = &iter_rt else {
             return Err(format!(
                 "codegen: 'loop item in' expects a list, got {}",
@@ -1476,6 +1484,227 @@ block_terminated: false,
         let one = i64t.const_int(1, false);
         let i_n = self.builder.build_int_add(i_c, one, "i+1").map_err(|e| e.to_string())?;
         self.builder.build_store(idx_ptr, i_n).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// `loop i in lo..hi { body }` — a half-open counter loop: `i` takes every
+    /// Int value `lo <= i < hi`. Bounds are evaluated once before entry.
+    fn compile_range_loop(
+        &mut self,
+        item: &str,
+        lo: &crate::ast::Expr,
+        hi: &crate::ast::Expr,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let i64t = self.ctx.i64_type();
+        let (lo_v, lo_rt) = self.lower_expr(lo)?;
+        if lo_rt != RType::Int {
+            return Err(format!(
+                "codegen: range lower bound must be Int, got {}",
+                describe_rt(&lo_rt)
+            ));
+        }
+        let (hi_v, hi_rt) = self.lower_expr(hi)?;
+        if hi_rt != RType::Int {
+            return Err(format!(
+                "codegen: range upper bound must be Int, got {}",
+                describe_rt(&hi_rt)
+            ));
+        }
+
+        let idx = self.entry_alloca(i64t.into(), "_ri")?;
+        self.builder
+            .build_store(idx, lo_v.into_int_value())
+            .map_err(|e| e.to_string())?;
+        let upper = self.entry_alloca(i64t.into(), "_rh")?;
+        self.builder
+            .build_store(upper, hi_v.into_int_value())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("loop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("loop.body");
+        let inc_b = self.append_block("loop.inc");
+        let exit = self.append_block("loop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx, "ri")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let h = self
+            .builder
+            .build_load(i64t, upper, "rh")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, h, "rmore")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.move_to(body_b);
+        let iv = self
+            .builder
+            .build_load(i64t, idx, "rv")
+            .map_err(|e| e.to_string())?;
+        let item_slot = self.entry_alloca(i64t.into(), item)?;
+        self.builder.build_store(item_slot, iv).map_err(|e| e.to_string())?;
+        self.define_var(item, item_slot, RType::Int, false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        self.move_to(inc_b);
+        let ci = self
+            .builder
+            .build_load(i64t, idx, "ri")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let ni = self
+            .builder
+            .build_int_add(ci, i64t.const_int(1, false), "ri+1")
+            .map_err(|e| e.to_string())?;
+        self.builder.build_store(idx, ni).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// `loop c in s { body }` — walks a String, binding `c` to a fresh 1-char
+    /// String each iteration (empty never occurs; `i < len` guards it).
+    fn compile_str_loop(
+        &mut self,
+        item: &str,
+        iter_v: BasicValueEnum<'ctx>,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let s_slot = self.entry_alloca(ptr.into(), "_str")?;
+        self.builder
+            .build_store(s_slot, iter_v.into_pointer_value())
+            .map_err(|e| e.to_string())?;
+        let idx = self.entry_alloca(i64t.into(), "_si")?;
+        self.builder
+            .build_store(idx, i64t.const_zero())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("loop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("loop.body");
+        let inc_b = self.append_block("loop.inc");
+        let exit = self.append_block("loop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx, "si")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let sp = self
+            .builder
+            .build_load(ptr, s_slot, "sp")
+            .map_err(|e| e.to_string())?;
+        let len_fn =
+            self.ensure_function("aegis_str_len", vec![ptr.into()], Some(i64t.into()))?;
+        let len = self
+            .builder
+            .build_call(len_fn, &[sp.into()], "slen")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, len, "smore")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.move_to(body_b);
+        let ib = self
+            .builder
+            .build_load(i64t, idx, "si")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let spb = self
+            .builder
+            .build_load(ptr, s_slot, "sp")
+            .map_err(|e| e.to_string())?;
+        let char_fn = self.ensure_function(
+            "aegis_str_char",
+            vec![ptr.into(), i64t.into()],
+            Some(ptr.into()),
+        )?;
+        let c = self
+            .builder
+            .build_call(char_fn, &[spb.into(), ib.into()], "ch")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let item_slot = self.entry_alloca(ptr.into(), item)?;
+        self.builder.build_store(item_slot, c).map_err(|e| e.to_string())?;
+        self.define_var(item, item_slot, RType::Str, false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        self.move_to(inc_b);
+        let ci = self
+            .builder
+            .build_load(i64t, idx, "si")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let ni = self
+            .builder
+            .build_int_add(ci, i64t.const_int(1, false), "si+1")
+            .map_err(|e| e.to_string())?;
+        self.builder.build_store(idx, ni).map_err(|e| e.to_string())?;
         self.builder
             .build_unconditional_branch(cond_b)
             .map_err(|e| e.to_string())?;
@@ -1880,7 +2109,6 @@ block_terminated: false,
                     .get(&addr)
                     .cloned()
                     .ok_or_else(|| {
-                        eprintln!("DBG missing old addr {:#x}", addr);
                         String::from("codegen: old() outside a contract")
                     })?;
                 let ty = self.basic_ty(&rty)?;
@@ -1971,6 +2199,9 @@ block_terminated: false,
             }
             Expr::List(items) => self.lower_list_literal(items),
             Expr::Map(kvs) => self.lower_map_literal(kvs),
+            Expr::Range(_, _) => {
+                Err(String::from("codegen: ranges are only valid as loop iterables"))
+            }
             Expr::Index(base, idx) => {
                 let (bv, bt) = self.lower_expr(base)?;
                 match &bt {
@@ -2027,6 +2258,28 @@ block_terminated: false,
                             .unwrap_basic();
                         let out = self.from_slot64(got, &v_rt)?;
                         Ok((out, v_rt))
+                    }
+                    RType::Str => {
+                        let sp = bv.into_pointer_value();
+                        let (iv, irt) = self.lower_expr(idx)?;
+                        if irt != RType::Int {
+                            return Err(String::from("codegen: string index must be an Int"));
+                        }
+                        let f = self.ensure_function(
+                            "aegis_str_char",
+                            vec![
+                                self.ctx.ptr_type(AddressSpace::default()).into(),
+                                self.ctx.i64_type().into(),
+                            ],
+                            Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                        )?;
+                        let ch = self
+                            .builder
+                            .build_call(f, &[sp.into(), iv.into()], "str.get")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        Ok((ch, RType::Str))
                     }
                     other => Err(format!(
                         "codegen: '[]' requires a list or map, got {}",
