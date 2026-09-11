@@ -120,6 +120,7 @@ pub struct Analyzer {
     on_handlers: HashMap<String, Vec<RType>>,
     modules: Vec<String>,
     imports: Vec<String>,
+    consts: HashMap<String, RType>,
     cur_pos: (usize, usize),
     current_gate: Option<String>,
     cur_node: Option<NodeId>,
@@ -167,6 +168,7 @@ impl Analyzer {
             on_handlers: HashMap::new(),
             modules: Vec::new(),
             imports: Vec::new(),
+            consts: HashMap::new(),
             cur_pos: (0, 0),
             current_gate: None,
             cur_node: None,
@@ -240,8 +242,36 @@ impl Analyzer {
                 Item::Struct(s) => self.collect_struct(s),
                 Item::State(s) => self.collect_state(s),
                 Item::Impl(im) => self.collect_impl(im),
+                Item::Const(c) => self.collect_const(c),
             }
         }
+    }
+
+    fn collect_const(&mut self, c: &ConstDef) {
+        let inferred = match &c.value {
+            Expr::Int(_) => RType::Int,
+            Expr::Float(_) => RType::Float,
+            Expr::Str(_) => RType::Str,
+            Expr::Bool(_) => RType::Bool,
+            _ => {
+                self.err("type", format!("const '{}' must be initialised with a literal", c.name), c.line, c.col);
+                RType::Any
+            }
+        };
+        let ty = match &c.ty {
+            Some(t) => {
+                let ann = RType::from_ast(t, &RType::Any);
+                if inferred != RType::Any && ann != inferred {
+                    self.err("type", format!("const '{}' declared as {:?} but initialised with {:?}", c.name, ann, inferred), c.line, c.col);
+                }
+                ann
+            }
+            None => inferred,
+        };
+        if self.consts.contains_key(&c.name) {
+            self.err("name", format!("const '{}' is defined twice", c.name), c.line, c.col);
+        }
+        self.consts.insert(c.name.clone(), ty);
     }
 
     fn collect_struct(&mut self, s: &StructDef) {
@@ -570,6 +600,10 @@ impl Analyzer {
                     Some(v.ty.clone())
                 }
                 None => {
+                    if self.consts.contains_key(name) {
+                        self.err_at("mutability", format!("cannot assign to const '{}'", name));
+                        return None;
+                    }
                     self.err_at("name", format!("undefined variable '{}'", name));
                     None
                 }
@@ -1002,6 +1036,9 @@ impl Analyzer {
                     self.err_at("state", format!("unknown state '{}'", state));
                     RType::Any
                 } else {
+                    if let Some(t) = self.consts.get(name) {
+                        return t.clone();
+                    }
                     self.err_at("name", format!("undefined variable '{}'", name));
                     RType::Any
                 }

@@ -72,7 +72,9 @@ The small-language features users hit within minutes of real use.
       and a `_` wildcard catch-all (single `|` token added to the lexer)
 - [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
 - [ ] `?` error-propagation operator + `main` returning `Result`
-- [ ] `const` globals (lexer keyword exists, parser has no rule yet)
+- [x] `const` globals: `const NAME = <literal>` (Int/Float/Bool/String), optional type
+      annotation (mismatch checked), duplicate/assignment/non-literal rejected;
+      new `Item::Const` flows through wire chunks + streaming unchanged
 - Gate: word-count and graph-traversal fixtures written idiomatically — **met**
       (`examples/wordcount.aegis`, `examples/graph.aegis` in `tests/e2e.ps1`;
       the `if`/`while`/`match` brace-vs-struct-literal ambiguity was resolved via

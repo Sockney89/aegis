@@ -125,3 +125,22 @@ fn emit_exe_match_forms() {
     let run = Command::new(&exe).output().expect("run");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10,20");
 }
+
+
+#[test]
+fn emit_exe_const_globals() {
+    let src = "const STEP = 3\nstruct T { }\nimpl T {\n  fn main(self) -> Int {\n    let mut n = 0\n    loop i in 0..4 { n += STEP }\n    println(\"n=\" + str(n))\n    return 0\n  }\n}\n";
+    let dir = temp_dir();
+    let file = dir.join("const.aegis");
+    std::fs::write(&file, src).unwrap();
+    let exe = dir.join("const.exe");
+    let build = Command::new(compiler()).arg(&file).arg("--emit-exe").arg(&exe).output().expect("build");
+    let stderr = String::from_utf8_lossy(&build.stderr).to_string();
+    if !build.status.success() && (stderr.contains("no C driver") || stderr.contains("runtime.c not found")) {
+        eprintln!("SKIP emit_exe_const_globals: no C driver");
+        return;
+    }
+    assert!(build.status.success(), "build failed: {}{}", String::from_utf8_lossy(&build.stdout), stderr);
+    let run = Command::new(&exe).output().expect("run");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "n=12");
+}

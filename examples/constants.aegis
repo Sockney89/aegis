@@ -1,0 +1,18 @@
+const LIMIT: Int = 100
+const LABEL = "cap"
+
+struct Sizer { }
+
+impl Sizer {
+    fn clamp(self, x: Int) -> Int {
+        if x > LIMIT {
+            return LIMIT
+        }
+        return x
+    }
+
+    fn main(self) -> Int {
+        println(LABEL + "=" + str(self.clamp(150)))
+        return 0
+    }
+}

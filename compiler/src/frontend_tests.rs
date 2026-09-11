@@ -322,3 +322,17 @@ fn match_alternatives_and_wildcard_parse() {
     assert!(matches!(&m.arms[1].pattern, crate::ast::Expr::Ident(n) if n == "_"));
     assert_eq!(m.arms[1].or_patterns.len(), 0);
 }
+
+
+#[test]
+fn const_items_parse() {
+    let program = parse_source("const MAX: Int = 10\nconst NAME = \"x\"\n");
+    assert_eq!(program.items.len(), 2);
+    let crate::ast::Item::Const(c) = &program.items[0] else { panic!("const") };
+    assert_eq!(c.name, "MAX");
+    assert!(c.ty.is_some());
+    assert!(matches!(&c.value, crate::ast::Expr::Int(10)));
+    let crate::ast::Item::Const(c2) = &program.items[1] else { panic!("const") };
+    assert_eq!(c2.name, "NAME");
+    assert!(c2.ty.is_none(), "inferred const has no annotation");
+}

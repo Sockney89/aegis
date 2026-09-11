@@ -181,6 +181,8 @@ struct Backend<'ctx, 'p> {
     // old(expr) address -> (slot, value type)
     old_slots: HashMap<usize, (PointerValue<'ctx>, RType)>,
     cur_ensures: Option<(&'p Expr, String)>,
+    /// L2: top-level `const` name -> literal initializer (value-folded at use).
+    consts: HashMap<String, Expr>,
 }
 
 impl<'ctx, 'p> Backend<'ctx, 'p> {
@@ -251,6 +253,7 @@ block_terminated: false,
             owned_containers: Vec::new(),
             old_slots: HashMap::new(),
             cur_ensures: None,
+            consts: HashMap::new(),
         }
     }
 
@@ -394,6 +397,11 @@ block_terminated: false,
     // ----- program lowering ---------------------------------------------
 
     fn declare_types(&mut self, program: &Program) -> Result<(), String> {
+        for item in &program.items {
+            if let Item::Const(c) = item {
+                self.consts.insert(c.name.clone(), c.value.clone());
+            }
+        }
         for item in &program.items {
             if let Item::State(s) = item {
                 self.states.insert(s.name.clone(), s.variants.clone());
@@ -2123,6 +2131,11 @@ block_terminated: false,
                         self.ctx.i64_type().const_int(disc as u64, false).into(),
                         RType::Named(state),
                     ));
+                }
+                if self.lookup_var(name).is_none() {
+                    if let Some(lit) = self.consts.get(name).cloned() {
+                        return self.lower_expr(&lit);
+                    }
                 }
                 let var = self
                     .lookup_var(name)

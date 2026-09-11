@@ -40,6 +40,16 @@ pub enum Item {
     Impl(ImplDef),
     State(StateDef),
     Import(Import),
+    Const(ConstDef),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstDef {
+    pub name: String,
+    pub ty: Option<Type>,
+    pub value: Expr,
+    pub line: usize,
+    pub col: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

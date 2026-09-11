@@ -147,6 +147,19 @@ impl Parser {
             }
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Impl => self.parse_impl(),
+            TokenKind::Const => {
+                let t = self.peek().clone();
+                self.advance();
+                let name = self.expect_ident("const name")?;
+                let ty = if self.advance_if(&TokenKind::Colon) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                self.expect(&TokenKind::Assign)?;
+                let value = self.parse_expr()?;
+                Ok(Item::Const(ConstDef { name, ty, value, line: t.line, col: t.col }))
+            }
             TokenKind::Ident(s) if s == "state" => self.parse_state(),
             k => {
                 let t = self.peek().clone();

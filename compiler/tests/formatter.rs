@@ -39,6 +39,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("examples/wordcount.aegis", true),
         ("examples/graph.aegis", true),
         ("examples/matchdemo.aegis", true),
+        ("examples/constants.aegis", true),
         ("tests/e2e/test.aegis", true),
         ("tests/e2e/loop.aegis", true),
         ("tests/e2e/loopbad.aegis", true),

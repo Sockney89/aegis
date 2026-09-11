@@ -113,6 +113,10 @@ impl SymbolTable {
                     .extend(im.methods.iter().map(|m| m.name.clone()));
             }
             Item::Import(_) => {}
+            // A const is a value symbol resolved by the semantic layer; bare
+            // value identifiers never enter the reference graph, so there is
+            // nothing to register for the unresolved stream.
+            Item::Const(_) => {}
         }
     }
 
@@ -152,6 +156,7 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
             }
         }
         Item::State(_) => {}
+        Item::Const(_) => {}
         Item::Impl(im) => {
             out.push(RefSite { reference: SymRef::Type(im.target.clone()), line: im.line, col: im.col, node: None });
             if let Some(gate) = &im.state {

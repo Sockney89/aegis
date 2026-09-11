@@ -337,3 +337,23 @@ fn string_index_types_as_string() {
     let ok = analyze_full("struct S { }\nimpl S { fn f(mut self) { let c = \"abc\"[0] } }");
     assert!(ok.is_empty(), "{:?}", ok);
 }
+
+
+#[test]
+fn consts_resolve_in_bodies_but_reject_bad_decls() {
+    // A const is usable everywhere an Int is expected.
+    let ok = analyze_full("const K = 5\nstruct S { }\nimpl S { fn f(mut self) { let x = K + 1 } }");
+    assert!(ok.is_empty(), "{:?}", ok);
+    // Non-literal initializer.
+    let diags = analyze("const K = 1 + 2\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("literal")), "{:?}", diags);
+    // Type annotation mismatch.
+    let diags = analyze("const K: Int = \"s\"\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("declared as")), "{:?}", diags);
+    // Duplicate.
+    let diags = analyze("const K = 1\nconst K = 2\n");
+    assert!(diags.iter().any(|(c, m)| c == "name" && m.contains("defined twice")), "{:?}", diags);
+    // Assignment rejected.
+    let diags = analyze("const K = 1\nstruct S { }\nimpl S { fn f(mut self) { K = 2 } }");
+    assert!(diags.iter().any(|(c, m)| c == "mutability" && m.contains("const 'K'")), "{:?}", diags);
+}

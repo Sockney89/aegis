@@ -41,6 +41,14 @@ impl Formatter {
             Item::Import(i) => {
                 self.writeln_indent(&format!("import @{}", i.module));
             }
+            Item::Const(c) => {
+                let ann = c
+                    .ty
+                    .as_ref()
+                    .map(|t| format!(": {}", fmt_type(t)))
+                    .unwrap_or_default();
+                self.writeln_indent(&format!("const {}{} = {}", c.name, ann, fmt_expr(&c.value, 0)));
+            }
             Item::Struct(s) => {
                 self.write_indent();
                 self.out.push_str(&format!("struct {} {{\n", s.name));
