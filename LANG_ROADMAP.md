@@ -1,0 +1,101 @@
+# Aegis Language Roadmap (L-track)
+
+Evolution of the **language surface itself** — types, expressions, builtins, abstraction
+mechanisms. Complements `ROADMAP.md` (S-track: toolchain, frontend, backend, streaming,
+daemon). Each L-level assumes the S-track gates of the levels it builds on (zero-warning
+build, green test suite, `tests/e2e.ps1`, daemon/streaming compatibility: every new
+construct must stay serializable as S3 wire chunks so the streaming story never forks).
+
+Status legend: `[x]` implemented, `[~]` partial / in progress, `[ ]` planned.
+
+---
+
+## Where the language stands today (post-S6)
+
+**Supported:** Int/Float/Bool/String; user structs with `mut` fields; `List[T]`,
+`Map[K,V]` (Int/Bool/String keys), `Option[T]`, `Result[T,E]` with `ok`/`err`
+constructors; methods with implicit `self`; `requires`/`ensures` with `old(...)`
+(runtime-asserted); `state` machines with gated `impl X @ S::V`, `self.transition`,
+`self.state`; `emit` + inline `on` handlers drained by a generated `aegis_main`
+event loop (`--main X::m`); `let`/`let mut`, assignment, `if`/`else`, `loop {}`,
+`loop item in list {}`, `break`/`continue`, `match` (Int literals, state-variant
+paths, trailing catch-all binding); arithmetic/comparison/logical operators;
+method/field/index access; list/map/struct literals; refcounted containers +
+string comparison in the C runtime; x86_64 COFF objects (IR text dump available).
+
+**Not yet:** any form of output (no `print`, no args) — observable program behavior is
+exit codes and contract aborts only; string concat/formatting; `?` propagation;
+`Ok`/`Err` destructuring; `while`/ranges; short-circuit `&&`/`||`; `const` items;
+closures/first-class functions; traits; user generics; module visibility/privacy;
+numeric widths beyond i64/f64; concurrency beyond the single event queue.
+
+**Ceiling:** contract-checked state-machine/event libraries that need a hand-written C
+driver to be observable — not yet end-user programs.
+
+---
+
+## L1 - Observable Programs
+
+Make programs runnable and debuggable without hand-written C. Prerequisite for every
+other level (nothing beyond it is testable by humans otherwise).
+
+- [~] IO builtins: `println(x)`, `print(x)` for Int/Float/Bool/String
+- [~] Int→String / Float→String / Bool→String conversion: `str(x)`
+- [~] String concatenation: `a + b`
+- [~] Process arguments: `argc()`, `arg(i)`
+- [~] `--emit-exe` single-command artifact: object + runtime + generated `main` shim
+  linked via clang/lld (the link recipe already proven in `tests/e2e.ps1`)
+- [~] Default entry point: `--main` optional, falls back to a `main` method
+- Gate: `hello.aegis`, `fizzbuzz.aegis` build with ONE compiler command and run with
+  zero hand-written C; current event-loop fixtures rewritten in pure Aegis still abort
+  correctly on contract violations
+
+## L2 - Completed Core
+
+The small-language features users hit within minutes of real use.
+
+- [ ] Short-circuit `&&`/`||` (currently eager `and`/`or`)
+- [ ] Compound assignment `+=`, `-=`, ...
+- [ ] `while` condition loop; `loop i in a..b` ranges (lexer already reserves `DotDot`)
+- [ ] Match patterns for Bool/String literals; multiple patterns per arm (`A | B =>`)
+- [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
+- [ ] `?` error-propagation operator + `main` returning `Result`
+- [ ] `const` globals (lexer keyword exists, parser has no rule yet)
+- [ ] Float `%`; string `<=`/`>=`; string iteration (`loop c in s`)
+- Gate: word-count and graph-traversal fixtures written idiomatically
+
+## L3 - Abstraction & Self-Hosting Stdlib
+
+- [ ] Closures / lambda syntax (function values, captured environments)
+- [ ] Higher-order list methods: `map`, `filter`, `fold`, `sort`
+- [ ] Stdlib written mostly in Aegis: `string` (split/join/trim/starts_with),
+      `collections` (Set, Stack, Queue), `math` (floor/sqrt/abs/min/max)
+- [ ] Traits: named method sets implementable by structs; state machines as implementors;
+      contracts as the behavioral spec of the trait
+- Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
+
+## L4 - Reuse, Isolation & Escape Hatches
+
+- [ ] User generics: `struct Stack[T]`, generic methods; monomorphization in codegen
+- [ ] Real modules: visibility (`pub`), cross-module symbol resolution, separate
+      compilation → archive linking (pairs with the existing C-WAL/materializer)
+- [ ] FFI: `extern "C" fn` declarations to call into C (file/network come free without
+      growing the runtime)
+- Gate: multi-module program (library + driver) builds source → exe in one command
+
+## L5 - Scale
+
+- [ ] Timers and scheduled events atop the existing event queue
+- [ ] Multiple cooperative event loops / lightweight actors (message = existing event
+      serialization)
+- [ ] Optional static contract verification (`--verify`, SMT) — runtime asserts remain
+      the default
+- Gate: two interleaving pipelines remain deterministic and streamable
+
+## Non-goals (identity guardrails)
+
+- No `unsafe`, raw pointers, or manual memory management (ARC + region runtime only)
+- No inheritance; traits (L3) are the only polymorphism
+- Contracts, state machines and events stay **language keywords**, never library sugar
+- Every feature must round-trip through the S3 wire schema (`--ast-json`, formatter)
+- Single-threaded, deterministic-by-default execution; parallelism only as opt-in (L5)
