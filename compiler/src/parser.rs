@@ -838,6 +838,10 @@ impl Parser {
                     self.expect(&TokenKind::RBracket)?;
                     expr = Expr::Index(Box::new(expr), Box::new(idx));
                 }
+                TokenKind::Question => {
+                    self.advance();
+                    expr = Expr::Try(Box::new(expr));
+                }
                 _ => break,
             }
         }

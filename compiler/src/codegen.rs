@@ -183,6 +183,8 @@ struct Backend<'ctx, 'p> {
     cur_ensures: Option<(&'p Expr, String)>,
     /// L2: top-level `const` name -> literal initializer (value-folded at use).
     consts: HashMap<String, Expr>,
+    /// L2d: declared return type of the method being filled (for `?`).
+    cur_ret_rt: Option<RType>,
 }
 
 impl<'ctx, 'p> Backend<'ctx, 'p> {
@@ -254,6 +256,7 @@ block_terminated: false,
             old_slots: HashMap::new(),
             cur_ensures: None,
             consts: HashMap::new(),
+            cur_ret_rt: None,
         }
     }
 
@@ -320,13 +323,6 @@ block_terminated: false,
         }
     }
 
-    fn payload_ty(&self, rt: &RType) -> Result<BasicTypeEnum<'ctx>, String> {
-        match rt {
-            RType::Empty => Ok(self.ctx.i64_type().into()),
-            other => self.basic_ty(other),
-        }
-    }
-
     fn basic_ty(&self, rt: &RType) -> Result<BasicTypeEnum<'ctx>, String> {
         let ptr = self.ctx.ptr_type(AddressSpace::default());
         Ok(match rt {
@@ -347,13 +343,13 @@ block_terminated: false,
                     l.ty.into()
                 }
             }
-            RType::Option(inner) => self
+            RType::Option(_inner) => self
                 .ctx
-                .struct_type(&[self.ctx.bool_type().into(), self.payload_ty(inner)?], false)
+                .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false)
                 .into(),
-            RType::Result(t, _e) => self
+            RType::Result(_t, _e) => self
                 .ctx
-                .struct_type(&[self.ctx.bool_type().into(), self.payload_ty(t)?], false)
+                .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false)
                 .into(),
             RType::List(_) => self
                 .ctx
@@ -598,14 +594,15 @@ block_terminated: false,
         let key = format!("{}::{}", sname, mname);
         let ret_rt = self.method_returns.get(&key).cloned().flatten();
         match &ret_rt {
-            None | Some(RType::Int) => {}
+            None | Some(RType::Int) | Some(RType::Result(_, _)) => {}
             Some(other) => {
                 return Err(format!(
-                    "codegen: --main target '{}::{}' must return nothing or Int, returns {:?}",
+                    "codegen: --main target '{}::{}' must return nothing, Int or Result, returns {:?}",
                     sname, mname, other
                 ))
             }
         }
+        let returns_result = matches!(ret_rt, Some(RType::Result(_, _)));
         let callee = *self
             .method_fns
             .get(&key)
@@ -634,10 +631,31 @@ block_terminated: false,
         self.builder
             .build_store(self_ptr, self_ty.const_zero())
             .map_err(|e| e.to_string())?;
-        let seed = self
-            .builder
-            .build_call(callee, &[self_ptr.into()], "seed")
-            .map_err(|e| e.to_string())?;
+        // A Result-returning entry uses the sret convention: out-ptr first.
+        let res_slot = if returns_result {
+            let wty = self.ctx.struct_type(
+                &[self.ctx.bool_type().into(), i64t.into()],
+                false,
+            );
+            let slot = self.entry_alloca(wty.into(), "main_res")?;
+            self.builder
+                .build_store(slot, wty.const_zero())
+                .map_err(|e| e.to_string())?;
+            Some(slot)
+        } else {
+            None
+        };
+        let seed = match res_slot {
+            Some(slot) => {
+                self.builder
+                    .build_call(callee, &[slot.into(), self_ptr.into()], "seed")
+                    .map_err(|e| e.to_string())?
+            }
+            None => self
+                .builder
+                .build_call(callee, &[self_ptr.into()], "seed")
+                .map_err(|e| e.to_string())?,
+        };
         let seed_code = match &ret_rt {
             Some(RType::Int) => Some(seed.try_as_basic_value().unwrap_basic().into_int_value()),
             _ => None,
@@ -717,12 +735,44 @@ block_terminated: false,
             .map_err(|e| e.to_string())?;
 
         self.move_to(done_bb);
-        let code = match seed_code {
-            Some(v) => self
+        let code = if let (Some(slot), true) = (res_slot, returns_result) {
+            // exit = ok ? (payload as Int) : 1
+            let wty = self.ctx.struct_type(
+                &[self.ctx.bool_type().into(), i64t.into()],
+                false,
+            );
+            let agg = self
                 .builder
-                .build_int_truncate(v, i32t, "exit_code")
-                .map_err(|e| e.to_string())?,
-            None => i32t.const_zero(),
+                .build_load(wty.as_basic_type_enum(), slot, "res")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            let tag = self
+                .builder
+                .build_extract_value(agg, 0, "res.tag")
+                .map_err(|e| e.to_string())?
+                .into_int_value();
+            let payload = self
+                .builder
+                .build_extract_value(agg, 1, "res.payload")
+                .map_err(|e| e.to_string())?
+                .into_int_value();
+            let ok_code = self
+                .builder
+                .build_int_truncate(payload, i32t, "exit_ok")
+                .map_err(|e| e.to_string())?;
+            let err_code = i32t.const_int(1, false);
+            self.builder
+                .build_select(tag, ok_code, err_code, "exit")
+                .map_err(|e| e.to_string())?
+                .into_int_value()
+        } else {
+            match seed_code {
+                Some(v) => self
+                    .builder
+                    .build_int_truncate(v, i32t, "exit_code")
+                    .map_err(|e| e.to_string())?,
+                None => i32t.const_zero(),
+            }
         };
         self.builder
             .build_return(Some(&code))
@@ -817,6 +867,7 @@ block_terminated: false,
                     .into_pointer_value(),
             );
         }
+        self.cur_ret_rt = ret_rt.clone();
         self.cur_ensures = m
             .ensures
             .as_ref()
@@ -943,6 +994,7 @@ block_terminated: false,
         self.owned_containers.clear();
         self.block_terminated = false;
         self.result_ptr = None;
+        self.cur_ret_rt = None;
         let entry = self.ctx.append_basic_block(fnv, "entry");
         self.cur_block = Some(entry);
         self.entry_block = Some(entry);
@@ -1726,6 +1778,8 @@ block_terminated: false,
     fn compile_match(&mut self, ms: &crate::ast::MatchStmt) -> Result<(), String> {
         let (val, val_rt) = self.lower_expr(&ms.value)?;
         let join = self.append_block("match.join");
+        // arm bindings (catch-all and ok/err payloads) scope to the match
+        self.scopes.push(HashMap::new());
 
         // Lowered today: Int / Bool / Str literal equality, State::Variant paths,
         // `A | B` alternatives (one shared body), and a final `_`/binding catch-all.
@@ -1734,6 +1788,90 @@ block_terminated: false,
 
         for (i, arm) in ms.arms.iter().enumerate() {
             let pats: Vec<&Expr> = arm.all_patterns().collect();
+            // `ok(v)` / `err(e)` destructuring: flag test + payload binding.
+            let tag = match pats[0] {
+                Expr::Ok(b) => Some((true, b)),
+                Expr::Err(b) => Some((false, b)),
+                _ => None,
+            };
+            if let Some((want_ok, bind)) = tag {
+                if pats.len() > 1 {
+                    return Err(String::from(
+                        "codegen: ok/err patterns cannot use `|` alternatives",
+                    ));
+                }
+                if !matches!(val_rt, RType::Result(_, _) | RType::Option(_) | RType::Any) {
+                    return Err(format!(
+                        "codegen: ok/err pattern needs a Result/Option scrutinee, got {}",
+                        describe_rt(&val_rt)
+                    ));
+                }
+                let val_sv = match val {
+                    BasicValueEnum::StructValue(s) => s,
+                    _ => {
+                        return Err(String::from(
+                            "codegen: ok/err pattern needs a Result/Option scrutinee",
+                        ))
+                    }
+                };
+                let pay_ty: RType = match &val_rt {
+                    RType::Result(t, e) => {
+                        if want_ok {
+                            (**t).clone()
+                        } else {
+                            (**e).clone()
+                        }
+                    }
+                    RType::Option(t) if want_ok => (**t).clone(),
+                    _ => RType::Any,
+                };
+                let body = self.append_block("match.arm");
+                if !cur_terminated {
+                    self.builder.position_at_end(cur);
+                    let flag = self
+                        .builder
+                        .build_extract_value(val_sv, 0, "res.ok")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let want = self.ctx.bool_type().const_int(want_ok as u64, false);
+                    let eq = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, flag, want, "res.test")
+                        .map_err(|e| e.to_string())?;
+                    let next = self.append_block("match.test");
+                    self.builder
+                        .build_conditional_branch(eq, body, next)
+                        .map_err(|e| e.to_string())?;
+                    cur = next;
+                }
+                self.move_to(body);
+                if let Some(be) = bind {
+                    let name = match be.as_ref() {
+                        Expr::Ident(n) => n.clone(),
+                        _ => {
+                            return Err(String::from(
+                                "codegen: ok/err patterns bind a name or `_`",
+                            ))
+                        }
+                    };
+                    if name != "_" {
+                        let raw = self
+                            .builder
+                            .build_extract_value(val_sv, 1, "res.val")
+                            .map_err(|e| e.to_string())?;
+                        self.bind_pattern_value(&name, raw, &pay_ty)?;
+                    }
+                }
+                self.compile_stmts(&arm.body)?;
+                if !self.block_terminated {
+                    self.builder
+                        .build_unconditional_branch(join)
+                        .map_err(|e| e.to_string())?;
+                    self.block_terminated = true;
+                }
+                cur_terminated = false;
+                continue;
+            }
             let catchall = matches!(pats[0], Expr::Ident(n) if !n.contains("::"));
             if catchall {
                 if pats.len() > 1 {
@@ -1810,6 +1948,35 @@ block_terminated: false,
         if !self.scopes.is_empty() {
             self.scopes.pop();
         }
+        Ok(())
+    }
+
+    /// Bind a pattern payload slot (raw i64) of type `ty` into a fresh local.
+    /// Named payloads are box pointers (kept by reference like `self`).
+    fn bind_pattern_value(
+        &mut self,
+        name: &str,
+        raw: BasicValueEnum<'ctx>,
+        ty: &RType,
+    ) -> Result<(), String> {
+        let ty2 = if matches!(ty, RType::Any) { RType::Int } else { ty.clone() };
+        if matches!(ty2, RType::List(_) | RType::Map(_, _) | RType::Result(_, _) | RType::Option(_))
+        {
+            return Err(format!(
+                "codegen: binding a {} payload in a match arm is not supported yet",
+                describe_rt(&ty2)
+            ));
+        }
+        let v = self.from_slot64(raw, &ty2)?;
+        if matches!(ty2, RType::Named(_)) {
+            let p = v.into_pointer_value();
+            self.define_var(name, p, ty2, true);
+            return Ok(());
+        }
+        let bty = self.basic_ty(&ty2)?;
+        let slot = self.entry_alloca(bty, name)?;
+        self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+        self.define_var(name, slot, ty2, false);
         Ok(())
     }
 
@@ -2166,12 +2333,13 @@ block_terminated: false,
                     Some(e) => self.lower_expr(e)?,
                     None => (self.ctx.i64_type().const_zero().into(), RType::Empty),
                 };
+                let slot = self.to_slot64(payload.0, &payload.1)?;
                 let wrapper = self
                     .ctx
-                    .struct_type(&[self.ctx.bool_type().into(), self.payload_ty(&payload.1)?], false);
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
                 let mut agg = wrapper.const_zero();
                 agg = self.insert_struct(agg, self.ctx.bool_type().const_int(1, false).into(), 0)?.into_struct_value();
-                agg = self.insert_struct(agg, payload.0, 1)?.into_struct_value();
+                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
                 let agg: BasicValueEnum<'ctx> = agg.into();
                 Ok((agg, RType::Result(Box::new(payload.1), Box::new(RType::Error))))
             }
@@ -2180,14 +2348,15 @@ block_terminated: false,
                     Some(e) => self.lower_expr(e)?,
                     None => (self.ctx.i64_type().const_zero().into(), RType::Empty),
                 };
+                let slot = self.to_slot64(payload.0, &payload.1)?;
                 let wrapper = self
                     .ctx
-                    .struct_type(&[self.ctx.bool_type().into(), self.payload_ty(&payload.1)?], false);
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
                 let mut agg = wrapper.const_zero();
                 agg = self.insert_struct(agg, self.ctx.bool_type().const_int(0, false).into(), 0)?.into_struct_value();
-                agg = self.insert_struct(agg, payload.0, 1)?.into_struct_value();
+                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
                 let agg: BasicValueEnum<'ctx> = agg.into();
-                Ok((agg, RType::Result(Box::new(payload.1), Box::new(RType::Error))))
+                Ok((agg, RType::Result(Box::new(RType::Empty), Box::new(payload.1))))
             }
             Expr::StructInit(name, fields) => self.lower_struct_init(name, fields),
             Expr::Field(_, field) => {
@@ -2247,6 +2416,69 @@ block_terminated: false,
             Expr::Map(kvs) => self.lower_map_literal(kvs),
             Expr::Range(_, _) => {
                 Err(String::from("codegen: ranges are only valid as loop iterables"))
+            }
+            Expr::Try(inner) => {
+                let (v, vt) = self.lower_expr(inner)?;
+                let ok_ty: RType = match &vt {
+                    RType::Result(t, _) => (**t).clone(),
+                    RType::Option(t) => (**t).clone(),
+                    RType::Any => RType::Any,
+                    other => {
+                        return Err(format!(
+                            "codegen: '?' expects Result/Option, got {}",
+                            describe_rt(other)
+                        ))
+                    }
+                };
+                if !matches!(
+                    self.cur_ret_rt.as_ref(),
+                    Some(RType::Result(_, _)) | Some(RType::Option(_)) | Some(RType::Any)
+                ) {
+                    return Err(String::from(
+                        "codegen: '?' used outside a Result/Option-returning method",
+                    ));
+                }
+                let rp = self
+                    .result_ptr
+                    .ok_or("codegen: '?' needs an aggregate-returning method")?;
+                let sv = v.into_struct_value();
+                let tag = self
+                    .builder
+                    .build_extract_value(sv, 0, "try.tag")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let slot = self
+                    .builder
+                    .build_extract_value(sv, 1, "try.slot")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let cont = self.append_block("try.ok");
+                let abort = self.append_block("try.err");
+                self.builder
+                    .build_conditional_branch(tag, cont, abort)
+                    .map_err(|e| e.to_string())?;
+                self.block_terminated = true;
+
+                // abort: forward the SAME slot-encoded error/none and return
+                self.move_to(abort);
+                self.arc_release_all(None)?;
+                let wty = self.ctx.struct_type(
+                    &[self.ctx.bool_type().into(), self.ctx.i64_type().into()],
+                    false,
+                );
+                let mut agg = wty.const_zero();
+                agg = self
+                    .insert_struct(agg, self.ctx.bool_type().const_zero().into(), 0)?
+                    .into_struct_value();
+                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
+                self.builder.build_store(rp, agg).map_err(|e| e.to_string())?;
+                self.builder.build_return(None).map_err(|e| e.to_string())?;
+                self.block_terminated = true;
+
+                // continue: un-slot the success payload
+                self.move_to(cont);
+                let out = self.from_slot64(slot.into(), &ok_ty)?;
+                Ok((out, ok_ty))
             }
             Expr::Index(base, idx) => {
                 let (bv, bt) = self.lower_expr(base)?;
@@ -2887,6 +3119,33 @@ block_terminated: false,
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
+            (RType::Empty | RType::Error, _) => i64t.const_zero(),
+            (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
+                self.builder
+                    .build_ptr_to_int(p, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
+            // A struct value or nested wrapper is boxed (entry alloca) and the
+            // pointer is the slot.
+            (RType::Named(n), BasicValueEnum::StructValue(sv)) => {
+                let sty = self.struct_ty(n)?;
+                let box_ptr = self.entry_alloca(sty.into(), "box")?;
+                self.builder.build_store(box_ptr, sv).map_err(|e| e.to_string())?;
+                self.builder
+                    .build_ptr_to_int(box_ptr, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
+            (rt @ (RType::Result(_, _) | RType::Option(_)), BasicValueEnum::StructValue(sv)) => {
+                let _ = rt;
+                let aty = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), i64t.into()], false);
+                let box_ptr = self.entry_alloca(aty.into(), "wbox")?;
+                self.builder.build_store(box_ptr, sv).map_err(|e| e.to_string())?;
+                self.builder
+                    .build_ptr_to_int(box_ptr, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
             other => {
                 return Err(format!(
                     "codegen: cannot slot {:?} ({})",
@@ -2926,6 +3185,29 @@ block_terminated: false,
                     .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "p")
                     .map_err(|e| e.to_string())?;
                 p.into()
+            }
+            RType::Error => v.into(),
+            RType::Empty => self.unit_ty.const_zero().into(),
+            RType::Named(n) => {
+                let sty = self.struct_ty(n)?;
+                let _ = sty;
+                self.builder
+                    .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "np")
+                    .map_err(|e| e.to_string())?
+                    .into()
+            }
+            RType::Result(_, _) | RType::Option(_) => {
+                let aty: BasicTypeEnum<'ctx> = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), v.get_type().into()], false)
+                    .into();
+                let p = self
+                    .builder
+                    .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "wp")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_load(aty, p, "wrapped")
+                    .map_err(|e| e.to_string())?
             }
             other => return Err(format!("codegen: cannot un-slot {:?}", other)),
         })

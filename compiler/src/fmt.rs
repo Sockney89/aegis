@@ -378,6 +378,10 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             let hi_str = fmt_expr(hi, 1);
             wrap_if(prec > 0, &format!("{}..{}", lo_str, hi_str))
         }
+        Expr::Try(inner) => {
+            let s = fmt_expr(inner, 8);
+            wrap_if(prec > 8, &format!("{}?", s))
+        }
     }
 }
 

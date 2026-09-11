@@ -246,6 +246,8 @@ pub enum Expr {
     List(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
     Index(Box<Expr>, Box<Expr>),
+    /// `expr?` — propagate a Result/Option error/absence to the enclosing method.
+    Try(Box<Expr>),
     /// Integer range `lo..hi` — exclusive upper bound, valid only as a
     /// `loop i in lo..hi` iterable (mirrors Rust's `Range`).
     Range(Box<Expr>, Box<Expr>),

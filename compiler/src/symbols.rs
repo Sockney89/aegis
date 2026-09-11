@@ -420,5 +420,6 @@ fn walk_expr(
             walk_expr(lo, receivers, pos, node, out);
             walk_expr(hi, receivers, pos, node, out);
         }
+        Expr::Try(e) => walk_expr(e, receivers, pos, node, out),
     }
 }

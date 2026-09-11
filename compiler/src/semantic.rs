@@ -121,6 +121,7 @@ pub struct Analyzer {
     modules: Vec<String>,
     imports: Vec<String>,
     consts: HashMap<String, RType>,
+    cur_ret: Option<RType>,
     cur_pos: (usize, usize),
     current_gate: Option<String>,
     cur_node: Option<NodeId>,
@@ -169,6 +170,7 @@ impl Analyzer {
             modules: Vec::new(),
             imports: Vec::new(),
             consts: HashMap::new(),
+            cur_ret: None,
             cur_pos: (0, 0),
             current_gate: None,
             cur_node: None,
@@ -389,9 +391,12 @@ impl Analyzer {
             self.cur_pos = (m.line, m.col);
             self.check_expr(ens, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
+        let prev_ret = self.cur_ret.clone();
+        self.cur_ret = ret_ty.clone();
         for stmt in &m.body {
             self.check_stmt(stmt, &mut scope, ret_ty.as_ref(), target, gated_state);
         }
+        self.cur_ret = prev_ret;
         self.current_gate = prev_gate;
         self.cur_node = prev_node;
     }
@@ -483,9 +488,11 @@ impl Analyzer {
                         p.is_mut,
                     );
                 }
+                let save_ret = self.cur_ret.take();
                 for s in &o.body {
                     self.check_stmt(s, &mut inner, ret_ty, target, gated);
                 }
+                self.cur_ret = save_ret;
             }
             Stmt::Loop(l) => match &l.item {
                 Some(item) => {
@@ -549,7 +556,7 @@ impl Analyzer {
                 }
             }
             Stmt::Match(ms) => {
-                self.check_expr(&ms.value, scope, ret_ty, target, gated);
+                let vt = self.check_expr(&ms.value, scope, ret_ty, target, gated);
                 for arm in &ms.arms {
                     let mut inner = Scope::new(Some(Box::new(scope.clone())));
                     for pat in arm.all_patterns() {
@@ -557,11 +564,22 @@ impl Analyzer {
                             Expr::Ident(name) => {
                                 inner.push(name.clone(), RType::Any, false);
                             }
-                            Expr::Ok(Some(p)) | Expr::Err(Some(p)) => {
-                                if let Expr::Ident(name) = p.as_ref() {
-                                    inner.push(name.clone(), RType::Any, false);
-                                } else {
-                                    self.check_expr(pat, &mut inner, ret_ty, target, gated);
+                            tag @ (Expr::Ok(b) | Expr::Err(b)) => {
+                                match b.as_deref() {
+                                    Some(Expr::Ident(name)) if name != "_" => {
+                                        let is_ok = matches!(tag, Expr::Ok(_));
+                                        let pt = match &vt {
+                                            Some(RType::Result(t, e)) if is_ok => (**t).clone(),
+                                            Some(RType::Result(_, e)) => (**e).clone(),
+                                            Some(RType::Option(t)) if is_ok => (**t).clone(),
+                                            _ => RType::Any,
+                                        };
+                                        inner.push(name.clone(), pt, false);
+                                    }
+                                    Some(other) => {
+                                        self.check_expr(other, &mut inner, ret_ty, target, gated);
+                                    }
+                                    None => {}
                                 }
                             }
                             _ => {
@@ -879,6 +897,33 @@ impl Analyzer {
             Expr::Range(_, _) => {
                 self.err_at("type", "range expressions are only valid as loop iterables");
                 RType::Any
+            }
+            Expr::Try(inner) => {
+                let t = self.check_expr_inner(inner, scope);
+                let unwrapped = match t {
+                    Some(RType::Result(ok, _e)) => *ok,
+                    Some(RType::Option(ok)) => *ok,
+                    Some(RType::Any) | None => RType::Any,
+                    Some(other) => {
+                        self.err_at(
+                            "result",
+                            format!("'?' expects a Result/Option value, got {:?}", other),
+                        );
+                        RType::Any
+                    }
+                };
+                match &self.cur_ret {
+                    Some(rt) if matches!(rt, RType::Result(_, _) | RType::Option(_)) => {}
+                    Some(_) => self.err_at(
+                        "result",
+                        "'?' cannot propagate from a method that does not return Result/Option",
+                    ),
+                    None => self.err_at(
+                        "result",
+                        "'?' cannot propagate from a method with no return type",
+                    ),
+                }
+                unwrapped
             }
         })
     }
