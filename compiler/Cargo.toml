@@ -5,3 +5,7 @@ edition = "2024"
 
 [dependencies]
 inkwell = { version = "0.10.0", features = ["llvm22-1"] }
+
+[[bin]]
+name = "aegis-fix"
+path = "src/bin/fixloop.rs"

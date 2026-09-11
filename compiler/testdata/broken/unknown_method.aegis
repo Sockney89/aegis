@@ -1,0 +1,13 @@
+@module fixru
+
+struct S {
+}
+
+impl S {
+  fn helper(self) {
+  }
+
+  fn f(self) {
+    self.helpe()
+  }
+}

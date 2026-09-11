@@ -1,2 +1,4 @@
 /compiler/target
 /.aegis/
+/compiler/aegis_failed.ll
+/compiler/src/bin/*.o

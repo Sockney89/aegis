@@ -1,0 +1,13 @@
+@module fixre
+
+struct S {
+}
+
+impl S {
+  fn go(self) {
+    emit Ride(1, 2)
+    on Ride(n: Int) {
+      let m = n
+    }
+  }
+}

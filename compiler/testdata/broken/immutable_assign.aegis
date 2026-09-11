@@ -1,0 +1,11 @@
+@module fixra
+
+struct S {
+}
+
+impl S {
+  fn f(self) {
+    let total = 0
+    total = 5
+  }
+}

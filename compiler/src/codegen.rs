@@ -2261,15 +2261,42 @@ block_terminated: false,
                 call_args.push(v.0.into());
             }
         }
-        let result = self
-            .builder
-            .build_call(fnv, &call_args, name)
-            .map_err(|e| e.to_string())?;
         let ret_rt = self.method_returns.get(&key).cloned().unwrap_or(None);
         match ret_rt {
-            None | Some(RType::Empty) => Ok((self.ctx.i64_type().const_zero().into(), RType::Empty)),
+            None | Some(RType::Empty) => {
+                // void-returning method: still emit the call, discard the value
+                self.builder
+                    .build_call(fnv, &call_args, name)
+                    .map_err(|e| e.to_string())?;
+                Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
+            }
             Some(rt) => {
-                let v = result.try_as_basic_value().unwrap_basic();
+                // Aggregate returns (Result/Option/struct) use the win64 sret
+                // convention: a hidden out-pointer first argument, void return,
+                // and the body stores the aggregate into it. Match that here.
+                let is_agg = matches!(
+                    rt,
+                    RType::Result(_, _) | RType::Option(_) | RType::Named(_)
+                );
+                let v = if is_agg {
+                    let slot_ty = self.basic_ty(&rt)?;
+                    let slot = self.entry_alloca(slot_ty, "agg.ret")?;
+                    let mut abi_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+                    abi_args.push(slot.into());
+                    abi_args.extend(call_args);
+                    self.builder
+                        .build_call(fnv, &abi_args, name)
+                        .map_err(|e| e.to_string())?;
+                    self.builder
+                        .build_load(slot_ty, slot, "agg.v")
+                        .map_err(|e| e.to_string())?
+                } else {
+                    let r = self
+                        .builder
+                        .build_call(fnv, &call_args, name)
+                        .map_err(|e| e.to_string())?;
+                    r.try_as_basic_value().unwrap_basic()
+                };
                 Ok((v, rt))
             }
         }

@@ -102,13 +102,14 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Runtime hooks: `aegis_list_alloc/free/set/get/len/append`, `aegis_str_eq/lt/gt/len` (list value = `{i64 len, ptr runtime}`; all reads via hooks, `list_resync` mirrors IR-written state)
 - [x] `tests/e2e/test.aegis` + `testmain.c` scenario (state machine + `kind` match + sum/avg loops + append/length + string equality + event-payload handler) wired into `tests/e2e.ps1`
 - [x] ARC: `aegis_list_retain/release/rc` runtime hooks; literal-init list locals are owned and released at method/event exit; assignment retains before overwriting and releases the replaced owned slot (retain-before-release ordering makes `x = x` self-consistent)
-- [x] Zero-compiler-warning build; `cargo test` now 61 tests (48 unit + 9 codegen_obj + 4 json)
+- [x] Zero-compiler-warning build; `cargo test` now 64 tests (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop)
 - [x] Zero-compiler-warning build (`cargo build` clean)
 
 ## Phase 4 - Agentic Loop Interface
 
-- [ ] Agentic fix loop: feed a broken .aegis file, consume --json output, auto-repair in a single loop
-- [ ] Test suite of intentionally-broken programs with expected JSON diagnostics
+- [x] Agentic fix loop: `aegis-fix` (compiler/src/repair.rs + src/bin/fixloop.rs) runs `compiler --json`, applies one deterministic line-oriented repair per round, recompiles until clean or no rule applies (iteration-capped, in-memory scratch only — the input file is never touched unless `--write`); rule catalog: R1 wrap a mismatched `return` value in `ok(...)`, R2 bind an unhandled Result via `match ... { res => { } }`, R3 add `mut` to the innermost `let x` for an immutable-assignment
+- [x] Test suite of intentionally-broken programs with expected JSON diagnostics: `compiler/testdata/broken/*.aegis` (5 fixtures: unhandled_result, return_result_mismatch, immutable_assign, unknown_method, emit_arity) pinned in `tests/agentic_loop.rs` — reparable fixtures converge, unreparable ones halt cleanly with their diagnostics intact
+- [x] Loop surfaced and fixed a real codegen bug: internal calls to aggregate-returning methods (Result/Option/Named) now honor the win64 sret out-pointer ABI (hidden first arg + load), and void-returning calls in expression statements are still emitted
 
 ## Streaming Compiler Extension
 
@@ -140,6 +141,15 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [ ] Stream ingestion + immediate non-fatal diagnostics
 - [ ] --- / EoS / SYNC / ROLLBACK command verbs
 
+### S7 - Compiler as a Service (OPTIONAL — not committed)
+> **Status: undecided.** Business model (pay-per-use, margins, market) unproven. Recorded here only so the decision tree survives; S7 must NOT force changes into S1-S6. Everything below stays compatible with the local-first design.
+
+- [ ] **Delivery model (design decision)**: local CLI/bridge is the primary surface; REST API is the remote substrate, not the agent-facing API; plugins/extensions are thin adapters that shell out to the local CLI (one auth, one meter, one command). Layers: agents -> local daemon (existing S6 WS protocol) -> CLI decides local vs remote per task -> REST/JSON edge -> ephemeral per-tenant compiler instances.
+- [ ] **Sandboxing is two-tier, not unconditional**: analysis/compile never executes user code -> hardening (fuzz lexer/parser/semantic, cap input/CPU/memory) + per-tenant process isolation only (ephemeral container per workspace; daemon is single-writer per workspace). Real execution sandboxing (gVisor/Firecracker/WASM) is required ONLY if a future "compile + run/test" tier is added — keep the compile kernel pure/deterministic (no env reads, no subprocess, no extra file I/O) so it stays containerable.
+- [ ] **Metering units** (mapped to existing/canonical protocol surface): per EoS compile unit (uses `stats{items,checks}` + `artifact{bytes}` from --json), per diagnostic/repair round (Phase 4 agentic loop), per minute of streaming session, per GB of C-WAL retention, premium = S5 live-symbol streaming + repair rounds.
+- [ ] **Privacy/trust**: source leaves the machine only at the premium boundary (repair snapshot, not per-keystroke deltas); offline degrades to fully-local compile.
+- Gate: only start when Phase 4 (repair loop) proves the differentiated value beyond raw codegen.
+
 ## Open Decisions
 
 - Q1 Wire format: JSON AST (default) vs canonical source text chunks
@@ -150,7 +160,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (48 unit + 9 codegen_obj + 4 json = 61)
+- `cargo test` (48 unit + 9 codegen_obj + 4 json + 3 agentic_loop = 64)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)

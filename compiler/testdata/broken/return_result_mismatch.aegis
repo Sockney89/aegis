@@ -1,0 +1,13 @@
+@module fixrr
+
+struct S {
+}
+
+struct Error {
+}
+
+impl S {
+  fn f(self) -> Result[Int, Error] {
+    return 5
+  }
+}
