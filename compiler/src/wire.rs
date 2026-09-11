@@ -32,6 +32,7 @@ pub fn decode(s: &str) -> Result<(u32, Item), String> {
 }
 
 /// Encodes an entire `Program` as one chunk per top-level item.
+#[allow(dead_code)]
 pub fn encode_program(p: &Program) -> Result<Vec<String>, String> {
     p.items.iter().map(encode).collect()
 }

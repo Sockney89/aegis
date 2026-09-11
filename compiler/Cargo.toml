@@ -11,3 +11,7 @@ serde_json = "1"
 [[bin]]
 name = "aegis-fix"
 path = "src/bin/fixloop.rs"
+
+[[bin]]
+name = "aegis-mat"
+path = "src/bin/materialize.rs"

@@ -30,6 +30,8 @@ pub struct Report {
     pub diagnostics: Vec<Diag>,
 }
 
+// Used by the `aegis-fix` binary; only path-included (unused) in some test crates.
+#[allow(dead_code)]
 pub const MAX_ROUNDS: usize = 30;
 
 // ---------------------------------------------------------------------------
@@ -498,6 +500,7 @@ fn scratch_object(file: &Path) -> PathBuf {
 }
 
 /// Locate the aegis compiler binary for the `aegis-fix` CLI.
+#[allow(dead_code)]
 pub fn find_compiler(explicit: Option<&str>) -> PathBuf {
     if let Some(p) = explicit {
         return PathBuf::from(p);
@@ -527,6 +530,7 @@ pub fn find_compiler(explicit: Option<&str>) -> PathBuf {
     PathBuf::from(name_of_compiler())
 }
 
+#[allow(dead_code)]
 fn name_of_compiler() -> &'static str {
     if cfg!(windows) { "compiler.exe" } else { "compiler" }
 }
