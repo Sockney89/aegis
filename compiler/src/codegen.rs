@@ -941,15 +941,6 @@ block_terminated: false,
         self.builder.position_at_end(entry);
     }
 
-    fn fresh_block(&mut self, name: &str) -> BasicBlock<'ctx> {
-        let fnv = self.cur_fn.unwrap();
-        let b = self.ctx.append_basic_block(fnv, name);
-        self.cur_block = Some(b);
-        self.block_terminated = false;
-        self.builder.position_at_end(b);
-        b
-    }
-
     fn append_block(&self, name: &str) -> BasicBlock<'ctx> {
         self.ctx.append_basic_block(self.cur_fn.unwrap(), name)
     }
@@ -1332,17 +1323,16 @@ block_terminated: false,
                 ))
             }
         }
-        let header = self.fresh_block("loop.header");
-        let _ = header;
+        let body_b = self.append_block("loop.body");
+        let exit = self.append_block("loop.exit");
+        // header: unconditional entry into the body (the continue target)
+        let header = self.append_block("loop.header");
         self.builder
-            .build_unconditional_branch(self.append_block("loop.preheader"))
+            .build_unconditional_branch(header)
             .map_err(|e| e.to_string())?;
         self.block_terminated = true;
 
-        let body_b = self.fresh_block("loop.body");
-        let exit = self.append_block("loop.exit");
-        // header: continue target that jumps back to the body
-        let header = self.fresh_block("loop.header");
+        self.move_to(header);
         self.builder
             .build_unconditional_branch(body_b)
             .map_err(|e| e.to_string())?;
@@ -1935,6 +1925,9 @@ block_terminated: false,
                 let Expr::Ident(n) = &**callee else {
                     return Err(String::from("codegen: only named event calls are supported"));
                 };
+                if matches!(n.as_str(), "print" | "println" | "str" | "argc" | "arg") {
+                    return self.lower_io_builtin(n, args);
+                }
                 self.lower_event_call(n.clone(), args)
             }
             Expr::MethodCall(base, name, args) => self.lower_method_call(base, name, args),
@@ -2628,6 +2621,168 @@ block_terminated: false,
         })
     }
 
+    /// Lowers the L1 IO builtins: `print`/`println` (void), `str` (scalar ->
+/// String), `argc`/`arg` (process arguments). The C runtime implements them.
+fn lower_io_builtin(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let call_void = |this: &mut Self,
+                         fname: &str,
+                         params: Vec<BasicMetadataTypeEnum<'ctx>>,
+                         argv: Vec<BasicMetadataValueEnum<'ctx>>|
+         -> Result<(), String> {
+            let f = this.ensure_function(fname, params, None)?;
+            this.builder
+                .build_call(f, &argv, "")
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        };
+        match name {
+            "print" | "println" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: {} takes exactly one argument, got {}",
+                        name,
+                        args.len()
+                    ));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let nl = i64t.const_int(if name == "println" { 1 } else { 0 }, false);
+                match (rt.clone(), v) {
+                    (RType::Int, BasicValueEnum::IntValue(i)) => call_void(
+                        self,
+                        "aegis_print_int",
+                        vec![i64t.into(), i64t.into()],
+                        vec![i.into(), nl.into()],
+                    )?,
+                    (RType::Bool, BasicValueEnum::IntValue(i)) => {
+                        let w = self
+                            .builder
+                            .build_int_z_extend(i, i64t, "b64")
+                            .map_err(|e| e.to_string())?;
+                        call_void(
+                            self,
+                            "aegis_print_bool",
+                            vec![i64t.into(), i64t.into()],
+                            vec![w.into(), nl.into()],
+                        )?
+                    }
+                    (RType::Float, BasicValueEnum::FloatValue(fv)) => call_void(
+                        self,
+                        "aegis_print_float",
+                        vec![self.ctx.f64_type().into(), i64t.into()],
+                        vec![fv.into(), nl.into()],
+                    )?,
+                    (RType::Str, BasicValueEnum::PointerValue(pv)) => call_void(
+                        self,
+                        "aegis_print_str",
+                        vec![ptr.into(), i64t.into()],
+                        vec![pv.into(), nl.into()],
+                    )?,
+                    (other, _) => return Err(format!("codegen: cannot print {:?} values", other)),
+                }
+                Ok((i64t.const_zero().into(), RType::Empty))
+            }
+            "str" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: str takes exactly one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                match (rt.clone(), v) {
+                    (RType::Str, BasicValueEnum::PointerValue(pv)) => Ok((pv.into(), RType::Str)),
+                    (RType::Int, BasicValueEnum::IntValue(i)) => {
+                        let f =
+                            self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
+                        let r = self
+                            .builder
+                            .build_call(f, &[i.into()], "str")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        Ok((r, RType::Str))
+                    }
+                    (RType::Bool, BasicValueEnum::IntValue(i)) => {
+                        let w = self
+                            .builder
+                            .build_int_z_extend(i, i64t, "b64")
+                            .map_err(|e| e.to_string())?;
+                        let f = self.ensure_function(
+                            "aegis_str_of_bool",
+                            vec![i64t.into()],
+                            Some(ptr.into()),
+                        )?;
+                        let r = self
+                            .builder
+                            .build_call(f, &[w.into()], "str")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        Ok((r, RType::Str))
+                    }
+                    (RType::Float, BasicValueEnum::FloatValue(fv)) => {
+                        let f = self.ensure_function(
+                            "aegis_str_of_float",
+                            vec![self.ctx.f64_type().into()],
+                            Some(ptr.into()),
+                        )?;
+                        let r = self
+                            .builder
+                            .build_call(f, &[fv.into()], "str")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        Ok((r, RType::Str))
+                    }
+                    (other, _) => {
+                        Err(format!("codegen: cannot convert {:?} to string", other))
+                    }
+                }
+            }
+            "argc" => {
+                if !args.is_empty() {
+                    return Err(String::from("codegen: argc takes no arguments"));
+                }
+                let f = self.ensure_function("aegis_argc", vec![], Some(i64t.into()))?;
+                let v = self
+                    .builder
+                    .build_call(f, &[], "argc")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((v, RType::Int))
+            }
+            "arg" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: arg takes exactly one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (idx, rt) = self.lower_expr(&args[0])?;
+                if rt != RType::Int {
+                    return Err(format!("codegen: arg index must be Int, got {:?}", rt));
+                }
+                let f =
+                    self.ensure_function("aegis_arg", vec![i64t.into()], Some(ptr.into()))?;
+                let v = self
+                    .builder
+                    .build_call(f, &[idx.into()], "arg")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((v, RType::Str))
+            }
+            other => Err(format!("codegen: unknown builtin '{}'", other)),
+        }
+    }
+
     fn lower_binary(
         &self,
         op: &BinaryOp,
@@ -2694,6 +2849,22 @@ block_terminated: false,
             }
             RType::Str => {
                 let (l, r) = (l.into_pointer_value(), r.into_pointer_value());
+                if matches!(op, BinaryOp::Add) {
+                    let ptr = self.ctx.ptr_type(AddressSpace::default());
+                    let f = self
+                        .ensure_function(
+                            "aegis_str_cat",
+                            vec![ptr.into(), ptr.into()],
+                            Some(ptr.into()),
+                        )?;
+                    let v = self
+                        .builder
+                        .build_call(f, &[l.into(), r.into()], "cat")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .unwrap_basic();
+                    return Ok((v, RType::Str));
+                }
                 let i1 = self.str_compare(op, l, r)?;
                 Ok((i1.into(), RType::Bool))
             }

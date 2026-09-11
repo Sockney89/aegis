@@ -76,4 +76,27 @@ if ($LASTEXITCODE -ne 0) { throw "link failed (loopbad.e2e)" }
 $loopBadCode = $LASTEXITCODE
 if ($loopBadCode -eq 0) { throw "loopbad requires violation did not abort (exit 0)" }
 
-Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0, event loop ok + abort)"
+# --- L1 scenario: observable programs, ONE compiler command, zero hand-written C ---
+
+$env:AEGIS_CC = "C:\LLVM\bin\clang.exe"
+
+$helloExe = Join-Path $tmp "hello.exe"
+Remove-Item $helloExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\hello.aegis") --emit-exe $helloExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (hello.aegis) failed" }
+$helloOut = & $helloExe
+if ($LASTEXITCODE -ne 0) { throw "hello.exe failed with exit $LASTEXITCODE" }
+if (($helloOut | Select-Object -First 1) -ne "hello from aegis") { throw "hello.exe unexpected output: $helloOut" }
+
+$fizzExe = Join-Path $tmp "fizzbuzz.exe"
+Remove-Item $fizzExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\fizzbuzz.aegis") --emit-exe $fizzExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (fizzbuzz.aegis) failed" }
+$fizzOut = & $fizzExe
+if ($LASTEXITCODE -ne 0) { throw "fizzbuzz.exe failed with exit $LASTEXITCODE" }
+$fizz = ($fizzOut -join ",")
+if ($fizz -ne "1,2,Fizz,4,Buzz,Fizz,7,8,Fizz,Buzz,11,Fizz,13,14,FizzBuzz") {
+    throw "fizzbuzz.exe unexpected output: $fizz"
+}
+
+Write-Output "E2E PASSED (positive exit 0, requires violation aborted, features exit 0, event loop ok + abort, L1 emit-exe hello+fizzbuzz)"

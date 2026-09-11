@@ -180,9 +180,135 @@ fn suggested_fix(code: &str) -> Option<&'static str> {
             "Backend limitation: simplify the construct and file the case so codegen can cover it.",
         ),
         "io-error" => Some("Check that the path exists and is writable."),
+        "link-error" => Some(
+            "The one-shot link needs a C driver: set AEGIS_CC (clang), keep runtime/runtime.c reachable (AEGIS_RUNTIME), or link manually like tests/e2e.ps1 does.",
+        ),
         "cli-error" => Some("Pass an input .aegis file and only known options (see --help)."),
         _ => None,
     }
+}
+
+/// L1: without an explicit `--main`, `--emit-exe` resolves the default entry
+/// point: the first method named `main` taking only `self`.
+pub fn default_entry(program: &Program) -> Option<(String, String)> {
+    for item in &program.items {
+        if let crate::ast::Item::Impl(im) = item {
+            for m in &im.methods {
+                if m.name == "main"
+                    && m.params.len() == 1
+                    && m.params[0].name == "self"
+                {
+                    return Some((im.target.clone(), m.name.clone()));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Locate the C driver (clang) used for the one-shot `--emit-exe` link step.
+pub fn find_clang() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("AEGIS_CC") {
+        let p = std::path::PathBuf::from(p);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        return Some(std::path::PathBuf::from("clang"));
+    }
+    let exe = if cfg!(windows) { "clang.exe" } else { "clang" };
+    for var in ["LLVM_SYS_221_PREFIX", "LLVM_DIR"] {
+        if let Ok(prefix) = std::env::var(var) {
+            let p = std::path::PathBuf::from(prefix).join("bin").join(exe);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Locate the C runtime source (env AEGIS_RUNTIME, else beside the crate).
+pub fn runtime_source() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("AEGIS_RUNTIME") {
+        let p = std::path::PathBuf::from(p);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let cand = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime")
+        .join("runtime.c");
+    if cand.exists() {
+        return Some(cand.to_path_buf());
+    }
+    let cwd = std::path::Path::new("runtime").join("runtime.c");
+    if cwd.exists() {
+        return Some(cwd.to_path_buf());
+    }
+    None
+}
+
+const EXE_SHIM: &str = "\
+extern int aegis_main(void);
+void aegis_set_args(int argc, char **argv);
+int main(int argc, char **argv) {
+    aegis_set_args(argc, argv);
+    return aegis_main();
+}
+";
+
+/// Links object bytes + the generated main-shim + runtime.c via clang/lld.
+/// Returns the executable size. The exact recipe proven by `tests/e2e.ps1`.
+pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
+    use std::io::Write;
+    let cc = find_clang().ok_or_else(|| {
+        "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
+    })?;
+    let runtime = runtime_source().ok_or_else(|| {
+        "link: runtime/runtime.c not found (set AEGIS_RUNTIME to its path)".to_string()
+    })?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("aegis-link-{}-{}", std::process::id(), nanos));
+    fs::create_dir_all(&dir).map_err(|e| format!("link: temp dir: {}", e))?;
+    let obj_path = dir.join("aegis_obj.obj");
+    let shim_path = dir.join("aegis_shim.c");
+    {
+        let mut f = fs::File::create(&obj_path).map_err(|e| format!("link: obj write: {}", e))?;
+        f.write_all(obj).map_err(|e| format!("link: obj write: {}", e))?;
+        let mut s =
+            fs::File::create(&shim_path).map_err(|e| format!("link: shim write: {}", e))?;
+        s.write_all(EXE_SHIM.as_bytes())
+            .map_err(|e| format!("link: shim write: {}", e))?;
+    }
+    let mut cmd = std::process::Command::new(&cc);
+    if cfg!(windows) {
+        // codegen's COFF object is x86_64-pc-windows-msvc; mirror the e2e recipe
+        cmd.arg("--target=x86_64-pc-windows-msvc").arg("-fuse-ld=lld");
+    }
+    cmd.arg(&shim_path).arg(&runtime).arg(&obj_path).arg("-o").arg(exe_path);
+    let out = cmd.output().map_err(|e| format!("link: spawn {}: {}", cc.display(), e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "link failed ({} {} kept for debugging):\n{}",
+            cc.display(),
+            "-fuse-ld=lld",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let len = fs::metadata(exe_path)
+        .map_err(|e| format!("link: stat {}: {}", exe_path, e))?
+        .len();
+    Ok(len as usize)
 }
 
 /// Runs semantic analysis + codegen on a completed program, emitting JSON
@@ -193,6 +319,7 @@ pub fn finish_analysis(
     program: &Program,
     main_spec: Option<&str>,
     emit_obj: &Option<String>,
+    emit_exe: &Option<String>,
     dump_ir: bool,
     json_mode: bool,
     input_label: &str,
@@ -240,7 +367,30 @@ pub fn finish_analysis(
         println!("Semantic analysis passed ({} checks)", analyzer.checks);
     }
 
-    let (ir, obj) = match codegen::compile(program, &analyzer, main_spec) {
+    // resolve --emit-exe (empty string = default name, like --emit-obj)
+    let exe_path: Option<String> = match emit_exe {
+        Some(p) if p.is_empty() && !input_label.starts_with('<') => {
+            let mut pb = std::path::PathBuf::from(input_label);
+            pb.set_extension("exe");
+            Some(pb.display().to_string())
+        }
+        Some(p) if !p.is_empty() => Some(p.clone()),
+        _ => None,
+    };
+
+    // `--emit-exe` without an explicit --main falls back to the default entry.
+    let main_owned: Option<String> = match main_spec {
+        Some(s) => Some(s.to_string()),
+        None => {
+            if exe_path.is_some() {
+                default_entry(program).map(|(s, m)| format!("{}::{}", s, m))
+            } else {
+                None
+            }
+        }
+    };
+
+    let (ir, obj) = match codegen::compile(program, &analyzer, main_owned.as_deref()) {
         Ok(v) => v,
         Err(e) => {
             if json_mode {
@@ -300,6 +450,31 @@ pub fn finish_analysis(
         }
     }
 
+    // L1: --emit-exe links the object with runtime.c + a generated main shim.
+    let exe_artifact: Option<(String, usize)> = match &exe_path {
+        Some(ep) => match link_exe(ep, &obj) {
+            Ok(len) => Some((ep.clone(), len)),
+            Err(e) => {
+                if json_mode {
+                    on_report(&report_to_string(&Report {
+                        ok: false,
+                        phase: "link",
+                        input: input_label,
+                        diagnostics: vec![JsonDiag::error("link-error".into(), e, None, None, None)],
+                        items: Some(program.items.len()),
+                        checks: Some(analyzer.checks),
+                        artifact: None,
+                        ir: None,
+                    }));
+                } else {
+                    eprintln!("{}", e);
+                }
+                return false;
+            }
+        },
+        None => None,
+    };
+
     if json_mode {
         on_report(&report_to_string(&Report {
             ok: true,
@@ -308,16 +483,19 @@ pub fn finish_analysis(
             diagnostics: vec![],
             items: Some(program.items.len()),
             checks: Some(analyzer.checks),
-            artifact: out_path.map(|p| (p, obj.len())),
+            artifact: exe_artifact.or_else(|| out_path.map(|p| (p, obj.len()))),
             ir: if dump_ir { Some(&ir) } else { None },
         }));
     } else {
-        match &emit_obj {
-            Some(p) if !p.is_empty() => println!("Codegen OK: {} ({} bytes)", p, obj.len()),
-            None if !input_label.starts_with('<') => {
-                println!("Codegen OK: {} ({} bytes)", input_label, obj.len());
-            }
-            _ => {}
+        match &exe_artifact {
+            Some((p, len)) => println!("Exe OK: {} ({} bytes)", p, len),
+            None => match &emit_obj {
+                Some(p) if !p.is_empty() => println!("Codegen OK: {} ({} bytes)", p, obj.len()),
+                None if !input_label.starts_with('<') => {
+                    println!("Codegen OK: {} ({} bytes)", input_label, obj.len());
+                }
+                _ => {}
+            },
         }
         if dump_ir {
             println!("--- LLVM IR ---\n{}\n--- end IR ---", ir);

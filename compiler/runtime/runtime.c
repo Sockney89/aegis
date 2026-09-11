@@ -472,3 +472,113 @@ void aegis_event_reset(void) {
     event_popped = 0;
     memset(&event_current, 0, sizeof(event_current));
 }
+
+/* ------------------------------------------------------------------ */
+/* IO builtins (L1): print family, str() conversions, concat, args    */
+/* ------------------------------------------------------------------ */
+
+static int argc_cached = 0;
+static char **argv_cached = NULL;
+
+/* Called by the generated `main` shim so argc()/arg(i) see the real
+   command line. */
+void aegis_set_args(int argc, char **argv) {
+    argc_cached = argc;
+    argv_cached = argv;
+}
+
+int64_t aegis_argc(void) {
+    return (int64_t)argc_cached;
+}
+
+/* argv[i]; the empty string when out of range (never NULL). */
+const char *aegis_arg(int64_t i) {
+    if (argv_cached == NULL || i < 0 || i >= (int64_t)argc_cached) {
+        return "";
+    }
+    return argv_cached[i];
+}
+
+void aegis_print_int(int64_t v, int64_t nl) {
+    printf("%lld", (long long)v);
+    if (nl) {
+        fputc('\n', stdout);
+    }
+    fflush(stdout);
+}
+
+void aegis_print_bool(int64_t v, int64_t nl) {
+    fputs(v ? "true" : "false", stdout);
+    if (nl) {
+        fputc('\n', stdout);
+    }
+    fflush(stdout);
+}
+
+void aegis_print_float(double v, int64_t nl) {
+    printf("%g", v);
+    if (nl) {
+        fputc('\n', stdout);
+    }
+    fflush(stdout);
+}
+
+void aegis_print_str(const char *s, int64_t nl) {
+    fputs(s ? s : "", stdout);
+    if (nl) {
+        fputc('\n', stdout);
+    }
+    fflush(stdout);
+}
+
+/* str(x) conversions: malloc'd copies. */
+char *aegis_str_of_int(int64_t v) {
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%lld", (long long)v);
+    size_t n = strlen(buf) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, buf, n);
+    }
+    return out;
+}
+
+char *aegis_str_of_bool(int64_t v) {
+    const char *s = v ? "true" : "false";
+    size_t n = strlen(s) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, s, n);
+    }
+    return out;
+}
+
+char *aegis_str_of_float(double v) {
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%g", v);
+    size_t n = strlen(buf) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, buf, n);
+    }
+    return out;
+}
+
+/* String concatenation: fresh buffer; Aegis strings are immutable so no
+   aliasing bookkeeping is required. */
+char *aegis_str_cat(const char *a, const char *b) {
+    if (a == NULL) {
+        a = "";
+    }
+    if (b == NULL) {
+        b = "";
+    }
+    size_t la = strlen(a), lb = strlen(b);
+    char *out = (char *)malloc(la + lb + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    memcpy(out, a, la);
+    memcpy(out + la, b, lb + 1);
+    return out;
+}

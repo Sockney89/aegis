@@ -33,6 +33,7 @@ fn main() {
 
     let mut input_file: Option<String> = None;
     let mut emit_obj: Option<String> = None;
+    let mut emit_exe: Option<String> = None;
     let mut dump_ir = false;
     let mut json_mode = false;
     let mut main_spec: Option<String> = None;
@@ -49,6 +50,7 @@ fn main() {
                 println!("  --help            Show this help");
                 println!("  --backend-check   Exercise the LLVM backend and report status");
                 println!("  --emit-obj [path] Emit a native COFF object (default: <input>.o)");
+                println!("  --emit-exe [path] Link a native executable via clang+lld (default: <input>.exe)");
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");
@@ -70,6 +72,14 @@ fn main() {
                     emit_obj = Some(args[i].clone());
                 } else {
                     emit_obj = Some(String::new());
+                }
+            }
+            "--emit-exe" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    emit_exe = Some(args[i].clone());
+                } else {
+                    emit_exe = Some(String::new());
                 }
             }
             "--ir" => {
@@ -288,6 +298,7 @@ fn main() {
         &program,
         main_spec.as_deref(),
         &emit_obj,
+        &emit_exe,
         dump_ir,
         json_mode,
         &file,
@@ -450,10 +461,12 @@ fn run_stream(
     };
 
     // At EoS with no missing references: run the full batch pipeline.
+    // (--emit-exe is a batch-only artifact; streaming has no source filename.)
     let ok = finish_analysis(
         &program,
         main_spec.as_deref(),
         &emit_obj,
+        &None,
         dump_ir,
         json_mode,
         "<stream>",

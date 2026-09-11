@@ -278,3 +278,36 @@ fn codegen_rejects_main_with_extra_params() {
         combined
     );
 }
+
+
+#[test]
+fn codegen_lowers_io_builtins() {
+    let src = "struct S { }\nimpl S { fn f(mut self) {\n  println(42)\n  print(\"hi\")\n  let s = str(7) + \"x\"\n  println(s)\n} }";
+    let dir = temp_dir();
+    let file = dir.join("io.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("io.o");
+    let run = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        run.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = String::from_utf8_lossy(&run.stdout);
+
+    // print/println lower to the aegis_print_* runtime hooks
+    assert!(text.contains("call void @aegis_print_int"), "{}", text);
+    assert!(text.contains("call void @aegis_print_str"), "{}", text);
+    // str(Int) lowers to aegis_str_of_int, concat to aegis_str_cat
+    assert!(text.contains("aegis_str_of_int"), "{}", text);
+    assert!(text.contains("aegis_str_cat"), "{}", text);
+
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &[0x64, 0x86]);
+}

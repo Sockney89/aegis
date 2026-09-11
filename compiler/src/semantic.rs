@@ -697,15 +697,59 @@ impl Analyzer {
                 self.check_binary(op, &lt, &rt)
             }
             Expr::Call(callee, args) => {
-                for a in args {
-                    self.check_expr_inner(a, scope);
-                }
+                let mut ty = RType::Any;
+                let mut builtin = false;
                 if let Expr::Ident(name) = callee.as_ref() {
-                    if scope.lookup(name).is_none() {
-                        self.err_at("name", format!("unknown function '{}'", name));
+                    match name.as_str() {
+                        "print" | "println" => {
+                            builtin = true;
+                            self.check_printable(args, name, scope);
+                            ty = RType::Empty;
+                        }
+                        "str" => {
+                            builtin = true;
+                            self.check_printable(args, name, scope);
+                            ty = RType::Str;
+                        }
+                        "argc" => {
+                            builtin = true;
+                            if !args.is_empty() {
+                                self.err_at("type", "argc takes no arguments");
+                            }
+                            ty = RType::Int;
+                        }
+                        "arg" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at(
+                                    "type",
+                                    format!("arg takes exactly one argument, got {}", args.len()),
+                                );
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Any) | Some(RType::Int) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("arg index must be an Int, got {:?}", other),
+                                    ),
+                                }
+                            }
+                            ty = RType::Str;
+                        }
+                        _ => {}
                     }
                 }
-                RType::Any
+                if !builtin {
+                    for a in args {
+                        self.check_expr_inner(a, scope);
+                    }
+                    if let Expr::Ident(name) = callee.as_ref() {
+                        if scope.lookup(name).is_none() {
+                            self.err_at("name", format!("unknown function '{}'", name));
+                        }
+                    }
+                }
+                ty
             }
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
@@ -942,6 +986,23 @@ impl Analyzer {
         }
     }
 
+    /// print/println/str accept exactly one scalar argument (or one of unknown
+    /// type, which is silently propagated).
+    fn check_printable(&mut self, args: &[Expr], name: &str, scope: &Scope) {
+        if args.len() != 1 {
+            self.err_at(
+                "type",
+                format!("{} takes exactly one argument, got {}", name, args.len()),
+            );
+            return;
+        }
+        match self.check_expr_inner(&args[0], scope) {
+            None | Some(RType::Any) => {}
+            Some(t) if matches!(t, RType::Int | RType::Float | RType::Bool | RType::Str) => {}
+            Some(t) => self.err_at("type", format!("cannot {} a {:?} value", name, t)),
+        }
+    }
+
     fn check_binary(&mut self, op: &BinaryOp, lt: &RType, rt: &RType) -> RType {
         use BinaryOp::*;
         let numeric = matches!(op, Add | Sub | Mul | Div | Mod);
@@ -959,6 +1020,9 @@ impl Analyzer {
             return RType::Any;
         }
         if numeric {
+            if matches!(op, Add) && lt == &RType::Str && rt == &RType::Str {
+                return RType::Str;
+            }
             if (lt == &RType::Int && rt == &RType::Int)
                 || (lt == &RType::Float && rt == &RType::Float)
             {

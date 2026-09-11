@@ -85,9 +85,12 @@ fn rejects_type_mismatch_in_let() {
 
 #[test]
 fn rejects_arithmetic_on_strings() {
-    let src = "struct S { }\nimpl S { fn f(mut self) { let x = \"a\" + \"b\" } }\n";
-    let diags = analyze(src);
+    // L1 gives strings `+` (concat) only; the other numeric ops stay illegal.
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { let x = \"a\" - \"b\" } }\n");
     assert!(diags.iter().any(|(c, _)| c == "type"));
+    // ...and `+` on two Strings is accepted (types as String, no diagnostic).
+    let ok = analyze("struct S { }\nimpl S { fn f(mut self) { let x = \"a\" + \"b\" } }\n");
+    assert!(ok.is_empty(), "string concat should type-check: {:?}", ok);
 }
 
 #[test]
@@ -286,4 +289,29 @@ fn rejects_insert_into_immutable_map() {
     assert!(diags
         .iter()
         .any(|(c, m)| c == "mut" && m.contains("insert requires mutable map")));
+}
+
+// ---------------------------------------------------------------------------
+// L1: IO builtins
+// ---------------------------------------------------------------------------
+
+#[test]
+fn io_builtins_type_check() {
+    let src = "struct S { }\nimpl S { fn f(mut self) {\n  println(1)\n  print(\"hi\")\n  let s = str(42) + \"!\"\n  if argc() > 0 { print(arg(0)) }\n} }";
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "io builtins should type-check: {:?}", diags);
+}
+
+#[test]
+fn io_builtins_reject_bad_args() {
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { println([1, 2]) } }\n");
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("cannot print")),
+        "{:?}",
+        diags
+    );
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { println(1, 2) } }\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("exactly one")), "{:?}", diags);
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { arg(\"x\") } }\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Int")), "{:?}", diags);
 }

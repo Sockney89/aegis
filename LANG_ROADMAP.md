@@ -23,14 +23,18 @@ paths, trailing catch-all binding); arithmetic/comparison/logical operators;
 method/field/index access; list/map/struct literals; refcounted containers +
 string comparison in the C runtime; x86_64 COFF objects (IR text dump available).
 
-**Not yet:** any form of output (no `print`, no args) — observable program behavior is
-exit codes and contract aborts only; string concat/formatting; `?` propagation;
+**Added since (L1 - observable programs):** `print`/`println`, `str(...)` conversion,
+String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
+executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
+`examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
+
+**Not yet:** `?` propagation;
 `Ok`/`Err` destructuring; `while`/ranges; short-circuit `&&`/`||`; `const` items;
 closures/first-class functions; traits; user generics; module visibility/privacy;
 numeric widths beyond i64/f64; concurrency beyond the single event queue.
 
-**Ceiling:** contract-checked state-machine/event libraries that need a hand-written C
-driver to be observable — not yet end-user programs.
+**Ceiling:** observable, contract-checked state-machine/event programs that build and
+run with one command — but still no polymorphism, closures, or a real stdlib.
 
 ---
 
@@ -39,16 +43,20 @@ driver to be observable — not yet end-user programs.
 Make programs runnable and debuggable without hand-written C. Prerequisite for every
 other level (nothing beyond it is testable by humans otherwise).
 
-- [~] IO builtins: `println(x)`, `print(x)` for Int/Float/Bool/String
-- [~] Int→String / Float→String / Bool→String conversion: `str(x)`
-- [~] String concatenation: `a + b`
-- [~] Process arguments: `argc()`, `arg(i)`
-- [~] `--emit-exe` single-command artifact: object + runtime + generated `main` shim
-  linked via clang/lld (the link recipe already proven in `tests/e2e.ps1`)
-- [~] Default entry point: `--main` optional, falls back to a `main` method
+- [x] IO builtins: `println(x)`, `print(x)` for Int/Float/Bool/String
+- [x] Int→String / Float→String / Bool→String conversion: `str(x)`
+- [x] String concatenation: `a + b`
+- [x] Process arguments: `argc()`, `arg(i)`
+- [x] `--emit-exe` single-command artifact: object + runtime + generated `main` shim
+  linked via clang/lld (the link recipe already proven in `tests/e2e.ps1`); C driver
+  located via `AEGIS_CC`/PATH/`$LLVM_SYS_221_PREFIX`, runtime via `AEGIS_RUNTIME`
+- [x] Default entry point: `--main` optional, falls back to a `main` method
+- [x] Fixed a latent `%entry`-loses-its-terminator bug in bare `loop { }` codegen
+      (previously only `loop item in` was exercised)
 - Gate: `hello.aegis`, `fizzbuzz.aegis` build with ONE compiler command and run with
   zero hand-written C; current event-loop fixtures rewritten in pure Aegis still abort
-  correctly on contract violations
+  correctly on contract violations — **met** (`tests/e2e.ps1` L1 section,
+  `tests/l1_observable.rs`)
 
 ## L2 - Completed Core
 

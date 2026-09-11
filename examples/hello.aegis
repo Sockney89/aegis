@@ -1,0 +1,10 @@
+struct Greeter { }
+
+impl Greeter {
+    fn main(self) -> Int {
+        println("hello from aegis")
+        let n = 6 * 7
+        println(str(n))
+        return 0
+    }
+}
