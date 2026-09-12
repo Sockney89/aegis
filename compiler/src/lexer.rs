@@ -297,6 +297,7 @@ impl<'a> Lexer<'a> {
             "for" => TokenKind::For,
             "pub" => TokenKind::Pub,
             "extern" => TokenKind::Extern,
+            "after" => TokenKind::After,
             "true" => TokenKind::Bool(true),
             "false" => TokenKind::Bool(false),
             _ => TokenKind::Ident(s),

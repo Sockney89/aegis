@@ -587,8 +587,14 @@ impl Parser {
                 let id = self.nodes.fresh();
                 self.advance();
                 let event = self.parse_expr()?;
+                // L5: optional delay for scheduled events
+                let delay = if self.advance_if(&TokenKind::After) {
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
                 self.expect_stmt_end()?;
-                Ok(Stmt::Emit(EmitStmt { id, event, line: t.line, col: t.col }))
+                Ok(Stmt::Emit(EmitStmt { id, event, delay, line: t.line, col: t.col }))
             }
             TokenKind::On => self.parse_on(),
             TokenKind::Loop => self.parse_loop(),

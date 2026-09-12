@@ -127,7 +127,12 @@ impl Monomorphizer {
                     self.walk_stmt(s);
                 }
             }
-            Stmt::Emit(e) => self.walk_expr(&e.event),
+            Stmt::Emit(e) => {
+                self.walk_expr(&e.event);
+                if let Some(delay) = &e.delay {
+                    self.walk_expr(delay);
+                }
+            }
             Stmt::Transition(e) => self.walk_expr(e),
             Stmt::Break | Stmt::Continue => {}
         }

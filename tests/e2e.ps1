@@ -356,4 +356,16 @@ if (($externOut -join ",") -ne "extern suite OK") {
     throw "extern_suite.exe unexpected output: $externOut"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI)"
+# --- L5a timers: scheduled events with 'after' keyword ---
+
+$timerExe = Join-Path $tmp "timer.exe"
+Remove-Item $timerExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\timer_suite.aegis") --main Timer::start --emit-exe $timerExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (timer_suite.aegis) failed" }
+$timerOut = & $timerExe
+if ($LASTEXITCODE -ne 0) { throw "timer.exe failed with exit $LASTEXITCODE" }
+if (($timerOut -join ",") -notmatch "timer suite OK") {
+    throw "timer.exe unexpected output: $timerOut"
+}
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers)"

@@ -227,6 +227,9 @@ pub struct AssignStmt {
 pub struct EmitStmt {
     pub id: NodeId,
     pub event: Expr,
+    /// L5: optional delay in milliseconds for scheduled events
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<Expr>,
     pub line: usize,
     pub col: usize,
 }

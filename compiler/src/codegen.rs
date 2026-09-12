@@ -704,6 +704,8 @@ block_terminated: false,
 
         let shift = self.ensure_function("aegis_event_shift", vec![], Some(i32t.into()))?;
         let id_fn = self.ensure_function("aegis_event_id", vec![], Some(i64t.into()))?;
+        let timer_count = self.ensure_function("aegis_timer_count", vec![], Some(i64t.into()))?;
+        let sleep_fn = self.ensure_function("aegis_sleep_ms", vec![i64t.into()], None)?;
 
         let self_ptr = self.entry_alloca(self_ty.into(), "main_self")?;
         self.builder
@@ -758,8 +760,37 @@ block_terminated: false,
             .build_int_compare(IntPredicate::NE, got, i32t.const_zero(), "ev_have")
             .map_err(|e| e.to_string())?;
         let dispatch_bb = self.append_block("ev_dispatch");
+        let check_timers_bb = self.append_block("ev_check_timers");
+        // If we got an event, dispatch it; otherwise check for pending timers
         self.builder
-            .build_conditional_branch(have, dispatch_bb, done_bb)
+            .build_conditional_branch(have, dispatch_bb, check_timers_bb)
+            .map_err(|e| e.to_string())?;
+
+        // L5: Check if there are pending timers; if so, sleep and retry
+        self.move_to(check_timers_bb);
+        let timer_cnt = self
+            .builder
+            .build_call(timer_count, &[], "ev_timers")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let has_timers = self
+            .builder
+            .build_int_compare(IntPredicate::NE, timer_cnt, i64t.const_zero(), "ev_has_timers")
+            .map_err(|e| e.to_string())?;
+        let wait_bb = self.append_block("ev_wait");
+        self.builder
+            .build_conditional_branch(has_timers, wait_bb, done_bb)
+            .map_err(|e| e.to_string())?;
+        
+        // Sleep for 10ms and retry the loop
+        self.move_to(wait_bb);
+        self.builder
+            .build_call(sleep_fn, &[i64t.const_int(10, false).into()], "")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(loop_bb)
             .map_err(|e| e.to_string())?;
 
         // Route the popped id with an icmp chain (the same shape `match`
@@ -1434,7 +1465,7 @@ block_terminated: false,
                     self.emit_ret(None)?;
                 }
                 Stmt::Emit(em) => {
-                    self.lower_emit(&em.event)?;
+                    self.lower_emit(&em.event, em.delay.as_ref())?;
                 }
                 Stmt::On(_) => {}
                 Stmt::Loop(ls) => self.compile_loop(ls)?,
@@ -2242,7 +2273,7 @@ block_terminated: false,
     }
 
     /// Lower an emit/event dispatch expression.
-    fn lower_emit(&mut self, event: &Expr) -> Result<(), String> {
+    fn lower_emit(&mut self, event: &Expr, delay: Option<&Expr>) -> Result<(), String> {
         let (name, args) = match event {
             Expr::Call(callee, args) => {
                 let Expr::Ident(n) = &**callee else {
@@ -2264,7 +2295,7 @@ block_terminated: false,
             arg_vals.push((v.0, v.1));
         }
         if self.main_spec.is_some() {
-            return self.lower_emit_async(&name, &arg_vals);
+            return self.lower_emit_async(&name, &arg_vals, delay);
         }
         let fnv = if let Some(f) = self.event_fns.get(&name) {
             *f
@@ -2317,6 +2348,7 @@ block_terminated: false,
         &mut self,
         name: &str,
         arg_vals: &[(BasicValueEnum<'ctx>, RType)],
+        delay: Option<&Expr>,
     ) -> Result<(), String> {
         let id = self.event_id(name);
         let mut payloads: Vec<RType> = Vec::new();
@@ -2351,25 +2383,56 @@ block_terminated: false,
         }
 
         let i64t = self.ctx.i64_type();
-        let enqueue = self.ensure_function(
-            "aegis_event_enqueue",
-            vec![i64t.into(); 10],
-            None,
-        )?;
-        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
-            Vec::with_capacity(10);
-        call_args.push(i64t.const_int(id, false).into());
-        call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
-        for (v, rt) in arg_vals {
-            let slot = self.to_slot64(*v, rt)?;
-            call_args.push(slot.into());
+        
+        // L5: handle delayed events
+        if let Some(delay_expr) = delay {
+            let delay_val = self.lower_expr(delay_expr)?;
+            let delay_i64 = match delay_val.0 {
+                BasicValueEnum::IntValue(iv) => iv,
+                _ => return Err("codegen: delay must be an integer".to_string()),
+            };
+            
+            let enqueue_delayed = self.ensure_function(
+                "aegis_event_enqueue_delayed",
+                vec![i64t.into(); 11],  // id, n, args[8], delay_ms
+                None,
+            )?;
+            let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                Vec::with_capacity(11);
+            call_args.push(i64t.const_int(id, false).into());
+            call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
+            for (v, rt) in arg_vals {
+                let slot = self.to_slot64(*v, rt)?;
+                call_args.push(slot.into());
+            }
+            while call_args.len() < 10 {
+                call_args.push(i64t.const_zero().into());
+            }
+            call_args.push(delay_i64.into());
+            self.builder
+                .build_call(enqueue_delayed, &call_args, "")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let enqueue = self.ensure_function(
+                "aegis_event_enqueue",
+                vec![i64t.into(); 10],
+                None,
+            )?;
+            let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                Vec::with_capacity(10);
+            call_args.push(i64t.const_int(id, false).into());
+            call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
+            for (v, rt) in arg_vals {
+                let slot = self.to_slot64(*v, rt)?;
+                call_args.push(slot.into());
+            }
+            while call_args.len() < 10 {
+                call_args.push(i64t.const_zero().into());
+            }
+            self.builder
+                .build_call(enqueue, &call_args, "")
+                .map_err(|e| e.to_string())?;
         }
-        while call_args.len() < 10 {
-            call_args.push(i64t.const_zero().into());
-        }
-        self.builder
-            .build_call(enqueue, &call_args, "")
-            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -3283,7 +3346,7 @@ block_terminated: false,
         name: String,
         args: &[Expr],
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
-        self.lower_emit(&Expr::Call(Box::new(Expr::Ident(name)), args.to_vec()))?;
+        self.lower_emit(&Expr::Call(Box::new(Expr::Ident(name)), args.to_vec()), None)?;
         Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
     }
 

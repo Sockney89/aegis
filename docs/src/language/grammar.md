@@ -8,7 +8,7 @@ set is:
 ```
 struct  impl  fn  loop  while  break  continue
 if  else  match  in  state
-trait  for  pub  extern
+trait  for  pub  extern  after
 let  mut  const  import
 requires  ensures  old
 emit  on  transition
@@ -124,6 +124,37 @@ impl Suite {
 
 The extern function must be implemented in C and linked at compile time.
 Parameters and return types must be primitive types (Int, Float, Bool, String).
+
+## Timers and Scheduled Events
+
+Events can be scheduled to fire after a delay using the `after` keyword:
+
+```
+struct Timer {
+    mut count: Int
+}
+
+impl Timer {
+    fn start(mut self) -> Int {
+        emit Tick(1) after 100
+        emit Tick(2) after 200
+        emit Tick(3) after 300
+        
+        on Tick(n: Int) {
+            println("tick " + str(n))
+            if n >= 3 {
+                println("timer suite OK")
+            }
+        }
+        
+        return 0
+    }
+}
+```
+
+The delay is specified in milliseconds. The runtime maintains a timer queue
+and checks it on each event loop iteration. When a timer expires, the event
+is moved to the main event queue for processing.
 
 ## Receivers
 

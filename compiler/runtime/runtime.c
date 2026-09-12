@@ -4,6 +4,13 @@
 #include <stdint.h>
 #include <math.h>
 
+/* L5: Timer support - platform-specific includes */
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Contract assertions                                                 */
 /* ------------------------------------------------------------------ */
@@ -571,6 +578,61 @@ static size_t event_len = 0;
 static aegis_event event_current;
 static int64_t event_popped = 0;
 
+/* L5: Timer queue for delayed events */
+typedef struct {
+    aegis_event event;
+    int64_t fire_time_ms;  /* absolute time when event should fire */
+} aegis_timer;
+
+static aegis_timer *timer_queue = NULL;
+static size_t timer_cap = 0;
+static size_t timer_len = 0;
+
+/* Forward declaration for aegis_event_enqueue */
+void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                         int64_t a4, int64_t a5, int64_t a6, int64_t a7);
+
+/* Get current time in milliseconds (platform-specific) */
+static int64_t aegis_time_ms(void) {
+#ifdef _WIN32
+    /* Windows: use QueryPerformanceCounter for high resolution */
+    LARGE_INTEGER freq, counter;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&counter);
+    return (counter.QuadPart * 1000) / freq.QuadPart;
+#else
+    /* POSIX: use clock_gettime */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
+/* Move ready timers to the event queue */
+static void aegis_timer_check(void) {
+    if (timer_len == 0) return;
+    
+    int64_t now = aegis_time_ms();
+    size_t i = 0;
+    while (i < timer_len) {
+        if (timer_queue[i].fire_time_ms <= now) {
+            /* Timer is ready, move to event queue */
+            aegis_timer ready = timer_queue[i];
+            /* Remove from timer queue by swapping with last */
+            timer_queue[i] = timer_queue[timer_len - 1];
+            timer_len--;
+            /* Enqueue the event */
+            aegis_event_enqueue(ready.event.id, ready.event.n,
+                               ready.event.args[0], ready.event.args[1],
+                               ready.event.args[2], ready.event.args[3],
+                               ready.event.args[4], ready.event.args[5],
+                               ready.event.args[6], ready.event.args[7]);
+        } else {
+            i++;
+        }
+    }
+}
+
 void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                          int64_t a4, int64_t a5, int64_t a6, int64_t a7) {
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
@@ -609,8 +671,59 @@ void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t 
     event_len++;
 }
 
+/* L5: Enqueue an event with a delay in milliseconds */
+void aegis_event_enqueue_delayed(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                  int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t delay_ms) {
+    if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
+        fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
+                AEGIS_EVENT_MAX_ARGS);
+        fflush(stderr);
+        abort();
+    }
+    if (delay_ms < 0) {
+        fprintf(stderr, "AEGIS EVENT DELAY OUT OF RANGE: %lld (must be >= 0)\n", (long long)delay_ms);
+        fflush(stderr);
+        abort();
+    }
+    
+    /* Grow timer queue if needed */
+    if (timer_len == timer_cap) {
+        size_t ncap = timer_cap ? timer_cap * 2 : 16;
+        aegis_timer *grown = (aegis_timer *)malloc(ncap * sizeof(aegis_timer));
+        if (grown == NULL) {
+            fprintf(stderr, "AEGIS TIMER QUEUE ALLOC FAILED\n");
+            fflush(stderr);
+            abort();
+        }
+        for (size_t i = 0; i < timer_len; i++) {
+            grown[i] = timer_queue[i];
+        }
+        free(timer_queue);
+        timer_queue = grown;
+        timer_cap = ncap;
+    }
+    
+    /* Add timer entry */
+    aegis_timer *slot = &timer_queue[timer_len];
+    slot->event.id = id;
+    slot->event.n = n;
+    slot->event.args[0] = a0;
+    slot->event.args[1] = a1;
+    slot->event.args[2] = a2;
+    slot->event.args[3] = a3;
+    slot->event.args[4] = a4;
+    slot->event.args[5] = a5;
+    slot->event.args[6] = a6;
+    slot->event.args[7] = a7;
+    slot->fire_time_ms = aegis_time_ms() + delay_ms;
+    timer_len++;
+}
+
 /* Pop the front event into the current-event slot; 1 when one was popped. */
 int32_t aegis_event_shift(void) {
+    /* L5: Check timers first */
+    aegis_timer_check();
+    
     if (event_len == 0) {
         return 0;
     }
@@ -619,6 +732,24 @@ int32_t aegis_event_shift(void) {
     event_len--;
     event_popped++;
     return 1;
+}
+
+/* L5: Check if there are pending timers */
+int64_t aegis_timer_count(void) {
+    return (int64_t)timer_len;
+}
+
+/* L5: Sleep for a given number of milliseconds */
+void aegis_sleep_ms(int64_t ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000;
+    nanosleep(&ts, NULL);
+#endif
 }
 
 int64_t aegis_event_id(void) {

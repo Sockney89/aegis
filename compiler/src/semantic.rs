@@ -755,6 +755,18 @@ impl Analyzer {
             },
             Stmt::Emit(e) => {
                 self.check_emit(&e.event, scope);
+                // L5: validate delay expression if present
+                if let Some(delay) = &e.delay {
+                    let delay_ty = self.check_expr(delay, scope, None, target, gated);
+                    if let Some(ty) = delay_ty {
+                        if ty != RType::Int {
+                            self.err_at(
+                                "type",
+                                format!("emit delay must be Int, got {:?}", ty),
+                            );
+                        }
+                    }
+                }
             }
             Stmt::On(o) => {
                 let mut inner = Scope::new(Some(Box::new(scope.clone())));

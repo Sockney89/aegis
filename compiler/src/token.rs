@@ -30,6 +30,7 @@ pub enum TokenKind {
     For,
     Pub,
     Extern,
+    After,
 
     // Literals
     Ident(String),

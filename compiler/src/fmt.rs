@@ -224,7 +224,10 @@ impl Formatter {
                 self.writeln_indent("return");
             }
             Stmt::Emit(e) => {
-                self.writeln_indent(&format!("emit {}", fmt_expr(&e.event, 0)));
+                let delay_str = e.delay.as_ref()
+                    .map(|d| format!(" after {}", fmt_expr(d, 0)))
+                    .unwrap_or_default();
+                self.writeln_indent(&format!("emit {}{}", fmt_expr(&e.event, 0), delay_str));
             }
             Stmt::On(o) => {
                 self.write_indent();

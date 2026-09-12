@@ -181,7 +181,11 @@ The small-language features users hit within minutes of real use.
 
 ## L5 - Scale
 
-- [ ] Timers and scheduled events atop the existing event queue
+- [x] Timers and scheduled events atop the existing event queue
+      - DONE (L5a): `emit Event after <ms>` syntax for delayed events, runtime timer queue
+      with platform-specific time functions (Windows QueryPerformanceCounter, POSIX clock_gettime),
+      event loop integration with timer checking and sleep-wait, e2e test demonstrating
+      scheduled events firing in order
 - [ ] Multiple cooperative event loops / lightweight actors (message = existing event
       serialization)
 - [ ] Optional static contract verification (`--verify`, SMT) — runtime asserts remain

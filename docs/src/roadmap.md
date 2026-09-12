@@ -61,6 +61,12 @@ sum-types).
   Aegis code. Extern functions are declared with C calling convention and
   linked at compile time. Supports primitive parameter and return types.
 
+## L5 - scale (in progress)
+
+- **L5a (done)** timers and scheduled events: `emit Event after <ms>` syntax for
+  delayed events, runtime timer queue with platform-specific time functions,
+  event loop integration with timer checking and sleep-wait.
+
 ## Beyond
 
 - Atomicity/WAL strengthenings and persistence for the daemon protocol.
