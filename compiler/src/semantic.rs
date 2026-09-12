@@ -81,6 +81,8 @@ pub struct StructInfo {
     pub fields: Vec<FieldInfo>,
     pub line: usize,
     pub col: usize,
+    /// L4b: visibility modifier
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +90,8 @@ pub struct FieldInfo {
     pub name: String,
     pub ty: RType,
     pub mutable: bool,
+    /// L4b: visibility modifier
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone)]
@@ -311,11 +315,18 @@ impl Analyzer {
                 name: f.name.clone(),
                 ty: RType::from_ast(&f.ty, &RType::Named(s.name.clone())),
                 mutable: f.mutable,
+                visibility: f.visibility.clone(),
             })
             .collect();
         self.structs.insert(
             s.name.clone(),
-            StructInfo { module: None, fields, line: s.line, col: s.col },
+            StructInfo { 
+                module: None, 
+                fields, 
+                line: s.line, 
+                col: s.col,
+                visibility: s.visibility.clone(),
+            },
         );
     }
 

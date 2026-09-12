@@ -51,15 +51,19 @@ impl Formatter {
             }
             Item::Struct(s) => {
                 self.write_indent();
+                let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };
                 let ty_params = if s.ty_params.is_empty() {
                     String::new()
                 } else {
                     format!("[{}]", s.ty_params.join(", "))
                 };
-                self.out.push_str(&format!("struct {}{} {{\n", s.name, ty_params));
+                self.out.push_str(&format!("{}struct {}{} {{\n", vis, s.name, ty_params));
                 self.indent += 1;
                 for f in &s.fields {
                     let mut prefix = String::new();
+                    if matches!(f.visibility, Visibility::Public) {
+                        prefix.push_str("pub ");
+                    }
                     if f.mutable {
                         prefix.push_str("mut ");
                     }

@@ -50,6 +50,12 @@ sum-types).
   mangled for LLVM symbols. Formatter correctly outputs generic definitions
   and instantiations. Still open: generic methods, generic traits, trait
   bounds/constraints, nested generic instantiations in field types.
+- **L4b (partial)** real modules: multi-file compilation (compiler accepts
+  multiple .aegis files and combines them into a single program), `pub`
+  visibility modifier for structs and fields (parsed, stored in AST, formatted
+  correctly). Cross-module symbol resolution works implicitly since all files
+  are combined before semantic analysis. Still open: true module boundaries
+  with visibility enforcement, separate compilation to archives, archive linking.
 
 ## Beyond
 

@@ -32,9 +32,11 @@ fn struct_item(name: &str) -> ast::Item {
             name: "x".to_string(),
             ty: ast::Type::Named("Int".to_string()),
             mutable: false,
+            visibility: ast::Visibility::Private,
         }],
         line: 1,
         col: 1,
+        visibility: ast::Visibility::Private,
     })
 }
 

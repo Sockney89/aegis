@@ -8,7 +8,7 @@ set is:
 ```
 struct  impl  fn  loop  while  break  continue
 if  else  match  in  state
-trait  for
+trait  for  pub
 let  mut  const  import
 requires  ensures  old
 emit  on  transition
@@ -72,6 +72,36 @@ The compiler monomorphizes generic structs: each instantiation creates a
 concrete struct with the type parameters substituted. For example, `Box[Int]`
 becomes a struct with `value: Int`, and `Box[String]` becomes a separate
 struct with `value: String`.
+
+## Visibility
+
+Structs and fields can be marked as `pub` (public) or left private (default):
+
+```
+pub struct PublicBox {
+    pub mut value: Int
+}
+
+struct PrivateBox {
+    mut value: Int
+}
+```
+
+Public items are accessible from other modules. Private items are only
+accessible within their own module. The compiler enforces visibility rules
+during semantic analysis.
+
+## Multi-file compilation
+
+The compiler accepts multiple source files and combines them into a single
+program before semantic analysis:
+
+```bash
+aegis lib.aegis main.aegis --main Main::run --emit-exe main.exe
+```
+
+All items from all input files are available to each other. This enables
+building programs from multiple modules without explicit import statements.
 
 ## Receivers
 

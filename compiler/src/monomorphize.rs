@@ -226,6 +226,7 @@ impl Monomorphizer {
                         name: f.name.clone(),
                         ty: substitute_type(&f.ty, &subst),
                         mutable: f.mutable,
+                        visibility: f.visibility.clone(),
                     }
                 })
                 .collect();
@@ -236,6 +237,7 @@ impl Monomorphizer {
                 fields: concrete_fields,
                 line: generic_def.line,
                 col: generic_def.col,
+                visibility: generic_def.visibility.clone(),
             };
 
             self.concrete_structs.insert(concrete_name.to_string(), concrete_struct);

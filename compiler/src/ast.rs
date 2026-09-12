@@ -67,6 +67,19 @@ pub struct Import {
     pub col: usize,
 }
 
+/// L4b: Visibility modifier for items
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Visibility {
+    Private,
+    Public,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Visibility::Private
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDef {
     pub name: String,
@@ -77,6 +90,13 @@ pub struct StructDef {
     pub fields: Vec<Field>,
     pub line: usize,
     pub col: usize,
+    /// L4b: visibility modifier
+    #[serde(default, skip_serializing_if = "is_private")]
+    pub visibility: Visibility,
+}
+
+fn is_private(v: &Visibility) -> bool {
+    matches!(v, Visibility::Private)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -84,6 +104,9 @@ pub struct Field {
     pub name: String,
     pub ty: Type,
     pub mutable: bool,
+    /// L4b: visibility modifier
+    #[serde(default, skip_serializing_if = "is_private")]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -145,6 +145,24 @@ impl Parser {
                 let t = self.peek().clone();
                 Ok(Item::Import(Import { module: name, line: t.line, col: t.col }))
             }
+            TokenKind::Pub => {
+                // L4b: visibility modifier for structs
+                self.advance();
+                if self.check(&TokenKind::Struct) {
+                    let mut item = self.parse_struct()?;
+                    if let Item::Struct(ref mut s) = item {
+                        s.visibility = Visibility::Public;
+                    }
+                    Ok(item)
+                } else {
+                    let t = self.peek().clone();
+                    Err(ParseError {
+                        message: format!("expected 'struct' after 'pub', found {:?}", t.kind),
+                        line: t.line,
+                        col: t.col,
+                    })
+                }
+            }
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Impl => self.parse_impl(),
             TokenKind::Trait => self.parse_trait(),
@@ -203,15 +221,28 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Item::Struct(StructDef { name, ty_params, fields, line: t.line, col: t.col }))
+        Ok(Item::Struct(StructDef { 
+            name, 
+            ty_params, 
+            fields, 
+            line: t.line, 
+            col: t.col,
+            visibility: Visibility::Private,
+        }))
     }
 
     fn parse_field(&mut self) -> Result<Field, ParseError> {
+        // L4b: parse optional visibility modifier
+        let visibility = if self.advance_if(&TokenKind::Pub) {
+            Visibility::Public
+        } else {
+            Visibility::Private
+        };
         let mutable = self.advance_if(&TokenKind::Mut);
         let name = self.expect_ident("field name")?;
         self.expect(&TokenKind::Colon)?;
         let ty = self.parse_type()?;
-        Ok(Field { name, ty, mutable })
+        Ok(Field { name, ty, mutable, visibility })
     }
 
     fn parse_state(&mut self) -> Result<Item, ParseError> {

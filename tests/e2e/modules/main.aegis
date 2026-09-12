@@ -1,0 +1,16 @@
+// L4b: Main module - uses LibSuite from lib.aegis
+
+struct MainSuite { }
+
+impl MainSuite {
+    fn run(self) -> Int {
+        let lib = LibSuite { }
+        let result = lib.run()
+        if result != 0 {
+            println("lib test failed")
+            return result
+        }
+        println("modules suite OK")
+        return 0
+    }
+}

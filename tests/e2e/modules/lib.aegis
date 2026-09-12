@@ -1,0 +1,21 @@
+// L4b: Library module - defines a generic Box and a Suite for testing
+
+struct Box[T] {
+    mut value: T
+}
+
+struct LibSuite { }
+
+impl LibSuite {
+    fn run(self) -> Int {
+        let mut b = Box[Int] { value: 42 }
+        if b.value != 42 {
+            return 1
+        }
+        b.value = 100
+        if b.value != 100 {
+            return 2
+        }
+        return 0
+    }
+}

@@ -32,7 +32,7 @@ mod semantic_tests;
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    let mut input_file: Option<String> = None;
+    let mut input_files: Vec<String> = Vec::new();
     let mut emit_obj: Option<String> = None;
     let mut emit_exe: Option<String> = None;
     let mut dump_ir = false;
@@ -47,7 +47,7 @@ fn main() {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!("aegis-compiler v0.1");
-                println!("Usage: aegis [options] <file.aegis>");
+                println!("Usage: aegis [options] <file.aegis> [file2.aegis ...]");
                 println!("  --help            Show this help");
                 println!("  --backend-check   Exercise the LLVM backend and report status");
                 println!("  --emit-obj [path] Emit a native COFF object (default: <input>.o)");
@@ -61,6 +61,7 @@ fn main() {
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
+                println!("(L4: multi-file compilation, modules, generics)");
                 return;
             }
             "--backend-check" => {
@@ -151,7 +152,7 @@ fn main() {
                     }
                     process::exit(1);
                 } else {
-                    input_file = Some(args[i].clone());
+                    input_files.push(args[i].clone());
                 }
             }
         }
@@ -164,12 +165,12 @@ fn main() {
             emit_obj.clone(),
             dump_ir,
             main_spec.clone(),
-            input_file.clone(),
+            input_files.first().cloned(),
         );
         return;
     }
 
-    let Some(file) = input_file else {
+    if input_files.is_empty() {
         if json_mode {
             print_report(Report {
                 ok: false,
@@ -191,90 +192,100 @@ fn main() {
             eprintln!("error: no input file");
         }
         process::exit(1);
-    };
+    }
 
-    let source = match fs::read_to_string(&file) {
-        Ok(s) => s,
-        Err(e) => {
-            if json_mode {
-                print_report(Report {
-                    ok: false,
-                    phase: "io",
-                    input: &file,
-                    diagnostics: vec![JsonDiag::error(
-                        "io-error".into(),
-                        format!("could not read '{}': {}", file, e),
-                        None,
-                        None,
-                        None,
-                    )],
-                    items: None,
-                    checks: None,
-                    artifact: None,
-                    ir: None,
-                });
-            } else {
-                eprintln!("error: could not read '{}': {}", file, e);
+    // L4: Parse all input files and combine into a single program
+    let mut all_items = Vec::new();
+    let primary_file = input_files[0].clone();
+    
+    for file in &input_files {
+        let source = match fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(e) => {
+                if json_mode {
+                    print_report(Report {
+                        ok: false,
+                        phase: "io",
+                        input: file,
+                        diagnostics: vec![JsonDiag::error(
+                            "io-error".into(),
+                            format!("could not read '{}': {}", file, e),
+                            None,
+                            None,
+                            None,
+                        )],
+                        items: None,
+                        checks: None,
+                        artifact: None,
+                        ir: None,
+                    });
+                } else {
+                    eprintln!("error: could not read '{}': {}", file, e);
+                }
+                process::exit(1);
             }
-            process::exit(1);
-        }
-    };
+        };
 
-    let mut lexer = Lexer::new(&source);
-    let tokens = match lexer.tokenize() {
-        Ok(t) => t,
-        Err(e) => {
-            if json_mode {
-                print_report(Report {
-                    ok: false,
-                    phase: "lex",
-                    input: &file,
-                    diagnostics: vec![JsonDiag::error(
-                        "lex-error".into(),
-                        e.message,
-                        Some(e.line),
-                        Some(e.col),
-                        None,
-                    )],
-                    items: None,
-                    checks: None,
-                    artifact: None,
-                    ir: None,
-                });
-            } else {
-                eprintln!("lex error at {}:{}: {}", e.line, e.col, e.message);
+        let mut lexer = Lexer::new(&source);
+        let tokens = match lexer.tokenize() {
+            Ok(t) => t,
+            Err(e) => {
+                if json_mode {
+                    print_report(Report {
+                        ok: false,
+                        phase: "lex",
+                        input: file,
+                        diagnostics: vec![JsonDiag::error(
+                            "lex-error".into(),
+                            e.message,
+                            Some(e.line),
+                            Some(e.col),
+                            None,
+                        )],
+                        items: None,
+                        checks: None,
+                        artifact: None,
+                        ir: None,
+                    });
+                } else {
+                    eprintln!("lex error at {}:{}: {}", e.line, e.col, e.message);
+                }
+                process::exit(1);
             }
-            process::exit(1);
-        }
-    };
+        };
 
-    let mut parser = Parser::new(tokens);
-    let program = match parser.parse_program() {
-        Ok(program) => program,
-        Err(e) => {
-            if json_mode {
-                print_report(Report {
-                    ok: false,
-                    phase: "parse",
-                    input: &file,
-                    diagnostics: vec![JsonDiag::error(
-                        "parse-error".into(),
-                        e.message,
-                        Some(e.line),
-                        Some(e.col),
-                        None,
-                    )],
-                    items: None,
-                    checks: None,
-                    artifact: None,
-                    ir: None,
-                });
-            } else {
-                eprintln!("parse error at {}:{}: {}", e.line, e.col, e.message);
+        let mut parser = Parser::new(tokens);
+        let program = match parser.parse_program() {
+            Ok(program) => program,
+            Err(e) => {
+                if json_mode {
+                    print_report(Report {
+                        ok: false,
+                        phase: "parse",
+                        input: file,
+                        diagnostics: vec![JsonDiag::error(
+                            "parse-error".into(),
+                            e.message,
+                            Some(e.line),
+                            Some(e.col),
+                            None,
+                        )],
+                        items: None,
+                        checks: None,
+                        artifact: None,
+                        ir: None,
+                    });
+                } else {
+                    eprintln!("parse error at {}:{}: {}", e.line, e.col, e.message);
+                }
+                process::exit(1);
             }
-            process::exit(1);
-        }
-    };
+        };
+
+        all_items.extend(program.items);
+    }
+
+    let program = ast::Program { items: all_items };
 
     if fmt_mode {
         print!("{}", fmt::format_program(&program));
@@ -305,7 +316,7 @@ fn main() {
         &emit_exe,
         dump_ir,
         json_mode,
-        &file,
+        &primary_file,
         &mut |s| print!("{}", s),
     );
     if !ok {

@@ -59,11 +59,12 @@ mod tests {
             name: "Acct".to_string(),
             ty_params: vec![],
             fields: vec![
-                Field { name: "owner".to_string(), ty: Type::Named("String".to_string()), mutable: false },
-                Field { name: "balance".to_string(), ty: Type::Named("Int".to_string()), mutable: true },
+                Field { name: "owner".to_string(), ty: Type::Named("String".to_string()), mutable: false, visibility: Visibility::Public },
+                Field { name: "balance".to_string(), ty: Type::Named("Int".to_string()), mutable: true, visibility: Visibility::Private },
             ],
             line: 3,
             col: 1,
+            visibility: Visibility::Public,
         })
     }
 

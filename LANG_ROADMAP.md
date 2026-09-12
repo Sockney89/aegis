@@ -162,8 +162,14 @@ The small-language features users hit within minutes of real use.
       Formatter correctly outputs generic definitions and instantiations.
       Still open: generic methods (methods with their own type parameters), generic traits,
       trait bounds/constraints, nested generic instantiations in field types
-- [ ] Real modules: visibility (`pub`), cross-module symbol resolution, separate
+- [~] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
+      - PARTIAL (L4b): multi-file compilation (compiler accepts multiple .aegis files
+      and combines them into a single program), `pub` visibility modifier for structs
+      and fields (parsed, stored in AST, formatted correctly). Cross-module symbol
+      resolution works implicitly since all files are combined before semantic analysis.
+      Still open: true module boundaries with visibility enforcement, separate
+      compilation to archives, archive linking
 - [ ] FFI: `extern "C" fn` declarations to call into C (file/network come free without
       growing the runtime)
 - Gate: multi-module program (library + driver) builds source → exe in one command

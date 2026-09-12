@@ -301,4 +301,17 @@ if (($genericOut -join ",") -ne "generics suite OK") {
 & $compiler (Join-Path $root "tests\e2e\genericbad.aegis") --emit-obj (Join-Path $tmp "genericbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "genericbad.aegis (wrong arity) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad)"
+# --- L4b modules: multi-file compilation ---
+
+# (a) positive: compile multiple source files together
+$modulesExe = Join-Path $tmp "modules.exe"
+Remove-Item $modulesExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\modules\lib.aegis") (Join-Path $root "tests\e2e\modules\main.aegis") --main MainSuite::run --emit-exe $modulesExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (multi-file modules) failed" }
+$modulesOut = & $modulesExe
+if ($LASTEXITCODE -ne 0) { throw "modules.exe failed with exit $LASTEXITCODE" }
+if (($modulesOut -join ",") -ne "modules suite OK") {
+    throw "modules.exe unexpected output: $modulesOut"
+}
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules)"

@@ -295,6 +295,7 @@ impl<'a> Lexer<'a> {
             "in" => TokenKind::In,
             "trait" => TokenKind::Trait,
             "for" => TokenKind::For,
+            "pub" => TokenKind::Pub,
             "true" => TokenKind::Bool(true),
             "false" => TokenKind::Bool(false),
             _ => TokenKind::Ident(s),
