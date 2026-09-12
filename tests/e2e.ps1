@@ -180,4 +180,43 @@ $mathBadObj = Join-Path $tmp "mathstrbad.o"
 & $compiler $badFile --emit-obj $mathBadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "mathstrbad.aegis (arg type mismatch) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad)"
+# --- L3c stdlib: string split/join/trim builtins + an Aegis Stack collection ---
+
+# (a) string builtins self-test (no external deps): split/join/trim
+$strSuite = Join-Path $root "tests\e2e\strutils_suite.aegis"
+$strExe = Join-Path $tmp "strutils.exe"
+Remove-Item $strExe -ErrorAction SilentlyContinue
+& $compiler $strSuite --main Suite::run --emit-exe $strExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (strutils_suite.aegis) failed" }
+$strOut = & $strExe
+if ($LASTEXITCODE -ne 0) { throw "strutils.exe failed with exit $LASTEXITCODE" }
+if (($strOut -join ",") -ne "strutils stdlib suite OK") {
+    throw "strutils.exe unexpected output: $strOut"
+}
+
+# (b) the Stack stdlib compiles standalone to an object file
+$stackStdlib = Join-Path $root "stdlib\stack.aegis"
+$stackStdObj = Join-Path $tmp "stack_std.o"
+& $compiler $stackStdlib --emit-obj $stackStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\stack.aegis) failed" }
+
+# (c) stack stdlib + its self-test suite compile and run green
+$stackCombo = Join-Path $tmp "stack_combined.aegis"
+[System.IO.File]::WriteAllText($stackCombo, ([System.IO.File]::ReadAllText($stackStdlib) + "`n" + [System.IO.File]::ReadAllText((Join-Path $root "tests\e2e\stack_suite.aegis"))), $noBom)
+$stackExe = Join-Path $tmp "stack.exe"
+Remove-Item $stackExe -ErrorAction SilentlyContinue
+& $compiler $stackCombo --main Suite::run --emit-exe $stackExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + stack_suite) failed" }
+$stackOut = & $stackExe
+if ($LASTEXITCODE -ne 0) { throw "stack.exe failed with exit $LASTEXITCODE" }
+if (($stackOut -join ",") -ne "stack stdlib suite OK") {
+    throw "stack.exe unexpected output: $stackOut"
+}
+
+# (d) negatives: split delimiter type + pop-on-immutable-list must fail
+& $compiler (Join-Path $root "tests\e2e\strutilsbad.aegis") --emit-obj (Join-Path $tmp "strutilsbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "strutilsbad.aegis (split delimiter type) must NOT compile" }
+& $compiler (Join-Path $root "tests\e2e\listpopbad.aegis") --emit-obj (Join-Path $tmp "listpopbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "listpopbad.aegis (pop on immutable list) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad)"

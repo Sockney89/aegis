@@ -1,0 +1,61 @@
+# Quickstart
+
+The compiler lives in `compiler/` as a Rust crate. It generates LLVM IR and
+links against the C runtime in `compiler/runtime/runtime.c`.
+
+## Prerequisites
+
+- Rust (stable) + Cargo
+- LLVM 22 (`LLVM_SYS_221_PREFIX` must point at the LLVM install)
+- A C compiler exposed as `AEGIS_CC` (the runtime is compiled with clang)
+- `mdbook` for the docs (see [internals/pipeline.md](internals/pipeline.md))
+
+## Build
+
+```sh
+cd compiler
+cargo build --release
+```
+
+## Run your first program
+
+```sh
+cat > hello.aegis <<'EOF'
+struct Greeter { }
+impl Greeter {
+    fn greet(self) {
+        println("hello, aegis")
+    }
+}
+EOF
+
+./target/release/compiler hello.aegis --main Greeter::greet --emit-exe hello.exe
+./hello.exe
+# -> hello, aegis
+```
+
+`--emit-exe` produces a standalone executable. `--emit-obj` emits an object
+file, `--emit-ll` prints the LLVM IR, and `--fmt` prints the canonical
+formatted source.
+
+## Tests
+
+```sh
+cd compiler
+cargo test            # 162 unit/integration tests
+cd ../tests
+powershell -File e2e.ps1   # end-to-end: positive, negative, features, events
+```
+
+## Standard library
+
+The "stdlib" has two layers:
+
+1. **Compiler builtins** - methods the compiler lowers directly to LLVM
+   (`String.length`, `String.split/join/trim`, `List.map/filter/fold/sort/
+   append/pop/length`, `Map.length/contains/insert`,
+   `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
+2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
+   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`;
+   `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
+   suite under `tests/e2e/`.

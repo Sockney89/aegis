@@ -1,0 +1,12 @@
+// L3c negative: pop requires a mutable list.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let xs: List[Int] = [1, 2, 3]
+        let v = xs.pop()
+        println(str(v))
+        return 0
+    }
+}

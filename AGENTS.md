@@ -1,0 +1,87 @@
+# AGENTS.md - working with this repo
+
+Aegis is a compiled language under active development. Its compiler is Rust in
+`compiler/`, its runtime is C in `compiler/runtime/runtime.c`, and everything
+else (examples, stdlib, e2e fixtures) is Aegis source.
+
+## Environment (Windows)
+
+PowerShell 5.1 is the shell. Notes for shell commands:
+
+- Cargo prints build results to **stderr**; use `cargo build 2>&1 | ...`.
+- `rg`/`grep` are not necessarily installed; search with the editor's tools.
+- LLVM 22 is required. `compiler/.cargo/config.toml` is local-only and
+  git-ignored (skip-worktree): keep `LLVM_SYS_221_PREFIX` pointing at your
+  LLVM install there.
+- `AEGIS_CC` must name a clang-compatible C compiler for linking `--emit-exe`
+  (runtime.c is compiled with it).
+
+## Build & test commands
+
+```powershell
+cd compiler
+cargo build                     # dev build
+cargo build --release           # release build
+cargo test                      # 162 unit/integration tests (0 warnings)
+cd ../tests
+& .\e2e.ps1                     # end-to-end suite
+```
+
+**Run `e2e.ps1` plainly.** It sets `$ErrorActionPreference = "Stop"`, so
+redirecting `2>&1` / `*>` turns the *expected* contract-aborts into
+terminating errors and the script dies mid-run.
+
+## TDD loop for language features
+
+Follow this order when adding a language feature:
+
+1. **Parser** (`compiler/src/parser.rs`) - new AST nodes/types.
+2. **Lexer** (`compiler/src/lexer.rs`) - new keywords/tokens.
+3. **Semantic** (`compiler/src/semantic.rs` + `semantic_tests.rs`) - resolve,
+   type-check, emit structured diagnostics; add a unit test here.
+4. **Codegen** (`compiler/src/codegen.rs`) - lower to LLVM via inkwell.
+5. **Runtime** (`compiler/runtime/runtime.c`) - C helpers for allocation etc.
+6. **Fixtures**: a positive e2e program + a negative "bad" program under
+   `tests/e2e/`, wired into `tests/e2e.ps1`.
+7. **Stdlib** (if the feature is a method): add to `stdlib/`, with a
+   self-checked `tests/e2e/*_suite.aegis` that prints a "suite OK" banner.
+8. **Formatter sample** in `compiler/tests/formatter.rs` (`clean=true` if the
+   fixture compiles standalone).
+9. Update `LANG_ROADMAP.md` and the docs (`docs/src/`).
+
+After anything: `cargo test` (must stay green with zero warnings) and
+`& .\e2e.ps1` (must end with the `E2E PASSED` line).
+
+## Conventions
+
+- **No comments in code** unless the expression is genuinely non-obvious
+  (preconditions, invariants). Keep the signal-to-noise ratio high.
+- Commit messages are uniline-summary style, following the recent history
+  (`feat: L3c ... (162 tests)`).
+- Diagnostic messages follow the shape
+  `semantic error [category] at line:col: message`. Keep them noun-first and
+  specific: `split delimiter must be a String, got Int`.
+- Negative fixtures just have to *not compile*; match their expected error
+  string in the test assertion so regressions are precise.
+- The stdlib must stay written in Aegis, not C.
+
+## Documentation
+
+The docs are generated from a single source of truth (`docs/src/`):
+
+- `mdbook build docs` produces the HTML book at `docs/book/`.
+- `tools/gen-llms-txt.ps1` merges `docs/src/` into `llms.txt` +
+  `llms-full.txt` at the repo root for AI consumption.
+- After changing docs or the stdlib surface, run the generator and commit the
+  refreshed corpus.
+
+## Where things live
+
+- `compiler/src/` - lexer, parser, semantic, codegen, optimize, symbols,
+  formatter, daemon binary, unit test suites (incl. `semantic_tests.rs`).
+- `compiler/runtime/runtime.c` - the C runtime (containers, string helpers,
+  env blocks, math).
+- `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`) + suites.
+- `examples/` - L1/L2 demo programs.
+- `tests/e2e.ps1` - the end-to-end gate.
+- `LANG_ROADMAP.md` - language surface plan (L-track). `ROADMAP.md` - S-track.

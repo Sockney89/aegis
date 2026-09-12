@@ -1,0 +1,52 @@
+# Runtime ABI
+
+The C runtime (`compiler/runtime/runtime.c`) provides storage management and
+the operations too far from source to be worth generating inline.
+
+## Containers
+
+A `List[T]` value is a two-field struct:
+
+```c
+struct aegis_list {
+    int64_t len;      // logical length
+    int64_t cap;      // allocated capacity
+    int64_t *data;    // element slots (i64 for scalars, pointers for refs)
+    int64_t rc;       // reference count
+};
+```
+
+The Aegis value is `{ i64 len, ptr handle }`. The compiler keeps the length
+mirror in the value struct so `length()` is a load, not a call; mutating ops
+resynchronize it (`list_resync`). The handle is a pointer to the struct above.
+
+| Helper | Signature | Role |
+| --- | --- | --- |
+| `aegis_list_alloc(cap)` | -> i64 ptr | new list |
+| `aegis_list_append(list, v)` | -> i64 | grow + store, return len |
+| `aegis_list_pop(list)` | -> i64 | truncate + return last element |
+| `aegis_list_len(list)` | -> i64 | authoritative length |
+| `aegis_list_get/set` | (list, idx) | element access |
+| `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
+
+## String / list / map allocation helpers (L3c)
+
+Modifying or allocating strings needs C-level work:
+
+| Helper | Signature | Role |
+| --- | --- | --- |
+| `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
+| `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
+| `aegis_list_join(list, sep)` | -> char* | join elements into a string |
+
+`aegis_str_split` reuses the container helpers (`aegis_list_alloc(0)` +
+`aegis_list_append`), and the compiler wraps the returned handle back into an
+Aegis list value with `aegis_list_len` + `make_list_value`.
+
+## Closures (L3a)
+
+Closures are `i64(i64 env, args...) -> i64` function pointers paired with a
+heap environment slot block. Environments are capture-by-value and scalar
+only; the runtime retains/releases them for the closure's lifetime, and the
+compiler emits saved/stored body closures so the environment is restored
+around every indirect call.

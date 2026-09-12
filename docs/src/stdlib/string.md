@@ -1,0 +1,32 @@
+# String operations
+
+`String` (spelled `Str` in type annotations) is an ARC-copied immutable
+string. `+` concatenates; `==` / `!=` compare by content.
+
+## Compiler builtins
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `length()` | `Int` | byte length |
+| `trim()` | `Str` | new string with leading/trailing ASCII whitespace removed |
+| `split(delim)` | `List[Str]` | split on a delimiter; empty delim => one whole-string piece; `""` => one empty piece |
+
+```aegis
+let s = "  a,b,c  "
+let t = s.trim()            // "a,b,c"
+let parts = t.split(",")    // List[Str] ["a","b","c"]
+let joined = parts.join("|") // "a|b|c"
+```
+
+`trim`/`split` allocate: `trim` returns a `Str`, `split` returns a
+`List[Str]`. Both are compiler builtins because they need substring
+construction there is no source primitive for. They validate their arguments
+semantically: `s.split(42)` reports
+`split delimiter must be a String, got Int`.
+
+## Sealed `impl String` methods
+
+`starts_with` / `ends_with` / `contains` are defined as ordinary methods on
+the sealed builtin target in `stdlib/mathstr.aegis` and compose with the
+builtins above. `List[Str].join(separator)` produces a string from the
+elements; the separator must be a `String`.

@@ -1,0 +1,657 @@
+
+# introduction
+
+# Introduction
+
+Aegis is a systems-oriented programming language under active development. It
+targets a specific contradiction in modern tooling: LLM-assisted programming
+benefits from fluent, invisible abstractions, while systems programming demands
+explicit control. Aegis responds with a **deliberately tiny grammar** so that
+both humans and models can hold the entire language in one context window.
+
+## Principles
+
+- **Stack-by-default memory.** The compiler allocates on the stack and only
+  introduces automatic reference counting (ARC) where data provably escapes
+  the current frame. No `Box`/`Rc` spellings: escape is inferred.
+- **Errors are values.** There is no `try`/`catch`/`throw`. Functions return
+  `Result[T, E]`; the compiler rejects code that ignores an unhandled
+  `Result` or `Option`.
+- **Design by contract.** `requires` / `ensures` / `old(...)` annotate the
+  edges of every function and check them at runtime; the state machine support
+  turns "which state is this domain object in" into a compile-checked fact.
+- **Concurrency as actors.** No mutexes. Structs communicate via `emit` events
+  and `on` handlers. Values are never silently shared between execution
+  contexts.
+- **Composition, not inheritance.** Data lives in `struct`, behavior in
+  `impl`. No `class`, no `extends`.
+
+## Status
+
+Aegis is a working compiler today: you can write structs, contracts, state
+machines, event loops, closures, and higher-order list operations, run them
+locally on the LLVM code generator, and verify them with the self-checked
+suites under `tests/`. See [Quickstart](quickstart.md) to build and run it,
+and [Roadmap](roadmap.md) for where it is heading.
+
+# quickstart
+
+# Quickstart
+
+The compiler lives in `compiler/` as a Rust crate. It generates LLVM IR and
+links against the C runtime in `compiler/runtime/runtime.c`.
+
+## Prerequisites
+
+- Rust (stable) + Cargo
+- LLVM 22 (`LLVM_SYS_221_PREFIX` must point at the LLVM install)
+- A C compiler exposed as `AEGIS_CC` (the runtime is compiled with clang)
+- `mdbook` for the docs (see [internals/pipeline.md](internals/pipeline.md))
+
+## Build
+
+```sh
+cd compiler
+cargo build --release
+```
+
+## Run your first program
+
+```sh
+cat > hello.aegis <<'EOF'
+struct Greeter { }
+impl Greeter {
+    fn greet(self) {
+        println("hello, aegis")
+    }
+}
+EOF
+
+./target/release/compiler hello.aegis --main Greeter::greet --emit-exe hello.exe
+./hello.exe
+# -> hello, aegis
+```
+
+`--emit-exe` produces a standalone executable. `--emit-obj` emits an object
+file, `--emit-ll` prints the LLVM IR, and `--fmt` prints the canonical
+formatted source.
+
+## Tests
+
+```sh
+cd compiler
+cargo test            # 162 unit/integration tests
+cd ../tests
+powershell -File e2e.ps1   # end-to-end: positive, negative, features, events
+```
+
+## Standard library
+
+The "stdlib" has two layers:
+
+1. **Compiler builtins** - methods the compiler lowers directly to LLVM
+   (`String.length`, `String.split/join/trim`, `List.map/filter/fold/sort/
+   append/pop/length`, `Map.length/contains/insert`,
+   `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
+2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
+   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`;
+   `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
+   suite under `tests/e2e/`.
+
+# language/grammar
+
+# Grammar & keywords
+
+## Keywords
+
+Aegis keeps its keyword list small on purpose (context efficiency). The full
+set is:
+
+```
+struct  impl  fn  loop  while  break  continue
+if  else  match  in  state
+let  mut  const  import
+requires  ensures  old
+emit  on  transition
+return  ok  err  some  none
+true  false
+```
+
+`@module` tags attach a domain namespace to a file (used by the cross-file
+`import` path of the spec). Programs without module tags are simple: parse a
+file, validate it, emit it.
+
+## Top-level items
+
+A source file is a sequence of top-level items:
+
+```
+state OrderState { Pending, Paid, Shipped }   // state machine
+struct BankAccount { owner: String, mut balance: Int }
+impl BankAccount {
+    fn deposit(mut self, amount: Int) -> Empty { ... }
+}
+struct Order { }
+impl Order @ OrderState::Pending {             // state-guarded impl
+    fn process_payment(mut self) { ... }
+}
+```
+
+## Receivers
+
+Methods take an explicit `self`. Use `mut self` to mutate fields, `self` to
+read. Methods are called on values: `account.deposit(100)`. Scalar receivers
+may be temporaries (`5.min(9)`, `16.0.sqrt()`, `"hi".is_hi()`); container
+receivers (`List`, `Map`) must be named bindings.
+
+## Name resolution & diagnostics
+
+Semantic failures are reported as structured diagnostics with a category,
+location, and message, e.g.:
+
+```
+semantic error [type] at 17:13: arg 0 of min: expected Int, got Str
+```
+
+# language/types
+
+# Types & memory
+
+## Value types
+
+Primitives are single-slot machine values on the stack.
+
+| Type | Example | Notes |
+| --- | --- | --- |
+| `Int` | `42` | 64-bit signed |
+| `Float` | `3.5` | f64 |
+| `Bool` | `true` | |
+| `Str` | `"hi"` | ARC-copyable, `+` concatenates |
+| `Empty` | - | unit type, used for side-effecting methods |
+| `List[T]` | `[1, 2, 3]` | runtime-allocated buffer, ARC reference counted |
+| `Map[K, V]` | `{ "a": 1 }` | keyed buffer |
+| `Func(params -> result)` | `\|x: Int\| x + 1` | closure, capture-by-value |
+| `Option[T]` | `some(5)` / `none` | sum type |
+| `Result[T, E]` | `ok` / `err(e)` | sum type |
+
+## Container ABI
+
+A `List[T]` value is a two-field struct `{ i64 len, ptr handle }`; the handle
+points at a `runtime::aegis_list` (`len`, `cap`, `data`, `rc`). The compiler
+keeps the logical length mirrored in the value struct so reads do not need a
+runtime call; mutations resync it. Strings and maps use the same
+pointer-encoded scheme. All containers are reference counted; aliases are
+tracked by the compiler and copied where the semantics require it.
+
+## Memory & aliasing
+
+- Stack-by-default: locals are alloca'd in the frame.
+- Escape is inferred: values the compiler cannot keep on the stack become
+  ARC pointers automatically. There is no `Box` or `Rc` spelling.
+- There are **no nulls**. Optionality is modeled with `Option[T]`; the
+  compiler tracks unhandled `Option`/`Result` values as an error.
+- `mut` is visible to the compiler: assigning through an immutable binding is
+  a compile error, as is mutating a list through an immutable binding
+  (`xs.pop()` requires a `mut` list).
+
+# language/control-flow
+
+# Control flow
+
+## Branches
+
+```aegis
+if cond { ... } else { ... }
+```
+
+Conditions must be `Bool`; a non-`Bool` condition is a type error.
+
+## The single loop
+
+There are no `for(i=0;...)` loops. Iteration and repetition use the keyword
+`loop`:
+
+```aegis
+loop item in items { ... }   // iteration
+loop { ... }                 // infinite; requires break
+```
+
+`break` and `continue` are available.
+
+## match
+
+Sum types destructure with `match`:
+
+```aegis
+match r {
+    ok(v)  => println(str(v)),
+    err(e) => println("failed")
+}
+```
+
+Patterns cover the error constructors: `ok(v)` / `err(e)` for
+`Result[T, E]` and `some(v)` / `none` for `Option[T]`. The compiler rejects
+unhandled `Result`/`Option` scrutinees; `?` propagates them.
+
+## Errors as values
+
+Functions signal failure by returning `Result[T, Error]` (or `Option`). A
+`?` propagates the error out of the enclosing function; otherwise a returned
+`Result`/`Option` must be destructured before the program is accepted.
+
+# language/contracts
+
+# Design by contract
+
+Contracts are first-class: every function may declare a precondition and a
+postcondition. The compiler carries them through codegen and the generated
+binary checks them at runtime. A violated contract aborts with a diagnostic
+such as:
+
+```
+AEGIS ASSERT FAILED: BankAccount.deposit: requires failed
+```
+
+```aegis
+impl BankAccount {
+    requires amount > 0
+    ensures self.balance == old(self.balance) + amount
+    fn deposit(mut self, amount: Int) -> Result[Empty, Error] {
+        self.balance = self.balance + amount
+        return ok
+    }
+}
+```
+
+`old(expr)` inside an `ensures` clause is evaluated before the body runs and
+substituted into the postcondition, which is checked after the body. This
+turns "what must be true here and now" into something the runtime can verify,
+which is especially valuable for machine-and-human co-authoring: the contract
+is executable documentation.
+
+Contracts are also used at the call boundary inside the standard library to
+express invariants that callers must respect, e.g. `Stack.pop` requires
+`!self.is_empty()`.
+
+# language/events
+
+# Events & state machines
+
+## Actor-style events
+
+Concurrency is the actor model; there are no mutexes or semaphores. Structs
+communicate by emitting and receiving events:
+
+```aegis
+emit DomainEvent.Action(payload)
+```
+
+```aegis
+on DomainEvent.Action(payload) {
+    // handle payload
+}
+```
+
+The runtime event loop dispatches emitted events to `on` handlers. The e2e
+suites exercise emit/on round-trips (see `tests/e2e.eventloop*.aegis`).
+
+## Native state machines
+
+`state` declares a set of named variants; an `impl` can be pinned to a state
+with `impl X @ State::Variant`. Transition methods are only legal in the
+guarded context, and `self.transition(State::Next)` moves the instance.
+
+```aegis
+state OrderState { Pending, Paid, Shipped }
+
+struct Order { }
+
+impl Order @ OrderState::Pending {
+    fn process_payment(mut self) {
+        // ... logic ...
+        self.transition(OrderState::Paid)
+    }
+}
+```
+
+This is Aegis's answer to temporal bugs: "which state is this object in?" is a
+compile-time fact, not a field the developer can forget to maintain.
+
+# language/closures
+
+# Closures & higher-order methods
+
+Lambdas are the expression form `|param: T| expr` and the block form
+`|x: T| { ... }`. They are annotated as `Func(params -> result)` where stored
+in a typed binding:
+
+```aegis
+let inc = |n: Int| n + 1          // Func(Int -> Int)
+```
+
+Closures **capture by value** from the enclosing scope, and (in this release)
+capture must be scalar (`Int`, `Float`, `Str`, `Bool`). Referencing a
+captured container value is a semantic error, as is nesting closure
+definitions.
+
+## Higher-order list methods
+
+`List[T]` has first-class HOFs, lowered to C-runtime callbacks:
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `map(f)` | `List[T].map(Func(T -> U)) -> List[U]` | transform each element |
+| `filter(p)` | `List[T].filter(Func(T -> Bool)) -> List[T]` | keep where true |
+| `fold(init, f)` | `fold(Func(B -> T -> B)) -> B` | left fold |
+| `sort(lt)` | `List[T].sort(Func(T -> Bool)) -> List[T]` | stable sort by predicate |
+
+```aegis
+let evens = xs.filter(|x| x % 2 == 0)
+let doubled = evens.map(|x| x * 2)
+let total = doubled.fold(0, |acc: Int, x| acc + x)
+```
+
+`map`/`filter`/`fold`/`sort` return new lists; the input list is not mutated.
+HOF predicates must return `Bool` and match the closure arity, both enforced
+semantically.
+
+# stdlib/math
+
+# Int & Float math
+
+## Compiler builtins
+
+| Receiver | Method | Returns | Notes |
+| --- | --- | --- | --- |
+| `Float` | `floor()` | `Float` | nearest integer below |
+| `Float` | `sqrt()` | `Float` | |
+
+```aegis
+let a = 16.0.sqrt()    // 4.0
+let b = 2.75.floor()   // 2.0
+```
+
+## Aegis seed methods (`stdlib/mathstr.aegis`)
+
+`impl Float`, `impl Int`, and `impl String` are **sealed builtins**: they may
+only be implemented in the standard library, and by-value semantics apply
+(`self` is not a reference).
+
+```aegis
+impl Int {
+    fn min(self, o: Int) -> Int { if self < o { return self } return o }
+    fn max(self, o: Int) -> Int { if self > o { return self } return o }
+    fn abs(self) -> Int        { if self < 0 { return -self } return self }
+}
+impl Float {
+    fn min(self, o: Float) -> Float { if self < o { return self } return o }
+    fn max(self, o: Float) -> Float { if self > o { return self } return o }
+    fn abs(self) -> Float    { if self < 0.0 { return -self } return self }
+    fn twice(self) -> Float  { return self * 2.0 }
+}
+impl String {
+    fn starts_with(self, p: String) -> Bool { ... }
+    fn ends_with(self, p: String) -> Bool   { ... }
+    fn contains(self, sub: String) -> Bool  { ... }
+}
+```
+
+Because these are ordinary methods on the sealed targets, the compiler
+type-checks each argument the same way it checks any method:
+`5.min("boom")` fails with `arg 0 of min: expected Int, got Str`.
+Calling them on temporaries is supported: `5.min(9)`, `16.0.sqrt()`.
+
+# stdlib/string
+
+# String operations
+
+`String` (spelled `Str` in type annotations) is an ARC-copied immutable
+string. `+` concatenates; `==` / `!=` compare by content.
+
+## Compiler builtins
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `length()` | `Int` | byte length |
+| `trim()` | `Str` | new string with leading/trailing ASCII whitespace removed |
+| `split(delim)` | `List[Str]` | split on a delimiter; empty delim => one whole-string piece; `""` => one empty piece |
+
+```aegis
+let s = "  a,b,c  "
+let t = s.trim()            // "a,b,c"
+let parts = t.split(",")    // List[Str] ["a","b","c"]
+let joined = parts.join("|") // "a|b|c"
+```
+
+`trim`/`split` allocate: `trim` returns a `Str`, `split` returns a
+`List[Str]`. Both are compiler builtins because they need substring
+construction there is no source primitive for. They validate their arguments
+semantically: `s.split(42)` reports
+`split delimiter must be a String, got Int`.
+
+## Sealed `impl String` methods
+
+`starts_with` / `ends_with` / `contains` are defined as ordinary methods on
+the sealed builtin target in `stdlib/mathstr.aegis` and compose with the
+builtins above. `List[Str].join(separator)` produces a string from the
+elements; the separator must be a `String`.
+
+# stdlib/list
+
+# List operations
+
+`List[T]` is a grow-only runtime buffer with ARC reference counting. A list
+value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
+
+## Compiler builtins
+
+| Method | Requires | Returns | Notes |
+| --- | --- | --- | --- |
+| `length()` | - | `Int` | current logical length |
+| `append(v)` | `mut` list | `Int` | append, returns new length |
+| `insert(idx, v)` | `mut` list | - | insert at index |
+| `get(idx)` | - | element | `xs[idx]` indexing is equivalent |
+| `pop()` | `mut` list | element | remove + return the last element |
+| `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
+| `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
+| `fold(init, f)` | - | `B` | left fold |
+| `sort(lt)` | - | `List[T]` | new sorted list |
+| `join(sep)` | `T = Str` | `Str` | join string elements |
+
+`append` and `pop` require a **mutable** receiver (a `mut` binding). Calling
+`pop()` on an immutable list is a compile error:
+`pop requires mutable list 'xs'`.
+
+## Composite receivers
+
+`map`/`filter`/`fold`/`sort` (and any list-valued method result) must be
+bound to a named variable before further method calls - the receiver of a
+chain like `xs.map(f).length()` must be a plain identifier, matching the
+"temp receivers are scalars only" rule. Bind intermediates instead:
+
+```aegis
+let ys = xs.map(|x| x * 2)
+let n = ys.length()
+```
+
+## Empty lists
+
+`[]` type-checks as `List[Any]` and is assignable to any `List[T]` field or
+binding, so collection structs can start from `mut items: List[Int]` with an
+empty initializer - the `types_compatible` rule recurses into element types.
+
+# stdlib/collections
+
+# Collections
+
+Beyond the builtin containers, the standard library ships seed collections
+written in Aegis itself under `stdlib/`.
+
+## Stack (`stdlib/stack.aegis`)
+
+```aegis
+struct Stack { mut items: List[Int] }
+
+impl Stack {
+    fn push(mut self, v: Int) -> Empty
+    requires !self.is_empty()
+    fn pop(mut self) -> Int
+    requires !self.is_empty()
+    fn peek(self) -> Int
+    fn is_empty(self) -> Bool
+    fn len(self) -> Int
+}
+```
+
+`push`/`pop` are O(1) over the list-backed buffer (`pop` uses the native
+`List.pop()`). `peek` and `pop` are guarded by a `requires` contract, so a
+program that pops an empty stack aborts with the requires diagnostic at
+runtime.
+
+```aegis
+let s = Stack { items: [] }
+s.push(10)
+s.push(20)
+let top = s.pop()        // 20
+let n = s.len()          // 1
+```
+
+## Roadmap
+
+The roadmap calls for `Set` and additional collections, plus `Map` aliases.
+See [Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+
+# internals/pipeline
+
+# Pipeline
+
+The compiler is a Rust crate in `compiler/` with a classic single-pass chain:
+
+```
+source file
+  -> lexer.rs        (tokens; keywords -> single-token kinds)
+  -> parser.rs       (AST: struct/impl/state/on/loop/match/expr/stmt)
+  -> semantic.rs     (symbol resolve, types, contracts, events, struct init)
+  -> codegen.rs      (LLVM IR via inkwell)
+  -> optimize.rs     (IR passes)
+  -> runtime.c       (linked C runtime, compiled with AEGIS_CC)
+  -> obj / exe / ll
+```
+
+## Driving the compiler
+
+`compiler` (the main binary) reads a file, parses, runs semantic analysis,
+and lowers to LLVM IR. Flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--fmt` | print canonical formatted source, exit |
+| `--emit-obj FILE` | emit an object file |
+| `--emit-exe FILE` | emit a linked executable (`--main X::y` sets the entry) |
+| `--emit-ll` / `--emit-ir` | print LLVM IR |
+| `--main  Struct::method` | choose the entry point |
+
+The `aegis-daemon` binary exposes the same front-end over a thin protocol for
+IDE-style integration.
+
+## How the source-of-truth doc set is produced
+
+- `docs/src/` Markdown is the only docs source.
+- `mdbook build docs` renders the HTML book (`docs/book/`).
+- `tools/gen-llms-txt.ps1` concatenates the same sources into the AI corpus
+  (`llms.txt` + `llms-full.txt`). No doc content is duplicated by hand.
+
+# internals/abi
+
+# Runtime ABI
+
+The C runtime (`compiler/runtime/runtime.c`) provides storage management and
+the operations too far from source to be worth generating inline.
+
+## Containers
+
+A `List[T]` value is a two-field struct:
+
+```c
+struct aegis_list {
+    int64_t len;      // logical length
+    int64_t cap;      // allocated capacity
+    int64_t *data;    // element slots (i64 for scalars, pointers for refs)
+    int64_t rc;       // reference count
+};
+```
+
+The Aegis value is `{ i64 len, ptr handle }`. The compiler keeps the length
+mirror in the value struct so `length()` is a load, not a call; mutating ops
+resynchronize it (`list_resync`). The handle is a pointer to the struct above.
+
+| Helper | Signature | Role |
+| --- | --- | --- |
+| `aegis_list_alloc(cap)` | -> i64 ptr | new list |
+| `aegis_list_append(list, v)` | -> i64 | grow + store, return len |
+| `aegis_list_pop(list)` | -> i64 | truncate + return last element |
+| `aegis_list_len(list)` | -> i64 | authoritative length |
+| `aegis_list_get/set` | (list, idx) | element access |
+| `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
+
+## String / list / map allocation helpers (L3c)
+
+Modifying or allocating strings needs C-level work:
+
+| Helper | Signature | Role |
+| --- | --- | --- |
+| `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
+| `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
+| `aegis_list_join(list, sep)` | -> char* | join elements into a string |
+
+`aegis_str_split` reuses the container helpers (`aegis_list_alloc(0)` +
+`aegis_list_append`), and the compiler wraps the returned handle back into an
+Aegis list value with `aegis_list_len` + `make_list_value`.
+
+## Closures (L3a)
+
+Closures are `i64(i64 env, args...) -> i64` function pointers paired with a
+heap environment slot block. Environments are capture-by-value and scalar
+only; the runtime retains/releases them for the closure's lifetime, and the
+compiler emits saved/stored body closures so the environment is restored
+around every indirect call.
+
+# roadmap
+
+# Roadmap
+
+The authoritative plan lives in `LANG_ROADMAP.md` (language-level) and
+`ROADMAP.md` (project-level) at the repo root. This page summarizes the
+feature axis only.
+
+## L1 - core language (done)
+
+Structs, impls, contracts (`requires`/`ensures`/`old`), loops, match,
+Result/Option with `?`, the event loop (`emit`/`on`), state machines with
+`transition`, and a deterministic formatter.
+
+## L2 - expressiveness (done)
+
+Sum-type destructuring (`ok(v)`/`err(e)`/`some(v)`/`none`), try-`?`
+propagation, list/map iteration, richer examples (wordcount, graph,
+sum-types).
+
+## L3 - standard library (in progress)
+
+- **L3a (done)** closures + higher-order list methods (`map`/`filter`/`fold`/
+  `sort`) with C-runtime callbacks.
+- **L3b (done)** sealed builtin impls: `impl Int`/`Float`/`String` with
+  by-value self; `floor`/`sqrt`; `stdlib/mathstr.aegis` seed (`min`/`max`/
+  `abs`, `starts_with`/`ends_with`/`contains`); arg type-checking with
+  "expected T, got U" diagnostics.
+- **L3c (done)** allocation-returning string builtins (`trim`/`split`/`join`)
+  and the first Aegis collection (`stdlib/stack.aegis` with a native
+  `List.pop()`).
+- **L3d (next)** `Set`, map aliases, and more collections.
+
+## Beyond
+
+- Atomicity/WAL strengthenings and persistence for the daemon protocol.
+- Native HTTP/IO/std.Collections surfaces per `spec.md`.
+- Cross-file `import`/`@module` linking.
+- Package tooling and a stable `llms-full.txt` artifact.

@@ -1,0 +1,13 @@
+// L3c negative: split requires a String delimiter, join on a String list
+// requires a String separator.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let s = "a,b,c"
+        let parts = s.split(42)
+        println(str(parts.length()))
+        return 0
+    }
+}

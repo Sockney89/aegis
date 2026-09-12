@@ -1,0 +1,55 @@
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let s = "hello world"
+
+        self.expect(s.trim() == "hello world")
+        self.expect("  spaces  ".trim() == "spaces")
+        self.expect("\t\n  tabs  \n\t".trim() == "tabs")
+        self.expect("".trim() == "")
+        self.expect("   ".trim() == "")
+
+        let parts = s.split(" ")
+        self.expect(parts.length() == 2)
+        self.expect(parts[0] == "hello")
+        self.expect(parts[1] == "world")
+
+        let csv = "a,b,c"
+        let fields = csv.split(",")
+        self.expect(fields.length() == 3)
+        self.expect(fields[0] == "a")
+        self.expect(fields[2] == "c")
+
+        let esplit = "".split(",")
+        self.expect(esplit.length() == 1)
+        let xsplit = "x".split("y")
+        self.expect(xsplit.length() == 1)
+        self.expect(xsplit[0] == "x")
+
+        let esplit2 = "".split("")
+        self.expect(esplit2.length() == 1)
+        self.expect(esplit2[0] == "")
+
+        let words = ["hello", "world"]
+        self.expect(words.join(" ") == "hello world")
+
+        let csv2 = ["a", "b", "c"]
+        self.expect(csv2.join(",") == "a,b,c")
+        let joined = csv2.join("")
+        self.expect(joined.length() == 3)
+        let one = ["one"]
+        self.expect(one.join(", ") == "one")
+
+        let trimmed = "  strip me  "
+        let stripped = trimmed.trim().split(" ")
+        self.expect(stripped.length() == 2)
+
+        println("strutils stdlib suite OK")
+        return 0
+    }
+}

@@ -1,0 +1,36 @@
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let s = Stack { items: [] }
+        self.expect(s.is_empty())
+        self.expect(s.len() == 0)
+
+        s.push(10)
+        s.push(20)
+        s.push(30)
+
+        self.expect(!s.is_empty())
+        self.expect(s.len() == 3)
+        self.expect(s.peek() == 30)
+
+        self.expect(s.pop() == 30)
+        self.expect(s.pop() == 20)
+        self.expect(s.pop() == 10)
+        self.expect(s.is_empty())
+        self.expect(s.len() == 0)
+
+        s.push(1)
+        s.push(2)
+        self.expect(s.peek() == 2)
+        self.expect(s.pop() == 2)
+        self.expect(s.pop() == 1)
+
+        println("stack stdlib suite OK")
+        return 0
+    }
+}

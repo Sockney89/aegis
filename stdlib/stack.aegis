@@ -1,0 +1,29 @@
+// L3c collections: an Aegis Stack over a mutable List backing. push/pop are
+// O(1) on the grow-only backing list (pop is `List.pop()`, which truncates
+// the logical length).
+
+struct Stack { mut items: List[Int] }
+
+impl Stack {
+    fn push(mut self, v: Int) -> Empty {
+        self.items.append(v)
+    }
+
+    requires !self.is_empty()
+    fn pop(mut self) -> Int {
+        return self.items.pop()
+    }
+
+    requires !self.is_empty()
+    fn peek(self) -> Int {
+        return self.items[self.items.length() - 1]
+    }
+
+    fn is_empty(self) -> Bool {
+        return self.items.length() == 0
+    }
+
+    fn len(self) -> Int {
+        return self.items.length()
+    }
+}

@@ -1,0 +1,94 @@
+# Generates the AI-readable corpus at the repo root from the single source of
+# truth under docs/src/:
+#   llms.txt        - the linked index (llmstxt.org convention)
+#   llms-full.txt   - the same corpus concatenated into one file
+#
+# Run from the repo root:  powershell -File tools/gen-llms-txt.ps1
+# The output files must be committed whenever docs/src/ or the stdlib changes.
+
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $PSScriptRoot
+$src = Join-Path $root "docs\src"
+$utf8 = [Text.UTF8Encoding]::new($false)
+
+# (relative path -> one-line description) for the llms.txt index.
+$entries = [ordered]@{
+    "docs/src/introduction.md"   = "What Aegis is, its design principles, and current status"
+    "docs/src/quickstart.md"     = "Prerequisites, building the compiler, hello world, tests"
+    "docs/src/language/grammar.md" = "Keyword set, top-level items, receivers, diagnostics"
+    "docs/src/language/types.md" = "Value types, the container ABI, memory and aliasing rules"
+    "docs/src/language/control-flow.md" = "if/else, the single loop, match, errors-as-values"
+    "docs/src/language/contracts.md" = "requires/ensures/old and runtime contract checking"
+    "docs/src/language/events.md" = "Actor-model emit/on and native state machines"
+    "docs/src/language/closures.md" = "Lambda syntax, capture rules, higher-order list methods"
+    "docs/src/stdlib/math.md"    = "Int/Float math builtins and the mathstr.aegis seed"
+    "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join"
+    "docs/src/stdlib/list.md"    = "List operations: append/pop/map/filter/fold/sort/join"
+    "docs/src/stdlib/collections.md" = "In-Aegis collections: the Stack stdlib module"
+    "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
+    "docs/src/internals/abi.md"  = "Runtime C ABI: containers, strings, closures"
+    "docs/src/roadmap.md"        = "L1-L5 feature plan and status"
+}
+
+$linkLines = foreach ($rel in $entries.Keys) {
+    "- [$rel]($rel): $($entries[$rel])"
+}
+
+$index = @"
+# Aegis
+
+> Aegis is a contract-aware, event-driven systems language: stack-by-default
+> memory with implicit ARC escape, errors as values, first-class design-by-
+> contract and state machines, actor-model events, and a deliberately tiny
+> grammar that fits comfortably in an LLM context window.
+
+The authoritative Markdown below is the single source of truth. It renders as
+a human-readable book and as the AI corpus you are reading. Companion
+planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
+
+## Language
+- [docs/src/introduction.md](docs/src/introduction.md): What Aegis is, its design principles, and current status
+- [docs/src/language/grammar.md](docs/src/language/grammar.md): Keyword set, top-level items, receivers, diagnostics
+- [docs/src/language/types.md](docs/src/language/types.md): Value types, the container ABI, memory and aliasing rules
+- [docs/src/language/control-flow.md](docs/src/language/control-flow.md): if/else, the single loop, match, errors-as-values
+- [docs/src/language/contracts.md](docs/src/language/contracts.md): requires/ensures/old and runtime contract checking
+- [docs/src/language/events.md](docs/src/language/events.md): Actor-model emit/on and native state machines
+- [docs/src/language/closures.md](docs/src/language/closures.md): Lambda syntax, capture rules, higher-order list methods
+
+## Standard library
+- [docs/src/stdlib/math.md](docs/src/stdlib/math.md): Int/Float math builtins and the mathstr.aegis seed
+- [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join
+- [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/map/filter/fold/sort/join
+- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections: the Stack stdlib module
+
+## Using Aegis
+- [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests
+
+## Compiler internals
+- [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced
+- [docs/src/internals/abi.md](docs/src/internals/abi.md): Runtime C ABI: containers, strings, closures
+
+## Plan
+- [docs/src/roadmap.md](docs/src/roadmap.md): L1-L5 feature plan and status
+"@
+
+[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index, $utf8)
+
+# llms-full.txt: the concatenated corpus. Keep stable ordering, one file per
+# section, with the same relative path as a heading so a model can map a chunk
+# back to its source.
+$full = New-Object System.Text.StringBuilder
+
+foreach ($rel in $entries.Keys) {
+    $path = Join-Path $root ($rel -replace '/', '\')
+    $label = $rel -replace 'docs/src/', '' -replace '\.md$', ''
+    $null = $full.AppendLine("")
+    $null = $full.AppendLine("# " + $label)
+    $null = $full.AppendLine("")
+    $null = $full.AppendLine([IO.File]::ReadAllText($path))
+}
+
+[IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $full.ToString(), $utf8)
+
+Write-Output "wrote llms.txt + llms-full.txt ($($entries.Count) files)"
