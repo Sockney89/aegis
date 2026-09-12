@@ -27,7 +27,8 @@ sum-types).
 - **L3c (done)** allocation-returning string builtins (`trim`/`split`/`join`)
   and the first Aegis collection (`stdlib/stack.aegis` with a native
   `List.pop()`).
-- **L3d (next)** `Set`, map aliases, and more collections.
+- **L3d (done)** `Set` (Map-backed), `Queue` (List-backed); native
+  `Map.remove` with backward-shift deletion.
 
 ## Beyond
 

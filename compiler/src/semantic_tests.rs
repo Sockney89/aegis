@@ -771,3 +771,53 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_set_style_map_backed_collection() {
+    let src = r#"
+struct Set { mut data: Map[Int, Int] }
+impl Set {
+    fn add(mut self, v: Int) -> Empty {
+        self.data.insert(v, 0)
+    }
+    fn remove(mut self, v: Int) -> Bool {
+        return self.data.remove(v)
+    }
+    fn contains(self, v: Int) -> Bool {
+        return self.data.contains(v)
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let s = Set { data: {} }
+        s.add(1)
+        s.add(2)
+        s.remove(1)
+        if s.contains(2) { return 0 } else { return 1 }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "map-backed Set should type-check: {:?}", diags);
+}
+
+#[test]
+fn rejects_remove_on_immutable_map() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let m = { 1: 10 }
+        let res = m.remove(1)
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "mut" && m.contains("remove requires mutable map")),
+        "remove on immutable map must be rejected: {:?}",
+        diags
+    );
+}

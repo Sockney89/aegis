@@ -1,0 +1,38 @@
+// L3d suite: Queue over List[Int] with a head index. Verifies FIFO order,
+// peek/pop, emptiness and length after full drain + re-use.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let q = Queue { items: [], head: 0, len: 0 }
+        self.expect(q.is_empty())
+        self.expect(q.len() == 0)
+        q.push(5)
+        q.push(6)
+        q.push(7)
+        self.expect(q.len() == 3)
+        self.expect(q.peek() == 5)
+        let a = q.pop()
+        self.expect(a == 5)
+        let b = q.pop()
+        self.expect(b == 6)
+        self.expect(!q.is_empty())
+        let c = q.pop()
+        self.expect(c == 7)
+        self.expect(q.is_empty())
+        self.expect(q.len() == 0)
+        q.push(1)
+        q.push(2)
+        self.expect(q.len() == 2)
+        self.expect(q.peek() == 1)
+        let d = q.pop()
+        self.expect(d == 1)
+        println("queue stdlib suite OK")
+        return 0
+    }
+}

@@ -219,4 +219,31 @@ if ($LASTEXITCODE -eq 0) { throw "strutilsbad.aegis (split delimiter type) must 
 & $compiler (Join-Path $root "tests\e2e\listpopbad.aegis") --emit-obj (Join-Path $tmp "listpopbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "listpopbad.aegis (pop on immutable list) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad)"
+# --- L3d collections: Set (Map-backed) and Queue (List-backed) ---
+
+foreach ($coll in @("set", "queue")) {
+    # (a) the collection stdlib compiles standalone to an object file
+    $collStdlib = Join-Path $root "stdlib\$coll.aegis"
+    $collStdObj = Join-Path $tmp "${coll}_std.o"
+    & $compiler $collStdlib --emit-obj $collStdObj | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\$coll.aegis) failed" }
+
+    # (b) stdlib + its self-test suite compile and run green
+    $collCombo = Join-Path $tmp "${coll}_combined.aegis"
+    [System.IO.File]::WriteAllText($collCombo, ([System.IO.File]::ReadAllText($collStdlib) + "`n" + [System.IO.File]::ReadAllText((Join-Path $root "tests\e2e\${coll}_suite.aegis"))), $noBom)
+    $collExe = Join-Path $tmp "$coll.exe"
+    Remove-Item $collExe -ErrorAction SilentlyContinue
+    & $compiler $collCombo --main Suite::run --emit-exe $collExe | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + ${coll}_suite) failed" }
+    $collOut = & $collExe
+    if ($LASTEXITCODE -ne 0) { throw "${coll}.exe failed with exit $LASTEXITCODE" }
+    if (($collOut -join ",") -ne "${coll} stdlib suite OK") {
+        throw "${coll}.exe unexpected output: $collOut"
+    }
+}
+
+# (c) negative: Map.remove on an immutable map must fail
+& $compiler (Join-Path $root "tests\e2e\mapremovebad.aegis") --emit-obj (Join-Path $tmp "mapremovebad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "mapremovebad.aegis (remove on immutable map) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad)"

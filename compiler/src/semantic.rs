@@ -1276,6 +1276,14 @@ impl Analyzer {
                 }
                 Some(RType::Int)
             }
+            (RType::Map(_, _), "remove") if args.len() == 1 => {
+                if let Expr::Ident(n) = base {
+                    if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
+                        self.err_at("mut", format!("remove requires mutable map '{}'", n));
+                    }
+                }
+                Some(RType::Bool)
+            }
             (RType::List(elem), "map") if args.len() == 1 => {
                 let ex = (**elem).clone();
                 let fty = self.check_hof_lambda(&args[0], &[ex.clone()], scope);

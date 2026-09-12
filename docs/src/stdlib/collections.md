@@ -32,7 +32,45 @@ let top = s.pop()        // 20
 let n = s.len()          // 1
 ```
 
+## Set (`stdlib/set.aegis`)
+
+A `Map`-backed set of integers. `Map.remove` is a native builtin (see
+[String operations](string.md)), so `remove` on a missing key returns `false`
+rather than aborting.
+
+```aegis
+struct Set { mut data: Map[Int, Int] }
+
+impl Set {
+    fn add(mut self, v: Int) -> Empty
+    fn remove(mut self, v: Int) -> Bool  // false if absent
+    fn contains(self, v: Int) -> Bool
+    fn is_empty(self) -> Bool
+    fn len(self) -> Int
+}
+```
+
+## Queue (`stdlib/queue.aegis`)
+
+A FIFO queue backed by a grow-only `List` with a `head` index. `pop`/`peek`
+are guarded by `requires !self.is_empty()`.
+
+```aegis
+struct Queue { mut items: List[Int], mut head: Int, mut len: Int }
+
+impl Queue {
+    fn push(mut self, v: Int) -> Empty
+    requires !self.is_empty()
+    fn pop(mut self) -> Int
+    requires !self.is_empty()
+    fn peek(self) -> Int
+    fn is_empty(self) -> Bool
+    fn len(self) -> Int
+}
+```
+
 ## Roadmap
 
-The roadmap calls for `Set` and additional collections, plus `Map` aliases.
-See [Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+The roadmap calls for additional collections (e.g. `Deque`), `Map` aliases,
+and richer stdlib suites wired into CI. See
+[Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.

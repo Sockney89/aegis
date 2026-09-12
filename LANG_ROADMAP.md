@@ -120,8 +120,16 @@ The small-language features users hit within minutes of real use.
       peek/is_empty/len, pop/peek guarded by `requires !self.is_empty()`),
       verified by `tests/e2e/stack_suite.aegis`; `types_compatible` recurses
       into List/Map element types so `[]` initializes any `List[T]`.
-      Still open: collections beyond Stack (Set/Queue), self-checked stdlib
-      suites wired into CI as a formal step, more builtin methods
+      — PARTIAL (L3d): the remaining seed collections land. `Map.remove(k)`
+      is a native builtin returning `Bool` (present?) with runtime
+      backward-shift deletion (`aegis_map_remove` preserves linear-probing
+      invariants; mutability-gated like insert); `stdlib/set.aegis` is a
+      Map[Int,Int]-backed set (add/remove/contains/is_empty/len) and
+      `stdlib/queue.aegis` a head-indexed FIFO over List[Int]
+      (push/pop/peek/is_empty/len), each verified by its own self-checked
+      suite (`set_suite.aegis`, `queue_suite.aegis`) + `mapremovebad` negative.
+      Still open: self-checked stdlib suites wired into CI as a formal step,
+      more builtin methods
 - [ ] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end

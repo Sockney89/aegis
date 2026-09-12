@@ -1,0 +1,33 @@
+// L3d collections: a FIFO Queue over a grow-only List backing. pop advances a
+// head index (no shrinking primitive, so the backing list grows with peak use
+// - a demonstration stdlib, not a bounded store).
+
+struct Queue { mut items: List[Int], mut head: Int, mut len: Int }
+
+impl Queue {
+    fn push(mut self, v: Int) -> Empty {
+        self.items.append(v)
+        self.len = self.len + 1
+    }
+
+    requires !self.is_empty()
+    fn pop(mut self) -> Int {
+        let v = self.items[self.head]
+        self.head = self.head + 1
+        self.len = self.len - 1
+        return v
+    }
+
+    requires !self.is_empty()
+    fn peek(self) -> Int {
+        return self.items[self.head]
+    }
+
+    fn is_empty(self) -> Bool {
+        return self.len == 0
+    }
+
+    fn len(self) -> Int {
+        return self.len
+    }
+}

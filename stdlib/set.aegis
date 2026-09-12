@@ -1,0 +1,27 @@
+// L3d collections: a Set over integer keys, backed by a Map. Map is a native
+// hash container so contains/remove are O(1). add/re-add of an existing key
+// is a no-op (Map.insert overwrites).
+
+struct Set { mut data: Map[Int, Int] }
+
+impl Set {
+    fn add(mut self, v: Int) -> Empty {
+        self.data.insert(v, 0)
+    }
+
+    fn remove(mut self, v: Int) -> Bool {
+        return self.data.remove(v)
+    }
+
+    fn contains(self, v: Int) -> Bool {
+        return self.data.contains(v)
+    }
+
+    fn is_empty(self) -> Bool {
+        return self.data.length() == 0
+    }
+
+    fn len(self) -> Int {
+        return self.data.length()
+    }
+}

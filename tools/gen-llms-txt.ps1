@@ -25,7 +25,7 @@ $entries = [ordered]@{
     "docs/src/stdlib/math.md"    = "Int/Float math builtins and the mathstr.aegis seed"
     "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join"
     "docs/src/stdlib/list.md"    = "List operations: append/pop/map/filter/fold/sort/join"
-    "docs/src/stdlib/collections.md" = "In-Aegis collections: the Stack stdlib module"
+    "docs/src/stdlib/collections.md" = "In-Aegis collections: Stack, Set and Queue stdlib modules"
     "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
     "docs/src/internals/abi.md"  = "Runtime C ABI: containers, strings, closures"
     "docs/src/roadmap.md"        = "L1-L5 feature plan and status"
@@ -60,7 +60,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 - [docs/src/stdlib/math.md](docs/src/stdlib/math.md): Int/Float math builtins and the mathstr.aegis seed
 - [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join
 - [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/map/filter/fold/sort/join
-- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections: the Stack stdlib module
+- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections: the Stack, Set and Queue stdlib modules
 
 ## Using Aegis
 - [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests

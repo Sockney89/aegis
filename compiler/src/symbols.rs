@@ -28,6 +28,7 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "append",
     "pop",
     "insert",
+    "remove",
     "contains",
     "transition",
     "abs",

@@ -30,3 +30,14 @@ semantically: `s.split(42)` reports
 the sealed builtin target in `stdlib/mathstr.aegis` and compose with the
 builtins above. `List[Str].join(separator)` produces a string from the
 elements; the separator must be a `String`.
+
+## Map operations
+
+`Map` is a native hash container with the following builtins:
+
+| Method | Requires | Returns | Notes |
+| --- | --- | --- | --- |
+| `length()` | - | `Int` | |
+| `contains(k)` | - | `Bool` | |
+| `insert(k, v)` | `mut` map | `Int` | upserts, returns new length |
+| `remove(k)` | `mut` map | `Bool` | `true` if key was present, `false` if absent |

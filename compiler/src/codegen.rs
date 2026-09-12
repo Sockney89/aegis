@@ -3639,6 +3639,38 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Int));
             }
+            (RType::Map(_, _), "remove") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: remove needs one argument"));
+                };
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (kind, a, b, _) = self.map_key_slot(arg)?;
+                let f = self.ensure_function(
+                    "aegis_map_remove",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        kind.get_type().into(),
+                        a.get_type().into(),
+                        b.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[mp.into(), kind.into(), a.into(), b.into()], "remove")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let b = self
+                    .builder
+                    .build_int_truncate(r.into_int_value(), self.ctx.bool_type(), "b")
+                    .map_err(|e| e.to_string())?;
+                return Ok((b.into(), RType::Bool));
+            }
             _ => {}
         }
         // Sealed builtin types resolve their impl methods by receiver type just

@@ -1,0 +1,11 @@
+// L3d negative: Map.remove requires a mutable map.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let m = { 1: 10 }
+        let res = m.remove(1)
+        return 0
+    }
+}

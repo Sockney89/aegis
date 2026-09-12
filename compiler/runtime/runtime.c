@@ -492,6 +492,50 @@ int64_t aegis_map_len(int64_t *m) {
     return map == NULL ? 0 : (int64_t)map->len;
 }
 
+int64_t aegis_map_remove(int64_t *m, int64_t kind, int64_t a, int64_t b) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL) {
+        fprintf(stderr, "AEGIS MAP REMOVE ON NULL\n");
+        abort();
+    }
+    if (map->cap == 0)
+        return 0;
+    aegis_map_key k = { kind, a, b };
+    size_t cap = map->cap;
+    const size_t start = (size_t)(map_hash(&k) & (uint64_t)(cap - 1));
+    size_t i = start;
+    while (map->used[i]) {
+        if (map_keys_eq(&map->keys[i], &k)) {
+            map->used[i] = 0;
+            map->len--;
+            /* Backward-shift deletion: any entry whose probe chain passes
+             * through slot i is shifted backwards so the linear-probing
+             * invariant (every entry lives at-or-after its home slot) holds. */
+            size_t j = i;
+            for (;;) {
+                j = (j + 1) & (cap - 1);
+                if (!map->used[j])
+                    break;
+                size_t r = (size_t)(map_hash(&map->keys[j]) & (uint64_t)(cap - 1));
+                int in_interval =
+                    (i < j) ? (r > i && r <= j) : (r > i || r <= j);
+                if (!in_interval) {
+                    map->keys[i] = map->keys[j];
+                    map->vals[i] = map->vals[j];
+                    map->used[i] = 1;
+                    map->used[j] = 0;
+                    i = j;
+                }
+            }
+            return 1;
+        }
+        i = (i + 1) & (cap - 1);
+        if (i == start)
+            break;
+    }
+    return 0;
+}
+
 int64_t aegis_map_rc(int64_t *m) {
     aegis_map *map = (aegis_map *)m;
     return map == NULL ? 0 : map->rc;
