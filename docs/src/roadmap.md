@@ -34,9 +34,12 @@ sum-types).
   presence, signature equality, and contract declaration (the trait's
   `requires`/`ensures` are the behavioral spec). Calls dispatch statically on
   the receiver's concrete type — no trait objects yet.
-- **Still open** self-checked stdlib suites formalized in CI (the CI workflow
-  runs every suite via `tests/e2e.ps1`); trait objects / dynamic dispatch;
-  trait contract-strength subsumeption.
+- **L3 gate (met)** every stdlib module is exercised by a self-checked suite
+  running in CI; `tests/e2e/pipeline_suite.aegis` runs a filter -> map -> fold
+  pipeline through `List` and threads the result through `Set`/`Queue`/`Stack`
+  end-to-end.
+- **Still open** trait objects / dynamic dispatch; trait contract-strength
+  subsumeption.
 
 ## Beyond
 

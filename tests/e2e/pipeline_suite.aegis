@@ -1,0 +1,37 @@
+// L3 gate: a map/filter/reduce pipeline runs end-to-end, threaded through
+// the stdlib collections. Each stage is bound (container receivers must be
+// named bindings); closures capture scalars only, so the multiply factor is
+// brought in as a scalar from the enclosing scope.
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let xs = [9, 4, 7, 2, 5, 8, 3, 6, 1]
+
+        let keep = xs.filter(|x| x > 3)
+        let mul = 4
+        let scaled = keep.map(|x| x * mul)
+        let total = scaled.fold(0, |acc, x| acc + x)
+
+        let seen = Set { data: {} }
+        let q = Queue { items: [], head: 0, len: 0 }
+        let st = Stack { items: [] }
+        for i in scaled {
+            seen.add(i)
+            q.push(i)
+            st.push(i)
+        }
+
+        let ok = (total == 156) &&
+            (seen.len() == 6) &&
+            seen.contains(36) && !seen.contains(0) &&
+            (q.len() == 6) && (q.peek() == 36) &&
+            (st.len() == 6) && (st.peek() == 24)
+        if ok {
+            println("pipeline suite OK")
+            return 0
+        }
+        return 1
+    }
+}

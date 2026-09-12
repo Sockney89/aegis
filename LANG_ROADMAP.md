@@ -147,6 +147,10 @@ The small-language features users hit within minutes of real use.
       Still open: trait objects / dynamic dispatch; contract-strength
       subsumption between spec and impl clauses
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
+      - **met**: every stdlib module is exercised by a self-checked suite running in
+      CI; `tests/e2e/pipeline_suite.aegis` chains filter -> map (scalar capture) ->
+      fold over a `List`, threads the result through `Set`/`Queue`/`Stack`, and
+      self-verifies (`pipeline suite OK`)
 
 ## L4 - Reuse, Isolation & Escape Hatches
 

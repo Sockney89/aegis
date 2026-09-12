@@ -264,4 +264,16 @@ if (($traitOut -join ",") -ne "trait suite OK") {
 & $compiler (Join-Path $root "tests\e2e\traitbad.aegis") --emit-obj (Join-Path $tmp "traitbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "traitbad.aegis (missing trait method) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad)"
+# --- L3 gate: map/filter/reduce pipeline runs end-to-end through stdlib collections ---
+
+$pipelineExe = Join-Path $tmp "pipeline.exe"
+Remove-Item $pipelineExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\pipeline_suite.aegis") --main Suite::run --emit-exe $pipelineExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (pipeline_suite.aegis) failed" }
+$pipelineOut = & $pipelineExe
+if ($LASTEXITCODE -ne 0) { throw "pipeline.exe failed with exit $LASTEXITCODE" }
+if (($pipelineOut -join ",") -ne "pipeline suite OK") {
+    throw "pipeline.exe unexpected output: $pipelineOut"
+}
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline)"
