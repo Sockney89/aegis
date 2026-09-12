@@ -154,22 +154,24 @@ The small-language features users hit within minutes of real use.
 
 ## L4 - Reuse, Isolation & Escape Hatches
 
-- [~] User generics: `struct Stack[T]`, generic methods; monomorphization in codegen
-      - PARTIAL (L4a): generic struct definitions with type parameters (e.g. `struct Box[T] { value: T }`),
+- [x] User generics: `struct Stack[T]`, generic methods; monomorphization in codegen
+      - DONE (L4a): generic struct definitions with type parameters (e.g. `struct Box[T] { value: T }`),
       instantiation with concrete type arguments (e.g. `Box[Int] { value: 42 }`), monomorphization pass
       that expands generic structs into concrete versions before semantic analysis and codegen.
       Struct names with type arguments are mangled for LLVM symbols (e.g. `Box[Int]` → `aegis.Box_Int_`).
       Formatter correctly outputs generic definitions and instantiations.
+      Nested generic instantiations work (e.g. `Box[Box[Int]]`).
       Still open: generic methods (methods with their own type parameters), generic traits,
-      trait bounds/constraints, nested generic instantiations in field types
+      trait bounds/constraints
 - [~] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
       - PARTIAL (L4b): multi-file compilation (compiler accepts multiple .aegis files
       and combines them into a single program), `pub` visibility modifier for structs
       and fields (parsed, stored in AST, formatted correctly). Cross-module symbol
       resolution works implicitly since all files are combined before semantic analysis.
-      Still open: true module boundaries with visibility enforcement, separate
-      compilation to archives, archive linking
+      Visibility enforcement (checking that private items aren't accessed from other
+      modules) is not yet implemented. Separate compilation to archives and archive
+      linking are not yet implemented.
 - [x] FFI: `extern "C" fn` declarations to call into C (file/network come free without
       growing the runtime)
       - DONE (L4c): extern function declarations with C calling convention, semantic

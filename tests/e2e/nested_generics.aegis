@@ -1,0 +1,25 @@
+// Test nested generic instantiations
+struct Box[T] {
+    mut value: T
+}
+
+struct Container {
+    mut nested: Box[Box[Int]]
+}
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let inner = Box[Int] { value: 42 }
+        let outer = Box[Box[Int]] { value: inner }
+        let c = Container { nested: outer }
+        
+        if c.nested.value.value != 42 {
+            return 1
+        }
+        
+        println("nested generics OK")
+        return 0
+    }
+}

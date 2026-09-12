@@ -301,6 +301,17 @@ if (($genericOut -join ",") -ne "generics suite OK") {
 & $compiler (Join-Path $root "tests\e2e\genericbad.aegis") --emit-obj (Join-Path $tmp "genericbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "genericbad.aegis (wrong arity) must NOT compile" }
 
+# (c) positive: nested generic instantiations
+$nestedExe = Join-Path $tmp "nested.exe"
+Remove-Item $nestedExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\nested_generics.aegis") --main Suite::run --emit-exe $nestedExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (nested_generics.aegis) failed" }
+$nestedOut = & $nestedExe
+if ($LASTEXITCODE -ne 0) { throw "nested.exe failed with exit $LASTEXITCODE" }
+if (($nestedOut -join ",") -ne "nested generics OK") {
+    throw "nested.exe unexpected output: $nestedOut"
+}
+
 # --- L4b modules: multi-file compilation ---
 
 # (a) positive: compile multiple source files together
