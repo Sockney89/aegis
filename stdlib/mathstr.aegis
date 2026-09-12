@@ -1,0 +1,107 @@
+// L3b stdlib seed â€” math + string predicates written in Aegis.
+//
+// Sealed builtin impls: `Int`, `Float`, `String` are compiler-provided types,
+// so their methods are the only way user code extends them. `self` is a plain
+// scalar value here (unlike struct impls, where it is a mutable pointee).
+// `floor`/`sqrt` are the exceptions: inexpressible in pure Aegis, they are
+// compiler builtins (see compiler/src/codegen.rs) â€” everything below is real
+// Aegis that type-checks, formats and codegens like any other program.
+
+impl Int {
+    fn abs(self) -> Int {
+        if self < 0 {
+            return -self
+        }
+        return self
+    }
+
+    fn min(self, o: Int) -> Int {
+        if self < o {
+            return self
+        }
+        return o
+    }
+
+    fn max(self, o: Int) -> Int {
+        if self > o {
+            return self
+        }
+        return o
+    }
+}
+
+impl Float {
+    fn abs(self) -> Float {
+        if self < 0.0 {
+            return -self
+        }
+        return self
+    }
+
+    fn min(self, o: Float) -> Float {
+        if self < o {
+            return self
+        }
+        return o
+    }
+
+    fn max(self, o: Float) -> Float {
+        if self > o {
+            return self
+        }
+        return o
+    }
+}
+
+impl String {
+    fn starts_with(self, p: String) -> Bool {
+        let n = self.length()
+        let m = p.length()
+        if m > n {
+            return false
+        }
+        loop i in 0..m {
+            if self[i] != p[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    fn ends_with(self, p: String) -> Bool {
+        let n = self.length()
+        let m = p.length()
+        if m > n {
+            return false
+        }
+        loop i in 0..m {
+            if self[n - m + i] != p[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    fn contains(self, p: String) -> Bool {
+        let n = self.length()
+        let m = p.length()
+        if m > n {
+            return false
+        }
+        if m == 0 {
+            return true
+        }
+        loop j in 0..(n - m + 1) {
+            let mut same = true
+            loop i in 0..m {
+                if self[j + i] != p[i] {
+                    same = false
+                }
+            }
+            if same {
+                return true
+            }
+        }
+        return false
+    }
+}

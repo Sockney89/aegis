@@ -317,17 +317,20 @@ impl Analyzer {
 
     fn collect_impl(&mut self, im: &ImplDef) {
         let name = im.target.clone();
-        if !self.structs.contains_key(&name) {
+        // Int/Float/String are sealed builtin types the compiler itself provides
+        // methods for (the Aegis stdlib seed): `self` is a scalar/by-value value,
+        // erased to an i64 slot on the C ABI. Any other target must be a struct.
+        if builtin_impl_rt(&name).is_none() && !self.structs.contains_key(&name) {
             self.diagnostics.push(Diag::new(
                 "module",
-                format!("impl target '{}' is not a declared struct", name),
+                format!("impl target '{}' is not a declared struct or sealed builtin", name),
                 im.line,
                 im.col,
                 None,
             ));
         }
         self.impl_gates.insert(name.clone(), im.state.clone());
-        let target_ty = RType::Named(name.clone());
+        let target_ty = builtin_impl_rt(&name).unwrap_or_else(|| RType::Named(name.clone()));
         let methods: Vec<MethodInfo> = im
             .methods
             .iter()
@@ -371,7 +374,8 @@ impl Analyzer {
     fn check_bodies(&mut self, program: &Program) {
         for item in &program.items {
             if let Item::Impl(im) = item {
-                let target_ty = RType::Named(im.target.clone());
+                let target_ty =
+                    builtin_impl_rt(&im.target).unwrap_or_else(|| RType::Named(im.target.clone()));
                 for m in &im.methods {
                     self.check_method(m, &target_ty, &im.state);
                 }
@@ -1144,9 +1148,12 @@ impl Analyzer {
         scope: &Scope,
         _default_ret: RType,
     ) -> RType {
+        let mut arg_tys: Vec<Option<RType>> = Vec::with_capacity(args.len());
         for a in args {
-            if !matches!(a, Expr::Lambda(_)) {
-                self.check_expr_inner(a, scope);
+            if matches!(a, Expr::Lambda(_)) {
+                arg_tys.push(None);
+            } else {
+                arg_tys.push(self.check_expr_inner(a, scope));
             }
         }
         let base_ty = self.check_expr_inner(base, scope).unwrap_or(RType::Any);
@@ -1160,22 +1167,54 @@ impl Analyzer {
             return ret;
         }
 
-        let method_ret = if let RType::Named(sn) = &base_ty {
-            self.methods
-                .get(sn)
-                .and_then(|methods| methods.iter().find(|m| m.name == name))
-                .map(|m| m.ret_ty.clone().unwrap_or(RType::Empty))
-        } else {
-            None
+        // Sealed builtins resolve their impl methods by receiver type just like
+        // structs: Int -> "Int", Float -> "Float", String -> "String".
+        let impl_key = match &base_ty {
+            RType::Named(sn) => Some(sn.clone()),
+            RType::Int => Some("Int".to_string()),
+            RType::Float => Some("Float".to_string()),
+            RType::Str => Some("String".to_string()),
+            _ => None,
         };
-        match method_ret {
-            Some(t) => t,
-            None => {
-                if base_ty != RType::Any {
-                    self.err_at("name", format!("no method '{}' on type {:?}", name, base_ty));
-                }
-                RType::Any
+        // Pull out owned method info so we don't hold an immutable borrow on
+        // self.methods while calling the mutable check_impl_args below.
+        let found = impl_key.as_ref().and_then(|k| {
+            self.methods
+                .get(k)
+                .and_then(|ms| ms.iter().find(|m| m.name == name))
+                .map(|m| (m.ret_ty.clone().unwrap_or(RType::Empty), m.clone()))
+        });
+        if let Some((ret, mi)) = found {
+            if matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
+                self.check_impl_args(&mi, &arg_tys);
             }
+            return ret;
+        }
+        if base_ty != RType::Any {
+            self.err_at("name", format!("no method '{}' on type {:?}", name, base_ty));
+        }
+        RType::Any
+    }
+
+    /// For methods declared on sealed builtin types, verify each non-lambda
+    /// argument's checked type against the parameter annotation (struct impls
+    /// still resolve by name only — a pre-existing laxity kept for scope).
+    fn check_impl_args(&mut self, m: &MethodInfo, arg_tys: &[Option<RType>]) {
+        for (i, p) in m.params.iter().skip(1).enumerate() {
+            let arg_ty = match arg_tys.get(i).and_then(|t| t.clone()) {
+                Some(t) => t,
+                None => continue, // lambda arg or untyped
+            };
+            if types_compatible(&p.ty, &arg_ty) {
+                continue;
+            }
+            self.err_at(
+                "type",
+                format!(
+                    "arg {} of {}: expected {:?}, got {:?}",
+                    i, m.name, p.ty, arg_ty
+                ),
+            );
         }
     }
 
@@ -1189,6 +1228,11 @@ impl Analyzer {
     ) -> Option<RType> {
         match (base_ty, name) {
             (RType::Str, "length") if args.is_empty() => Some(RType::Int),
+            // L3b: floor/sqrt cannot be expressed in Aegis (no pow/round base
+            // op), so they are compiler builtins — everything else in the math
+            // stdlib (abs/min/max) is a real `impl Float` method.
+            (RType::Float, "floor") if args.is_empty() => Some(RType::Float),
+            (RType::Float, "sqrt") if args.is_empty() => Some(RType::Float),
             (RType::List(_), "length") if args.is_empty() => Some(RType::Int),
             (RType::List(_), "append") if args.len() == 1 => {
                 if let Expr::Ident(n) = base {
@@ -1428,6 +1472,15 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
                 && types_compatible(dr, ar)
         }
         _ => false,
+    }
+}
+
+fn builtin_impl_rt(name: &str) -> Option<RType> {
+    match name {
+        "Int" => Some(RType::Int),
+        "Float" => Some(RType::Float),
+        "String" => Some(RType::Str),
+        _ => None,
     }
 }
 

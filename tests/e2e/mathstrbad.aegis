@@ -1,0 +1,20 @@
+// L3b negative: sealed builtin impl methods type-check their arguments.
+// `5.min("boom")` must fail at semantic analysis (arg 0: expected Int).
+
+impl Int {
+    fn min(self, o: Int) -> Int {
+        if self < o {
+            return self
+        }
+        return o
+    }
+}
+
+struct Bad {}
+
+impl Bad {
+    fn run() -> Empty {
+        let m = 5.min("boom")
+        println("m=" + str(m))
+    }
+}

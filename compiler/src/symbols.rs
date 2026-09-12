@@ -21,7 +21,22 @@ use std::collections::{HashMap, HashSet};
 pub const BUILTIN_TYPES: &[&str] = &["Int", "Float", "String", "Bool", "Empty", "Error", "Self"];
 
 /// Builtin / pseudo methods that are not user symbols (never emitted as refs).
-pub const BUILTIN_METHODS: &[&str] = &["length", "append", "insert", "contains", "transition"];
+/// L3b: the math/string stdlib names are compiler builtins (floor/sqrt) or
+/// sealed-builtin impl methods, so they never register as struct-looking refs.
+pub const BUILTIN_METHODS: &[&str] = &[
+    "length",
+    "append",
+    "insert",
+    "contains",
+    "transition",
+    "abs",
+    "min",
+    "max",
+    "floor",
+    "sqrt",
+    "starts_with",
+    "ends_with",
+];
 
 /// A symbol reference collected from an item: the smallest unit the live table
 /// can answer "defined yet?" for.
@@ -123,7 +138,11 @@ impl SymbolTable {
     /// Whether a symbol reference can currently be satisfied.
     pub fn resolves(&self, r: &SymRef) -> bool {
         match r {
-            SymRef::Type(n) => self.structs.contains(n),
+            SymRef::Type(n) => {
+                // Sealed builtin impl targets (impl Int/Float/String) resolve
+                // without a struct definition.
+                self.structs.contains(n) || BUILTIN_TYPES.contains(&n.as_str())
+            }
             SymRef::State { state, variant } => match self.states.get(state) {
                 Some(vs) => variant.as_ref().map(|v| vs.contains(v)).unwrap_or(true),
                 None => false,

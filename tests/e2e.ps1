@@ -150,4 +150,34 @@ $hofbadObj = Join-Path $tmp "hofbad.o"
 & $compiler (Join-Path $root "tests\e2e\hofbad.aegis") --emit-obj $hofbadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "hofbad.aegis (container capture) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad)"
+# --- L3 stdlib seed: math + string methods on sealed builtins (stdlib\mathstr.aegis) ---
+
+$stdlibFile = Join-Path $root "stdlib\mathstr.aegis"
+$suiteFile = Join-Path $root "tests\e2e\mathstr_suite.aegis"
+$badFile = Join-Path $root "tests\e2e\mathstrbad.aegis"
+
+# (a) the stdlib compiles standalone to an object file
+$mathStdObj = Join-Path $tmp "mathstr_std.o"
+& $compiler $stdlibFile --emit-obj $mathStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\mathstr.aegis) failed" }
+
+# (b) stdlib + its self-test suite compile and run green
+$mathCombo = Join-Path $tmp "mathstr_combined.aegis"
+$noBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($mathCombo, ([System.IO.File]::ReadAllText($stdlibFile) + "`n" + [System.IO.File]::ReadAllText($suiteFile)), $noBom)
+$mathExe = Join-Path $tmp "mathstr.exe"
+Remove-Item $mathExe -ErrorAction SilentlyContinue
+& $compiler $mathCombo --main Suite::run --emit-exe $mathExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + mathstr_suite) failed" }
+$mathOut = & $mathExe
+if ($LASTEXITCODE -ne 0) { throw "mathstr.exe failed with exit $LASTEXITCODE" }
+if (($mathOut -join ",") -ne "mathstr stdlib suite OK") {
+    throw "mathstr.exe unexpected output: $mathOut"
+}
+
+# (c) negative: wrong arg type for a sealed-builtin method must fail semantic analysis
+$mathBadObj = Join-Path $tmp "mathstrbad.o"
+& $compiler $badFile --emit-obj $mathBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "mathstrbad.aegis (arg type mismatch) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad)"

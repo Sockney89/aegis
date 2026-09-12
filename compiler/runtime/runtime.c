@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <math.h>
 
 /* ------------------------------------------------------------------ */
 /* Contract assertions                                                 */
@@ -716,4 +717,18 @@ char *aegis_str_char(const char *s, int64_t i) {
         out[0] = s[i];
     }
     return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* L3b math builtins (floor/sqrt are inexpressible in Aegis).          */
+/* ------------------------------------------------------------------ */
+
+double aegis_math_floor(double x) {
+    return floor(x);
+}
+
+double aegis_math_sqrt(double x) {
+    if (x < 0.0)
+        return NAN; /* Aegis has no NaN handling; the caller owns bad inputs */
+    return sqrt(x);
 }

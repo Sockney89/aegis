@@ -828,8 +828,10 @@ block_terminated: false,
 
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
         for p in &m.params {
+            // Sealed builtin methods take `self` by value (i64/f64/i8*);
+            // struct methods pass `self` by pointer so they can mutate state.
             let rt = if p.name == "self" {
-                RType::Named(struct_name.clone())
+                builtin_impl_rt(&struct_name).unwrap_or_else(|| RType::Named(struct_name.clone()))
             } else {
                 self.rtype_of(&p.ty, Some(&struct_name))
             };
@@ -910,7 +912,7 @@ block_terminated: false,
         for (_i, p) in m.params.iter().enumerate() {
             let abi_i = abi_idx;
             let rt = if p.name == "self" {
-                RType::Named(struct_name.clone())
+                builtin_impl_rt(&struct_name).unwrap_or_else(|| RType::Named(struct_name.clone()))
             } else {
                 self.rtype_of(&p.ty, Some(&struct_name))
             };
@@ -3236,6 +3238,22 @@ block_terminated: false,
         Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
     }
 
+    /// The `self` value for a method on a sealed builtin type: a temporary
+    /// value receiver (literal/temp expr) passes through as-is, otherwise the
+    /// i64/f64/i8* value is loaded from the receiver's slot.
+    fn method_self_value(
+        &mut self,
+        tmp: &Option<(BasicValueEnum<'ctx>, RType)>,
+        ptr: PointerValue<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if let Some((v, _)) = tmp {
+            return Ok(*v);
+        }
+        let ty = self.basic_ty(rt)?;
+        self.builder.build_load(ty, ptr, "self").map_err(|e| e.to_string())
+    }
+
     fn lower_method_call(
         &mut self,
         base: &Expr,
@@ -3269,13 +3287,33 @@ block_terminated: false,
                 }
             }
         }
-        let (base_ptr, base_ty) = self.lower_lvalue(base)?;
+        let base_ptr: PointerValue<'ctx>;
+        let base_ty: RType;
+        let mut tmp_self: Option<(BasicValueEnum<'ctx>, RType)> = None;
+        match self.lower_lvalue(base) {
+            Ok((p, t)) => {
+                base_ptr = p;
+                base_ty = t;
+            }
+            Err(_) => {
+                // Non-lvalue receivers (literals, parenthesized temps) lower as
+                // values. Only the sealed builtin scalars can use them: they
+                // take `self` by value. Struct methods need a pointee.
+                let (v, t) = self.lower_expr(base)?;
+                base_ty = t.clone();
+                tmp_self = Some((v, t));
+                base_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
+            }
+        }
+        if tmp_self.is_some() && !matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
+            return Err(format!(
+                "codegen: method '{}' needs a named (lvalue) receiver of this type",
+                name
+            ));
+        }
         match (base_ty.clone(), name) {
             (RType::Str, "length") => {
-                let p = self
-                    .builder
-                    .build_load(self.basic_ty(&RType::Str)?, base_ptr, "s")
-                    .map_err(|e| e.to_string())?;
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
                 let f = self.ensure_function(
                     "aegis_str_len",
                     vec![self.ctx.ptr_type(AddressSpace::default()).into()],
@@ -3288,6 +3326,38 @@ block_terminated: false,
                     .try_as_basic_value()
                     .unwrap_basic();
                 return Ok((r, RType::Int));
+            }
+            // L3b: floor/sqrt can't be expressed in Aegis, so they dispatch to
+            // runtime helpers; abs/min/max are real `impl Float` methods.
+            (RType::Float, "floor") => {
+                let fv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let f = self.ensure_function(
+                    "aegis_math_floor",
+                    vec![self.ctx.f64_type().into()],
+                    Some(self.ctx.f64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[fv.into()], "floor")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Float));
+            }
+            (RType::Float, "sqrt") => {
+                let fv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let f = self.ensure_function(
+                    "aegis_math_sqrt",
+                    vec![self.ctx.f64_type().into()],
+                    Some(self.ctx.f64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[fv.into()], "sqrt")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Float));
             }
             (RType::List(_), "length") => {
                 let lv = self
@@ -3455,8 +3525,14 @@ block_terminated: false,
             }
             _ => {}
         }
-        let RType::Named(sname) = base_ty else {
-            return Err(format!("codegen: method '{}' called on non-struct", name));
+        // Sealed builtin types resolve their impl methods by receiver type just
+        // like structs do (Int -> "Int", Float -> "Float", String -> "String").
+        let sname = match &base_ty {
+            RType::Named(s) => s.clone(),
+            RType::Int => "Int".to_string(),
+            RType::Float => "Float".to_string(),
+            RType::Str => "String".to_string(),
+            _ => return Err(format!("codegen: method '{}' called on non-struct", name)),
         };
         let key = format!("{}::{}", sname, name);
         let fnv = self
@@ -3465,7 +3541,13 @@ block_terminated: false,
             .copied()
             .ok_or_else(|| format!("codegen: unknown method '{}::{}'", sname, name))?;
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
-        call_args.push(base_ptr.into());
+        // Builtin receivers pass `self` by value; struct receivers pass a
+        // pointer to the pointee so methods can mutate their state.
+        if matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
+            call_args.push(self.method_self_value(&tmp_self, base_ptr, &base_ty)?.into());
+        } else {
+            call_args.push(base_ptr.into());
+        }
         for a in args {
             let v = self.lower_expr(a)?;
             if v.1 == RType::Empty {
@@ -4234,18 +4316,15 @@ fn lower_io_builtin(
         };
         match op {
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt => {
-                let res = match op {
-                    BinaryOp::Eq => call("aegis_str_eq")?,
-                    BinaryOp::Ne => {
-                        let e = call("aegis_str_eq")?;
-                        self.builder.build_int_sub(zero, e, "ne").map_err(|e| e.to_string())?
-                    }
-                    BinaryOp::Lt => call("aegis_str_lt")?,
-                    BinaryOp::Gt => call("aegis_str_gt")?,
+                let (res, pred) = match op {
+                    BinaryOp::Eq => (call("aegis_str_eq")?, IntPredicate::NE),
+                    BinaryOp::Ne => (call("aegis_str_eq")?, IntPredicate::EQ),
+                    BinaryOp::Lt => (call("aegis_str_lt")?, IntPredicate::NE),
+                    BinaryOp::Gt => (call("aegis_str_gt")?, IntPredicate::NE),
                     _ => unreachable!(),
                 };
                 self.builder
-                    .build_int_compare(IntPredicate::NE, res, zero, "bool")
+                    .build_int_compare(pred, res, zero, "bool")
                     .map_err(|e| e.to_string())
             }
             // `a <= b` is `!(a > b)`, `a >= b` is `!(a < b)` — the runtime
@@ -4287,6 +4366,15 @@ fn event_name(e: &Expr) -> Option<String> {
             _ => None,
         },
         Expr::Ident(n) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+fn builtin_impl_rt(name: &str) -> Option<RType> {
+    match name {
+        "Int" => Some(RType::Int),
+        "Float" => Some(RType::Float),
+        "String" => Some(RType::Str),
         _ => None,
     }
 }

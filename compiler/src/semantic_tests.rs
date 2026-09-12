@@ -600,3 +600,73 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_sealed_builtin_impls() {
+    let src = r#"
+impl Int {
+    fn clamp(self, lo: Int, hi: Int) -> Int {
+        if self < lo { return lo }
+        if self > hi { return hi }
+        return self
+    }
+}
+impl Float {
+    fn twice(self) -> Float {
+        return self * 2.0
+    }
+}
+impl String {
+    fn is_hi(self) -> Bool {
+        return self == "hi"
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a = 5.clamp(1, 3)
+        let b = (-2).clamp(-4, 0)
+        let c = 4.5.twice()
+        let d = "hi".is_hi()
+        if d { return a } else { return b }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "sealed builtin impls should pass: {:?}", diags);
+}
+
+#[test]
+fn rejects_wrong_arg_type_on_sealed_builtin_method() {
+    let src = r#"
+impl Int {
+    fn min(self, o: Int) -> Int {
+        if self < o { return self }
+        return o
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        return 5.min("boom")
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("arg 0 of min") && m.contains("Int") && m.contains("Str")),
+        "arg-type mismatch on builtin method: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_impl_on_non_struct_non_builtin_target() {
+    let src = "impl Bool { fn f(self) -> Bool { return true } }\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "module" && m.contains("sealed builtin")),
+        "impl on Bool must be rejected: {:?}",
+        diags
+    );
+}

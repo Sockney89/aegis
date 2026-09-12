@@ -1,0 +1,54 @@
+// L3b stdlib self-test suite. e2e.ps1 splices this onto stdlib/mathstr.aegis
+// (the file is only the stdlib impls; the harness lives here so the stdlib
+// stays a pure library). Every expectation is a `requires` guard: a failure
+// aborts the process, so a nonzero exit code means the stdlib test failed.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let n = -7
+        self.expect(n.abs() == 7)
+        self.expect(n.min(-3) == -7)
+        self.expect(n.max(-3) == -3)
+        self.expect(5.min(9) == 5)
+        self.expect(5.max(9) == 9)
+        self.expect((-8).abs() == 8)
+        self.expect(0.min(-5) == -5)
+
+        let f = -3.5
+        self.expect(f.abs() == 3.5)
+        self.expect(f.min(2.5) == -3.5)
+        self.expect(f.max(2.5) == 2.5)
+        let g = -7.25
+        self.expect(g.floor() == -8.0)
+        self.expect(7.25.floor() == 7.0)
+        self.expect(16.0.sqrt() == 4.0)
+
+        let s = "hello world"
+        self.expect(s.starts_with("he"))
+        self.expect(s.starts_with("hello world"))
+        self.expect(!s.starts_with("x"))
+        self.expect(s.ends_with("ld"))
+        self.expect(s.ends_with("hello world"))
+        self.expect(!s.ends_with("o"))
+        self.expect(s.contains("lo wo"))
+        self.expect(s.contains("hello"))
+        self.expect(s.contains("world"))
+        self.expect(s.contains(""))
+        self.expect(!s.contains("xyz"))
+        self.expect("banana".contains("ana"))
+        self.expect("".starts_with(""))
+        self.expect("".ends_with(""))
+        self.expect("".contains(""))
+        self.expect("a".starts_with("abc") == false)
+        self.expect("a".ends_with("abc") == false)
+
+        println("mathstr stdlib suite OK")
+        return 0
+    }
+}

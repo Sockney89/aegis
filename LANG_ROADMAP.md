@@ -105,6 +105,13 @@ The small-language features users hit within minutes of real use.
       C-runtime callbacks (no inline IR loops); `map`/`fold` infer the closure's type
 - [ ] Stdlib written mostly in Aegis: `string` (split/join/trim/starts_with),
       `collections` (Set, Stack, Queue), `math` (floor/sqrt/abs/min/max)
+      — PARTIAL (L3b): `impl` now targets the sealed builtins Int/Float/String
+      with by-value `self`; math seed (min/max/abs on Int+Float, floor/sqrt
+      compiler builtins) and non-allocating string predicates
+      (starts_with/ends_with/contains via `[]`-indexed char compares) land in
+      `stdlib/mathstr.aegis` and pass `tests/e2e/mathstr_suite.aegis`. Still
+      open: split/join/trim (needs allocation), collections, more builtin
+      methods, self-checked stdlib suites wired into CI
 - [ ] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
