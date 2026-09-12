@@ -17,18 +17,15 @@ impl Suite {
         let seen = Set { data: {} }
         let q = Queue { items: [], head: 0, len: 0 }
         let st = Stack { items: [] }
-        for i in scaled {
-            seen.add(i)
-            q.push(i)
-            st.push(i)
+        let n = scaled.length()
+        loop i in 0..n {
+            seen.add(scaled[i])
+            q.push(scaled[i])
+            st.push(scaled[i])
         }
 
-        let ok = (total == 156) &&
-            (seen.len() == 6) &&
-            seen.contains(36) && !seen.contains(0) &&
-            (q.len() == 6) && (q.peek() == 36) &&
-            (st.len() == 6) && (st.peek() == 24)
-        if ok {
+        let pass = (total == 156) && (seen.len() == 6) && seen.contains(36) && !seen.contains(0) && (q.len() == 6) && (q.peek() == 36) && (st.len() == 6) && (st.peek() == 24)
+        if pass {
             println("pipeline suite OK")
             return 0
         }

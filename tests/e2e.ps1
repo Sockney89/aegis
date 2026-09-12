@@ -268,8 +268,16 @@ if ($LASTEXITCODE -eq 0) { throw "traitbad.aegis (missing trait method) must NOT
 
 $pipelineExe = Join-Path $tmp "pipeline.exe"
 Remove-Item $pipelineExe -ErrorAction SilentlyContinue
-& $compiler (Join-Path $root "tests\e2e\pipeline_suite.aegis") --main Suite::run --emit-exe $pipelineExe | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (pipeline_suite.aegis) failed" }
+# the pipeline reaches into Set, Queue and Stack, so the stdlib seed modules are concatenated in front
+$noBom = (New-Object System.Text.UTF8Encoding($false))
+$pipelineSrc = ([System.IO.File]::ReadAllText((Join-Path $root "stdlib\set.aegis")) + "`n" +
+                [System.IO.File]::ReadAllText((Join-Path $root "stdlib\queue.aegis")) + "`n" +
+                [System.IO.File]::ReadAllText((Join-Path $root "stdlib\stack.aegis")) + "`n" +
+                [System.IO.File]::ReadAllText((Join-Path $root "tests\e2e\pipeline_suite.aegis")))
+$pipelineCombo = Join-Path $tmp "pipeline_combo.aegis"
+[System.IO.File]::WriteAllText($pipelineCombo, $pipelineSrc, $noBom)
+& $compiler $pipelineCombo --main Suite::run --emit-exe $pipelineExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + pipeline_suite) failed" }
 $pipelineOut = & $pipelineExe
 if ($LASTEXITCODE -ne 0) { throw "pipeline.exe failed with exit $LASTEXITCODE" }
 if (($pipelineOut -join ",") -ne "pipeline suite OK") {
