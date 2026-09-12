@@ -289,6 +289,8 @@ impl<'a> Lexer<'a> {
             "return" => TokenKind::Return,
             "ok" => TokenKind::Ok,
             "err" => TokenKind::Err,
+            "some" => TokenKind::Some,
+            "none" => TokenKind::None,
             "import" => TokenKind::Import,
             "in" => TokenKind::In,
             "true" => TokenKind::Bool(true),

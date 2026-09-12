@@ -22,6 +22,8 @@ pub enum TokenKind {
     Return,
     Ok,
     Err,
+    Some,
+    None,
     Import,
     In,
 

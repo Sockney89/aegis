@@ -456,6 +456,7 @@ impl Analyzer {
                 ),
                 (Some(ret), Some(expr)) => {
                     let ok_err = matches!(expr, Expr::Ok(_) | Expr::Err(_));
+                    let opt_val = matches!(expr, Expr::Some(_) | Expr::None);
                     let t = self.check_expr(expr, scope, ret_ty, target, gated);
                     if let Some(t) = t {
                         let compatible = if ok_err {
@@ -463,6 +464,8 @@ impl Analyzer {
                                 (ret, expr),
                                 (RType::Result(_, _), Expr::Ok(_)) | (RType::Result(_, _), Expr::Err(_))
                             )
+                        } else if opt_val {
+                            matches!(ret, RType::Option(_))
                         } else {
                             types_compatible(ret, &t)
                         };
@@ -582,6 +585,39 @@ impl Analyzer {
                                     None => {}
                                 }
                             }
+                            Expr::Some(b) => {
+                                if let Some(vt) = &vt {
+                                    if !matches!(vt, RType::Option(_) | RType::Any) {
+                                        self.err_at(
+                                            "type",
+                                            "pattern `some(v)` requires an Option scrutinee",
+                                        );
+                                    }
+                                }
+                                match b.as_deref() {
+                                    Some(Expr::Ident(name)) if name != "_" => {
+                                        let pt = match &vt {
+                                            Some(RType::Option(t)) => (**t).clone(),
+                                            _ => RType::Any,
+                                        };
+                                        inner.push(name.clone(), pt, false);
+                                    }
+                                    Some(other) => {
+                                        self.check_expr(other, &mut inner, ret_ty, target, gated);
+                                    }
+                                    None => {}
+                                }
+                            }
+                            Expr::None => {
+                                if let Some(vt) = &vt {
+                                    if !matches!(vt, RType::Option(_) | RType::Any) {
+                                        self.err_at(
+                                            "type",
+                                            "pattern `none` requires an Option scrutinee",
+                                        );
+                                    }
+                                }
+                            }
                             _ => {
                                 self.check_expr(pat, &mut inner, ret_ty, target, gated);
                             }
@@ -594,10 +630,10 @@ impl Analyzer {
             }
             Stmt::Expr(e, _id, _line, _col) => {
                 let t = self.check_expr(e, scope, ret_ty, target, gated);
-                if let Some(RType::Result(..)) = t {
+                if matches!(t, Some(RType::Result(..)) | Some(RType::Option(_))) {
                     self.err_at(
                         "result",
-                        "unhandled Result value (must be matched, returned, or bound)",
+                        "unhandled Result/Option value (must be matched, returned, or bound)",
                     );
                 }
             }
@@ -748,6 +784,14 @@ impl Analyzer {
                 Some(p) => self.check_expr_inner(p, scope)?,
                 None => RType::Error,
             },
+            Expr::Some(payload) => {
+                let inner = match payload {
+                    Some(p) => Box::new(self.check_expr_inner(p, scope)?),
+                    None => Box::new(RType::Empty),
+                };
+                RType::Option(inner)
+            }
+            Expr::None => RType::Option(Box::new(RType::Any)),
             Expr::Unary(op, e) => {
                 let t = self.check_expr_inner(e, scope)?;
                 match (op, &t) {
@@ -1168,7 +1212,11 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
     if declared == actual {
         return true;
     }
-    declared == &RType::Any || actual == &RType::Any
+    match (declared, actual) {
+        (RType::Any, _) | (_, RType::Any) => true,
+        (RType::Option(d), RType::Option(a)) => types_compatible(d, a),
+        _ => false,
+    }
 }
 
 fn stmt_pos(stmt: &Stmt) -> (usize, usize) {

@@ -357,3 +357,96 @@ fn consts_resolve_in_bodies_but_reject_bad_decls() {
     let diags = analyze("const K = 1\nstruct S { }\nimpl S { fn f(mut self) { K = 2 } }");
     assert!(diags.iter().any(|(c, m)| c == "mutability" && m.contains("const 'K'")), "{:?}", diags);
 }
+
+#[test]
+fn option_constructors_and_patterns_type_check() {
+    let src = r#"
+struct S { }
+impl S {
+    fn box_it(self, x: Int) -> Option[Int] {
+        if x > 0 {
+            return some(x)
+        }
+        return none
+    }
+    fn unbox(self, o: Option[Int]) -> Int {
+        match o {
+            some(v) => { return v }
+            none => { return 0 }
+        }
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "some/none constructors + match patterns: {:?}", diags);
+}
+
+#[test]
+fn none_is_polymorphic_over_option() {
+    // `none` has no payload so it must unify with any Option[T].
+    let src = r#"
+struct S { }
+impl S {
+    fn a(self) -> Option[String] { return none }
+    fn b(self) -> Option[Int] { return none }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "none should unify with any Option payload: {:?}", diags);
+}
+
+#[test]
+fn ok_err_match_patterns_accept_option_scrutinee() {
+    // The generalized destructuring lets ok(v)/err(e) also inspect an Option.
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, o: Option[Int]) -> Int {
+        match o {
+            ok(v) => { return v }
+            err(e) => { return 0 }
+        }
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "ok/err patterns over Option scrutinee: {:?}", diags);
+}
+
+#[test]
+fn option_payload_binds_to_declared_container_type() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, o: Option[List[Int]]) -> List[Int] {
+        match o {
+            some(xs) => { return xs }
+            none => { return [0] }
+        }
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "some(xs) binds a List payload: {:?}", diags);
+}
+
+#[test]
+fn rejects_some_in_int_context() {
+    let src = "struct S { }\nimpl S { fn f(mut self) -> Int { return some(1) } }";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "type"), "{:?}", diags);
+}
+
+#[test]
+fn rejects_none_as_non_option_value() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let x: Int = none } }";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, _)| c == "type"), "{:?}", diags);
+}
+
+#[test]
+fn rejects_option_pattern_on_non_option_scrutinee() {
+    let src = "struct S { }\nimpl S { fn f(mut self, n: Int) { match n { some(v) => { } none => { } } } }";
+    let diags = analyze(src);
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Option")), "{:?}", diags);
+}

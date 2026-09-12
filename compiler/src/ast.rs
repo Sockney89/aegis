@@ -237,6 +237,11 @@ pub enum Expr {
     Old(Box<Expr>),
     Ok(Option<Box<Expr>>),
     Err(Option<Box<Expr>>),
+    /// `Option[T]` present-value constructor/pattern: `some(v)` / bare `some`.
+    /// Mirrors `Ok`/`Err` — payload `None` means `Option[Empty]`.
+    Some(Option<Box<Expr>>),
+    /// `Option[T]` absent-value constructor/pattern: `none`.
+    None,
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     Unary(UnaryOp, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>),

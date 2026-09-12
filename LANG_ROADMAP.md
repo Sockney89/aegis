@@ -13,13 +13,15 @@ Status legend: `[x]` implemented, `[~]` partial / in progress, `[ ]` planned.
 ## Where the language stands today (post-S6)
 
 **Supported:** Int/Float/Bool/String; user structs with `mut` fields; `List[T]`,
-`Map[K,V]` (Int/Bool/String keys), `Option[T]`, `Result[T,E]` with `ok`/`err`
-constructors; methods with implicit `self`; `requires`/`ensures` with `old(...)`
-(runtime-asserted); `state` machines with gated `impl X @ S::V`, `self.transition`,
-`self.state`; `emit` + inline `on` handlers drained by a generated `aegis_main`
-event loop (`--main X::m`); `let`/`let mut`, assignment, `if`/`else`, `loop {}`,
-`loop item in list {}`, `break`/`continue`, `match` (Int literals, state-variant
-paths, trailing catch-all binding); arithmetic/comparison/logical operators;
+`Map[K,V]` (Int/Bool/String keys), `Option[T]`, `Result[T,E]` with `ok`/`err`/`some`/`none`
+constructors and slot-encoded payloads; methods with implicit `self`;
+`requires`/`ensures` with `old(...)` (runtime-asserted); `state` machines with gated
+`impl X @ S::V`, `self.transition`, `self.state`; `emit` + inline `on` handlers drained
+by a generated `aegis_main` event loop (`--main X::m`); `let`/`let mut`, assignment,
+`if`/`else`, `loop {}`, `loop item in list {}`, `loop i in a..b`, `while`,
+`break`/`continue`, `match` (Int/Bool/String literals, state-variant paths, ok/err/some/
+none destructuring, trailing catch-all binding); short-circuit `&&`/`||`, compound
+assignment, `?` propagation; `const` globals; arithmetic/comparison/logical operators;
 method/field/index access; list/map/struct literals; refcounted containers +
 string comparison in the C runtime; x86_64 COFF objects (IR text dump available).
 
@@ -28,8 +30,7 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** `?` propagation;
-`Ok`/`Err` destructuring; `while`/ranges; short-circuit `&&`/`||`; `const` items;
+**Not yet:** `main` returning `Result` directly; `while`/ranges partially done — see above;
 closures/first-class functions; traits; user generics; module visibility/privacy;
 numeric widths beyond i64/f64; concurrency beyond the single event queue.
 
@@ -70,21 +71,30 @@ The small-language features users hit within minutes of real use.
 - [x] Float `%`; string `<=`/`>=` (via the existing comparators + zero-inversion)
 - [x] Match patterns for Bool/String literals; multiple patterns per arm (`A | B =>`)
       and a `_` wildcard catch-all (single `|` token added to the lexer)
-- [ ] `Option`/`Result` destructuring in match arms (`Ok(v) => ...`)
-- [ ] `?` error-propagation operator + `main` returning `Result`
-- [ ] PREREQ (latent bug found in L2): `Result[T,E]` is lowered as `{bool, T}` — the
+- [x] `Option`/`Result` destructuring in match arms: `ok(v)`/`err(e)`/`some(v)`/`none`
+      patterns bind (`_`, name, or non-`|` alternatives) with slot-encoded payloads;
+      `some(v)`/`none` also act as constructors (new `Expr::Some`/`Expr::None`);
+      `none` is `Option[Any]` so it unifies with any payload; ok/err patterns work over
+      both Result and Option scrutinees; container payloads (List/Map/String/Named)
+      bind by reference. Negative semantic checks: some/none patterns require an
+      Option scrutinee, unused Result/Option values are flagged.
+- [x] `?` error-propagation operator (`Expr::Try`, early-return on absent/err);
+      legal only in methods returning Result/Option/Any (codegen validates). The
+      `main`-returning-`Result` half of this item is deferred (main stays `-> Int`).
+- [x] PREREQ (latent bug found in L2): `Result[T,E]` is lowered as `{bool, T}` — the
       error payload is type-erased, and `return err(...)` with a non-T payload stores a
       mismatched aggregate through the sret pointer (LLVM verify doesn't catch pointee
       type). Fix: universal slot-encoded `{bool, i64}` payload via the existing
       to_slot64/from_slot64 (extend both to Empty/Error/Named-by-pointer), then build
-      `?` and Ok/Err patterns on top. Do this as its own focused increment.
+      `?` and Ok/Err patterns on top — **done** as its own focused increment.
 - [x] `const` globals: `const NAME = <literal>` (Int/Float/Bool/String), optional type
       annotation (mismatch checked), duplicate/assignment/non-literal rejected;
       new `Item::Const` flows through wire chunks + streaming unchanged
 - Gate: word-count and graph-traversal fixtures written idiomatically — **met**
       (`examples/wordcount.aegis`, `examples/graph.aegis` in `tests/e2e.ps1`;
       the `if`/`while`/`match` brace-vs-struct-literal ambiguity was resolved via
-      `parse_head_expr`)
+      `parse_head_expr`); sum-type fixtures `examples/matchdemo.aegis` and
+      `examples/optiondemo.aegis` (ok/err + some/none + `?`) run in e2e
 
 ## L3 - Abstraction & Self-Hosting Stdlib
 

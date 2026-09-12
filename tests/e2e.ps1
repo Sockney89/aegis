@@ -118,4 +118,17 @@ if ($LASTEXITCODE -ne 0) { throw "graph.exe failed with exit $LASTEXITCODE" }
 $g = ($gOut -join ",")
 if ($g -ne "even<10 sum=20,down from 5=5,max=9") { throw "graph.exe unexpected output: $g" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph)"
+# --- L2 scenario: sum types — ok/err + some/none destructuring and `?` propagation ---
+
+$optExe = Join-Path $tmp "optiondemo.exe"
+Remove-Item $optExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\optiondemo.aegis") --emit-exe $optExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (optiondemo.aegis) failed" }
+$optOut = & $optExe
+if ($LASTEXITCODE -ne 0) { throw "optiondemo.exe failed with exit $LASTEXITCODE" }
+$opt = ($optOut -join ",")
+if ($opt -ne "present=1,absent,even=8,not-even:odd,present=8,found=7 even=10") {
+    throw "optiondemo.exe unexpected output: $opt"
+}
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes)"

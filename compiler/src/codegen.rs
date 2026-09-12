@@ -1788,19 +1788,31 @@ block_terminated: false,
 
         for (i, arm) in ms.arms.iter().enumerate() {
             let pats: Vec<&Expr> = arm.all_patterns().collect();
-            // `ok(v)` / `err(e)` destructuring: flag test + payload binding.
+            // `ok(v)`/`err(e)`/`some(v)`/`none` destructuring: flag test +
+            // optional payload binding. (bool, bool, bind): (option-only tag,
+            // want-ok flag, payload binding).
             let tag = match pats[0] {
-                Expr::Ok(b) => Some((true, b)),
-                Expr::Err(b) => Some((false, b)),
+                Expr::Ok(b) => Some((false, true, b.as_deref())),
+                Expr::Err(b) => Some((false, false, b.as_deref())),
+                Expr::Some(b) => Some((true, true, b.as_deref())),
+                Expr::None => Some((true, false, None)),
                 _ => None,
             };
-            if let Some((want_ok, bind)) = tag {
+            if let Some((is_option_pat, want_ok, bind)) = tag {
+                let pat_kind = if is_option_pat { "some/none" } else { "ok/err" };
                 if pats.len() > 1 {
-                    return Err(String::from(
-                        "codegen: ok/err patterns cannot use `|` alternatives",
+                    return Err(format!(
+                        "codegen: {} patterns cannot use `|` alternatives",
+                        pat_kind
                     ));
                 }
-                if !matches!(val_rt, RType::Result(_, _) | RType::Option(_) | RType::Any) {
+                if is_option_pat && !matches!(val_rt, RType::Option(_) | RType::Any) {
+                    return Err(format!(
+                        "codegen: some/none pattern needs an Option scrutinee, got {}",
+                        describe_rt(&val_rt)
+                    ));
+                }
+                if !is_option_pat && !matches!(val_rt, RType::Result(_, _) | RType::Option(_) | RType::Any) {
                     return Err(format!(
                         "codegen: ok/err pattern needs a Result/Option scrutinee, got {}",
                         describe_rt(&val_rt)
@@ -1809,8 +1821,9 @@ block_terminated: false,
                 let val_sv = match val {
                     BasicValueEnum::StructValue(s) => s,
                     _ => {
-                        return Err(String::from(
-                            "codegen: ok/err pattern needs a Result/Option scrutinee",
+                        return Err(format!(
+                            "codegen: {} pattern needs a Result/Option scrutinee",
+                            pat_kind
                         ))
                     }
                 };
@@ -1823,6 +1836,7 @@ block_terminated: false,
                         }
                     }
                     RType::Option(t) if want_ok => (**t).clone(),
+                    RType::Option(_) if is_option_pat => RType::Any,
                     _ => RType::Any,
                 };
                 let body = self.append_block("match.arm");
@@ -1846,11 +1860,12 @@ block_terminated: false,
                 }
                 self.move_to(body);
                 if let Some(be) = bind {
-                    let name = match be.as_ref() {
+                    let name = match be {
                         Expr::Ident(n) => n.clone(),
                         _ => {
-                            return Err(String::from(
-                                "codegen: ok/err patterns bind a name or `_`",
+                            return Err(format!(
+                                "codegen: {} patterns bind a name or `_`",
+                                pat_kind
                             ))
                         }
                     };
@@ -1960,15 +1975,11 @@ block_terminated: false,
         ty: &RType,
     ) -> Result<(), String> {
         let ty2 = if matches!(ty, RType::Any) { RType::Int } else { ty.clone() };
-        if matches!(ty2, RType::List(_) | RType::Map(_, _) | RType::Result(_, _) | RType::Option(_))
-        {
-            return Err(format!(
-                "codegen: binding a {} payload in a match arm is not supported yet",
-                describe_rt(&ty2)
-            ));
-        }
         let v = self.from_slot64(raw, &ty2)?;
-        if matches!(ty2, RType::Named(_)) {
+        if matches!(
+            ty2,
+            RType::Named(_) | RType::Str | RType::List(_) | RType::Map(_, _)
+        ) {
             let p = v.into_pointer_value();
             self.define_var(name, p, ty2, true);
             return Ok(());
@@ -2357,6 +2368,30 @@ block_terminated: false,
                 agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
                 let agg: BasicValueEnum<'ctx> = agg.into();
                 Ok((agg, RType::Result(Box::new(RType::Empty), Box::new(payload.1))))
+            }
+            Expr::Some(inner) => {
+                let payload = match inner {
+                    Some(e) => self.lower_expr(e)?,
+                    None => (self.ctx.i64_type().const_zero().into(), RType::Empty),
+                };
+                let slot = self.to_slot64(payload.0, &payload.1)?;
+                let wrapper = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self.insert_struct(agg, self.ctx.bool_type().const_int(1, false).into(), 0)?.into_struct_value();
+                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
+                let agg: BasicValueEnum<'ctx> = agg.into();
+                Ok((agg, RType::Option(Box::new(payload.1))))
+            }
+            Expr::None => {
+                let wrapper = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self.insert_struct(agg, self.ctx.bool_type().const_int(0, false).into(), 0)?.into_struct_value();
+                let agg: BasicValueEnum<'ctx> = agg.into();
+                Ok((agg, RType::Option(Box::new(RType::Any))))
             }
             Expr::StructInit(name, fields) => self.lower_struct_init(name, fields),
             Expr::Field(_, field) => {
@@ -3742,7 +3777,7 @@ fn collect_olds_expr<'a>(e: &'a Expr, out: &mut Vec<(usize, &'a Expr)>) {
                 collect_olds_expr(v, out);
             }
         }
-        Expr::Ok(Some(x)) | Expr::Err(Some(x)) => collect_olds_expr(x, out),
+        Expr::Ok(Some(x)) | Expr::Err(Some(x)) | Expr::Some(Some(x)) => collect_olds_expr(x, out),
         _ => {}
     }
 }

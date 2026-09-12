@@ -760,6 +760,8 @@ impl Parser {
                 | TokenKind::Old
                 | TokenKind::Ok
                 | TokenKind::Err
+                | TokenKind::Some
+                | TokenKind::None
         )
     }
 
@@ -797,6 +799,19 @@ impl Parser {
                     None
                 };
                 Ok(Expr::Err(e))
+            }
+            TokenKind::Some => {
+                self.advance();
+                let e = if self.starts_expr() {
+                    Some(Box::new(self.parse_unary()?))
+                } else {
+                    None
+                };
+                Ok(Expr::Some(e))
+            }
+            TokenKind::None => {
+                self.advance();
+                Ok(Expr::None)
             }
             _ => self.parse_postfix(),
         }

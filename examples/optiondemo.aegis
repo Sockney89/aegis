@@ -1,0 +1,62 @@
+// L2 demo: sum types — ok/err, some/none, and `?` propagation
+struct Lookup { }
+
+impl Lookup {
+    fn first_positive(self, xs: List[Int]) -> Option[Int] {
+        loop x in xs {
+            if x > 0 {
+                return some(x)
+            }
+        }
+        return none
+    }
+
+    fn describe(self, o: Option[Int]) -> String {
+        match o {
+            some(v) => { return "present=" + str(v) }
+            none => { return "absent" }
+        }
+    }
+
+    fn parse_even(self, n: Int) -> Result[Int, String] {
+        if n % 2 == 0 {
+            return ok(n)
+        } else {
+            return err("odd")
+        }
+    }
+
+    fn label(self, r: Result[Int, String]) -> String {
+        match r {
+            ok(v) => { return "even=" + str(v) }
+            err(e) => { return "not-even:" + e }
+        }
+    }
+
+    fn next_even(self, n: Int) -> Option[Int] {
+        match self.parse_even(n + 1) {
+            ok(v) => { return some(v) }
+            err(e) => { return some(0) }
+        }
+    }
+
+    fn chain(self) -> Result[String, String] {
+        let x = self.first_positive([0, -1, 7, 3])?
+        let y = self.parse_even(10)?
+        return ok("found=" + str(x) + " even=" + str(y))
+    }
+
+    fn main(self) -> Int {
+        println(self.describe(self.first_positive([1, 2, 3])))
+        println(self.describe(self.first_positive([-2, -1])))
+        println(self.label(self.parse_even(8)))
+        println(self.label(self.parse_even(9)))
+        println(self.describe(self.next_even(7)))
+        let r = self.chain()
+        match r {
+            ok(m) => { println(m) }
+            err(e) => { println("chain failed: " + e) }
+        }
+        return 0
+    }
+}

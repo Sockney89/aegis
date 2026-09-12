@@ -322,6 +322,12 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             wrap_if(prec > 6, &format!("err({})", inner_str))
         }
         Expr::Err(None) => "err".to_string(),
+        Expr::Some(Some(inner)) => {
+            let inner_str = fmt_expr(inner, 0);
+            wrap_if(prec > 6, &format!("some({})", inner_str))
+        }
+        Expr::Some(None) => "some".to_string(),
+        Expr::None => "none".to_string(),
         Expr::Unary(op, inner) => {
             let (prefix, child_prec) = match op {
                 UnaryOp::Neg => ("-", 6),

@@ -336,3 +336,31 @@ fn const_items_parse() {
     assert_eq!(c2.name, "NAME");
     assert!(c2.ty.is_none(), "inferred const has no annotation");
 }
+
+#[test]
+fn option_constructors_parse() {
+    let program =
+        parse_source("impl S { fn f(mut self) -> Option[Int] { return some(5) } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(e), ..) = &im.methods[0].body[0] else { panic!("return") };
+    assert!(matches!(e, crate::ast::Expr::Some(b) if matches!(b.as_deref(), Some(crate::ast::Expr::Int(5)))));
+    assert!(matches!(e, crate::ast::Expr::Some(Some(_))), "some(5) has a payload");
+
+    let program = parse_source("impl S { fn f(mut self) -> Option[Int] { return none } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(e), ..) = &im.methods[0].body[0] else { panic!("return") };
+    assert!(matches!(e, crate::ast::Expr::None));
+}
+
+#[test]
+fn option_match_patterns_parse() {
+    let program = parse_source(
+        "impl S { fn f(mut self, o: Option[Int]) { match o { some(v) => { } none => { } } } }\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Match(m) = &im.methods[0].body[0] else { panic!("match") };
+    assert_eq!(m.arms.len(), 2);
+    assert!(matches!(&m.arms[0].pattern,
+        crate::ast::Expr::Some(b) if matches!(b.as_deref(), Some(crate::ast::Expr::Ident(n)) if n == "v")));
+    assert!(matches!(&m.arms[1].pattern, crate::ast::Expr::None));
+}

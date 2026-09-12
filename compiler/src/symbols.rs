@@ -356,11 +356,12 @@ fn walk_expr(
             }
         }
         Expr::Old(inner) => walk_expr(inner, receivers, pos, node, out),
-        Expr::Ok(p) | Expr::Err(p) => {
+        Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
             if let Some(p) = p {
                 walk_expr(p, receivers, pos, node, out);
             }
         }
+        Expr::None => {}
         Expr::Unary(_op, e) => walk_expr(e, receivers, pos, node, out),
         Expr::Binary(_op, l, r) => {
             walk_expr(l, receivers, pos, node, out);
