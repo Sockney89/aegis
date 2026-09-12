@@ -2,3 +2,4 @@
 /.aegis/
 /compiler/aegis_failed.ll
 /compiler/src/bin/*.o
+/compiler/.cargo/config.toml
