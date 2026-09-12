@@ -8,6 +8,7 @@ set is:
 ```
 struct  impl  fn  loop  while  break  continue
 if  else  match  in  state
+trait  for
 let  mut  const  import
 requires  ensures  old
 emit  on  transition
@@ -26,6 +27,14 @@ A source file is a sequence of top-level items:
 ```
 state OrderState { Pending, Paid, Shipped }   // state machine
 struct BankAccount { owner: String, mut balance: Int }
+trait Greeter {                                // method set + contract spec
+    requires self.energy > 0
+    fn greet(self, name: String) -> String     // declaration, no body
+}
+impl Greeter for Loud {                        // trait impl
+    requires self.energy > 0
+    fn greet(self, name: String) -> String { ... }
+}
 impl BankAccount {
     fn deposit(mut self, amount: Int) -> Empty { ... }
 }

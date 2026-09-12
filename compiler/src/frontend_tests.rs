@@ -400,6 +400,35 @@ fn lambda_literals_parse() {
     assert!(matches!(&blk.body, crate::ast::LambdaBody::Block(_)));
 }
 
+#[test]
+fn parses_trait_and_trait_impl() {
+    let program = parse_source(
+        "trait Greeter { requires self.energy > 0\nfn greet(self, name: String) -> String }\n\
+         struct Loud { mut energy: Int }\n\
+         impl Greeter for Loud { requires self.energy > 0\nfn greet(self, name: String) -> String { return \"HELLO\" } }\n",
+    );
+    let crate::ast::Item::Trait(t) = &program.items[0] else { panic!("trait") };
+    assert_eq!(t.name, "Greeter");
+    assert_eq!(t.methods.len(), 1);
+    assert!(t.methods[0].requires.is_some(), "trait method keeps its requires spec");
+    assert!(t.methods[0].body.is_empty(), "trait methods have no body");
+
+    let crate::ast::Item::Struct(_) = &program.items[1] else { panic!("struct") };
+    let crate::ast::Item::Impl(im) = &program.items[2] else { panic!("impl") };
+    assert_eq!(im.trait_name.as_deref(), Some("Greeter"));
+    assert_eq!(im.target, "Loud");
+}
+
+#[test]
+fn rejects_trait_method_with_body() {
+    let src = "trait T { fn f(self) -> Int { return 0 } }\n";
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let err = parser.parse_program().expect_err("trait method body must fail");
+    assert!(err.message.contains("must not have a body"));
+}
+
 fn lambda_of(stmt: &crate::ast::Stmt) -> &crate::ast::LambdaDef {
     let crate::ast::Stmt::Let(l) = stmt else { panic!("let") };
     let crate::ast::Expr::Lambda(lam) = &l.value else { panic!("lambda") };

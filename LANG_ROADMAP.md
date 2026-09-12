@@ -128,10 +128,24 @@ The small-language features users hit within minutes of real use.
       `stdlib/queue.aegis` a head-indexed FIFO over List[Int]
       (push/pop/peek/is_empty/len), each verified by its own self-checked
       suite (`set_suite.aegis`, `queue_suite.aegis`) + `mapremovebad` negative.
-      Still open: self-checked stdlib suites wired into CI as a formal step,
-      more builtin methods
-- [ ] Traits: named method sets implementable by structs; state machines as implementors;
+      Self-checked stdlib suites are also wired into CI as a formal step:
+      `.github/workflows/ci.yml` runs the whole `tests/e2e.ps1` gate.
+      Still open: more builtin methods
+- [~] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
+      — PARTIAL (L3e): `trait Name { fn ... }` declarations (method signatures +
+      requires/ensures as spec, no bodies — one is a parse error) and
+      `impl Trait for Struct` blocks. Semantic conformance: struct target
+      only, every trait method present ("missing method 'm'"), exact signature
+      equality (param types + mut-self + return), contracts redeclared by the
+      impl (presence check; the impl's own clauses are what is compiled and
+      run), unknown/duplicate trait rejection. Dispatch is static on the
+      receiver's concrete type (trait methods register against the struct, so
+      `aloud.greet(...)` compiles and runs); state-gated trait impls
+      (`impl T for S @ StM`) work since methods are checked per-impl. Demo +
+      negative in `tests/e2e/trait_suite.aegis` / `traitbad.aegis`.
+      Still open: trait objects / dynamic dispatch; contract-strength
+      subsumption between spec and impl clauses
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
 
 ## L4 - Reuse, Isolation & Escape Hatches

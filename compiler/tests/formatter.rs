@@ -55,6 +55,8 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/set_suite.aegis", false),
         ("tests/e2e/queue_suite.aegis", false),
         ("tests/e2e/mapremovebad.aegis", false),
+        ("tests/e2e/trait_suite.aegis", true),
+        ("tests/e2e/traitbad.aegis", false),
         ("tests/e2e/test.aegis", true),
         ("tests/e2e/loop.aegis", true),
         ("tests/e2e/loopbad.aegis", true),

@@ -246,4 +246,22 @@ foreach ($coll in @("set", "queue")) {
 & $compiler (Join-Path $root "tests\e2e\mapremovebad.aegis") --emit-obj (Join-Path $tmp "mapremovebad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "mapremovebad.aegis (remove on immutable map) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad)"
+# --- L3e traits: named method sets with contract specs, static dispatch ---
+
+# (a) two structs implement the same trait; calls resolve statically and run green
+$traitSuite = Join-Path $root "tests\e2e\trait_suite.aegis"
+$traitExe = Join-Path $tmp "trait.exe"
+Remove-Item $traitExe -ErrorAction SilentlyContinue
+& $compiler $traitSuite --main Suite::run --emit-exe $traitExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (trait_suite.aegis) failed" }
+$traitOut = & $traitExe
+if ($LASTEXITCODE -ne 0) { throw "trait.exe failed with exit $LASTEXITCODE" }
+if (($traitOut -join ",") -ne "trait suite OK") {
+    throw "trait.exe unexpected output: $traitOut"
+}
+
+# (b) negative: an impl omitting a required trait method must fail
+& $compiler (Join-Path $root "tests\e2e\traitbad.aegis") --emit-obj (Join-Path $tmp "traitbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "traitbad.aegis (missing trait method) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad)"

@@ -26,6 +26,8 @@ pub enum TokenKind {
     None,
     Import,
     In,
+    Trait,
+    For,
 
     // Literals
     Ident(String),

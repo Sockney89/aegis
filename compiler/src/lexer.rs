@@ -293,6 +293,8 @@ impl<'a> Lexer<'a> {
             "none" => TokenKind::None,
             "import" => TokenKind::Import,
             "in" => TokenKind::In,
+            "trait" => TokenKind::Trait,
+            "for" => TokenKind::For,
             "true" => TokenKind::Bool(true),
             "false" => TokenKind::Bool(false),
             _ => TokenKind::Ident(s),

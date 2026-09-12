@@ -821,3 +821,143 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_trait_impl_resolves_statically() {
+    let src = r#"
+trait Greeter {
+    requires self.energy > 0
+    ensures self.energy > 0
+    fn greet(self, name: String) -> String
+}
+struct Loud { mut energy: Int }
+impl Greeter for Loud {
+    requires self.energy > 0
+    ensures self.energy > 0
+    fn greet(self, name: String) -> String {
+        return "HELLO " + name
+    }
+}
+struct S { }
+impl S {
+    fn run(self) -> Int {
+        let a = Loud { energy: 3 }
+        let g = a.greet("Ada")
+        if g == "HELLO Ada" { return 0 } else { return 1 }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "trait impl should type-check: {:?}", diags);
+}
+
+#[test]
+fn rejects_impl_of_unknown_trait() {
+    let src = r#"
+struct S { }
+impl Ghost for S {
+    fn f(self) -> Int { return 0 }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("unknown trait 'Ghost'")),
+        "unknown trait must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_impl_missing_trait_method() {
+    let src = r#"
+trait Greeter {
+    fn greet(self) -> String
+}
+struct S { }
+impl Greeter for S {
+    fn run(self) -> Int { return 0 }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("missing method 'greet'")),
+        "impl omitting a trait method must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_trait_signature_mismatch() {
+    let src = r#"
+trait Greeter {
+    fn greet(self, name: String) -> String
+}
+struct S { }
+impl Greeter for S {
+    fn greet(self, name: Int) -> String { return "x" }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("signature: impl has")),
+        "signature mismatch must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_missing_contract_in_trait_impl() {
+    let src = r#"
+trait Greeter {
+    requires self.energy > 0
+    fn greet(self) -> Int
+}
+struct S { mut energy: Int }
+impl Greeter for S {
+    fn greet(self) -> Int { return 0 }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| {
+            c == "contract" && m.contains("must declare the trait's requires contract")
+        }),
+        "impl dropping the trait's requires must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_trait_impl_on_builtin() {
+    let src = r#"
+trait Greeter {
+    fn greet(self) -> Int
+}
+impl Greeter for Int {
+    fn greet(self) -> Int { return 0 }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("must be a declared struct")),
+        "trait impl on a sealed builtin must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_duplicate_trait() {
+    let src = "trait T { fn f(self) -> Int }\ntrait T { fn g(self) -> Int }\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("trait 'T' is defined twice")),
+        "duplicate trait must be rejected: {:?}",
+        diags
+    );
+}

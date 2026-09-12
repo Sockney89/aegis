@@ -38,6 +38,7 @@ pub enum Item {
     ModuleTag(ModuleTag),
     Struct(StructDef),
     Impl(ImplDef),
+    Trait(TraitDef),
     State(StateDef),
     Import(Import),
     Const(ConstDef),
@@ -92,7 +93,25 @@ pub struct StateDef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDef {
     pub target: String,
+    /// The trait this impl provides, i.e. the `T` in `impl T for S`. Methods
+    /// still register against the concrete `target` struct, so trait method
+    /// calls resolve statically on the receiver's type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trait_name: Option<String>,
     pub state: Option<String>,
+    pub methods: Vec<Method>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// L3e: a named set of method signatures — the behavioral spec a struct
+/// agrees to honour through `impl Trait for Struct`. Traits carry no bodies (a
+/// parsing error if one is given) and their `requires`/`ensures` clauses are
+/// specification-only in v1: the implementing method must redeclare each one,
+/// and it is the impl's own clause that is compiled and run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraitDef {
+    pub name: String,
     pub methods: Vec<Method>,
     pub line: usize,
     pub col: usize,

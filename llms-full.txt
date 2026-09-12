@@ -110,6 +110,7 @@ set is:
 ```
 struct  impl  fn  loop  while  break  continue
 if  else  match  in  state
+trait  for
 let  mut  const  import
 requires  ensures  old
 emit  on  transition
@@ -128,6 +129,14 @@ A source file is a sequence of top-level items:
 ```
 state OrderState { Pending, Paid, Shipped }   // state machine
 struct BankAccount { owner: String, mut balance: Int }
+trait Greeter {                                // method set + contract spec
+    requires self.energy > 0
+    fn greet(self, name: String) -> String     // declaration, no body
+}
+impl Greeter for Loud {                        // trait impl
+    requires self.energy > 0
+    fn greet(self, name: String) -> String { ... }
+}
 impl BankAccount {
     fn deposit(mut self, amount: Int) -> Empty { ... }
 }
@@ -698,6 +707,14 @@ sum-types).
   `List.pop()`).
 - **L3d (done)** `Set` (Map-backed), `Queue` (List-backed); native
   `Map.remove` with backward-shift deletion.
+- **L3e (done)** traits: named method sets with contract specs. Structs
+  implement a trait via `impl Trait for Struct`; the compiler checks method
+  presence, signature equality, and contract declaration (the trait's
+  `requires`/`ensures` are the behavioral spec). Calls dispatch statically on
+  the receiver's concrete type — no trait objects yet.
+- **Still open** self-checked stdlib suites formalized in CI (the CI workflow
+  runs every suite via `tests/e2e.ps1`); trait objects / dynamic dispatch;
+  trait contract-strength subsumeption.
 
 ## Beyond
 

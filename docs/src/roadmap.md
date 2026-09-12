@@ -29,6 +29,14 @@ sum-types).
   `List.pop()`).
 - **L3d (done)** `Set` (Map-backed), `Queue` (List-backed); native
   `Map.remove` with backward-shift deletion.
+- **L3e (done)** traits: named method sets with contract specs. Structs
+  implement a trait via `impl Trait for Struct`; the compiler checks method
+  presence, signature equality, and contract declaration (the trait's
+  `requires`/`ensures` are the behavioral spec). Calls dispatch statically on
+  the receiver's concrete type — no trait objects yet.
+- **Still open** self-checked stdlib suites formalized in CI (the CI workflow
+  runs every suite via `tests/e2e.ps1`); trait objects / dynamic dispatch;
+  trait contract-strength subsumeption.
 
 ## Beyond
 

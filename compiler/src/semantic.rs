@@ -119,12 +119,21 @@ pub struct ParamInfo {
     pub is_mut: bool,
 }
 
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TraitInfo {
+    pub methods: Vec<MethodInfo>,
+    pub line: usize,
+    pub col: usize,
+}
+
 pub struct Analyzer {
     pub diagnostics: Vec<Diag>,
     pub checks: usize,
     structs: HashMap<String, StructInfo>,
     states: HashMap<String, StateInfo>,
     methods: HashMap<String, Vec<MethodInfo>>,
+    traits: HashMap<String, TraitInfo>,
     impl_gates: HashMap<String, Option<String>>,
     on_handlers: HashMap<String, Vec<RType>>,
     modules: Vec<String>,
@@ -179,6 +188,7 @@ impl Analyzer {
             structs: HashMap::new(),
             states: HashMap::new(),
             methods: HashMap::new(),
+            traits: HashMap::new(),
             impl_gates: HashMap::new(),
             on_handlers: HashMap::new(),
             modules: Vec::new(),
@@ -260,6 +270,7 @@ impl Analyzer {
                 Item::Struct(s) => self.collect_struct(s),
                 Item::State(s) => self.collect_state(s),
                 Item::Impl(im) => self.collect_impl(im),
+                Item::Trait(t) => self.collect_trait(t),
                 Item::Const(c) => self.collect_const(c),
             }
         }
@@ -315,19 +326,44 @@ impl Analyzer {
         );
     }
 
+    fn collect_trait(&mut self, t: &TraitDef) {
+        if self.traits.contains_key(&t.name) {
+            self.diagnostics.push(Diag::new(
+                "name",
+                format!("trait '{}' is defined twice", t.name),
+                t.line,
+                t.col,
+                None,
+            ));
+        }
+        let methods = t
+            .methods
+            .iter()
+            .map(|m| MethodInfo {
+                name: m.name.clone(),
+                params: m.params.iter().map(|p| ParamInfo {
+                    name: p.name.clone(),
+                    ty: RType::from_ast(&p.ty, &RType::Any),
+                    is_mut: p.is_mut,
+                }).collect(),
+                ret_ty: m.ret_ty.as_ref().map(|rt| RType::from_ast(rt, &RType::Any)),
+                requires: m.requires.is_some(),
+                ensures: m.ensures.is_some(),
+                is_state_gated: false,
+                line: m.line,
+                col: m.col,
+            })
+            .collect();
+        self.traits.insert(t.name.clone(), TraitInfo { methods, line: t.line, col: t.col });
+    }
+
     fn collect_impl(&mut self, im: &ImplDef) {
         let name = im.target.clone();
         // Int/Float/String are sealed builtin types the compiler itself provides
         // methods for (the Aegis stdlib seed): `self` is a scalar/by-value value,
         // erased to an i64 slot on the C ABI. Any other target must be a struct.
-        if builtin_impl_rt(&name).is_none() && !self.structs.contains_key(&name) {
-            self.diagnostics.push(Diag::new(
-                "module",
-                format!("impl target '{}' is not a declared struct or sealed builtin", name),
-                im.line,
-                im.col,
-                None,
-            ));
+        if self.confirm_impl_target(im).is_err() {
+            return;
         }
         self.impl_gates.insert(name.clone(), im.state.clone());
         let target_ty = builtin_impl_rt(&name).unwrap_or_else(|| RType::Named(name.clone()));
@@ -357,6 +393,170 @@ impl Analyzer {
             })
             .collect();
         self.methods.entry(name).or_default().extend(methods);
+    }
+
+    /// L3e: target validation for `impl S { }` and `impl Trait for S { }`.
+    /// Trait impls must target a declared struct (sealed builtins stay out in
+    /// v1) and must conform to every method the trait declares.
+    fn confirm_impl_target(&mut self, im: &ImplDef) -> Result<(), ()> {
+        let name = im.target.clone();
+        if let Some(tname) = &im.trait_name {
+            if self.traits.get(tname).is_none() {
+                self.diagnostics.push(Diag::new(
+                    "name",
+                    format!("unknown trait '{}'", tname),
+                    im.line,
+                    im.col,
+                    None,
+                ));
+                return Err(());
+            }
+            if builtin_impl_rt(&name).is_some() {
+                self.diagnostics.push(Diag::new(
+                    "type",
+                    format!("trait impl target '{}' must be a declared struct", name),
+                    im.line,
+                    im.col,
+                    None,
+                ));
+                return Err(());
+            }
+            if !self.structs.contains_key(&name) {
+                self.diagnostics.push(Diag::new(
+                    "module",
+                    format!("impl target '{}' is not a declared struct", name),
+                    im.line,
+                    im.col,
+                    None,
+                ));
+                return Err(());
+            }
+            return self.confirm_trait_conformance(im, tname);
+        }
+        if builtin_impl_rt(&name).is_none() && !self.structs.contains_key(&name) {
+            self.diagnostics.push(Diag::new(
+                "module",
+                format!("impl target '{}' is not a declared struct or sealed builtin", name),
+                im.line,
+                im.col,
+                None,
+            ));
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn confirm_trait_conformance(&mut self, im: &ImplDef, tname: &str) -> Result<(), ()> {
+        let sig_ast = |params: &[Param], ret: &Option<RType>| -> String {
+            let ps: Vec<String> = params
+                .iter()
+                .map(|p| {
+                    let ty = RType::from_ast(&p.ty, &RType::Named(im.target.clone()));
+                    if p.name == "self" {
+                        format!("{}self", if p.is_mut { "mut " } else { "" })
+                    } else {
+                        format!("{}: {:?}", p.name, ty)
+                    }
+                })
+                .collect();
+            match ret {
+                Some(r) => format!("({}) -> {:?}", ps.join(", "), r),
+                None => format!("({})", ps.join(", ")),
+            }
+        };
+        let sig_rt = |params: &[ParamInfo], ret: &Option<RType>| -> String {
+            let ps: Vec<String> = params
+                .iter()
+                .map(|p| {
+                    if p.name == "self" {
+                        format!("{}self", if p.is_mut { "mut " } else { "" })
+                    } else {
+                        format!("{}: {:?}", p.name, p.ty)
+                    }
+                })
+                .collect();
+            match ret {
+                Some(r) => format!("({}) -> {:?}", ps.join(", "), r),
+                None => format!("({})", ps.join(", ")),
+            }
+        };
+        let info = self.traits.get(tname).expect("trait checked above");
+        for tm in &info.methods {
+            let Some(im_m) = im.methods.iter().find(|m| m.name == tm.name) else {
+                self.diagnostics.push(Diag::new(
+                    "type",
+                    format!("impl of trait '{}' for '{}' is missing method '{}'", tname, im.target, tm.name),
+                    tm.line,
+                    tm.col,
+                    None,
+                ));
+                continue;
+            };
+            let mut sig_ok = true;
+            if im_m.params.len() != tm.params.len() {
+                sig_ok = false;
+            } else {
+                for (ip, tp) in im_m.params.iter().zip(tm.params.iter()) {
+                    // `self` types differ by design: a trait declares `Self`,
+                    // the impl declares the concrete struct.
+                    let types_equal =
+                        ip.name == "self" || tp.name == "self"
+                            || RType::from_ast(&ip.ty, &RType::Named(im.target.clone())) == tp.ty;
+                    if !types_equal || ip.is_mut != tp.is_mut {
+                        sig_ok = false;
+                        break;
+                    }
+                }
+            }
+            let i_ret = im_m.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Named(im.target.clone())));
+            if i_ret != tm.ret_ty {
+                sig_ok = false;
+            }
+            if !sig_ok {
+                self.diagnostics.push(Diag::new(
+                    "type",
+                    format!(
+                        "trait '{}' method '{}' signature: impl has {} but trait declares {}",
+                        tname,
+                        tm.name,
+                        sig_ast(&im_m.params, &i_ret),
+                        sig_rt(&tm.params, &tm.ret_ty)
+                    ),
+                    im_m.line,
+                    im_m.col,
+                    None,
+                ));
+            }
+            // L3e: the trait's contracts are the behavioral spec — each impl
+            // method must redeclare the requires/ensures clauses it agrees to
+            // honour (strength subsumption between the two clauses is future
+            // work; the impl's own clauses are the ones compiled and run).
+            if tm.requires && im_m.requires.is_none() {
+                self.diagnostics.push(Diag::new(
+                    "contract",
+                    format!(
+                        "impl of trait '{}' method '{}' must declare the trait's requires contract",
+                        tname, tm.name
+                    ),
+                    im_m.line,
+                    im_m.col,
+                    None,
+                ));
+            }
+            if tm.ensures && im_m.ensures.is_none() {
+                self.diagnostics.push(Diag::new(
+                    "contract",
+                    format!(
+                        "impl of trait '{}' method '{}' must declare the trait's ensures contract",
+                        tname, tm.name
+                    ),
+                    im_m.line,
+                    im_m.col,
+                    None,
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn check_imports(&mut self) {

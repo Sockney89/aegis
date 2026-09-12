@@ -137,6 +137,10 @@ impl SymbolTable {
             // value identifiers never enter the reference graph, so there is
             // nothing to register for the unresolved stream.
             Item::Const(_) => {}
+            // Trait declarations introduce no callable symbols in v1: their
+            // methods have no bodies and resolve only through a struct's
+            // `impl Trait for S`, which registers the real methods.
+            Item::Trait(_) => {}
         }
     }
 
@@ -181,6 +185,7 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
         }
         Item::State(_) => {}
         Item::Const(_) => {}
+        Item::Trait(_) => {}
         Item::Impl(im) => {
             out.push(RefSite { reference: SymRef::Type(im.target.clone()), line: im.line, col: im.col, node: None });
             if let Some(gate) = &im.state {

@@ -147,6 +147,7 @@ impl Parser {
             }
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Impl => self.parse_impl(),
+            TokenKind::Trait => self.parse_trait(),
             TokenKind::Const => {
                 let t = self.peek().clone();
                 self.advance();
@@ -237,7 +238,12 @@ impl Parser {
 
     fn parse_impl(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Impl)?;
-        let target = self.expect_ident("impl target")?;
+        let first = self.expect_ident("impl target")?;
+        let (trait_name, target) = if self.advance_if(&TokenKind::For) {
+            (Some(first), self.expect_ident("struct name after 'for'")?)
+        } else {
+            (None, first)
+        };
         let state = if self.advance_if(&TokenKind::At) {
             let sname = self.expect_ident("state name")?;
             if self.advance_if(&TokenKind::ColonColon) {
@@ -257,7 +263,81 @@ impl Parser {
             methods.push(self.parse_method()?);
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Item::Impl(ImplDef { target, state, methods, line: t.line, col: t.col }))
+        Ok(Item::Impl(ImplDef { target, trait_name, state, methods, line: t.line, col: t.col }))
+    }
+
+    /// `trait Name { fn sig ... }` — method declarations only, no bodies.
+    fn parse_trait(&mut self) -> Result<Item, ParseError> {
+        let t = self.expect(&TokenKind::Trait)?;
+        let name = self.expect_ident("trait name")?;
+        self.expect(&TokenKind::LBrace)?;
+        let mut methods = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+            methods.push(self.parse_trait_method()?);
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Item::Trait(TraitDef { name, methods, line: t.line, col: t.col }))
+    }
+
+    fn parse_trait_method(&mut self) -> Result<Method, ParseError> {
+        let method_id = self.nodes.fresh();
+        let mut requires = None;
+        let mut ensures = None;
+
+        self.skip_newlines();
+        if self.advance_if(&TokenKind::Requires) {
+            requires = Some(self.parse_expr()?);
+            self.skip_newlines();
+        }
+        if self.advance_if(&TokenKind::Ensures) {
+            ensures = Some(self.parse_expr()?);
+            self.skip_newlines();
+        }
+
+        let t = self.expect(&TokenKind::Fn)?;
+        let name = self.expect_ident("method name")?;
+        self.expect(&TokenKind::LParen)?;
+        let mut params = Vec::new();
+        while !self.check(&TokenKind::RParen) {
+            params.push(self.parse_param()?);
+            self.advance_if(&TokenKind::Comma);
+        }
+        self.expect(&TokenKind::RParen)?;
+
+        let ret_ty = if self.advance_if(&TokenKind::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        if self.check(&TokenKind::LBrace) {
+            return Err(ParseError {
+                message: format!("trait method '{}' must not have a body", name),
+                line: t.line,
+                col: t.col,
+            });
+        }
+        self.advance_if(&TokenKind::Semicolon);
+        self.skip_newlines();
+        if !(self.check(&TokenKind::Newline)
+            || self.check(&TokenKind::RBrace)
+            || self.check(&TokenKind::Eof))
+        {
+            let pt = self.peek().clone();
+            return Err(ParseError {
+                message: format!(
+                    "expected end of trait method '{}' declaration, found {:?}",
+                    name, pt.kind
+                ),
+                line: pt.line,
+                col: pt.col,
+            });
+        }
+
+        Ok(Method { id: method_id, name, params, ret_ty, body: Vec::new(), requires, ensures, line: t.line, col: t.col })
     }
 
     fn parse_method(&mut self) -> Result<Method, ParseError> {

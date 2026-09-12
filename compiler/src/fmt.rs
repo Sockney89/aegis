@@ -79,11 +79,13 @@ impl Formatter {
             }
             Item::Impl(imp) => {
                 self.write_indent();
-                if let Some(state) = &imp.state {
-                    self.out.push_str(&format!("impl {} @ {} {{\n", imp.target, state));
-                } else {
-                    self.out.push_str(&format!("impl {} {{\n", imp.target));
-                }
+                let head = match (&imp.trait_name, &imp.state) {
+                    (Some(t), Some(st)) => format!("impl {} for {} @ {} {{\n", t, imp.target, st),
+                    (Some(t), None) => format!("impl {} for {} {{\n", t, imp.target),
+                    (None, Some(st)) => format!("impl {} @ {} {{\n", imp.target, st),
+                    (None, None) => format!("impl {} {{\n", imp.target),
+                };
+                self.out.push_str(&head);
                 self.indent += 1;
                 for (i, m) in imp.methods.iter().enumerate() {
                     if i > 0 {
@@ -94,7 +96,38 @@ impl Formatter {
                 self.indent -= 1;
                 self.writeln_indent("}");
             }
+            Item::Trait(t) => {
+                self.write_indent();
+                self.out.push_str(&format!("trait {} {{\n", t.name));
+                self.indent += 1;
+                for (i, m) in t.methods.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push('\n');
+                    }
+                    self.fmt_trait_method(m);
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
         }
+    }
+
+    /// Trait methods are declarations: contracts + signature, no body.
+    fn fmt_trait_method(&mut self, m: &Method) {
+        if let Some(req) = &m.requires {
+            self.writeln_indent(&format!("requires {}", fmt_expr(req, 0)));
+        }
+        if let Some(ens) = &m.ensures {
+            self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
+        }
+        self.write_indent();
+        self.out.push_str(&format!("fn {}(", m.name));
+        self.fmt_params(&m.params);
+        self.out.push(')');
+        if let Some(ret) = &m.ret_ty {
+            self.out.push_str(&format!(" -> {}", fmt_type(ret)));
+        }
+        self.out.push('\n');
     }
 
     fn fmt_method(&mut self, m: &Method) {

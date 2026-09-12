@@ -1,0 +1,46 @@
+// L3e: traits as named method sets with contract specs, dispatched statically.
+// Two structs implement the same trait; each call resolves on the receiver's
+// concrete type. The trait and the impls redeclare the same requires/ensures —
+// the impls' clauses are the ones compiled and run.
+
+trait Greeter {
+    requires self.energy > 0
+    ensures self.energy > 0
+    fn greet(self, name: String) -> String
+}
+
+struct Loud { mut energy: Int }
+
+impl Greeter for Loud {
+    requires self.energy > 0
+    ensures self.energy > 0
+    fn greet(self, name: String) -> String {
+        return "HELLO " + name
+    }
+}
+
+struct Soft { mut energy: Int }
+
+impl Greeter for Soft {
+    requires self.energy > 0
+    ensures self.energy > 0
+    fn greet(self, name: String) -> String {
+        return "hello " + name
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let a = Loud { energy: 3 }
+        let b = Soft { energy: 1 }
+        let ga = a.greet("Ada")
+        let gb = b.greet("Bob")
+        if ga == "HELLO Ada" && gb == "hello Bob" {
+            println("trait suite OK")
+            return 0
+        }
+        return 1
+    }
+}

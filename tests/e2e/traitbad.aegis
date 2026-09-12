@@ -1,0 +1,13 @@
+// L3e negative: a struct that omits a trait method must not compile.
+
+trait Greeter {
+    fn greet(self) -> String
+}
+
+struct S { }
+
+impl Greeter for S {
+    fn run(self) -> Int {
+        return 0
+    }
+}
