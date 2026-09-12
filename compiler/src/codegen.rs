@@ -3327,6 +3327,64 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Int));
             }
+            // L3c: trim/split are allocation-returning compiler builtins. A
+            // string receiver may be a literal/expression (temp receiver); a
+            // list receiver for join must remain an lvalue (like map/filter).
+            (RType::Str, "trim") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let f = self.ensure_function(
+                    "aegis_str_trim",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into()], "trim")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
+            (RType::Str, "split") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: split needs a delimiter argument"));
+                };
+                let (d, dt) = self.lower_expr(arg)?;
+                if dt != RType::Str {
+                    return Err(format!("codegen: split delimiter must be a String, got {:?}", dt));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_split",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[p.into(), d.into_pointer_value().into()], "split")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "split.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let v = self.make_list_value(handle, len, &RType::Str)?;
+                return Ok((v, RType::List(Box::new(RType::Str))));
+            }
             // L3b: floor/sqrt can't be expressed in Aegis, so they dispatch to
             // runtime helpers; abs/min/max are real `impl Float` methods.
             (RType::Float, "floor") => {
@@ -3419,6 +3477,30 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Int));
             }
+            (RType::List(elem), "pop") if args.is_empty() => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_list_pop",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into()], "pop")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let v = self.from_slot64(r, &*elem)?;
+                return Ok((v, (*elem).clone()));
+            }
             (RType::List(elem), "map") => {
                 return self.lower_hof_map(base_ptr, (*elem).clone(), args);
             }
@@ -3430,6 +3512,40 @@ block_terminated: false,
             }
             (RType::List(elem), "sort") => {
                 return self.lower_hof_sort(base_ptr, (*elem).clone(), args);
+            }
+            (RType::List(elem), "join") if matches!(&*elem, RType::Str) => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: join needs a separator argument"));
+                };
+                let (sv, st) = self.lower_expr(arg)?;
+                if st != RType::Str {
+                    return Err(format!("codegen: join separator must be a String, got {:?}", st));
+                }
+                let f = self.ensure_function(
+                    "aegis_list_join",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into(), sv.into_pointer_value().into()], "join")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
             }
             (RType::Map(_, _), "length") => {
                 let mp = self

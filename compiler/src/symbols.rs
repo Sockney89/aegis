@@ -26,6 +26,7 @@ pub const BUILTIN_TYPES: &[&str] = &["Int", "Float", "String", "Bool", "Empty", 
 pub const BUILTIN_METHODS: &[&str] = &[
     "length",
     "append",
+    "pop",
     "insert",
     "contains",
     "transition",
@@ -36,6 +37,9 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "sqrt",
     "starts_with",
     "ends_with",
+    "trim",
+    "split",
+    "join",
 ];
 
 /// A symbol reference collected from an item: the smallest unit the live table

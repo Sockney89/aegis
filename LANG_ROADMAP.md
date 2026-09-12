@@ -109,9 +109,19 @@ The small-language features users hit within minutes of real use.
       with by-value `self`; math seed (min/max/abs on Int+Float, floor/sqrt
       compiler builtins) and non-allocating string predicates
       (starts_with/ends_with/contains via `[]`-indexed char compares) land in
-      `stdlib/mathstr.aegis` and pass `tests/e2e/mathstr_suite.aegis`. Still
-      open: split/join/trim (needs allocation), collections, more builtin
-      methods, self-checked stdlib suites wired into CI
+      `stdlib/mathstr.aegis` and pass `tests/e2e/mathstr_suite.aegis`;
+      `check_impl_args` type-checks sealed-builtin method args
+      (`arg i of m: expected T, got U`) and temp receiver calls work on scalars.
+      — PARTIAL (L3c): allocation-returning string builtins `trim()` (Str),
+      `split(delim)` (List[Str]) and `List[Str].join(sep)` (Str) via C helpers
+      (`aegis_str_trim`/`aegis_str_split`/`aegis_list_join`) with semantic
+      arg validation; a native `List.pop()` builtin (runtime `aegis_list_pop`)
+      enables the first in-Aegis collection `stdlib/stack.aegis` (push/pop/
+      peek/is_empty/len, pop/peek guarded by `requires !self.is_empty()`),
+      verified by `tests/e2e/stack_suite.aegis`; `types_compatible` recurses
+      into List/Map element types so `[]` initializes any `List[T]`.
+      Still open: collections beyond Stack (Set/Queue), self-checked stdlib
+      suites wired into CI as a formal step, more builtin methods
 - [ ] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end

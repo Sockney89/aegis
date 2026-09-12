@@ -670,3 +670,104 @@ fn rejects_impl_on_non_struct_non_builtin_target() {
         diags
     );
 }
+
+#[test]
+fn accepts_stdlib_string_builtins() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let s = "  a,b,c  "
+        let t = s.trim()
+        let parts = t.split(",")
+        let joined = parts.join("|")
+        return joined.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "split/join/trim should type-check: {:?}", diags);
+}
+
+#[test]
+fn accepts_empty_list_for_list_field() {
+    let src = r#"
+struct Stack { mut items: List[Int] }
+impl Stack {
+    fn push(mut self, v: Int) -> Empty {
+        self.items.append(v)
+    }
+    fn pop(mut self) -> Int {
+        return self.items.pop()
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let s = Stack { items: [] }
+        s.push(1)
+        return s.pop()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "empty list should type List[Int]: {:?}", diags);
+}
+
+#[test]
+fn rejects_split_with_non_string_delimiter() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let s = "a,b,c"
+        let parts = s.split(42)
+        return parts.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("split delimiter") && m.contains("Int")),
+        "split delimiter must be String: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_join_with_non_string_separator() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let parts = ["a", "b"]
+        return parts.join(42).length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("join separator") && m.contains("Int")),
+        "join separator must be String: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_pop_on_immutable_list() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs: List[Int] = [1, 2, 3]
+        return xs.pop()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "mut" && m.contains("pop requires mutable list")),
+        "pop on immutable list must be rejected: {:?}",
+        diags
+    );
+}

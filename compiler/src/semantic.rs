@@ -1163,7 +1163,7 @@ impl Analyzer {
             return RType::Empty;
         }
 
-        if let Some(ret) = self.check_builtin_method(base, &base_ty, name, args, scope) {
+        if let Some(ret) = self.check_builtin_method(base, &base_ty, name, args, &arg_tys, scope) {
             return ret;
         }
 
@@ -1224,10 +1224,26 @@ impl Analyzer {
         base_ty: &RType,
         name: &str,
         args: &[Expr],
+        arg_tys: &[Option<RType>],
         scope: &Scope,
     ) -> Option<RType> {
         match (base_ty, name) {
             (RType::Str, "length") if args.is_empty() => Some(RType::Int),
+            // L3c: trim/split allocate (trim -> String, split -> List[String]); both
+            // are inexpressible as pure Aegis because there is no substring or
+            // list-construction primitive exposed to source.
+            (RType::Str, "trim") if args.is_empty() => Some(RType::Str),
+            (RType::Str, "split") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if at != &RType::Str {
+                        self.err_at(
+                            "type",
+                            format!("split delimiter must be a String, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::List(Box::new(RType::Str)))
+            }
             // L3b: floor/sqrt cannot be expressed in Aegis (no pow/round base
             // op), so they are compiler builtins — everything else in the math
             // stdlib (abs/min/max) is a real `impl Float` method.
@@ -1241,6 +1257,14 @@ impl Analyzer {
                     }
                 }
                 Some(RType::Int)
+            }
+            (RType::List(elem), "pop") if args.is_empty() => {
+                if let Expr::Ident(n) = base {
+                    if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
+                        self.err_at("mut", format!("pop requires mutable list '{}'", n));
+                    }
+                }
+                Some((**elem).clone())
             }
             (RType::Map(_, _), "length") if args.is_empty() => Some(RType::Int),
             (RType::Map(_, _), "contains") if args.len() == 1 => Some(RType::Bool),
@@ -1292,6 +1316,17 @@ impl Analyzer {
                 let ex = (**elem).clone();
                 self.check_hof_lambda(&args[0], &[ex.clone(), ex.clone()], scope);
                 Some(RType::List(Box::new(ex)))
+            }
+            (RType::List(elem), "join") if args.len() == 1 && matches!(&**elem, RType::Str) => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if at != &RType::Str {
+                        self.err_at(
+                            "type",
+                            format!("join separator must be a String, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
             }
             _ => None,
         }
@@ -1465,6 +1500,10 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
     }
     match (declared, actual) {
         (RType::Any, _) | (_, RType::Any) => true,
+        (RType::List(d), RType::List(a)) => types_compatible(d, a),
+        (RType::Map(dk, dv), RType::Map(ak, av)) => {
+            types_compatible(dk, ak) && types_compatible(dv, av)
+        }
         (RType::Option(d), RType::Option(a)) => types_compatible(d, a),
         (RType::Func(dp, dr), RType::Func(ap, ar)) => {
             dp.len() == ap.len()

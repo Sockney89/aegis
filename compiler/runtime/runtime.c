@@ -141,8 +141,19 @@ int64_t aegis_list_append(int64_t *list, int64_t v) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     list_grow(l, l->len + 1);
-    l->data[l->len++] = v;
+    l->data[l->len] = v;
+    l->len++;
     return (int64_t)l->len;
+}
+
+int64_t aegis_list_pop(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    if (l->len == 0) {
+        return 0;
+    }
+    l->len--;
+    return l->data[l->len];
 }
 
 /* ------------------------------------------------------------------ */
@@ -731,4 +742,104 @@ double aegis_math_sqrt(double x) {
     if (x < 0.0)
         return NAN; /* Aegis has no NaN handling; the caller owns bad inputs */
     return sqrt(x);
+}
+
+/* ------------------------------------------------------------------ */
+/* L3c string builtins: trim / split / join (allocation-returning).    */
+/* ------------------------------------------------------------------ */
+
+/* Fresh copy of the range [start, start + n). */
+static char *str_copy_n(const char *start, size_t n) {
+    char *out = (char *)malloc(n + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    memcpy(out, start, n);
+    out[n] = '\0';
+    return out;
+}
+
+static int str_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* Trim of leading/trailing ASCII whitespace; empty string if all space. */
+char *aegis_str_trim(const char *s) {
+    if (s == NULL) {
+        s = "";
+    }
+    const char *start = s;
+    const char *end = s + strlen(s);
+    while (start < end && str_is_space(*start)) {
+        start++;
+    }
+    while (end > start && str_is_space(end[-1])) {
+        end--;
+    }
+    return str_copy_n(start, (size_t)(end - start));
+}
+
+/* Split on a non-empty literal delim into a List[String]. The string pieces
+ * are fresh heap ids, so the list elements own their bytes. */
+int64_t *aegis_str_split(const char *s, const char *delim) {
+    int64_t *out = aegis_list_alloc(0);
+    if (s == NULL) {
+        s = "";
+    }
+    if (delim == NULL || *delim == '\0') {
+        aegis_list_append(out, (int64_t)str_copy_n(s, strlen(s)));
+        return out;
+    }
+    size_t dl = strlen(delim);
+    const char *start = s;
+    const char *p = s;
+    while ((p = strstr(p, delim)) != NULL) {
+        size_t len = (size_t)(p - start);
+        aegis_list_append(out, (int64_t)str_copy_n(start, len));
+        p += dl;
+        start = p;
+    }
+    size_t len = (size_t)(s + strlen(s) - start);
+    aegis_list_append(out, (int64_t)str_copy_n(start, len));
+    return out;
+}
+
+/* String-join over a List[String]: elements are i8* heap strings. */
+char *aegis_list_join(int64_t *list, const char *sep) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL) {
+        return str_copy_n("", 0);
+    }
+    list_resync(l);
+    size_t n = l->len;
+    size_t selen = (sep == NULL) ? 0 : strlen(sep);
+    size_t total = 1;
+    for (size_t i = 0; i < n; i++) {
+        const char *e = (const char *)l->data[i];
+        if (e != NULL) {
+            total += strlen(e);
+        }
+    }
+    if (n > 0) {
+        total += selen * (n - 1);
+    }
+    char *out = (char *)malloc(total);
+    if (out == NULL) {
+        return NULL;
+    }
+    char *w = out;
+    for (size_t i = 0; i < n; i++) {
+        const char *e = (const char *)l->data[i];
+        if (e != NULL) {
+            size_t le = strlen(e);
+            memcpy(w, e, le);
+            w += le;
+        }
+        if (i + 1 < n) {
+            memcpy(w, sep, selen);
+            w += selen;
+        }
+    }
+    *w = '\0';
+    return out;
 }
