@@ -131,4 +131,23 @@ if ($opt -ne "present=1,absent,even=8,not-even:odd,present=8,found=7 even=10") {
     throw "optiondemo.exe unexpected output: $opt"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes)"
+# --- L3 scenario: closures + higher-order list methods (hof.aegis) ---
+
+$hofExe = Join-Path $tmp "hof.exe"
+Remove-Item $hofExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "examples\hof.aegis") --main HoF::run --emit-exe $hofExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (hof.aegis) failed" }
+$hofOut = & $hofExe
+if ($LASTEXITCODE -ne 0) { throw "hof.exe failed with exit $LASTEXITCODE" }
+$hof = ($hofOut -join ",")
+if ($hof -ne "doubled sum=56,even count=2,total=28,sorted=[1,2,3,5,8,9],mul=3 tri[0]=15,inc(10)=11,inc2(41)=42,classify(4)=1 classify(3)=0") {
+    throw "hof.exe unexpected output: $hof"
+}
+
+# --- L3 negative: container captures must be rejected at semantic analysis ---
+
+$hofbadObj = Join-Path $tmp "hofbad.o"
+& $compiler (Join-Path $root "tests\e2e\hofbad.aegis") --emit-obj $hofbadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "hofbad.aegis (container capture) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad)"

@@ -254,6 +254,11 @@ fn fmt_type(t: &Type) -> String {
         Type::Result(ok, err) => format!("Result[{}, {}]", fmt_type(ok), fmt_type(err)),
         Type::List(inner) => format!("List[{}]", fmt_type(inner)),
         Type::Map(k, v) => format!("Map[{}, {}]", fmt_type(k), fmt_type(v)),
+        Type::Func(params, ret) => format!(
+            "fn({}) -> {}",
+            params.iter().map(fmt_type).collect::<Vec<_>>().join(", "),
+            fmt_type(ret)
+        ),
     }
 }
 
@@ -387,6 +392,32 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         Expr::Try(inner) => {
             let s = fmt_expr(inner, 8);
             wrap_if(prec > 8, &format!("{}?", s))
+        }
+        Expr::Lambda(lam) => {
+            let mut params = Vec::new();
+            for p in &lam.params {
+                let mut s = p.name.clone();
+                if let Type::Named(n) = &p.ty {
+                    if n != "Any" {
+                        s = format!("{}: {}", p.name, fmt_type(&p.ty));
+                    }
+                } else {
+                    s = format!("{}: {}", p.name, fmt_type(&p.ty));
+                }
+                params.push(s);
+            }
+            let head = match &lam.ret_ty {
+                Some(rt) => format!("|{}| -> {}", params.join(", "), fmt_type(rt)),
+                None => format!("|{}|", params.join(", ")),
+            };
+            match &lam.body {
+                LambdaBody::Expr(e) => format!("{} {}", head, fmt_expr(e, 1)),
+                LambdaBody::Block(stmts) => {
+                    let mut w = Formatter { out: String::new(), indent: 1 };
+                    w.fmt_stmts(stmts);
+                    format!("{} {{\n{}}}", head, w.out)
+                }
+            }
         }
     }
 }

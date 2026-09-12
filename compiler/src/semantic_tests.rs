@@ -450,3 +450,153 @@ fn rejects_option_pattern_on_non_option_scrutinee() {
     let diags = analyze(src);
     assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Option")), "{:?}", diags);
 }
+
+#[test]
+fn accepts_closure_hof_methods() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, xs: List[Int]) -> Int {
+        let doubled = xs.map(|x| x * 2)
+        let evens = xs.filter(|x| x % 2 == 0)
+        let total = xs.fold(0, |acc, x| acc + x)
+        let sorted = xs.sort(|a, b| a - b)
+        return doubled.length() + evens.length() + total + sorted[0]
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "HOF methods accepted: {:?}", diags);
+}
+
+#[test]
+fn accepts_closure_capture_and_call() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, xs: List[Int]) -> Int {
+        let mul = 3
+        let tri = xs.map(|x| x * mul)
+        let inc = |n: Int| n + 1
+        return tri[0] + inc(4)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "scalar capture + stored closure call: {:?}", diags);
+}
+
+#[test]
+fn accepts_block_bodied_closure() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let classify = |x: Int| -> Int {
+            if x % 2 == 0 {
+                return 1
+            }
+            return 0
+        }
+        return classify(4)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "block-bodied closure: {:?}", diags);
+}
+
+#[test]
+fn rejects_capturing_container_in_closure() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, xs: List[Int]) -> Int {
+        let g = |x: Int| xs.length() + x
+        return g(1)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "lambda" && m.contains("xs")),
+        "container capture rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_capturing_self_in_closure() {
+    let src = r#"
+struct S { field: Int }
+impl S {
+    fn f(mut self) -> Int {
+        let g = |x: Int| self.field + x
+        return g(1)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "lambda" && m.contains("self")),
+        "self capture rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_nested_closures() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let outer = |a: Int| |b: Int| a + b
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "lambda" && m.contains("nested")),
+        "nested closures rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_filter_predicate_returning_non_bool() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, xs: List[Int]) -> Int {
+        let evens = xs.filter(|x| x * 2)
+        return evens.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("Bool")),
+        "filter predicate must be Bool: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_closure_arity_mismatch() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let inc = |n: Int| n + 1
+        return inc(1, 2)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("arity")),
+        "closure arity mismatch: {:?}",
+        diags
+    );
+}

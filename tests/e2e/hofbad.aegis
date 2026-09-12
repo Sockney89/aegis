@@ -1,0 +1,9 @@
+// L3 negative: closures cannot capture containers (v1 restriction)
+struct Bad { }
+
+impl Bad {
+    fn run(self, xs: List[Int]) -> Int {
+        let g = |x: Int| xs.length() + x
+        return g(1)
+    }
+}

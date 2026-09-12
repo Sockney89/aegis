@@ -125,6 +125,9 @@ pub enum Type {
     Result(Box<Type>, Box<Type>),
     List(Box<Type>),
     Map(Box<Type>, Box<Type>),
+    /// `fn(A, B) -> R` — function type, written with the `fn` keyword in
+    /// annotations. Values of this type are closures.
+    Func(Vec<Type>, Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,6 +259,213 @@ pub enum Expr {
     /// Integer range `lo..hi` — exclusive upper bound, valid only as a
     /// `loop i in lo..hi` iterable (mirrors Rust's `Range`).
     Range(Box<Expr>, Box<Expr>),
+    /// `|x, y| body` — anonymous closure. Evaluates to an owned closure value
+    /// that can be called with `f(args)` or passed to `map`/`filter`/`fold`/
+    /// `sort`. Captures enclosing scalar locals by value.
+    Lambda(Box<LambdaDef>),
+}
+
+impl LambdaDef {
+    /// Free variables used in the body that are not bound by the lambda's own
+    /// params or local binders — these become the closure's captured slots.
+    pub fn free_vars(&self) -> Vec<String> {
+        lambda_free_vars(&self.params, &self.body)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LambdaDef {
+    pub id: NodeId,
+    pub params: Vec<Param>,
+    pub ret_ty: Option<Type>,
+    pub body: LambdaBody,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum LambdaBody {
+    /// Single-expression body: `|x| x * 2`.
+    Expr(Box<Expr>),
+    /// Statement block body: `|x| -> Int { return x * 2 }`. `return` inside
+    /// returns from the closure itself.
+    Block(Vec<Stmt>),
+}
+
+/// L3: free variables of a lambda — idents referenced in the body that are not
+/// bound by the lambda's own params or local binders. These become the
+/// closure's captured slots, sorted for a deterministic slot order.
+///
+/// The binder pass runs first over the whole body so the reference pass can
+/// ignore locals; nested lambdas contribute their params to the bound set so
+/// they are never treated as free in the outer closure (nested lambdas are
+/// rejected by the checker in v1 anyway).
+pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
+    fn bind_stmts(stmts: &[Stmt], bound: &mut std::collections::HashSet<String>) {
+        for s in stmts {
+            match s {
+                Stmt::Let(l) => {
+                    bound.insert(l.name.clone());
+                }
+                Stmt::Assign(_) | Stmt::Return(..) | Stmt::Emit(_) => {}
+                Stmt::On(o) => {
+                    for p in &o.params {
+                        bound.insert(p.name.clone());
+                    }
+                    bind_stmts(&o.body, bound);
+                }
+                Stmt::Loop(l) => {
+                    if let Some(item) = &l.item {
+                        bound.insert(item.clone());
+                    }
+                    bind_stmts(&l.body, bound);
+                }
+                Stmt::If(f) => {
+                    bind_stmts(&f.then_body, bound);
+                    if let Some(eb) = &f.else_body {
+                        bind_stmts(eb, bound);
+                    }
+                }
+                Stmt::Match(ms) => {
+                    for arm in &ms.arms {
+                        for p in arm.all_patterns() {
+                            if let Expr::Ident(n) = p {
+                                bound.insert(n.clone());
+                            }
+                        }
+                        bind_stmts(&arm.body, bound);
+                    }
+                }
+                Stmt::Expr(..) | Stmt::Transition(_) | Stmt::Break | Stmt::Continue => {}
+            }
+        }
+    }
+    fn ref_expr(
+        e: &Expr,
+        referenced: &mut std::collections::HashSet<String>,
+        bound: &std::collections::HashSet<String>,
+    ) {
+        match e {
+            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => {}
+            Expr::Ident(name) => {
+                if !bound.contains(name) {
+                    referenced.insert(name.clone());
+                }
+            }
+            Expr::Old(inner) | Expr::Try(inner) | Expr::Unary(_, inner) => {
+                ref_expr(inner, referenced, bound);
+            }
+            Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
+                if let Some(p) = p {
+                    ref_expr(p, referenced, bound);
+                }
+            }
+            Expr::Binary(_, l, r) => {
+                ref_expr(l, referenced, bound);
+                ref_expr(r, referenced, bound);
+            }
+            Expr::Call(callee, args) | Expr::MethodCall(callee, _, args) => {
+                ref_expr(callee, referenced, bound);
+                for a in args {
+                    ref_expr(a, referenced, bound);
+                }
+            }
+            Expr::Field(base, _) | Expr::Index(base, _) => {
+                ref_expr(base, referenced, bound);
+            }
+            Expr::StructInit(_, fields) => {
+                for (_f, v) in fields {
+                    ref_expr(v, referenced, bound);
+                }
+            }
+            Expr::List(items) => {
+                for it in items {
+                    ref_expr(it, referenced, bound);
+                }
+            }
+            Expr::Map(kvs) => {
+                for (k, v) in kvs {
+                    ref_expr(k, referenced, bound);
+                    ref_expr(v, referenced, bound);
+                }
+            }
+            Expr::Range(lo, hi) => {
+                ref_expr(lo, referenced, bound);
+                ref_expr(hi, referenced, bound);
+            }
+            Expr::Lambda(lam) => match &lam.body {
+                LambdaBody::Expr(be) => ref_expr(be, referenced, bound),
+                LambdaBody::Block(stmts) => {
+                    for s in stmts {
+                        let _ = s;
+                    }
+                }
+            },
+        }
+    }
+    fn ref_stmts(
+        stmts: &[Stmt],
+        referenced: &mut std::collections::HashSet<String>,
+        bound: &std::collections::HashSet<String>,
+    ) {
+        for s in stmts {
+            match s {
+                Stmt::Let(l) => ref_expr(&l.value, referenced, bound),
+                Stmt::Assign(a) => ref_expr(&a.value, referenced, bound),
+                Stmt::Return(e, ..) => {
+                    if let Some(e) = e {
+                        ref_expr(e, referenced, bound);
+                    }
+                }
+                Stmt::Emit(e) => ref_expr(&e.event, referenced, bound),
+                Stmt::On(o) => ref_stmts(&o.body, referenced, bound),
+                Stmt::Loop(l) => {
+                    if let Some(it) = &l.iterable {
+                        ref_expr(it, referenced, bound);
+                    }
+                    if let Some(item) = &l.item {
+                        if !bound.contains(item) {
+                            referenced.insert(item.clone());
+                        }
+                    }
+                    ref_stmts(&l.body, referenced, bound);
+                }
+                Stmt::If(f) => {
+                    ref_expr(&f.condition, referenced, bound);
+                    ref_stmts(&f.then_body, referenced, bound);
+                    if let Some(eb) = &f.else_body {
+                        ref_stmts(eb, referenced, bound);
+                    }
+                }
+                Stmt::Match(ms) => {
+                    ref_expr(&ms.value, referenced, bound);
+                    for arm in &ms.arms {
+                        ref_stmts(&arm.body, referenced, bound);
+                    }
+                }
+                Stmt::Expr(e, ..) | Stmt::Transition(e) => {
+                    ref_expr(e, referenced, bound);
+                }
+                Stmt::Break | Stmt::Continue => {}
+            }
+        }
+    }
+
+    let mut bound: std::collections::HashSet<String> =
+        params.iter().map(|p| p.name.clone()).collect();
+    let mut referenced = std::collections::HashSet::new();
+    match body {
+        LambdaBody::Expr(e) => {
+            ref_expr(e, &mut referenced, &bound);
+        }
+        LambdaBody::Block(stmts) => {
+            bind_stmts(stmts, &mut bound);
+            ref_stmts(stmts, &mut referenced, &bound);
+        }
+    }
+    let mut v: Vec<String> = referenced.into_iter().collect();
+    v.sort();
+    v
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

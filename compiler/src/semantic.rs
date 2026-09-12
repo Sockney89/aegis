@@ -36,6 +36,8 @@ pub enum RType {
     List(Box<RType>),
     Map(Box<RType>, Box<RType>),
     Any,
+    /// L3: `fn(A, B) -> R` — a closure. Values are environment pointers.
+    Func(Vec<RType>, Box<RType>),
 }
 
 impl RType {
@@ -49,6 +51,7 @@ impl RType {
                 "String" => RType::Str,
                 "Empty" => RType::Empty,
                 "Error" => RType::Error,
+                "Any" => RType::Any,
                 _ => RType::Named(n.clone()),
             },
             Type::Option(inner) => RType::Option(Box::new(RType::from_ast(inner, self_ty))),
@@ -60,6 +63,12 @@ impl RType {
             Type::Map(k, v) => RType::Map(
                 Box::new(RType::from_ast(k, self_ty)),
                 Box::new(RType::from_ast(v, self_ty)),
+            ),
+            Type::Func(args, ret) => RType::Func(
+                args.iter()
+                    .map(|a| RType::from_ast(a, self_ty))
+                    .collect(),
+                Box::new(RType::from_ast(ret, self_ty)),
             ),
         }
     }
@@ -125,6 +134,11 @@ pub struct Analyzer {
     cur_pos: (usize, usize),
     current_gate: Option<String>,
     cur_node: Option<NodeId>,
+    /// The impl target type, used to resolve `Self` in closure annotations
+    /// and to type closure bodies checked from `check_expr_inner`.
+    cur_target: RType,
+    /// Depth of nested lambda bodies currently being checked (v1 restriction).
+    lambda_depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +188,8 @@ impl Analyzer {
             cur_pos: (0, 0),
             current_gate: None,
             cur_node: None,
+            cur_target: RType::Any,
+            lambda_depth: 0,
         }
     }
 
@@ -375,6 +391,7 @@ impl Analyzer {
     fn check_method(&mut self, m: &Method, target: &RType, gated_state: &Option<String>) {
         let prev_gate = self.current_gate.take();
         let prev_node = self.cur_node;
+        let prev_target = std::mem::replace(&mut self.cur_target, target.clone());
         self.current_gate = gated_state.clone();
         self.cur_node = Some(m.id);
         let mut scope = Scope::new(None);
@@ -399,6 +416,7 @@ impl Analyzer {
         self.cur_ret = prev_ret;
         self.current_gate = prev_gate;
         self.cur_node = prev_node;
+        self.cur_target = prev_target;
     }
 
     fn check_stmt(
@@ -810,8 +828,19 @@ impl Analyzer {
                 let rt = self.check_expr_inner(r, scope)?;
                 self.check_binary(op, &lt, &rt)
             }
+            Expr::Lambda(lam) => self
+                .check_lambda(lam, scope, None)
+                .unwrap_or(RType::Any),
             Expr::Call(callee, args) => {
                 let mut ty = RType::Any;
+                if let Expr::Lambda(lam) = callee.as_ref() {
+                    // Direct call on a lambda literal: `|x| x * 2 (3)`.
+                    if let Some(RType::Func(params, ret)) = self.check_lambda(lam, scope, None) {
+                        self.check_args(args, &params, scope);
+                        ty = (*ret).clone();
+                    }
+                    return Some(ty);
+                }
                 let mut builtin = false;
                 if let Expr::Ident(name) = callee.as_ref() {
                     match name.as_str() {
@@ -854,12 +883,23 @@ impl Analyzer {
                     }
                 }
                 if !builtin {
-                    for a in args {
-                        self.check_expr_inner(a, scope);
-                    }
                     if let Expr::Ident(name) = callee.as_ref() {
-                        if scope.lookup(name).is_none() {
-                            self.err_at("name", format!("unknown function '{}'", name));
+                        match scope.lookup(name) {
+                            Some(v) => match &v.ty {
+                                RType::Func(params, ret) => {
+                                    self.check_args(args, params, scope);
+                                    ty = (**ret).clone();
+                                }
+                                _ => self
+                                    .err_at("type", format!("'{}' is not callable", name)),
+                            },
+                            None => self.err_at("name", format!("unknown function '{}'", name)),
+                        }
+                    } else {
+                        for a in args {
+                            if !matches!(a, Expr::Lambda(_)) {
+                                self.check_expr_inner(a, scope);
+                            }
                         }
                     }
                 }
@@ -972,6 +1012,130 @@ impl Analyzer {
         })
     }
 
+    /// Check a closure literal: resolve param types (annotation > expected),
+    /// verify captures are scalar v1 values, and check the body in a child
+    /// scope. Returns the inferred `Func` type (with the observed body type).
+    fn check_lambda(
+        &mut self,
+        lam: &LambdaDef,
+        scope: &Scope,
+        expected: Option<&[RType]>,
+    ) -> Option<RType> {
+        if self.lambda_depth > 0 {
+            self.err_at("lambda", "nested closures are not supported (v1)");
+            return None;
+        }
+        self.lambda_depth += 1;
+
+        let mut param_tys: Vec<RType> = Vec::new();
+        for (i, p) in lam.params.iter().enumerate() {
+            let t = match &p.ty {
+                Type::Named(n) if n == "Any" => match expected {
+                    Some(ps) if i < ps.len() => ps[i].clone(),
+                    _ => RType::Any,
+                },
+                other => RType::from_ast(other, &self.cur_target),
+            };
+            param_tys.push(t);
+        }
+
+        for fv in lam.free_vars() {
+            match scope.lookup(&fv) {
+                None => self.err_at("lambda", format!("unknown captured variable '{}'", fv)),
+                Some(v) if matches!(v.ty, RType::Int | RType::Float | RType::Bool) => {}
+                Some(v) => self.err_at(
+                    "lambda",
+                    format!(
+                        "closure cannot capture '{}' of type {:?} (v1: scalars only)",
+                        fv, v.ty
+                    ),
+                ),
+            }
+        }
+
+        let mut sub = Scope::new(Some(Box::new(scope.clone())));
+        for (p, t) in lam.params.iter().zip(param_tys.iter()) {
+            sub.push(p.name.clone(), t.clone(), false);
+        }
+        let target = self.cur_target.clone();
+
+        let body_ty = match &lam.body {
+            LambdaBody::Expr(e) => self.check_expr_inner(e, &sub).unwrap_or(RType::Any),
+            LambdaBody::Block(stmts) => {
+                let prev_ret = self.cur_ret.take();
+                self.cur_ret = None;
+                let closure_ret = lam
+                    .ret_ty
+                    .as_ref()
+                    .map(|t| RType::from_ast(t, &self.cur_target))
+                    .or(Some(RType::Any));
+                for s in stmts {
+                    self.check_stmt(
+                        s,
+                        &mut sub,
+                        closure_ret.as_ref(),
+                        &target,
+                        &None,
+                    );
+                }
+                self.cur_ret = prev_ret;
+                lam.ret_ty
+                    .as_ref()
+                    .map(|t| RType::from_ast(t, &self.cur_target))
+                    .unwrap_or(RType::Any)
+            }
+        };
+
+        self.lambda_depth -= 1;
+        Some(RType::Func(param_tys, Box::new(body_ty)))
+    }
+
+    /// Check `args` against a `fn` prototype; lambda arguments are type-checked
+    /// against their expected param type rather than in the generic loop.
+    fn check_args(&mut self, args: &[Expr], params: &[RType], scope: &Scope) {
+        if args.len() != params.len() {
+            self.err_at(
+                "type",
+                format!(
+                    "calling a closure: arity mismatch (expected {}, got {})",
+                    params.len(),
+                    args.len()
+                ),
+            );
+            return;
+        }
+        for (i, (a, p)) in args.iter().zip(params.iter()).enumerate() {
+            match a {
+                Expr::Lambda(lam) => {
+                    let _ = self.check_lambda(lam, scope, Some(&[p.clone()]));
+                }
+                other => {
+                    let at = self.check_expr_inner(other, scope).unwrap_or(RType::Any);
+                    if !types_compatible(p, &at) {
+                        self.err_at(
+                            "type",
+                            format!("closure argument {}: expected {:?}, got {:?}", i, p, at),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Check a HOF closure argument and return its `Func` type (body checked
+    /// against `expected` param types).
+    fn check_hof_lambda(
+        &mut self,
+        arg: &Expr,
+        expected: &[RType],
+        scope: &Scope,
+    ) -> Option<RType> {
+        match arg {
+            Expr::Lambda(lam) => self.check_lambda(lam, scope, Some(expected)),
+            other => self.check_expr_inner(other, scope),
+        }
+    }
+
     fn check_method_call(
         &mut self,
         base: &Expr,
@@ -981,7 +1145,9 @@ impl Analyzer {
         _default_ret: RType,
     ) -> RType {
         for a in args {
-            self.check_expr_inner(a, scope);
+            if !matches!(a, Expr::Lambda(_)) {
+                self.check_expr_inner(a, scope);
+            }
         }
         let base_ty = self.check_expr_inner(base, scope).unwrap_or(RType::Any);
 
@@ -1041,6 +1207,47 @@ impl Analyzer {
                     }
                 }
                 Some(RType::Int)
+            }
+            (RType::List(elem), "map") if args.len() == 1 => {
+                let ex = (**elem).clone();
+                let fty = self.check_hof_lambda(&args[0], &[ex.clone()], scope);
+                let out = match &fty {
+                    Some(RType::Func(_, r)) => (**r).clone(),
+                    Some(other) if other == &RType::Any => RType::Any,
+                    Some(other) => {
+                        self.err_at(
+                            "type",
+                            format!("map expects a closure, got {:?}", other),
+                        );
+                        RType::Any
+                    }
+                    None => RType::Any,
+                };
+                Some(RType::List(Box::new(out)))
+            }
+            (RType::List(elem), "filter") if args.len() == 1 => {
+                let ex = (**elem).clone();
+                let fty = self.check_hof_lambda(&args[0], &[ex.clone()], scope);
+                if let Some(RType::Func(_, r)) = &fty {
+                    if !matches!(&**r, RType::Bool | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("filter predicate must return Bool, got {:?}", r),
+                        );
+                    }
+                }
+                Some(RType::List(Box::new(ex)))
+            }
+            (RType::List(elem), "fold") if args.len() == 2 => {
+                let init_ty = self.check_expr_inner(&args[0], scope).unwrap_or(RType::Any);
+                let ex = (**elem).clone();
+                self.check_hof_lambda(&args[1], &[init_ty.clone(), ex], scope);
+                Some(init_ty)
+            }
+            (RType::List(elem), "sort") if args.len() == 1 => {
+                let ex = (**elem).clone();
+                self.check_hof_lambda(&args[0], &[ex.clone(), ex.clone()], scope);
+                Some(RType::List(Box::new(ex)))
             }
             _ => None,
         }
@@ -1215,6 +1422,11 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
     match (declared, actual) {
         (RType::Any, _) | (_, RType::Any) => true,
         (RType::Option(d), RType::Option(a)) => types_compatible(d, a),
+        (RType::Func(dp, dr), RType::Func(ap, ar)) => {
+            dp.len() == ap.len()
+                && dp.iter().zip(ap.iter()).all(|(a, b)| types_compatible(a, b))
+                && types_compatible(dr, ar)
+        }
         _ => false,
     }
 }

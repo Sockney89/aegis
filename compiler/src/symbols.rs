@@ -190,10 +190,10 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
                     }
                 }
                 if let Some(req) = &m.requires {
-                    walk_expr(req, &r, mpos, node, &mut out);
+                    walk_expr(req, &mut r, mpos, node, &mut out);
                 }
                 if let Some(ens) = &m.ensures {
-                    walk_expr(ens, &r, mpos, node, &mut out);
+                    walk_expr(ens, &mut r, mpos, node, &mut out);
                 }
                 for s in &m.body {
                     walk_stmt(s, &mut r, mpos, node, &mut out);
@@ -230,6 +230,12 @@ fn walk_type(ty: &Type, pos: (usize, usize), node: Option<NodeId>, out: &mut Vec
         Type::Map(k, v) => {
             walk_type(k, pos, node, out);
             walk_type(v, pos, node, out);
+        }
+        Type::Func(params, ret) => {
+            for p in params {
+                walk_type(p, pos, node, out);
+            }
+            walk_type(ret, pos, node, out);
         }
     }
 }
@@ -335,7 +341,7 @@ fn walk_stmt(
 
 fn walk_expr(
     expr: &Expr,
-    receivers: &HashMap<String, String>,
+    receivers: &mut HashMap<String, String>,
     pos: (usize, usize),
     node: Option<NodeId>,
     out: &mut Vec<RefSite>,
@@ -422,5 +428,27 @@ fn walk_expr(
             walk_expr(hi, receivers, pos, node, out);
         }
         Expr::Try(e) => walk_expr(e, receivers, pos, node, out),
+        Expr::Lambda(lam) => {
+            for p in &lam.params {
+                if let Type::Named(n) = &p.ty {
+                    if n != "Any" {
+                        walk_type(&p.ty, pos, node, out);
+                    }
+                } else {
+                    walk_type(&p.ty, pos, node, out);
+                }
+            }
+            if let Some(rt) = &lam.ret_ty {
+                walk_type(rt, pos, node, out);
+            }
+            match &lam.body {
+                LambdaBody::Expr(e) => walk_expr(e, receivers, pos, node, out),
+                LambdaBody::Block(stmts) => {
+                    for s in stmts {
+                        walk_stmt(s, receivers, pos, node, out);
+                    }
+                }
+            }
+        }
     }
 }

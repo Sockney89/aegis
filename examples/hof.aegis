@@ -1,0 +1,46 @@
+// L3 demo: closures + higher-order list methods (map/filter/fold/sort)
+struct HoF { }
+
+impl HoF {
+    fn run(self) -> Int {
+        let xs = [5, 3, 8, 1, 9, 2]
+
+        // map: double each element
+        let doubled = xs.map(|x| x * 2)
+        // filter: keep evens
+        let evens = xs.filter(|x| x % 2 == 0)
+        // fold: running total
+        let total = xs.fold(0, |acc, x| acc + x)
+        // sort ascending via an explicit comparator
+        let sorted = xs.sort(|a, b| a - b)
+
+        println("doubled sum=" + str(doubled.fold(0, |acc, x| acc + x)))
+        println("even count=" + str(evens.length()))
+        println("total=" + str(total))
+        println("sorted=[" + str(sorted[0]) + "," + str(sorted[1]) + "," + str(sorted[2]) + "," + str(sorted[3]) + "," + str(sorted[4]) + "," + str(sorted[5]) + "]")
+
+        // scalar capture from the enclosing scope
+        let mul = 3
+        let tri = xs.map(|x| x * mul)
+        println("mul=" + str(mul) + " tri[0]=" + str(tri[0]))
+
+        // closure stored in a variable and called later
+        let inc = |n: Int| n + 1
+        println("inc(10)=" + str(inc(10)))
+
+        // aliasing a closure (shared env, retain/release balanced)
+        let inc2 = inc
+        println("inc2(41)=" + str(inc2(41)))
+
+        // block-bodied closure with explicit return
+        let classify = |x: Int| -> Int {
+            if x % 2 == 0 {
+                return 1
+            }
+            return 0
+        }
+        println("classify(4)=" + str(classify(4)) + " classify(3)=" + str(classify(3)))
+
+        return 0
+    }
+}

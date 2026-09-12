@@ -364,3 +364,65 @@ fn option_match_patterns_parse() {
         crate::ast::Expr::Some(b) if matches!(b.as_deref(), Some(crate::ast::Expr::Ident(n)) if n == "v")));
     assert!(matches!(&m.arms[1].pattern, crate::ast::Expr::None));
 }
+
+#[test]
+fn lambda_literals_parse() {
+    let program = parse_source(
+        "impl S { fn f(mut self, xs: List[Int]) -> Int { \
+         let dbl = |x| x * 2\n \
+         let d2 = xs.map(|x| x * 2)\n \
+         let inc = |n: Int| n + 1\n \
+         let cl = |a: Int, b: Float| -> Bool a > b\n \
+         let blk = |x: Int| -> Int { if x > 0 { return 1 } return 0 }\n \
+         return dbl(3)\n } }\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let body = &im.methods[0].body;
+
+    // |x| x * 2 — untyped, single expression body.
+    let dbl = lambda_of(&body[0]);
+    assert_eq!(dbl.params.len(), 1);
+    assert!(dbl.params[0].ty == crate::ast::Type::Named("Any".to_string()));
+    assert!(dbl.ret_ty.is_none());
+    assert!(matches!(&dbl.body, crate::ast::LambdaBody::Expr(_)));
+
+    // |n: Int| n + 1 — annotated param.
+    let inc = lambda_of(&body[2]);
+    assert!(inc.params[0].ty == crate::ast::Type::Named("Int".to_string()));
+
+    // |a: Int, b: Float| -> Bool a > b — declared return + two params.
+    let cl = lambda_of(&body[3]);
+    assert_eq!(cl.params.len(), 2);
+    assert!(cl.ret_ty.as_ref().is_some_and(|t| *t == crate::ast::Type::Named("Bool".to_string())));
+
+    // block-bodied lambda.
+    let blk = lambda_of(&body[4]);
+    assert!(matches!(&blk.body, crate::ast::LambdaBody::Block(_)));
+}
+
+fn lambda_of(stmt: &crate::ast::Stmt) -> &crate::ast::LambdaDef {
+    let crate::ast::Stmt::Let(l) = stmt else { panic!("let") };
+    let crate::ast::Expr::Lambda(lam) = &l.value else { panic!("lambda") };
+    lam.as_ref()
+}
+
+#[test]
+fn lambda_free_vars_finds_captures() {
+    use crate::ast::{LambdaBody, LambdaDef, Param, Type};
+    let lam = LambdaDef {
+        id: crate::ast::NodeId(0),
+        params: vec![
+            Param { name: "x".into(), ty: Type::Named("Any".into()), is_mut: false },
+        ],
+        ret_ty: None,
+        body: LambdaBody::Expr(Box::new(crate::ast::Expr::Binary(
+            crate::ast::BinaryOp::Mul,
+            Box::new(crate::ast::Expr::Ident("x".into())),
+            Box::new(crate::ast::Expr::Ident("mul".into())),
+        ))),
+        line: 1,
+        col: 1,
+    };
+    let fv = lam.free_vars();
+    assert_eq!(fv, vec!["mul".to_string()]);
+}

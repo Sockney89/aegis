@@ -145,6 +145,127 @@ int64_t aegis_list_append(int64_t *list, int64_t v) {
 }
 
 /* ------------------------------------------------------------------ */
+/* L3: closure environments and higher-order list methods.            */
+/*                                                                    */
+/* A closure value is a pointer to an aegis_env. Slot 0 holds the     */
+/* function pointer; slot 1+i holds the i-th captured scalar.         */
+/* Generated closure functions use the C-compatible slot ABI          */
+/* `int64_t f(int64_t env, int64_t a, ...)`, so they can be passed    */
+/* directly to the combinators below as callbacks.                    */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    int64_t rc;
+    int64_t n;
+    int64_t *slots;
+} aegis_env;
+
+static aegis_env *env_of(int64_t *env) {
+    return (aegis_env *)env;
+}
+
+/* `captures` excludes the function-pointer slot, which is always present. */
+int64_t *aegis_env_alloc(int64_t captures) {
+    aegis_env *e = (aegis_env *)malloc(sizeof(aegis_env));
+    if (e == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    e->n = captures + 1;
+    e->slots = (int64_t *)calloc((size_t)e->n, sizeof(int64_t));
+    if (e->slots == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    e->rc = 1;
+    return (int64_t *)e;
+}
+
+void aegis_env_retain(int64_t *env) {
+    if (env != NULL)
+        env_of(env)->rc++;
+}
+
+void aegis_env_release(int64_t *env) {
+    if (env == NULL)
+        return;
+    aegis_env *e = env_of(env);
+    if (--e->rc <= 0) {
+        free(e->slots);
+        free(e);
+    }
+}
+
+int64_t aegis_env_get(int64_t *env, int64_t i) {
+    aegis_env *e = env_of(env);
+    if (i < 0 || i >= e->n) {
+        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        abort();
+    }
+    return e->slots[i];
+}
+
+void aegis_env_set(int64_t *env, int64_t i, int64_t v) {
+    aegis_env *e = env_of(env);
+    if (i < 0 || i >= e->n) {
+        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        abort();
+    }
+    e->slots[i] = v;
+}
+
+typedef int64_t (*aegis_call1_fn)(int64_t env, int64_t a);
+typedef int64_t (*aegis_call2_fn)(int64_t env, int64_t a, int64_t b);
+
+int64_t *aegis_list_map(int64_t *list, int64_t env, aegis_call1_fn f) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    aegis_list *o = (aegis_list *)out;
+    list_resync(o);
+    for (size_t i = 0; i < l->len; i++)
+        o->data[i] = f(env, l->data[i]);
+    return out;
+}
+
+int64_t *aegis_list_filter(int64_t *list, int64_t env, aegis_call1_fn pred) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc(0);
+    for (size_t i = 0; i < l->len; i++)
+        if (pred(env, l->data[i]))
+            aegis_list_append(out, l->data[i]);
+    return out;
+}
+
+int64_t aegis_list_fold(int64_t *list, int64_t init, int64_t env, aegis_call2_fn f) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t acc = init;
+    for (size_t i = 0; i < l->len; i++)
+        acc = f(env, acc, l->data[i]);
+    return acc;
+}
+
+/* Returns a fresh sorted copy (value semantics: the input is untouched). */
+int64_t *aegis_list_sort_copy(int64_t *list, int64_t env, aegis_call2_fn cmp) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    aegis_list *o = (aegis_list *)out;
+    for (size_t i = 0; i < l->len; i++) {
+        int64_t key = l->data[i];
+        size_t j = i;
+        while (j > 0 && cmp(env, o->data[j - 1], key) > 0) {
+            o->data[j] = o->data[j - 1];
+            j--;
+        }
+        o->data[j] = key;
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------------ */
 /* String helpers (literals are static, so these only compare)        */
 /* ------------------------------------------------------------------ */
 

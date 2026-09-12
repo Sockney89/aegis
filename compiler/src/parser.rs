@@ -313,6 +313,20 @@ impl Parser {
 
     fn parse_type(&mut self) -> Result<Type, ParseError> {
         let t = self.peek().clone();
+        // Function type: fn(A, B) -> R
+        if self.check(&TokenKind::Fn) {
+            self.advance();
+            self.expect(&TokenKind::LParen)?;
+            let mut arg_tys = Vec::new();
+            while !self.check(&TokenKind::RParen) {
+                arg_tys.push(self.parse_type()?);
+                self.advance_if(&TokenKind::Comma);
+            }
+            self.expect(&TokenKind::RParen)?;
+            self.expect(&TokenKind::Arrow)?;
+            let ret = self.parse_type()?;
+            return Ok(Type::Func(arg_tys, Box::new(ret)));
+        }
         let base = match t.kind {
             TokenKind::Ident(s) => {
                 self.advance();
@@ -762,7 +776,49 @@ impl Parser {
                 | TokenKind::Err
                 | TokenKind::Some
                 | TokenKind::None
+                | TokenKind::Pipe
         )
+    }
+
+    /// `|x, y: Int| [-> Ret] expr-or-block` — anonymous closure.
+    fn parse_lambda(&mut self) -> Result<Expr, ParseError> {
+        let t = self.peek().clone();
+        let id = self.nodes.fresh();
+        self.expect(&TokenKind::Pipe)?;
+        let mut params = Vec::new();
+        if !self.check(&TokenKind::Pipe) {
+            loop {
+                let pname = self.expect_ident("lambda parameter")?;
+                let pty = if self.advance_if(&TokenKind::Colon) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                params.push(Param {
+                    name: pname,
+                    ty: pty.unwrap_or(Type::Named("Any".to_string())),
+                    is_mut: false,
+                });
+                if !self.advance_if(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(&TokenKind::Pipe)?;
+        let ret_ty = if self.advance_if(&TokenKind::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let body = if self.check(&TokenKind::LBrace) {
+            self.advance();
+            let stmts = self.parse_stmt_block_until_rbrace()?;
+            self.expect(&TokenKind::RBrace)?;
+            LambdaBody::Block(stmts)
+        } else {
+            LambdaBody::Expr(Box::new(self.parse_expr()?))
+        };
+        Ok(Expr::Lambda(Box::new(LambdaDef { id, params, ret_ty, body, line: t.line, col: t.col })))
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
@@ -813,6 +869,7 @@ impl Parser {
                 self.advance();
                 Ok(Expr::None)
             }
+            TokenKind::Pipe => self.parse_lambda(),
             _ => self.parse_postfix(),
         }
     }

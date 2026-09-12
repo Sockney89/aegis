@@ -98,8 +98,11 @@ The small-language features users hit within minutes of real use.
 
 ## L3 - Abstraction & Self-Hosting Stdlib
 
-- [ ] Closures / lambda syntax (function values, captured environments)
-- [ ] Higher-order list methods: `map`, `filter`, `fold`, `sort`
+- [x] Closures / lambda syntax (function values, captured environments) — v1: scalar
+      captures only; nested closures rejected with a clear diagnostic; closure ABI is
+      `i64 (i64 env, ...) -> i64` backed by a runtime env block (fn ptr + captures)
+- [x] Higher-order list methods: `map`, `filter`, `fold`, `sort` — predicates run as
+      C-runtime callbacks (no inline IR loops); `map`/`fold` infer the closure's type
 - [ ] Stdlib written mostly in Aegis: `string` (split/join/trim/starts_with),
       `collections` (Set, Stack, Queue), `math` (floor/sqrt/abs/min/max)
 - [ ] Traits: named method sets implementable by structs; state machines as implementors;
