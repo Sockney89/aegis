@@ -154,7 +154,14 @@ The small-language features users hit within minutes of real use.
 
 ## L4 - Reuse, Isolation & Escape Hatches
 
-- [ ] User generics: `struct Stack[T]`, generic methods; monomorphization in codegen
+- [~] User generics: `struct Stack[T]`, generic methods; monomorphization in codegen
+      - PARTIAL (L4a): generic struct definitions with type parameters (e.g. `struct Box[T] { value: T }`),
+      instantiation with concrete type arguments (e.g. `Box[Int] { value: 42 }`), monomorphization pass
+      that expands generic structs into concrete versions before semantic analysis and codegen.
+      Struct names with type arguments are mangled for LLVM symbols (e.g. `Box[Int]` → `aegis.Box_Int_`).
+      Formatter correctly outputs generic definitions and instantiations.
+      Still open: generic methods (methods with their own type parameters), generic traits,
+      trait bounds/constraints, nested generic instantiations in field types
 - [ ] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
 - [ ] FFI: `extern "C" fn` declarations to call into C (file/network come free without

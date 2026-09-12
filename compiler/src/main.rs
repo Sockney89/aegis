@@ -2,6 +2,7 @@ mod ast;
 mod codegen;
 mod fmt;
 mod lexer;
+mod monomorphize;
 mod parser;
 mod report;
 mod semantic;
@@ -293,6 +294,9 @@ fn main() {
     if !json_mode {
         println!("Parsed {} top-level items", program.items.len());
     }
+
+    // L4: Monomorphize generic structs before semantic analysis
+    let program = monomorphize::monomorphize(&program);
 
     let ok = finish_analysis(
         &program,

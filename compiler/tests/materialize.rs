@@ -27,6 +27,7 @@ fn tmp_ws(tag: &str) -> PathBuf {
 fn struct_item(name: &str) -> ast::Item {
     ast::Item::Struct(ast::StructDef {
         name: name.to_string(),
+        ty_params: vec![],
         fields: vec![ast::Field {
             name: "x".to_string(),
             ty: ast::Type::Named("Int".to_string()),

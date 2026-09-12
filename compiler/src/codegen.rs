@@ -28,6 +28,16 @@ use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use inkwell::targets::TargetTriple;
 use std::collections::HashMap;
 
+/// L4: Mangle struct names for LLVM symbols.
+/// Generic instantiations like "Box[Int]" become "Box_Int_" to be valid LLVM identifiers.
+fn mangle_name(name: &str) -> String {
+    name.replace('[', "_")
+        .replace(']', "_")
+        .replace(", ", "_")
+        .replace(',', "_")
+        .replace(' ', "_")
+}
+
 pub fn check_backend() -> Result<(String, usize), String> {
     let context = Context::create();
     let module = context.create_module("aegis_backend_check");
@@ -238,7 +248,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
                 name.clone(),
                 StructLayout {
                     fields: info.fields.clone(),
-                    ty: ctx.opaque_struct_type(&format!("aegis.{}", name)),
+                    ty: ctx.opaque_struct_type(&format!("aegis.{}", mangle_name(name))),
                     // refined in declare_types
                     gated: false,
                     state_idx: None,
@@ -818,7 +828,7 @@ block_terminated: false,
     /// (in this or a later impl block) can already call it by name.
     fn declare_method(&mut self, im: &'p ImplDef, m: &'p Method) -> Result<(), String> {
         let struct_name = im.target.clone();
-        let base = format!("aegis_{}_{}", struct_name, m.name);
+        let base = format!("aegis_{}_{}", mangle_name(&struct_name), m.name);
         let mut fn_name = base.clone();
         let mut n = 0;
         while self.module.get_function(&fn_name).is_some() {

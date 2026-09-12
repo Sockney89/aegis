@@ -176,6 +176,16 @@ impl Parser {
     fn parse_struct(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Struct)?;
         let name = self.expect_ident("struct name")?;
+        let mut ty_params = Vec::new();
+        if self.advance_if(&TokenKind::LBracket) {
+            loop {
+                ty_params.push(self.expect_ident("type parameter")?);
+                if !self.advance_if(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RBracket)?;
+        }
         self.expect(&TokenKind::LBrace)?;
         let mut fields = Vec::new();
         loop {
@@ -193,7 +203,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Item::Struct(StructDef { name, fields, line: t.line, col: t.col }))
+        Ok(Item::Struct(StructDef { name, ty_params, fields, line: t.line, col: t.col }))
     }
 
     fn parse_field(&mut self) -> Result<Field, ParseError> {
@@ -421,32 +431,55 @@ impl Parser {
             }
         };
 
-        // Generic suffix: [T] or [K, V]
+        // Generic suffix: [T] or [K, V] or [T1, T2, ...]
         if self.advance_if(&TokenKind::LBracket) {
-            let first_inner = self.parse_type()?;
-            if self.advance_if(&TokenKind::Comma) {
-                let second_inner = self.parse_type()?;
-                self.expect(&TokenKind::RBracket)?;
-                match base.as_str() {
-                    "Map" => Ok(Type::Map(Box::new(first_inner), Box::new(second_inner))),
-                    "Result" => Ok(Type::Result(Box::new(first_inner), Box::new(second_inner))),
-                    _ => Err(self.error(&format!("unknown generic type '{}' with two args", base))),
+            let mut type_args = Vec::new();
+            loop {
+                type_args.push(self.parse_type()?);
+                if !self.advance_if(&TokenKind::Comma) {
+                    break;
                 }
-            } else {
-                self.expect(&TokenKind::RBracket)?;
-                match base.as_str() {
-                    "Option" => Ok(Type::Option(Box::new(first_inner))),
-                    "Result" => {
-                        return Err(self.error("Result requires two type arguments [T, Error]"));
-                    }
-                    "List" => Ok(Type::List(Box::new(first_inner))),
-                    "Map" => return Err(self.error("Map requires two type arguments [K, V]")),
-                    _ => Err(self.error(&format!("unknown generic type '{}'", base))),
+            }
+            self.expect(&TokenKind::RBracket)?;
+            
+            // Built-in generics
+            match (base.as_str(), type_args.len()) {
+                ("Option", 1) => Ok(Type::Option(Box::new(type_args[0].clone()))),
+                ("List", 1) => Ok(Type::List(Box::new(type_args[0].clone()))),
+                ("Map", 2) => Ok(Type::Map(Box::new(type_args[0].clone()), Box::new(type_args[1].clone()))),
+                ("Result", 2) => Ok(Type::Result(Box::new(type_args[0].clone()), Box::new(type_args[1].clone()))),
+                ("Option", _) => Err(self.error("Option requires exactly 1 type argument")),
+                ("List", _) => Err(self.error("List requires exactly 1 type argument")),
+                ("Map", _) => Err(self.error("Map requires exactly 2 type arguments")),
+                ("Result", _) => Err(self.error("Result requires exactly 2 type arguments")),
+                // User-defined generics: encode as Named with full name
+                _ => {
+                    let args_str = type_args.iter()
+                        .map(|t| Parser::type_to_string(t))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Ok(Type::Named(format!("{}[{}]", base, args_str)))
                 }
             }
         } else {
-            // Result[T, Error] may also appear; but handled above; named types here
             Ok(Type::Named(base))
+        }
+    }
+    
+    fn type_to_string(ty: &Type) -> String {
+        match ty {
+            Type::Named(name) => name.clone(),
+            Type::Option(inner) => format!("Option[{}]", Parser::type_to_string(inner)),
+            Type::List(inner) => format!("List[{}]", Parser::type_to_string(inner)),
+            Type::Map(key, val) => format!("Map[{}, {}]", Parser::type_to_string(key), Parser::type_to_string(val)),
+            Type::Result(ok, err) => format!("Result[{}, {}]", Parser::type_to_string(ok), Parser::type_to_string(err)),
+            Type::Func(params, ret) => {
+                let params_str = params.iter()
+                    .map(|p| Parser::type_to_string(p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("fn({}) -> {}", params_str, Parser::type_to_string(ret))
+            }
         }
     }
 
@@ -1021,6 +1054,50 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                // Check for generic struct init: Name[TypeArgs] { fields }
+                if !self.suppress_struct_init && self.check(&TokenKind::LBracket) {
+                    // Lookahead: try to parse type args and see if { follows
+                    let saved_pos = self.pos;
+                    self.advance(); // consume [
+                    let mut type_args = Vec::new();
+                    let mut parse_ok = true;
+                    loop {
+                        match self.parse_type() {
+                            Ok(ty) => type_args.push(ty),
+                            Err(_) => { parse_ok = false; break; }
+                        }
+                        if !self.advance_if(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    if !self.check(&TokenKind::RBracket) {
+                        parse_ok = false;
+                    } else {
+                        self.advance(); // consume ]
+                    }
+                    if parse_ok && self.check(&TokenKind::LBrace) {
+                        // It's a generic struct init
+                        let args_str = type_args.iter()
+                            .map(|t| Parser::type_to_string(t))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let full_name = format!("{}[{}]", name, args_str);
+                        self.advance(); // consume {
+                        let mut fields = Vec::new();
+                        while !self.check(&TokenKind::RBrace) {
+                            let fname = self.expect_ident("field name")?;
+                            self.expect(&TokenKind::Colon)?;
+                            let fval = self.parse_expr()?;
+                            fields.push((fname, fval));
+                            self.advance_if(&TokenKind::Comma);
+                        }
+                        self.expect(&TokenKind::RBrace)?;
+                        return Ok(Expr::StructInit(full_name, fields));
+                    } else {
+                        // Not a struct init, restore position
+                        self.pos = saved_pos;
+                    }
+                }
                 // Struct init: Name { field: value, ... }
                 if !self.suppress_struct_init && self.check(&TokenKind::LBrace) {
                     self.advance();

@@ -129,6 +129,7 @@ A source file is a sequence of top-level items:
 ```
 state OrderState { Pending, Paid, Shipped }   // state machine
 struct BankAccount { owner: String, mut balance: Int }
+struct Box[T] { mut value: T }                // generic struct with type parameter
 trait Greeter {                                // method set + contract spec
     requires self.energy > 0
     fn greet(self, name: String) -> String     // declaration, no body
@@ -145,6 +146,34 @@ impl Order @ OrderState::Pending {             // state-guarded impl
     fn process_payment(mut self) { ... }
 }
 ```
+
+## Generic structs
+
+Structs can have type parameters, enabling reusable data structures:
+
+```
+struct Box[T] {
+    mut value: T
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B
+}
+```
+
+Instantiate generic structs with concrete type arguments:
+
+```
+let int_box = Box[Int] { value: 42 }
+let str_box = Box[String] { value: "hello" }
+let pair = Pair[Int, String] { first: 1, second: "one" }
+```
+
+The compiler monomorphizes generic structs: each instantiation creates a
+concrete struct with the type parameters substituted. For example, `Box[Int]`
+becomes a struct with `value: Int`, and `Box[String]` becomes a separate
+struct with `value: String`.
 
 ## Receivers
 
@@ -718,6 +747,16 @@ sum-types).
   end-to-end.
 - **Still open** trait objects / dynamic dispatch; trait contract-strength
   subsumeption.
+
+## L4 - reuse, isolation & escape hatches (in progress)
+
+- **L4a (partial)** user generics: `struct Box[T]` with type parameters,
+  instantiation with concrete type arguments (`Box[Int] { value: 42 }`),
+  monomorphization pass that expands generic structs into concrete versions
+  before semantic analysis and codegen. Struct names with type arguments are
+  mangled for LLVM symbols. Formatter correctly outputs generic definitions
+  and instantiations. Still open: generic methods, generic traits, trait
+  bounds/constraints, nested generic instantiations in field types.
 
 ## Beyond
 

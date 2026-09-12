@@ -1,0 +1,15 @@
+// L4 negative: generic struct with wrong number of type arguments
+
+struct Box[T] {
+    value: T
+}
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        // Error: Box expects 1 type argument, got 2
+        let bad = Box[Int, String] { value: 42 }
+        return 0
+    }
+}

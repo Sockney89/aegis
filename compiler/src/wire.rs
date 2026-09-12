@@ -57,6 +57,7 @@ mod tests {
     fn item() -> Item {
         Item::Struct(StructDef {
             name: "Acct".to_string(),
+            ty_params: vec![],
             fields: vec![
                 Field { name: "owner".to_string(), ty: Type::Named("String".to_string()), mutable: false },
                 Field { name: "balance".to_string(), ty: Type::Named("Int".to_string()), mutable: true },

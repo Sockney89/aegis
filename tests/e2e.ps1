@@ -284,4 +284,21 @@ if (($pipelineOut -join ",") -ne "pipeline suite OK") {
     throw "pipeline.exe unexpected output: $pipelineOut"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline)"
+# --- L4 generics: user-defined generic structs with monomorphization ---
+
+# (a) positive: generic struct instantiated with different type arguments
+$genericExe = Join-Path $tmp "generic.exe"
+Remove-Item $genericExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\generic_suite.aegis") --main Suite::run --emit-exe $genericExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (generic_suite.aegis) failed" }
+$genericOut = & $genericExe
+if ($LASTEXITCODE -ne 0) { throw "generic.exe failed with exit $LASTEXITCODE" }
+if (($genericOut -join ",") -ne "generics suite OK") {
+    throw "generic.exe unexpected output: $genericOut"
+}
+
+# (b) negative: generic struct with wrong number of type arguments must fail
+& $compiler (Join-Path $root "tests\e2e\genericbad.aegis") --emit-obj (Join-Path $tmp "genericbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "genericbad.aegis (wrong arity) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad)"

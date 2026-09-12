@@ -41,6 +41,16 @@ sum-types).
 - **Still open** trait objects / dynamic dispatch; trait contract-strength
   subsumeption.
 
+## L4 - reuse, isolation & escape hatches (in progress)
+
+- **L4a (partial)** user generics: `struct Box[T]` with type parameters,
+  instantiation with concrete type arguments (`Box[Int] { value: 42 }`),
+  monomorphization pass that expands generic structs into concrete versions
+  before semantic analysis and codegen. Struct names with type arguments are
+  mangled for LLVM symbols. Formatter correctly outputs generic definitions
+  and instantiations. Still open: generic methods, generic traits, trait
+  bounds/constraints, nested generic instantiations in field types.
+
 ## Beyond
 
 - Atomicity/WAL strengthenings and persistence for the daemon protocol.

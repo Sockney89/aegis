@@ -70,6 +70,10 @@ pub struct Import {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDef {
     pub name: String,
+    /// L4: type parameters for generic structs, e.g. `struct Stack[T]`.
+    /// Empty for non-generic structs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ty_params: Vec<String>,
     pub fields: Vec<Field>,
     pub line: usize,
     pub col: usize,
