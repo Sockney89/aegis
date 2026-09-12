@@ -1,0 +1,23 @@
+extern "C" fn simple_add(a: Int, b: Int) -> Int
+extern "C" fn simple_multiply(a: Int, b: Int) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let sum = simple_add(10, 20)
+        if sum != 30 {
+            println("simple_add failed: expected 30, got " + str(sum))
+            return 1
+        }
+        
+        let product = simple_multiply(5, 7)
+        if product != 35 {
+            println("simple_multiply failed: expected 35, got " + str(product))
+            return 2
+        }
+        
+        println("extern suite OK")
+        return 0
+    }
+}

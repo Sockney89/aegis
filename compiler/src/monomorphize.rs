@@ -64,7 +64,7 @@ impl Monomorphizer {
 
     fn walk_item(&mut self, item: &Item) {
         match item {
-            Item::Struct(_) | Item::State(_) | Item::ModuleTag(_) | Item::Import(_) | Item::Const(_) => {}
+            Item::Struct(_) | Item::State(_) | Item::ModuleTag(_) | Item::Import(_) | Item::Const(_) | Item::ExternFn(_) => {}
             Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
                     self.walk_method(method);

@@ -56,6 +56,9 @@ sum-types).
   correctly). Cross-module symbol resolution works implicitly since all files
   are combined before semantic analysis. Still open: true module boundaries
   with visibility enforcement, separate compilation to archives, archive linking.
+- **L4c (done)** FFI: `extern "C" fn` declarations to call C functions from
+  Aegis code. Extern functions are declared with C calling convention and
+  linked at compile time. Supports primitive parameter and return types.
 
 ## Beyond
 

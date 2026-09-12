@@ -170,8 +170,11 @@ The small-language features users hit within minutes of real use.
       resolution works implicitly since all files are combined before semantic analysis.
       Still open: true module boundaries with visibility enforcement, separate
       compilation to archives, archive linking
-- [ ] FFI: `extern "C" fn` declarations to call into C (file/network come free without
+- [x] FFI: `extern "C" fn` declarations to call into C (file/network come free without
       growing the runtime)
+      - DONE (L4c): extern function declarations with C calling convention, semantic
+      validation of signatures, LLVM external linkage generation, manual linking with
+      C object files. E2E test demonstrates calling C functions from Aegis.
 - Gate: multi-module program (library + driver) builds source → exe in one command
 
 ## L5 - Scale

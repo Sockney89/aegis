@@ -314,4 +314,35 @@ if (($modulesOut -join ",") -ne "modules suite OK") {
     throw "modules.exe unexpected output: $modulesOut"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules)"
+# --- L4c FFI: extern "C" function declarations ---
+
+# (a) positive: call C functions from Aegis
+$externC = Join-Path $tmp "extern_test.o"
+$externAegis = Join-Path $tmp "extern_suite.o"
+$externMain = Join-Path $tmp "extern_main.o"
+$externExe = Join-Path $tmp "extern_suite.exe"
+Remove-Item $externC, $externAegis, $externMain, $externExe -ErrorAction SilentlyContinue
+
+# Compile C functions
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $externC
+if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_test.c) failed" }
+
+# Compile Aegis to object
+& $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") --emit-obj $externAegis | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (extern_suite.aegis) failed" }
+
+# Compile main driver
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_main.c") -o $externMain
+if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_main.c) failed" }
+
+# Link everything
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") $externC $externAegis $externMain -o $externExe
+if ($LASTEXITCODE -ne 0) { throw "link (extern suite) failed" }
+
+$externOut = & $externExe
+if ($LASTEXITCODE -ne 0) { throw "extern_suite.exe failed with exit $LASTEXITCODE" }
+if (($externOut -join ",") -ne "extern suite OK") {
+    throw "extern_suite.exe unexpected output: $externOut"
+}
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI)"

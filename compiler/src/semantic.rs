@@ -131,6 +131,16 @@ pub struct TraitInfo {
     pub col: usize,
 }
 
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ExternFnInfo {
+    pub name: String,
+    pub params: Vec<ParamInfo>,
+    pub ret_ty: Option<RType>,
+    pub line: usize,
+    pub col: usize,
+}
+
 pub struct Analyzer {
     pub diagnostics: Vec<Diag>,
     pub checks: usize,
@@ -143,6 +153,7 @@ pub struct Analyzer {
     modules: Vec<String>,
     imports: Vec<String>,
     consts: HashMap<String, RType>,
+    extern_fns: HashMap<String, ExternFnInfo>,
     cur_ret: Option<RType>,
     cur_pos: (usize, usize),
     current_gate: Option<String>,
@@ -198,6 +209,7 @@ impl Analyzer {
             modules: Vec::new(),
             imports: Vec::new(),
             consts: HashMap::new(),
+            extern_fns: HashMap::new(),
             cur_ret: None,
             cur_pos: (0, 0),
             current_gate: None,
@@ -217,6 +229,10 @@ impl Analyzer {
 
     pub fn impl_gates(&self) -> &HashMap<String, Option<String>> {
         &self.impl_gates
+    }
+
+    pub fn extern_fns(&self) -> &HashMap<String, ExternFnInfo> {
+        &self.extern_fns
     }
 
     pub fn check_program(&mut self, program: &Program) {
@@ -276,6 +292,7 @@ impl Analyzer {
                 Item::Impl(im) => self.collect_impl(im),
                 Item::Trait(t) => self.collect_trait(t),
                 Item::Const(c) => self.collect_const(c),
+                Item::ExternFn(e) => self.collect_extern_fn(e),
             }
         }
     }
@@ -305,6 +322,30 @@ impl Analyzer {
             self.err("name", format!("const '{}' is defined twice", c.name), c.line, c.col);
         }
         self.consts.insert(c.name.clone(), ty);
+    }
+
+    fn collect_extern_fn(&mut self, e: &ExternFnDef) {
+        let params: Vec<ParamInfo> = e
+            .params
+            .iter()
+            .map(|p| ParamInfo {
+                name: p.name.clone(),
+                ty: RType::from_ast(&p.ty, &RType::Any),
+                is_mut: p.is_mut,
+            })
+            .collect();
+        let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
+        
+        if self.extern_fns.contains_key(&e.name) {
+            self.err("name", format!("extern fn '{}' is defined twice", e.name), e.line, e.col);
+        }
+        self.extern_fns.insert(e.name.clone(), ExternFnInfo {
+            name: e.name.clone(),
+            params,
+            ret_ty,
+            line: e.line,
+            col: e.col,
+        });
     }
 
     fn collect_struct(&mut self, s: &StructDef) {
@@ -1099,16 +1140,26 @@ impl Analyzer {
                 }
                 if !builtin {
                     if let Expr::Ident(name) = callee.as_ref() {
-                        match scope.lookup(name) {
-                            Some(v) => match &v.ty {
-                                RType::Func(params, ret) => {
-                                    self.check_args(args, params, scope);
-                                    ty = (**ret).clone();
-                                }
-                                _ => self
-                                    .err_at("type", format!("'{}' is not callable", name)),
-                            },
-                            None => self.err_at("name", format!("unknown function '{}'", name)),
+                        // Check if it's an extern function
+                        if let Some(extern_fn) = self.extern_fns.get(name) {
+                            let param_types: Vec<RType> = extern_fn.params.iter()
+                                .map(|p| p.ty.clone())
+                                .collect();
+                            let ret_ty = extern_fn.ret_ty.clone();
+                            self.check_args(args, &param_types, scope);
+                            ty = ret_ty.unwrap_or(RType::Empty);
+                        } else {
+                            match scope.lookup(name) {
+                                Some(v) => match &v.ty {
+                                    RType::Func(params, ret) => {
+                                        self.check_args(args, params, scope);
+                                        ty = (**ret).clone();
+                                    }
+                                    _ => self
+                                        .err_at("type", format!("'{}' is not callable", name)),
+                                },
+                                None => self.err_at("name", format!("unknown function '{}'", name)),
+                            }
                         }
                     } else {
                         for a in args {

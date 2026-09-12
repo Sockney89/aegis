@@ -111,6 +111,7 @@ pub fn compile(
         backend.set_main(spec)?;
     }
     backend.declare_types(program)?;
+    backend.declare_extern_fns(analyzer)?;
     backend.compile_items(program)?;
     backend.compile_entry_point(program)?;
     let module = &backend.module;
@@ -186,6 +187,8 @@ struct Backend<'ctx, 'p> {
     method_fns: HashMap<String, FunctionValue<'ctx>>,
     method_returns: HashMap<String, Option<RType>>,
     event_fns: HashMap<String, FunctionValue<'ctx>>,
+    extern_fn_fns: HashMap<String, FunctionValue<'ctx>>,
+    extern_fn_returns: HashMap<String, Option<RType>>,
     // `--main Struct::method` turns `emit` into an enqueue and makes the
     // compiler generate an `aegis_main` entry point that drains the queue.
     main_spec: Option<(String, String)>,
@@ -275,6 +278,8 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             method_fns: HashMap::new(),
             method_returns: HashMap::new(),
             event_fns: HashMap::new(),
+            extern_fn_fns: HashMap::new(),
+            extern_fn_returns: HashMap::new(),
             main_spec: None,
             event_ids: HashMap::new(),
             event_payloads: HashMap::new(),
@@ -466,6 +471,36 @@ block_terminated: false,
                 }
                 layout.ty.set_body(&field_tys, false);
             }
+        }
+        Ok(())
+    }
+
+    fn declare_extern_fns(&mut self, analyzer: &Analyzer) -> Result<(), String> {
+        for (name, info) in analyzer.extern_fns() {
+            let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+            for p in &info.params {
+                let rt = &p.ty;
+                match rt {
+                    RType::List(_) => {
+                        param_tys.push(self.ctx.i64_type().into());
+                        param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                    }
+                    RType::Named(_) => param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into()),
+                    RType::Empty => {}
+                    other => param_tys.push(self.basic_ty(other)?.into()),
+                }
+            }
+            let ret_ty: BasicTypeEnum<'ctx> = match &info.ret_ty {
+                None | Some(RType::Empty) => {
+                    // Void return - use unit type instead
+                    self.unit_ty.into()
+                }
+                Some(rt) => self.basic_ty(rt)?,
+            };
+            let fn_ty = ret_ty.fn_type(&param_tys, false);
+            let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
+            self.extern_fn_fns.insert(name.clone(), fnv);
+            self.extern_fn_returns.insert(name.clone(), info.ret_ty.clone());
         }
         Ok(())
     }
@@ -3027,6 +3062,10 @@ block_terminated: false,
                             return self.lower_closure_call(cv, &crt, args);
                         }
                     }
+                    // Check if it's an extern function
+                    if let Some(fnv) = self.extern_fn_fns.get(n) {
+                        return self.lower_extern_call(*fnv, n, args);
+                    }
                 }
                 if matches!(&**callee, Expr::Lambda(_)) {
                     let (cv, crt) = self.lower_expr(callee)?;
@@ -3262,6 +3301,71 @@ block_terminated: false,
         }
         let ty = self.basic_ty(rt)?;
         self.builder.build_load(ty, ptr, "self").map_err(|e| e.to_string())
+    }
+
+    fn lower_extern_call(
+        &mut self,
+        fnv: FunctionValue<'ctx>,
+        name: &str,
+        args: &[Expr],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+        let mut arg_types: Vec<RType> = Vec::new();
+        
+        for arg in args {
+            let (v, rt) = self.lower_expr(arg)?;
+            match &rt {
+                RType::List(_) => {
+                    // List is passed as two scalars: len and ptr
+                    let len = self.builder.build_int_cast(
+                        self.builder.build_extract_value(v.into_struct_value(), 0, "list.len")
+                            .map_err(|e| e.to_string())?.into_int_value(),
+                        self.ctx.i64_type(),
+                        "list.len.cast",
+                    ).map_err(|e| e.to_string())?;
+                    let ptr = self.builder.build_extract_value(v.into_struct_value(), 1, "list.ptr")
+                        .map_err(|e| e.to_string())?.into_pointer_value();
+                    call_args.push(len.into());
+                    call_args.push(ptr.into());
+                }
+                RType::Empty => {
+                    // Empty is not passed
+                }
+                RType::Named(_) => {
+                    // Structs are passed as pointers
+                    if let BasicValueEnum::StructValue(sv) = v {
+                        let ptr = self.builder.build_alloca(self.basic_ty(&rt)?, "struct.ptr")
+                            .map_err(|e| e.to_string())?;
+                        self.builder.build_store(ptr, sv).map_err(|e| e.to_string())?;
+                        call_args.push(ptr.into());
+                    } else {
+                        call_args.push(v.into());
+                    }
+                }
+                _ => {
+                    call_args.push(v.into());
+                }
+            }
+            arg_types.push(rt);
+        }
+        
+        let call = self.builder.build_call(fnv, &call_args, "extern_call")
+            .map_err(|e| e.to_string())?;
+        
+        // Get return type from stored map
+        let ret_rt = self.extern_fn_returns.get(name).cloned().flatten();
+        
+        match ret_rt {
+            None | Some(RType::Empty) => {
+                // void-returning function: discard the value
+                Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
+            }
+            Some(rt) => {
+                // Get the return value
+                let v = call.try_as_basic_value().unwrap_basic();
+                Ok((v, rt))
+            }
+        }
     }
 
     fn lower_method_call(

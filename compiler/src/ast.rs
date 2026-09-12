@@ -42,6 +42,7 @@ pub enum Item {
     State(StateDef),
     Import(Import),
     Const(ConstDef),
+    ExternFn(ExternFnDef),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +50,16 @@ pub struct ConstDef {
     pub name: String,
     pub ty: Option<Type>,
     pub value: Expr,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// L4c: External C function declaration for FFI
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExternFnDef {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret_ty: Option<Type>,
     pub line: usize,
     pub col: usize,
 }

@@ -141,6 +141,9 @@ impl SymbolTable {
             // methods have no bodies and resolve only through a struct's
             // `impl Trait for S`, which registers the real methods.
             Item::Trait(_) => {}
+            // Extern function declarations are resolved at link time; they
+            // don't introduce symbols into the Aegis symbol table.
+            Item::ExternFn(_) => {}
         }
     }
 
@@ -186,6 +189,7 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
         Item::State(_) => {}
         Item::Const(_) => {}
         Item::Trait(_) => {}
+        Item::ExternFn(_) => {}
         Item::Impl(im) => {
             out.push(RefSite { reference: SymRef::Type(im.target.clone()), line: im.line, col: im.col, node: None });
             if let Some(gate) = &im.state {

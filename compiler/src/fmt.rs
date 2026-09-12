@@ -118,6 +118,17 @@ impl Formatter {
                 self.indent -= 1;
                 self.writeln_indent("}");
             }
+            Item::ExternFn(e) => {
+                self.write_indent();
+                let params = e.params.iter()
+                    .map(|p| format!("{}: {}", p.name, fmt_type(&p.ty)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let ret = e.ret_ty.as_ref()
+                    .map(|t| format!(" -> {}", fmt_type(t)))
+                    .unwrap_or_default();
+                self.out.push_str(&format!("extern \"C\" fn {}({}){}\n", e.name, params, ret));
+            }
         }
     }
 

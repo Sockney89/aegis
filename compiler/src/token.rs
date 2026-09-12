@@ -29,6 +29,7 @@ pub enum TokenKind {
     Trait,
     For,
     Pub,
+    Extern,
 
     // Literals
     Ident(String),

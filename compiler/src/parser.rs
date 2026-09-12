@@ -180,6 +180,7 @@ impl Parser {
                 Ok(Item::Const(ConstDef { name, ty, value, line: t.line, col: t.col }))
             }
             TokenKind::Ident(s) if s == "state" => self.parse_state(),
+            TokenKind::Extern => self.parse_extern_fn(),
             k => {
                 let t = self.peek().clone();
                 Err(ParseError {
@@ -243,6 +244,32 @@ impl Parser {
         self.expect(&TokenKind::Colon)?;
         let ty = self.parse_type()?;
         Ok(Field { name, ty, mutable, visibility })
+    }
+
+    fn parse_extern_fn(&mut self) -> Result<Item, ParseError> {
+        let t = self.expect(&TokenKind::Extern)?;
+        self.expect(&TokenKind::Str("C".to_string()))?;
+        self.expect(&TokenKind::Fn)?;
+        let name = self.expect_ident("function name")?;
+        self.expect(&TokenKind::LParen)?;
+        let mut params = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RParen) {
+                break;
+            }
+            params.push(self.parse_param()?);
+            if !self.advance_if(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+        let ret_ty = if self.advance_if(&TokenKind::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        Ok(Item::ExternFn(ExternFnDef { name, params, ret_ty, line: t.line, col: t.col }))
     }
 
     fn parse_state(&mut self) -> Result<Item, ParseError> {

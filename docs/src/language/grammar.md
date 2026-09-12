@@ -8,7 +8,7 @@ set is:
 ```
 struct  impl  fn  loop  while  break  continue
 if  else  match  in  state
-trait  for  pub
+trait  for  pub  extern
 let  mut  const  import
 requires  ensures  old
 emit  on  transition
@@ -102,6 +102,28 @@ aegis lib.aegis main.aegis --main Main::run --emit-exe main.exe
 
 All items from all input files are available to each other. This enables
 building programs from multiple modules without explicit import statements.
+
+## Foreign Function Interface (FFI)
+
+Aegis can call C functions using `extern "C"` declarations:
+
+```
+extern "C" fn add_numbers(a: Int, b: Int) -> Int
+extern "C" fn multiply(a: Int, b: Int) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let sum = add_numbers(10, 20)
+        let product = multiply(5, 7)
+        return 0
+    }
+}
+```
+
+The extern function must be implemented in C and linked at compile time.
+Parameters and return types must be primitive types (Int, Float, Bool, String).
 
 ## Receivers
 
