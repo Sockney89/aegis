@@ -270,6 +270,9 @@ fn walk_type(ty: &Type, pos: (usize, usize), node: Option<NodeId>, out: &mut Vec
             }
             walk_type(ret, pos, node, out);
         }
+        Type::TraitRef(name) => {
+            out.push(RefSite { reference: SymRef::Type(name.clone()), line: pos.0, col: pos.1, node });
+        }
     }
 }
 
@@ -483,6 +486,9 @@ fn walk_expr(
                     }
                 }
             }
+        }
+        Expr::TraitRef(inner, _) => {
+            walk_expr(inner, receivers, pos, node, out);
         }
     }
 }

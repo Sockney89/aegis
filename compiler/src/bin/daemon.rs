@@ -36,6 +36,9 @@ mod stream;
 #[path = "../symbols.rs"]
 mod symbols;
 
+#[path = "../monomorphize.rs"]
+mod monomorphize;
+
 #[path = "../wire.rs"]
 mod wire;
 

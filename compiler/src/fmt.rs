@@ -6,6 +6,24 @@ pub fn format_program(p: &Program) -> String {
     f.out
 }
 
+fn fmt_ty_params(params: &[TyParam]) -> String {
+    if params.is_empty() {
+        String::new()
+    } else {
+        let inner: Vec<String> = params
+            .iter()
+            .map(|p| {
+                if p.bounds.is_empty() {
+                    p.name.clone()
+                } else {
+                    format!("{}: {}", p.name, p.bounds.join(" + "))
+                }
+            })
+            .collect();
+        format!("[{}]", inner.join(", "))
+    }
+}
+
 struct Formatter {
     out: String,
     indent: usize,
@@ -53,11 +71,7 @@ impl Formatter {
                 self.write_indent();
                 let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };
                 let kind = if s.is_actor { "actor" } else { "struct" };
-                let ty_params = if s.ty_params.is_empty() {
-                    String::new()
-                } else {
-                    format!("[{}]", s.ty_params.join(", "))
-                };
+                let ty_params = fmt_ty_params(&s.ty_params);
                 self.out.push_str(&format!("{}{} {}{} {{\n", vis, kind, s.name, ty_params));
                 self.indent += 1;
                 for f in &s.fields {
@@ -108,7 +122,8 @@ impl Formatter {
             }
             Item::Trait(t) => {
                 self.write_indent();
-                self.out.push_str(&format!("trait {} {{\n", t.name));
+                let ty_params = fmt_ty_params(&t.ty_params);
+                self.out.push_str(&format!("trait {}{} {{\n", t.name, ty_params));
                 self.indent += 1;
                 for (i, m) in t.methods.iter().enumerate() {
                     if i > 0 {
@@ -142,11 +157,7 @@ impl Formatter {
             self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
         }
         self.write_indent();
-        let ty_params = if m.ty_params.is_empty() {
-            String::new()
-        } else {
-            format!("[{}]", m.ty_params.join(", "))
-        };
+        let ty_params = fmt_ty_params(&m.ty_params);
         self.out.push_str(&format!("fn {}{}(", m.name, ty_params));
         self.fmt_params(&m.params);
         self.out.push(')');
@@ -164,11 +175,7 @@ impl Formatter {
             self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
         }
         self.write_indent();
-        let ty_params = if m.ty_params.is_empty() {
-            String::new()
-        } else {
-            format!("[{}]", m.ty_params.join(", "))
-        };
+        let ty_params = fmt_ty_params(&m.ty_params);
         self.out.push_str(&format!("fn {}{}(", m.name, ty_params));
         self.fmt_params(&m.params);
         self.out.push(')');
@@ -326,6 +333,7 @@ fn fmt_type(t: &Type) -> String {
             params.iter().map(fmt_type).collect::<Vec<_>>().join(", "),
             fmt_type(ret)
         ),
+        Type::TraitRef(name) => format!("&{}", name),
     }
 }
 
@@ -489,6 +497,10 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
                     format!("{} {{\n{}}}", head, w.out)
                 }
             }
+        }
+        Expr::TraitRef(inner, trait_name) => {
+            let inner_str = fmt_expr(inner, 0);
+            wrap_if(prec > 6, &format!("&{}({})", trait_name, inner_str))
         }
     }
 }

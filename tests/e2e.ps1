@@ -222,6 +222,34 @@ if (($gmOut -join ",") -ne "generic methods suite OK") {
 & $compiler (Join-Path $root "tests\e2e\generic_methodbad.aegis") --emit-obj (Join-Path $tmp "genericmethodbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "generic_methodbad.aegis (bad generic arity) must NOT compile" }
 
+# --- L4a generic traits: traits with type parameters pinned by impls ---
+$gtSuite = Join-Path $root "tests\e2e\generic_trait_suite.aegis"
+$gtExe = Join-Path $tmp "generictrait.exe"
+Remove-Item $gtExe -ErrorAction SilentlyContinue
+& $compiler $gtSuite --main Suite::run --emit-exe $gtExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (generic_trait_suite.aegis) failed" }
+$gtOut = & $gtExe
+if ($LASTEXITCODE -ne 0) { throw "generictrait.exe failed with exit $LASTEXITCODE" }
+if (($gtOut -join ",") -ne "generic trait suite OK") {
+    throw "generictrait.exe unexpected output: $gtOut"
+}
+& $compiler (Join-Path $root "tests\e2e\generic_traitbad.aegis") --emit-obj (Join-Path $tmp "generic_traitbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "generic_traitbad.aegis (bad generic trait) must NOT compile" }
+
+# --- L4a trait bounds: type parameters can require traits ---
+$tbSuite = Join-Path $root "tests\e2e\trait_bounds_suite.aegis"
+$tbExe = Join-Path $tmp "traitbounds.exe"
+Remove-Item $tbExe -ErrorAction SilentlyContinue
+& $compiler $tbSuite --main Suite::run --emit-exe $tbExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (trait_bounds_suite.aegis) failed" }
+$tbOut = & $tbExe
+if ($LASTEXITCODE -ne 0) { throw "traitbounds.exe failed with exit $LASTEXITCODE" }
+if (($tbOut -join ",") -ne "trait bounds suite OK") {
+    throw "traitbounds.exe unexpected output: $tbOut"
+}
+& $compiler (Join-Path $root "tests\e2e\trait_boundsbad.aegis") --emit-obj (Join-Path $tmp "trait_boundsbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "trait_boundsbad.aegis (bound violation) must NOT compile" }
+
 # (b) the Stack stdlib compiles standalone to an object file
 $stackStdlib = Join-Path $root "stdlib\stack.aegis"
 $stackStdObj = Join-Path $tmp "stack_std.o"
@@ -467,4 +495,4 @@ if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter
 & $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"

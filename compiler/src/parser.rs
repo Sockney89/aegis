@@ -215,16 +215,7 @@ impl Parser {
         is_actor: bool,
     ) -> Result<Item, ParseError> {
         let name = self.expect_ident("struct name")?;
-        let mut ty_params = Vec::new();
-        if self.advance_if(&TokenKind::LBracket) {
-            loop {
-                ty_params.push(self.expect_ident("type parameter")?);
-                if !self.advance_if(&TokenKind::Comma) {
-                    break;
-                }
-            }
-            self.expect(&TokenKind::RBracket)?;
-        }
+        let ty_params = self.parse_ty_params()?;
         self.expect(&TokenKind::LBrace)?;
         let mut fields = Vec::new();
         loop {
@@ -327,9 +318,18 @@ impl Parser {
 
     fn parse_impl(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Impl)?;
-        let first = self.expect_ident("impl target")?;
+        let mut first = self.expect_ident("impl target")?;
+        // L4a: `impl Sink[Int] for Stack` — a trait instantiated with concrete
+        // type arguments; the args ride inside the trait name string.
+        if self.check(&TokenKind::LBracket) {
+            first = self.parse_type_args_suffix(&first)?;
+        }
         let (trait_name, target) = if self.advance_if(&TokenKind::For) {
-            (Some(first), self.expect_ident("struct name after 'for'")?)
+            let mut target = self.expect_ident("struct name after 'for'")?;
+            if self.check(&TokenKind::LBracket) {
+                target = self.parse_type_args_suffix(&target)?;
+            }
+            (Some(first), target)
         } else {
             (None, first)
         };
@@ -355,10 +355,32 @@ impl Parser {
         Ok(Item::Impl(ImplDef { target, trait_name, state, methods, line: t.line, col: t.col }))
     }
 
+    /// Parse a `[T1, T2]` type-argument suffix after a name, returning the
+    /// joint name string (`Sink[Int]`, `Stack[List[Int]]`) — the same idiom
+    /// generic structs and generic-method call sites use.
+    fn parse_type_args_suffix(&mut self, name: &str) -> Result<String, ParseError> {
+        self.expect(&TokenKind::LBracket)?;
+        let mut type_args = Vec::new();
+        loop {
+            type_args.push(self.parse_type()?);
+            if !self.advance_if(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBracket)?;
+        let args_str = type_args
+            .iter()
+            .map(|t| Parser::type_to_string(t))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(format!("{}[{}]", name, args_str))
+    }
+
     /// `trait Name { fn sig ... }` — method declarations only, no bodies.
     fn parse_trait(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Trait)?;
         let name = self.expect_ident("trait name")?;
+        let ty_params = self.parse_method_ty_params()?;
         self.expect(&TokenKind::LBrace)?;
         let mut methods = Vec::new();
         loop {
@@ -369,7 +391,7 @@ impl Parser {
             methods.push(self.parse_trait_method()?);
         }
         self.expect(&TokenKind::RBrace)?;
-        Ok(Item::Trait(TraitDef { name, methods, line: t.line, col: t.col }))
+        Ok(Item::Trait(TraitDef { name, ty_params, methods, line: t.line, col: t.col }))
     }
 
     fn parse_trait_method(&mut self) -> Result<Method, ParseError> {
@@ -414,7 +436,10 @@ impl Parser {
         self.skip_newlines();
         if !(self.check(&TokenKind::Newline)
             || self.check(&TokenKind::RBrace)
-            || self.check(&TokenKind::Eof))
+            || self.check(&TokenKind::Eof)
+            || self.check(&TokenKind::Fn)
+            || self.check(&TokenKind::Requires)
+            || self.check(&TokenKind::Ensures))
         {
             let pt = self.peek().clone();
             return Err(ParseError {
@@ -469,21 +494,45 @@ impl Parser {
         Ok(Method { id: method_id, name, ty_params, params, ret_ty, body, requires, ensures, line: t.line, col: t.col })
     }
 
-    /// L4a: generic method type parameters, e.g. the `[T]` in `fn first[T](...)`.
-    /// Empty vec when no bracket clause is present.
-    fn parse_method_ty_params(&mut self) -> Result<Vec<String>, ParseError> {
-        let mut ty_params = Vec::new();
+    /// Parse type parameters with optional bounds: `[T: Trait1 + Trait2, U]`.
+    /// Returns empty vec when no bracket clause is present.
+    fn parse_method_ty_params(&mut self) -> Result<Vec<TyParam>, ParseError> {
         if !self.check(&TokenKind::LBracket) {
-            return Ok(ty_params);
+            return Ok(Vec::new());
         }
         self.advance();
+        let params = self.parse_ty_params_inner()?;
+        self.expect(&TokenKind::RBracket)?;
+        Ok(params)
+    }
+
+    /// Parse type parameters with required brackets (for structs/traits).
+    fn parse_ty_params(&mut self) -> Result<Vec<TyParam>, ParseError> {
+        if !self.advance_if(&TokenKind::LBracket) {
+            return Ok(Vec::new());
+        }
+        let params = self.parse_ty_params_inner()?;
+        self.expect(&TokenKind::RBracket)?;
+        Ok(params)
+    }
+
+    /// Parse the inner part of type parameters: `T: Trait1 + Trait2, U: Other`.
+    fn parse_ty_params_inner(&mut self) -> Result<Vec<TyParam>, ParseError> {
+        let mut ty_params = Vec::new();
         while !self.check(&TokenKind::RBracket) {
-            ty_params.push(self.expect_ident("type parameter")?);
+            let name = self.expect_ident("type parameter")?;
+            let mut bounds = Vec::new();
+            if self.advance_if(&TokenKind::Colon) {
+                bounds.push(self.expect_ident("trait bound")?);
+                while self.advance_if(&TokenKind::Plus) {
+                    bounds.push(self.expect_ident("trait bound")?);
+                }
+            }
+            ty_params.push(TyParam { name, bounds });
             if !self.advance_if(&TokenKind::Comma) {
                 break;
             }
         }
-        self.expect(&TokenKind::RBracket)?;
         Ok(ty_params)
     }
 
@@ -502,6 +551,12 @@ impl Parser {
 
     fn parse_type(&mut self) -> Result<Type, ParseError> {
         let t = self.peek().clone();
+        // Trait reference type: &TraitName
+        if self.check(&TokenKind::Ampersand) {
+            self.advance();
+            let name = self.expect_ident("trait name")?;
+            return Ok(Type::TraitRef(name));
+        }
         // Function type: fn(A, B) -> R
         if self.check(&TokenKind::Fn) {
             self.advance();
@@ -579,6 +634,7 @@ impl Parser {
                     .join(", ");
                 format!("fn({}) -> {}", params_str, Parser::type_to_string(ret))
             }
+            Type::TraitRef(name) => format!("&{}", name),
         }
     }
 
@@ -1050,6 +1106,14 @@ impl Parser {
                 self.advance();
                 let e = self.parse_unary()?;
                 Ok(Expr::Unary(UnaryOp::Not, Box::new(e)))
+            }
+            TokenKind::Ampersand => {
+                self.advance();
+                let trait_name = self.expect_ident("trait name")?;
+                self.expect(&TokenKind::LParen)?;
+                let e = self.parse_expr()?;
+                self.expect(&TokenKind::RParen)?;
+                Ok(Expr::TraitRef(Box::new(e), trait_name))
             }
             TokenKind::Old => {
                 self.advance();

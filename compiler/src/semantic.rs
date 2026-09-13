@@ -42,6 +42,9 @@ pub enum RType {
     Actor(String),
     /// L3: `fn(A, B) -> R` — a closure. Values are environment pointers.
     Func(Vec<RType>, Box<RType>),
+    /// L3: `&TraitName` — trait reference for dynamic dispatch.
+    /// Holds a pointer to an object and its vtable.
+    TraitRef(String),
 }
 
 impl RType {
@@ -74,6 +77,7 @@ impl RType {
                     .collect(),
                 Box::new(RType::from_ast(ret, self_ty)),
             ),
+            Type::TraitRef(name) => RType::TraitRef(name.clone()),
         }
     }
 }
@@ -89,6 +93,8 @@ pub struct StructInfo {
     pub visibility: Visibility,
     /// L5b: declared with `actor` — spawnable into independent instances.
     pub is_actor: bool,
+    /// L4a: type parameters with bounds for generic structs
+    pub ty_params: Vec<TyParam>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,10 +136,13 @@ pub struct ParamInfo {
     pub is_mut: bool,
 }
 
+/// L4a: a declared trait. Methods keep their raw signature AST so a generic
+/// trait (`trait Sink[T]`) can be type-substituted per concrete `impl Sink[Int]`.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct TraitInfo {
-    pub methods: Vec<MethodInfo>,
+    pub ty_params: Vec<TyParam>,
+    pub methods: Vec<Method>,
     pub line: usize,
     pub col: usize,
 }
@@ -155,6 +164,9 @@ pub struct Analyzer {
     states: HashMap<String, StateInfo>,
     methods: HashMap<String, Vec<MethodInfo>>,
     traits: HashMap<String, TraitInfo>,
+    /// L4a: tracks which types implement which traits (for bound checking).
+    /// Key: trait name, Value: list of type names that implement it.
+    trait_impls: HashMap<String, Vec<String>>,
     impl_gates: HashMap<String, Option<String>>,
     on_handlers: HashMap<String, Vec<RType>>,
     /// L5b: events whose `on` handler is declared inside an actor impl — these
@@ -218,6 +230,7 @@ impl Analyzer {
             states: HashMap::new(),
             methods: HashMap::new(),
             traits: HashMap::new(),
+            trait_impls: HashMap::new(),
             impl_gates: HashMap::new(),
             on_handlers: HashMap::new(),
             message_events: HashMap::new(),
@@ -414,6 +427,7 @@ impl Analyzer {
                 col: s.col,
                 visibility: s.visibility.clone(),
                 is_actor: s.is_actor,
+                ty_params: s.ty_params.clone(),
             },
         );
     }
@@ -435,25 +449,10 @@ impl Analyzer {
                 None,
             ));
         }
-        let methods = t
-            .methods
-            .iter()
-            .map(|m| MethodInfo {
-                name: m.name.clone(),
-                params: m.params.iter().map(|p| ParamInfo {
-                    name: p.name.clone(),
-                    ty: RType::from_ast(&p.ty, &RType::Any),
-                    is_mut: p.is_mut,
-                }).collect(),
-                ret_ty: m.ret_ty.as_ref().map(|rt| RType::from_ast(rt, &RType::Any)),
-                requires: m.requires.is_some(),
-                ensures: m.ensures.is_some(),
-                is_state_gated: false,
-                line: m.line,
-                col: m.col,
-            })
-            .collect();
-        self.traits.insert(t.name.clone(), TraitInfo { methods, line: t.line, col: t.col });
+        self.traits.insert(
+            t.name.clone(),
+            TraitInfo { ty_params: t.ty_params.clone(), methods: t.methods.clone(), line: t.line, col: t.col },
+        );
     }
 
     fn collect_impl(&mut self, im: &ImplDef) {
@@ -500,10 +499,37 @@ impl Analyzer {
     fn confirm_impl_target(&mut self, im: &ImplDef) -> Result<(), ()> {
         let name = im.target.clone();
         if let Some(tname) = &im.trait_name {
-            if self.traits.get(tname).is_none() {
+            // L4a: a generic trait impl pins the trait's type parameters with
+            // concrete arguments riding in the trait name (`impl Sink[Int] for
+            // Stack`). The trait definition itself is keyed by base name.
+            let (trait_base, trait_args) = match crate::monomorphize::parse_generic_name(tname) {
+                Some((b, a)) => (b, a),
+                None => (tname.clone(), Vec::new()),
+            };
+            let info = match self.traits.get(&trait_base).cloned() {
+                Some(i) => i,
+                None => {
+                    self.diagnostics.push(Diag::new(
+                        "name",
+                        format!("unknown trait '{}'", tname),
+                        im.line,
+                        im.col,
+                        None,
+                    ));
+                    return Err(());
+                }
+            };
+            let params = info.ty_params.len();
+            if trait_args.len() != params {
                 self.diagnostics.push(Diag::new(
                     "name",
-                    format!("unknown trait '{}'", tname),
+                    format!(
+                        "trait '{}' requires {} type argument{}, got {}",
+                        tname,
+                        params,
+                        if params == 1 { "" } else { "s" },
+                        trait_args.len()
+                    ),
                     im.line,
                     im.col,
                     None,
@@ -530,7 +556,15 @@ impl Analyzer {
                 ));
                 return Err(());
             }
-            return self.confirm_trait_conformance(im, tname);
+            let result = self.confirm_trait_conformance(im, tname, &trait_base, &trait_args);
+            if result.is_ok() {
+                // Track that this type implements this trait (for bound checking)
+                self.trait_impls
+                    .entry(trait_base.to_string())
+                    .or_default()
+                    .push(name.clone());
+            }
+            return result;
         }
         if builtin_impl_rt(&name).is_none() && !self.structs.contains_key(&name) {
             self.diagnostics.push(Diag::new(
@@ -545,7 +579,13 @@ impl Analyzer {
         Ok(())
     }
 
-    fn confirm_trait_conformance(&mut self, im: &ImplDef, tname: &str) -> Result<(), ()> {
+    fn confirm_trait_conformance(
+        &mut self,
+        im: &ImplDef,
+        tname: &str,
+        trait_base: &str,
+        trait_args: &[String],
+    ) -> Result<(), ()> {
         let sig_ast = |params: &[Param], ret: &Option<RType>| -> String {
             let ps: Vec<String> = params
                 .iter()
@@ -563,23 +603,16 @@ impl Analyzer {
                 None => format!("({})", ps.join(", ")),
             }
         };
-        let sig_rt = |params: &[ParamInfo], ret: &Option<RType>| -> String {
-            let ps: Vec<String> = params
-                .iter()
-                .map(|p| {
-                    if p.name == "self" {
-                        format!("{}self", if p.is_mut { "mut " } else { "" })
-                    } else {
-                        format!("{}: {:?}", p.name, p.ty)
-                    }
-                })
-                .collect();
-            match ret {
-                Some(r) => format!("({}) -> {:?}", ps.join(", "), r),
-                None => format!("({})", ps.join(", ")),
-            }
-        };
-        let info = self.traits.get(tname).expect("trait checked above");
+        let info = self.traits.get(trait_base).expect("trait checked above").clone();
+        // L4a: substitute the trait's free type parameters with the impl's
+        // pinned arguments so its declarations can be compared against the
+        // impl's already-concrete signature.
+        let subst: HashMap<String, String> = info
+            .ty_params
+            .iter()
+            .zip(trait_args.iter())
+            .map(|(p, a)| (p.name.clone(), a.clone()))
+            .collect();
         for tm in &info.methods {
             let Some(im_m) = im.methods.iter().find(|m| m.name == tm.name) else {
                 self.diagnostics.push(Diag::new(
@@ -598,20 +631,60 @@ impl Analyzer {
                 for (ip, tp) in im_m.params.iter().zip(tm.params.iter()) {
                     // `self` types differ by design: a trait declares `Self`,
                     // the impl declares the concrete struct.
-                    let types_equal =
-                        ip.name == "self" || tp.name == "self"
-                            || RType::from_ast(&ip.ty, &RType::Named(im.target.clone())) == tp.ty;
-                    if !types_equal || ip.is_mut != tp.is_mut {
+                    if ip.name == "self" || tp.name == "self" {
+                        if ip.name != tp.name || ip.is_mut != tp.is_mut {
+                            sig_ok = false;
+                            break;
+                        }
+                        continue;
+                    }
+                    let i_ty = RType::from_ast(&ip.ty, &RType::Named(im.target.clone()));
+                    let t_ty = RType::from_ast(
+                        &crate::monomorphize::substitute_type(&tp.ty, &subst),
+                        &RType::Named(im.target.clone()),
+                    );
+                    if i_ty != t_ty || ip.is_mut != tp.is_mut {
                         sig_ok = false;
                         break;
                     }
                 }
             }
             let i_ret = im_m.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Named(im.target.clone())));
-            if i_ret != tm.ret_ty {
+            let t_ret = tm.ret_ty.as_ref().map(|t| {
+                RType::from_ast(
+                    &crate::monomorphize::substitute_type(t, &subst),
+                    &RType::Named(im.target.clone()),
+                )
+            });
+            if i_ret != t_ret {
                 sig_ok = false;
             }
             if !sig_ok {
+                let t_display = {
+                    let ps: Vec<String> = tm
+                        .params
+                        .iter()
+                        .map(|p| {
+                            let ty = if p.name == "self" {
+                                RType::Named("Self".to_string())
+                            } else {
+                                RType::from_ast(
+                                    &crate::monomorphize::substitute_type(&p.ty, &subst),
+                                    &RType::Named(im.target.clone()),
+                                )
+                            };
+                            if p.name == "self" {
+                                format!("{}self", if p.is_mut { "mut " } else { "" })
+                            } else {
+                                format!("{}: {:?}", p.name, ty)
+                            }
+                        })
+                        .collect();
+                    match &t_ret {
+                        Some(r) => format!("({}) -> {:?}", ps.join(", "), r),
+                        None => format!("({})", ps.join(", ")),
+                    }
+                };
                 self.diagnostics.push(Diag::new(
                     "type",
                     format!(
@@ -619,7 +692,7 @@ impl Analyzer {
                         tname,
                         tm.name,
                         sig_ast(&im_m.params, &i_ret),
-                        sig_rt(&tm.params, &tm.ret_ty)
+                        t_display
                     ),
                     im_m.line,
                     im_m.col,
@@ -630,7 +703,7 @@ impl Analyzer {
             // method must redeclare the requires/ensures clauses it agrees to
             // honour (strength subsumption between the two clauses is future
             // work; the impl's own clauses are the ones compiled and run).
-            if tm.requires && im_m.requires.is_none() {
+            if tm.requires.is_some() && im_m.requires.is_none() {
                 self.diagnostics.push(Diag::new(
                     "contract",
                     format!(
@@ -642,7 +715,7 @@ impl Analyzer {
                     None,
                 ));
             }
-            if tm.ensures && im_m.ensures.is_none() {
+            if tm.ensures.is_some() && im_m.ensures.is_none() {
                 self.diagnostics.push(Diag::new(
                     "contract",
                     format!(
@@ -1503,6 +1576,26 @@ impl Analyzer {
                 }
                 unwrapped
             }
+            Expr::TraitRef(inner, trait_name) => {
+                let inner_ty = self.check_expr_inner(inner, scope)?;
+                // Check that the inner type implements the trait
+                let implements = self.trait_impls.get(trait_name)
+                    .map(|impls| {
+                        if let RType::Named(name) = &inner_ty {
+                            impls.contains(name)
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !implements {
+                    self.err_at(
+                        "type",
+                        format!("type {:?} does not implement trait '{}'", inner_ty, trait_name),
+                    );
+                }
+                RType::TraitRef(trait_name.clone())
+            }
         })
     }
 
@@ -1920,7 +2013,17 @@ impl Analyzer {
     }
 
     fn check_struct_init(&mut self, name: &str, fields: &[(String, Expr)]) -> RType {
-        let Some(info) = self.structs.get(name) else {
+        // Check trait bounds for generic struct instantiations
+        if let Some((base_name, type_args)) = crate::monomorphize::parse_generic_name(name) {
+            self.check_type_bounds(&base_name, &type_args);
+        }
+
+        let Some(info) = self.structs.get(name).or_else(|| {
+            // For generic instantiations, look up the base struct
+            crate::monomorphize::parse_generic_name(name)
+                .and_then(|(base, _)| self.structs.get(&base).map(|s| (base, s)))
+                .map(|(_, s)| s)
+        }) else {
             self.err_at("name", format!("unknown struct '{}'", name));
             return RType::Any;
         };
@@ -1969,6 +2072,43 @@ impl Analyzer {
             }
         }
         RType::Named(name.to_string())
+    }
+
+    /// L4a: Check that type arguments satisfy the trait bounds of a generic definition.
+    /// `base_name` is the generic struct/trait/method name (without type args).
+    /// `type_args` are the concrete type arguments.
+    fn check_type_bounds(&mut self, base_name: &str, type_args: &[String]) {
+        // Get the type parameters with bounds from the struct definition
+        let ty_params = if let Some(info) = self.structs.get(base_name) {
+            info.ty_params.clone()
+        } else {
+            return; // Unknown struct, will be caught elsewhere
+        };
+
+        // Check each type argument against its bounds
+        for (i, arg) in type_args.iter().enumerate() {
+            if i >= ty_params.len() {
+                break;
+            }
+            let param = &ty_params[i];
+            for bound in &param.bounds {
+                // Check if the type argument implements the required trait
+                let implements = self
+                    .trait_impls
+                    .get(bound)
+                    .map(|impls| impls.contains(arg))
+                    .unwrap_or(false);
+                if !implements {
+                    self.err_at(
+                        "type",
+                        format!(
+                            "type '{}' does not implement trait '{}' required by bound on '{}'",
+                            arg, bound, param.name
+                        ),
+                    );
+                }
+            }
+        }
     }
 
     fn resolve_ident(&mut self, name: &str, scope: &Scope) -> RType {

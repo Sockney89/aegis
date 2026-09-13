@@ -56,6 +56,7 @@ pub enum TokenKind {
     Arrow,
     Backslash,
     Underscore,
+    Ampersand,
 
     // Operators
     Plus,

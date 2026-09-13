@@ -389,6 +389,7 @@ block_terminated: false,
                     .collect(),
                 Box::new(self.rtype_of(ret, self_struct)),
             ),
+            Type::TraitRef(name) => RType::TraitRef(name.clone()),
         }
     }
 
@@ -427,6 +428,11 @@ block_terminated: false,
             RType::Any => self.ctx.i64_type().into(),
             // L5b: actor handles are opaque instance ids.
             RType::Actor(_) => self.ctx.i64_type().into(),
+            // L3: trait references are (object_ptr, vtable_ptr) pairs.
+            RType::TraitRef(_) => self
+                .ctx
+                .struct_type(&[ptr.into(), ptr.into()], false)
+                .into(),
         })
     }
 
@@ -476,6 +482,10 @@ block_terminated: false,
         }
         for item in &program.items {
             if let Item::Struct(s) = item {
+                // Skip generic struct definitions (they're only kept for bound checking)
+                if !s.ty_params.is_empty() {
+                    continue;
+                }
                 let mut field_tys: Vec<BasicTypeEnum<'ctx>> = Vec::new();
                 for f in &s.fields {
                     let rt = self.rtype_of(&f.ty, Some(&s.name));
@@ -3418,6 +3428,9 @@ block_terminated: false,
                     )),
                 }
             }
+            Expr::TraitRef(_, trait_name) => {
+                Err(format!("codegen: trait objects (&{}) not yet implemented", trait_name))
+            }
         }
     }
 
@@ -4622,7 +4635,7 @@ block_terminated: false,
                     .map_err(|e| e.to_string())?;
                 b.into()
             }
-            RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _) => {
+            RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _) | RType::TraitRef(_) => {
                 let p = self
                     .builder
                     .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "p")
@@ -5096,6 +5109,7 @@ fn describe_rt(rt: &RType) -> String {
             describe_rt(ret)
         ),
         RType::Actor(name) => format!("Actor[{}]", name),
+        RType::TraitRef(name) => format!("&{}", name),
     }
 }
 

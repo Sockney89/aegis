@@ -192,7 +192,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     TokenKind::And
                 } else {
-                    return Err(self.error("unexpected '&', expected '&&'"));
+                    TokenKind::Ampersand
                 }
             }
             '|' => {

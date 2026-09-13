@@ -1,0 +1,38 @@
+// L4a negative: generic trait impls must pin all type parameters with the
+// correct arity, and the impl's method signatures must match the trait's
+// substituted signatures exactly.
+
+trait Sink[T] {
+    fn push(mut self, value: T)
+}
+
+trait Pair[A, B] {
+    fn first(self) -> A
+    fn second(self) -> B
+}
+
+struct Stack {
+    mut items: List[Int]
+}
+
+// bad: wrong arity - Sink expects 1 type arg, got 2
+impl Sink[Int, String] for Stack {
+    fn push(mut self, value: Int) {
+        self.items.append(value)
+    }
+}
+
+struct Container {
+    a: Int,
+    b: String
+}
+
+// bad: signature mismatch - Pair[Int, String] requires first() -> Int, got String
+impl Pair[Int, String] for Container {
+    fn first(self) -> String {
+        return "wrong"
+    }
+    fn second(self) -> String {
+        return self.b
+    }
+}

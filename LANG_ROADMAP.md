@@ -157,8 +157,13 @@ The small-language features users hit within minutes of real use.
       `aloud.greet(...)` compiles and runs); state-gated trait impls
       (`impl T for S @ StM`) work since methods are checked per-impl. Demo +
       negative in `tests/e2e/trait_suite.aegis` / `traitbad.aegis`.
-      Still open: trait objects / dynamic dispatch; contract-strength
-      subsumption between spec and impl clauses
+      — PARTIAL (L3): trait objects / dynamic dispatch — type system support for
+      trait references (`&TraitName`), parsing for `&TraitName(expr)` syntax,
+      semantic checking that the concrete type implements the trait. The
+      infrastructure is in place (RType::TraitRef, Expr::TraitRef), but actual
+      vtable generation and dynamic dispatch in codegen are not yet implemented.
+      Still open: vtable generation, dynamic dispatch, method calls on trait
+      references; contract-strength subsumption between spec and impl clauses
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
       - **met**: every stdlib module is exercised by a self-checked suite running in
       CI; `tests/e2e/pipeline_suite.aegis` chains filter -> map (scalar capture) ->
@@ -182,7 +187,20 @@ The small-language features users hit within minutes of real use.
       LLVM symbols. Wrong arity or missing type args fail with a precise
       "no method '<name>' on type ..." diagnostic. Composite type args
       (e.g. `identity[List[Int]]`) are supported.
-      Still open: generic traits, trait bounds/constraints
+      - DONE (L4a): generic traits — traits with type parameters
+      (`trait Sink[T] { fn push(mut self, value: T) }`). Implementations pin the
+      trait's type parameters with concrete arguments (`impl Sink[Int] for Stack`),
+      and the semantic analyzer substitutes the trait's free type variables when
+      checking method signature conformance. Wrong arity or signature mismatches
+      fail with precise diagnostics. Multiple methods in a generic trait are
+      supported.
+      - DONE (L4a): trait bounds/constraints — type parameters can require traits
+      to be implemented (`struct Container[T: Printable]`, `fn foo[T: Ord + Hash]`).
+      Bounds are parsed as `T: Trait1 + Trait2`, stored in `TyParam`, and checked
+      at instantiation sites (struct init, method calls). The semantic analyzer
+      tracks which types implement which traits and verifies that concrete type
+      arguments satisfy all bounds. Violations produce clear diagnostics like
+      "type 'X' does not implement trait 'Y' required by bound on 'T'".
 - [x] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
       - DONE (L4b+L4): multi-file compilation (compiler accepts multiple .aegis files

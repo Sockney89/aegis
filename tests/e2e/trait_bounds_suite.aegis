@@ -1,0 +1,43 @@
+// L4a: trait bounds - type parameters can require traits to be implemented.
+// `struct Container[T: Printable]` requires T to implement Printable.
+
+trait Printable {
+    fn to_string(self) -> String
+}
+
+struct IntWrapper {
+    value: Int
+}
+
+impl Printable for IntWrapper {
+    fn to_string(self) -> String {
+        return str(self.value)
+    }
+}
+
+struct Container[T: Printable] {
+    item: T
+}
+
+impl Container[IntWrapper] {
+    fn print_item(self) -> String {
+        return self.item.to_string()
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let w = IntWrapper { value: 42 }
+        let c = Container[IntWrapper] { item: w }
+        self.expect(c.print_item() == "42")
+
+        println("trait bounds suite OK")
+        return 0
+    }
+}

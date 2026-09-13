@@ -1,0 +1,36 @@
+// L4a negative: trait bounds must be satisfied at instantiation.
+// Using a type that doesn't implement the required trait is an error.
+
+trait Printable {
+    fn to_string(self) -> String
+}
+
+struct PrintableThing {
+    x: Int
+}
+
+impl Printable for PrintableThing {
+    fn to_string(self) -> String {
+        return str(self.x)
+    }
+}
+
+struct NotPrintable {
+    y: String
+}
+
+// No impl of Printable for NotPrintable
+
+struct Container[T: Printable] {
+    item: T
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        // This should fail: NotPrintable doesn't implement Printable
+        let c = Container[NotPrintable] { item: NotPrintable { y: "hello" } }
+        return 0
+    }
+}

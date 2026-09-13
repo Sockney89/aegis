@@ -15,7 +15,7 @@ pub fn monomorphize(program: &Program) -> Program {
 
 struct Monomorphizer {
     /// Generic struct definitions: name -> (ty_params, struct_def)
-    generic_structs: HashMap<String, (Vec<String>, StructDef)>,
+    generic_structs: HashMap<String, (Vec<TyParam>, StructDef)>,
     /// Concrete instantiations discovered: "Stack[Int]" -> concrete StructDef
     concrete_structs: HashMap<String, StructDef>,
     /// Concrete names per generic base, so `build_concrete_program` can splice
@@ -34,7 +34,7 @@ struct Monomorphizer {
 #[derive(Clone)]
 struct GenericMethodDef {
     target: String,
-    ty_params: Vec<String>,
+    ty_params: Vec<TyParam>,
     method: Method,
 }
 
@@ -253,6 +253,9 @@ impl Monomorphizer {
                 }
             }
             Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => {}
+            Expr::TraitRef(inner, _) => {
+                self.walk_expr(inner);
+            }
         }
     }
 
@@ -267,7 +270,7 @@ impl Monomorphizer {
             let subst: HashMap<String, String> = ty_params
                 .iter()
                 .zip(type_args.iter())
-                .map(|(param, arg)| (param.clone(), arg.clone()))
+                .map(|(param, arg)| (param.name.clone(), arg.clone()))
                 .collect();
 
             // Substitute types in fields
@@ -315,7 +318,7 @@ impl Monomorphizer {
             .ty_params
             .iter()
             .zip(type_args.iter())
-            .map(|(param, arg)| (param.clone(), arg.clone()))
+            .map(|(param, arg)| (param.name.clone(), arg.clone()))
             .collect();
 
         let mut method = gm.method.clone();
@@ -346,13 +349,15 @@ impl Monomorphizer {
                     if s.ty_params.is_empty() {
                         // Non-generic struct, keep as-is
                         new_items.push(item.clone());
-                    } else if let Some(names) = self.base_to_concretes.get(&s.name) {
-                        // Replace the generic definition with its concrete
-                        // instantiations, in place, so each keeps the module
-                        // position of the generic it came from.
-                        for n in names {
-                            if let Some(sd) = self.concrete_structs.get(n) {
-                                new_items.push(Item::Struct(sd.clone()));
+                    } else {
+                        // Keep the original generic struct definition for bound checking
+                        new_items.push(item.clone());
+                        // Also add concrete instantiations
+                        if let Some(names) = self.base_to_concretes.get(&s.name) {
+                            for n in names {
+                                if let Some(sd) = self.concrete_structs.get(n) {
+                                    new_items.push(Item::Struct(sd.clone()));
+                                }
                             }
                         }
                     }
@@ -390,7 +395,7 @@ impl Monomorphizer {
 }
 
 /// Parse a generic name like "Stack[Int]" into ("Stack", ["Int"])
-fn parse_generic_name(name: &str) -> Option<(String, Vec<String>)> {
+pub(crate) fn parse_generic_name(name: &str) -> Option<(String, Vec<String>)> {
     let open = name.find('[')?;
     let close = name.rfind(']')?;
     if open >= close {
@@ -464,7 +469,7 @@ fn name_to_type(s: &str) -> Type {
 }
 
 /// Substitute type parameters in a type using the substitution map
-fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Type {
+pub(crate) fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Type {
     match ty {
         Type::Named(name) => {
             if let Some(replacement) = subst.get(name) {
@@ -487,6 +492,13 @@ fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Type {
             params.iter().map(|p| substitute_type(p, subst)).collect(),
             Box::new(substitute_type(ret, subst)),
         ),
+        Type::TraitRef(name) => {
+            if let Some(replacement) = subst.get(name) {
+                Type::TraitRef(replacement.clone())
+            } else {
+                ty.clone()
+            }
+        }
     }
 }
 
@@ -585,6 +597,7 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
         },
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
         | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => vec![],
+        Expr::TraitRef(inner, _) => vec![&mut **inner],
     };
     for child in children {
         substitute_expr_types(child, subst);

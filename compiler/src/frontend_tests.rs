@@ -1,3 +1,4 @@
+use crate::ast::TyParam;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::token::TokenKind;
@@ -186,10 +187,10 @@ fn parses_generic_method_def_and_bracketed_call() {
     let crate::ast::Item::Impl(util_impl) = &program.items[0] else {
         panic!("expected impl");
     };
-    assert_eq!(util_impl.methods[0].ty_params, vec!["T".to_string()]);
+    assert_eq!(util_impl.methods[0].ty_params, vec![TyParam { name: "T".to_string(), bounds: vec![] }]);
     assert_eq!(
         util_impl.methods[1].ty_params,
-        vec!["T".to_string()]
+        vec![TyParam { name: "T".to_string(), bounds: vec![] }]
     );
     let crate::ast::Item::Impl(imp) = &program.items[1] else {
         panic!("expected impl");

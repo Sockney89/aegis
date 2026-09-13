@@ -91,13 +91,23 @@ impl Default for Visibility {
     }
 }
 
+/// L4a: a type parameter with optional trait bounds.
+/// e.g. `T: Ord` or `T: Ord + Hash` or just `T` (no bounds).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TyParam {
+    pub name: String,
+    /// Trait bounds: `T: Ord + Hash` -> ["Ord", "Hash"]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDef {
     pub name: String,
     /// L4: type parameters for generic structs, e.g. `struct Stack[T]`.
     /// Empty for non-generic structs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ty_params: Vec<String>,
+    pub ty_params: Vec<TyParam>,
     pub fields: Vec<Field>,
     pub line: usize,
     pub col: usize,
@@ -160,6 +170,11 @@ pub struct ImplDef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDef {
     pub name: String,
+    /// L4a: type parameters for generic traits, e.g. `trait Sink[T]`.
+    /// Implementations pin them with concrete args: `impl Sink[Int] for Stack`.
+    /// Empty for non-generic traits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ty_params: Vec<TyParam>,
     pub methods: Vec<Method>,
     pub line: usize,
     pub col: usize,
@@ -172,7 +187,7 @@ pub struct Method {
     /// L4a: type parameters for generic methods, e.g. `fn first[T](self, xs: List[T])`.
     /// Empty for non-generic methods.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ty_params: Vec<String>,
+    pub ty_params: Vec<TyParam>,
     pub params: Vec<Param>,
     pub ret_ty: Option<Type>,
     pub body: Vec<Stmt>,
@@ -199,6 +214,9 @@ pub enum Type {
     /// `fn(A, B) -> R` — function type, written with the `fn` keyword in
     /// annotations. Values of this type are closures.
     Func(Vec<Type>, Box<Type>),
+    /// `&TraitName` — trait reference type for dynamic dispatch.
+    /// Holds a pointer to an object and its vtable.
+    TraitRef(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -341,6 +359,9 @@ pub enum Expr {
     /// that can be called with `f(args)` or passed to `map`/`filter`/`fold`/
     /// `sort`. Captures enclosing scalar locals by value.
     Lambda(Box<LambdaDef>),
+    /// L3: `&expr as &TraitName` — create a trait reference for dynamic dispatch.
+    /// The String is the trait name, the Expr is the value being referenced.
+    TraitRef(Box<Expr>, String),
 }
 
 impl LambdaDef {
@@ -482,6 +503,9 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                     }
                 }
             },
+            Expr::TraitRef(inner, _) => {
+                ref_expr(inner, referenced, bound);
+            }
         }
     }
     fn ref_stmts(
