@@ -180,6 +180,35 @@ concrete struct with the type parameters substituted. For example, `Box[Int]`
 becomes a struct with `value: Int`, and `Box[String]` becomes a separate
 struct with `value: String`.
 
+## Generic methods
+
+Methods can declare their own type parameters, independent of the receiver:
+
+```
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+}
+```
+
+Call them with explicit type arguments that ride inside the method name:
+
+```
+let v = u.identity[Int](42)
+let head = u.first[String](["a", "b", "c"])
+let nested = u.identity[List[Int]](xs)
+```
+
+The monomorphizer clones the generic definition into a concrete method per
+distinct call-site instantiation, substituting type parameters in the
+parameters, return type, and `let` annotations. Calling with the wrong number
+of type arguments (or none at all) errors with
+`no method '<name>' on type <Receiver>`.
+
 ## Visibility
 
 Structs and fields can be marked as `pub` (public) or left private (default):
@@ -943,7 +972,12 @@ sum-types).
   before semantic analysis and codegen. Struct names with type arguments are
   mangled for LLVM symbols. Formatter correctly outputs generic definitions
   and instantiations. Nested generic instantiations work (e.g. `Box[Box[Int]]`).
-  Still open: generic methods, generic traits, trait bounds/constraints.
+  Generic methods (`fn first[T](self, xs: List[T]) -> T`, called as
+  `u.first[Int](xs)`) are monomorphized into concrete name variants whose
+  params, returns, and `let` annotations are type-substituted; wrong arity or
+  missing type args produce precise "no method ..." diagnostics, and composite
+  args like `identity[List[Int]]` work.
+  Still open: generic traits, trait bounds/constraints.
 - **L4b (done)** real modules: multi-file compilation (compiler accepts
   multiple .aegis files and combines them into a single program), `pub`
   visibility modifier for structs and fields (parsed, stored in AST, formatted

@@ -142,7 +142,12 @@ impl Formatter {
             self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
         }
         self.write_indent();
-        self.out.push_str(&format!("fn {}(", m.name));
+        let ty_params = if m.ty_params.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", m.ty_params.join(", "))
+        };
+        self.out.push_str(&format!("fn {}{}(", m.name, ty_params));
         self.fmt_params(&m.params);
         self.out.push(')');
         if let Some(ret) = &m.ret_ty {
@@ -159,7 +164,12 @@ impl Formatter {
             self.writeln_indent(&format!("ensures {}", fmt_expr(ens, 0)));
         }
         self.write_indent();
-        self.out.push_str(&format!("fn {}(", m.name));
+        let ty_params = if m.ty_params.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", m.ty_params.join(", "))
+        };
+        self.out.push_str(&format!("fn {}{}(", m.name, ty_params));
         self.fmt_params(&m.params);
         self.out.push(')');
         if let Some(ret) = &m.ret_ty {

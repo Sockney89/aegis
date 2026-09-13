@@ -389,6 +389,7 @@ impl Parser {
 
         let t = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("method name")?;
+        let ty_params = self.parse_method_ty_params()?;
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) {
@@ -426,7 +427,7 @@ impl Parser {
             });
         }
 
-        Ok(Method { id: method_id, name, params, ret_ty, body: Vec::new(), requires, ensures, line: t.line, col: t.col })
+        Ok(Method { id: method_id, name, ty_params, params, ret_ty, body: Vec::new(), requires, ensures, line: t.line, col: t.col })
     }
 
     fn parse_method(&mut self) -> Result<Method, ParseError> {
@@ -446,6 +447,7 @@ impl Parser {
 
         let t = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("method name")?;
+        let ty_params = self.parse_method_ty_params()?;
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) {
@@ -464,7 +466,25 @@ impl Parser {
         let body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
 
-        Ok(Method { id: method_id, name, params, ret_ty, body, requires, ensures, line: t.line, col: t.col })
+        Ok(Method { id: method_id, name, ty_params, params, ret_ty, body, requires, ensures, line: t.line, col: t.col })
+    }
+
+    /// L4a: generic method type parameters, e.g. the `[T]` in `fn first[T](...)`.
+    /// Empty vec when no bracket clause is present.
+    fn parse_method_ty_params(&mut self) -> Result<Vec<String>, ParseError> {
+        let mut ty_params = Vec::new();
+        if !self.check(&TokenKind::LBracket) {
+            return Ok(ty_params);
+        }
+        self.advance();
+        while !self.check(&TokenKind::RBracket) {
+            ty_params.push(self.expect_ident("type parameter")?);
+            if !self.advance_if(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBracket)?;
+        Ok(ty_params)
     }
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
@@ -1078,7 +1098,43 @@ impl Parser {
             match self.peek_kind() {
                 TokenKind::Dot => {
                     self.advance();
-                    let name = self.expect_ident("field or method name")?;
+                    let mut name = self.expect_ident("field or method name")?;
+                    // L4a: generic method call `obj.m[T1, T2](...)`. Bracket
+                    // clauses after a member are type args only when a call
+                    // follows; otherwise this is plain field indexing.
+                    if self.check(&TokenKind::LBracket) {
+                        let saved_pos = self.pos;
+                        self.advance();
+                        let mut type_args = Vec::new();
+                        let mut parse_ok = true;
+                        loop {
+                            match self.parse_type() {
+                                Ok(ty) => type_args.push(ty),
+                                Err(_) => {
+                                    parse_ok = false;
+                                    break;
+                                }
+                            }
+                            if !self.advance_if(&TokenKind::Comma) {
+                                break;
+                            }
+                        }
+                        if !self.check(&TokenKind::RBracket) {
+                            parse_ok = false;
+                        } else {
+                            self.advance();
+                        }
+                        if !parse_ok || !self.check(&TokenKind::LParen) {
+                            self.pos = saved_pos;
+                        } else {
+                            let args_str = type_args
+                                .iter()
+                                .map(|t| Parser::type_to_string(t))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            name = format!("{}[{}]", name, args_str);
+                        }
+                    }
                     if self.check(&TokenKind::LParen) {
                         self.advance();
                         let mut args = Vec::new();

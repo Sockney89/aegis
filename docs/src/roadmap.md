@@ -53,7 +53,12 @@ sum-types).
   before semantic analysis and codegen. Struct names with type arguments are
   mangled for LLVM symbols. Formatter correctly outputs generic definitions
   and instantiations. Nested generic instantiations work (e.g. `Box[Box[Int]]`).
-  Still open: generic methods, generic traits, trait bounds/constraints.
+  Generic methods (`fn first[T](self, xs: List[T]) -> T`, called as
+  `u.first[Int](xs)`) are monomorphized into concrete name variants whose
+  params, returns, and `let` annotations are type-substituted; wrong arity or
+  missing type args produce precise "no method ..." diagnostics, and composite
+  args like `identity[List[Int]]` work.
+  Still open: generic traits, trait bounds/constraints.
 - **L4b (done)** real modules: multi-file compilation (compiler accepts
   multiple .aegis files and combines them into a single program), `pub`
   visibility modifier for structs and fields (parsed, stored in AST, formatted

@@ -16,7 +16,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $entries = [ordered]@{
     "docs/src/introduction.md"   = "What Aegis is, its design principles, and current status"
     "docs/src/quickstart.md"     = "Prerequisites, building the compiler, hello world, tests"
-    "docs/src/language/grammar.md" = "Keyword set, top-level items, receivers, diagnostics"
+    "docs/src/language/grammar.md" = "Keyword set, top-level items, generics, receivers, diagnostics"
     "docs/src/language/types.md" = "Value types, the container ABI, memory and aliasing rules"
     "docs/src/language/control-flow.md" = "if/else, the single loop, match, errors-as-values"
     "docs/src/language/contracts.md" = "requires/ensures/old and runtime contract checking"
@@ -49,7 +49,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 
 ## Language
 - [docs/src/introduction.md](docs/src/introduction.md): What Aegis is, its design principles, and current status
-- [docs/src/language/grammar.md](docs/src/language/grammar.md): Keyword set, top-level items, receivers, diagnostics
+- [docs/src/language/grammar.md](docs/src/language/grammar.md): Keyword set, top-level items, generics, receivers, diagnostics
 - [docs/src/language/types.md](docs/src/language/types.md): Value types, the container ABI, memory and aliasing rules
 - [docs/src/language/control-flow.md](docs/src/language/control-flow.md): if/else, the single loop, match, errors-as-values
 - [docs/src/language/contracts.md](docs/src/language/contracts.md): requires/ensures/old and runtime contract checking

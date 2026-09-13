@@ -174,8 +174,15 @@ The small-language features users hit within minutes of real use.
       Struct names with type arguments are mangled for LLVM symbols (e.g. `Box[Int]` → `aegis.Box_Int_`).
       Formatter correctly outputs generic definitions and instantiations.
       Nested generic instantiations work (e.g. `Box[Box[Int]]`).
-      Still open: generic methods (methods with their own type parameters), generic traits,
-      trait bounds/constraints
+      - DONE (L4a): generic methods — methods with their own type parameters
+      (`fn first[T](self, xs: List[T]) -> T`). Type arguments ride inside the
+      method name at the call site (`u.first[Int](xs)`), the monomorphizer clones
+      the generic definition into a concrete name variant (substituting params,
+      return type, and `let` annotations), and codegen mangles the method name for
+      LLVM symbols. Wrong arity or missing type args fail with a precise
+      "no method '<name>' on type ..." diagnostic. Composite type args
+      (e.g. `identity[List[Int]]`) are supported.
+      Still open: generic traits, trait bounds/constraints
 - [x] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
       - DONE (L4b+L4): multi-file compilation (compiler accepts multiple .aegis files

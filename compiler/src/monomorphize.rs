@@ -21,8 +21,21 @@ struct Monomorphizer {
     /// Concrete names per generic base, so `build_concrete_program` can splice
     /// each instantiation at its generic's position and preserve module order.
     base_to_concretes: HashMap<String, Vec<String>>,
+    /// L4a: generic method definitions, keyed by base method name.
+    generic_methods: HashMap<String, GenericMethodDef>,
+    /// Concrete method clones per impl target, spliced into that impl.
+    concrete_methods: HashMap<String, Vec<Method>>,
     /// Track which instantiations we've already processed
     processed: HashSet<String>,
+}
+
+/// L4a: a generic method and the impl it is defined on, so its clones can be
+/// re-inserted at the right target.
+#[derive(Clone)]
+struct GenericMethodDef {
+    target: String,
+    ty_params: Vec<String>,
+    method: Method,
 }
 
 impl Monomorphizer {
@@ -31,12 +44,14 @@ impl Monomorphizer {
             generic_structs: HashMap::new(),
             concrete_structs: HashMap::new(),
             base_to_concretes: HashMap::new(),
+            generic_methods: HashMap::new(),
+            concrete_methods: HashMap::new(),
             processed: HashSet::new(),
         }
     }
 
     fn run(&mut self, program: &Program) -> Program {
-        // Phase 1: Collect generic struct definitions
+        // Phase 1: Collect generic struct definitions and generic methods
         self.collect_generics(program);
         
         // Phase 2: Discover all instantiations and create concrete versions
@@ -54,6 +69,20 @@ impl Monomorphizer {
                         s.name.clone(),
                         (s.ty_params.clone(), s.clone()),
                     );
+                }
+            }
+            if let Item::Impl(im) = item {
+                for m in &im.methods {
+                    if !m.ty_params.is_empty() {
+                        self.generic_methods.insert(
+                            m.name.clone(),
+                            GenericMethodDef {
+                                target: im.target.clone(),
+                                ty_params: m.ty_params.clone(),
+                                method: m.clone(),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -169,7 +198,21 @@ impl Monomorphizer {
                     self.walk_expr(arg);
                 }
             }
-            Expr::MethodCall(receiver, _, args) => {
+            Expr::MethodCall(receiver, name, args) => {
+                // L4a: a generic method call `obj.m[T1, T2](...)` carries its
+                // type args inside the method name string (like generic struct
+                // names). Clone the matching generic method definition into a
+                // concrete version for each distinct instantiation.
+                if let Some((base, type_args)) = parse_generic_name(name) {
+                    if let Some(gm) = self.generic_methods.get(&base).cloned() {
+                        if gm.ty_params.len() == type_args.len()
+                            && !self.processed.contains(name)
+                        {
+                            self.processed.insert(name.clone());
+                            self.create_concrete_method(&gm, &type_args, name);
+                        }
+                    }
+                }
                 self.walk_expr(receiver);
                 for arg in args {
                     self.walk_expr(arg);
@@ -259,6 +302,41 @@ impl Monomorphizer {
         }
     }
 
+    /// L4a: materialize one concrete instantiation of a generic method, e.g.
+    /// `first[T]` called as `first[Int]` -> a `first[Int]` method whose param
+    /// and return types (and body type annotations) have T replaced by Int.
+    fn create_concrete_method(
+        &mut self,
+        gm: &GenericMethodDef,
+        type_args: &[String],
+        concrete_name: &str,
+    ) {
+        let subst: HashMap<String, String> = gm
+            .ty_params
+            .iter()
+            .zip(type_args.iter())
+            .map(|(param, arg)| (param.clone(), arg.clone()))
+            .collect();
+
+        let mut method = gm.method.clone();
+        method.name = concrete_name.to_string();
+        method.ty_params = Vec::new();
+        for p in &mut method.params {
+            p.ty = substitute_type(&p.ty, &subst);
+        }
+        if let Some(ret) = &method.ret_ty {
+            method.ret_ty = Some(substitute_type(ret, &subst));
+        }
+        for stmt in &mut method.body {
+            substitute_stmt_types(stmt, &subst);
+        }
+
+        self.concrete_methods
+            .entry(gm.target.clone())
+            .or_default()
+            .push(method);
+    }
+
     fn build_concrete_program(&self, program: &Program) -> Program {
         let mut new_items = Vec::new();
 
@@ -280,11 +358,18 @@ impl Monomorphizer {
                     }
                 }
                 Item::Impl(impl_def) => {
-                    // For now, skip impls on generic structs
-                    // TODO: monomorphize impls too
-                    if !self.generic_structs.contains_key(&impl_def.target) {
-                        new_items.push(item.clone());
+                    // Impls on generic structs stay unsupported (L4a) — skip.
+                    if self.generic_structs.contains_key(&impl_def.target) {
+                        continue;
                     }
+                    // L4a: drop generic method definitions (only their concrete
+                    // clones are compiled) and splice in every discovered clone.
+                    let mut im = (*impl_def).clone();
+                    im.methods.retain(|m| m.ty_params.is_empty());
+                    if let Some(clones) = self.concrete_methods.get(&im.target) {
+                        im.methods.extend(clones.iter().cloned());
+                    }
+                    new_items.push(Item::Impl(im));
                 }
                 _ => {
                     new_items.push(item.clone());
@@ -354,12 +439,36 @@ fn split_type_args(s: &str) -> Vec<String> {
     args
 }
 
+/// Rebuild a structured `Type` from a substitution string. Built-in generic
+/// names (`List[Int]`, `Option[String]`) map back to their structured AST
+/// nodes; user generic names (`Box[Int]`) stay flat named refs.
+fn name_to_type(s: &str) -> Type {
+    let open = match s.find('[') {
+        Some(i) => i,
+        None => return Type::Named(s.to_string()),
+    };
+    let close = s.rfind(']').unwrap_or(s.len() - 1);
+    if open + 1 >= close {
+        return Type::Named(s.to_string());
+    }
+    let base = &s[..open];
+    let args_str = &s[open + 1..close];
+    let args = split_type_args(args_str);
+    match (base, args.len()) {
+        ("Option", 1) => Type::Option(Box::new(name_to_type(&args[0]))),
+        ("List", 1) => Type::List(Box::new(name_to_type(&args[0]))),
+        ("Map", 2) => Type::Map(Box::new(name_to_type(&args[0])), Box::new(name_to_type(&args[1]))),
+        ("Result", 2) => Type::Result(Box::new(name_to_type(&args[0])), Box::new(name_to_type(&args[1]))),
+        _ => Type::Named(s.to_string()),
+    }
+}
+
 /// Substitute type parameters in a type using the substitution map
 fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Type {
     match ty {
         Type::Named(name) => {
             if let Some(replacement) = subst.get(name) {
-                Type::Named(replacement.clone())
+                name_to_type(replacement)
             } else {
                 ty.clone()
             }
@@ -378,5 +487,106 @@ fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Type {
             params.iter().map(|p| substitute_type(p, subst)).collect(),
             Box::new(substitute_type(ret, subst)),
         ),
+    }
+}
+
+/// Substitute generic-method type parameters in a statement's type
+/// annotations (`let x: T = ...`), recursing into nested statements.
+fn substitute_stmt_types(stmt: &mut Stmt, subst: &HashMap<String, String>) {
+    match stmt {
+        Stmt::Let(l) => {
+            if let Some(ty) = &l.ty {
+                l.ty = Some(substitute_type(ty, subst));
+            }
+        }
+        Stmt::Assign(_) => {}
+        Stmt::Return(e, _, _, _) => {
+            if let Some(e) = e {
+                substitute_expr_types(e, subst);
+            }
+        }
+        Stmt::Expr(e, _, _, _) => substitute_expr_types(e, subst),
+        Stmt::If(i) => {
+            substitute_expr_types(&mut i.condition, subst);
+            for s in &mut i.then_body {
+                substitute_stmt_types(s, subst);
+            }
+            if let Some(else_body) = &mut i.else_body {
+                for s in else_body {
+                    substitute_stmt_types(s, subst);
+                }
+            }
+        }
+        Stmt::Loop(l) => {
+            if let Some(iter) = &mut l.iterable {
+                substitute_expr_types(iter, subst);
+            }
+            for s in &mut l.body {
+                substitute_stmt_types(s, subst);
+            }
+        }
+        Stmt::Match(m) => {
+            substitute_expr_types(&mut m.value, subst);
+            for arm in &mut m.arms {
+                for s in &mut arm.body {
+                    substitute_stmt_types(s, subst);
+                }
+            }
+        }
+        Stmt::On(o) => {
+            substitute_expr_types(&mut o.event, subst);
+            for s in &mut o.body {
+                substitute_stmt_types(s, subst);
+            }
+        }
+        Stmt::Emit(e) => {
+            substitute_expr_types(&mut e.event, subst);
+            if let Some(delay) = &mut e.delay {
+                substitute_expr_types(delay, subst);
+            }
+        }
+        Stmt::Transition(e) => substitute_expr_types(e, subst),
+        Stmt::Break | Stmt::Continue => {}
+    }
+}
+
+fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
+    let children: Vec<&mut Expr> = match expr {
+        Expr::Spawn(inner) => vec![&mut **inner],
+        Expr::StructInit(_, fields) => fields.iter_mut().map(|(_, v)| v).collect(),
+        Expr::Binary(_, l, r) => vec![&mut **l, &mut **r],
+        Expr::Unary(_, e) => vec![&mut **e],
+        Expr::Call(callee, args) => {
+            let mut v = vec![&mut **callee];
+            v.extend(args.iter_mut());
+            v
+        }
+        Expr::MethodCall(receiver, _, args) => {
+            let mut v = vec![&mut **receiver];
+            v.extend(args.iter_mut());
+            v
+        }
+        Expr::Field(base, _) => vec![&mut **base],
+        Expr::Index(base, idx) => vec![&mut **base, &mut **idx],
+        Expr::List(elements) => elements.iter_mut().collect(),
+        Expr::Map(pairs) => pairs.iter_mut().map(|(_, v)| v).collect(),
+        Expr::Old(e) => vec![&mut **e],
+        Expr::Ok(Some(e)) | Expr::Err(Some(e)) | Expr::Some(Some(e)) => vec![&mut **e],
+        Expr::Try(e) => vec![&mut **e],
+        Expr::Range(lo, hi) => vec![&mut **lo, &mut **hi],
+        Expr::Lambda(l) => match &mut l.body {
+            LambdaBody::Expr(e) => vec![&mut **e],
+            LambdaBody::Block(stmts) => {
+                for s in stmts {
+                    substitute_stmt_types(s, subst);
+                }
+                vec![]
+            }
+        },
+        Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
+        | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => vec![],
+    };
+    for child in children {
+        substitute_expr_types(child, subst);
     }
 }

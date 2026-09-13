@@ -169,6 +169,10 @@ pub struct TraitDef {
 pub struct Method {
     pub id: NodeId,
     pub name: String,
+    /// L4a: type parameters for generic methods, e.g. `fn first[T](self, xs: List[T])`.
+    /// Empty for non-generic methods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ty_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret_ty: Option<Type>,
     pub body: Vec<Stmt>,

@@ -950,7 +950,7 @@ block_terminated: false,
     /// (in this or a later impl block) can already call it by name.
     fn declare_method(&mut self, im: &'p ImplDef, m: &'p Method) -> Result<(), String> {
         let struct_name = im.target.clone();
-        let base = format!("aegis_{}_{}", mangle_name(&struct_name), m.name);
+        let base = format!("aegis_{}_{}", mangle_name(&struct_name), mangle_name(&m.name));
         let mut fn_name = base.clone();
         let mut n = 0;
         while self.module.get_function(&fn_name).is_some() {
@@ -1420,7 +1420,15 @@ block_terminated: false,
         for stmt in stmts {
             match stmt {
                 Stmt::Let(ls) => {
-                    let (val, rt) = self.lower_expr(&ls.value)?;
+                    let (val, mut rt) = self.lower_expr(&ls.value)?;
+                    // An empty literal carries no element type; the annotation
+                    // does. Record the annotation's type for shape-sensitive
+                    // methods (append/contains/...).
+                    if matches!(&rt, RType::List(e) if **e == RType::Empty) {
+                        if let Some(ann) = &ls.ty {
+                            rt = self.rtype_of(ann, None);
+                        }
+                    }
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
                     if Self::container_ty(&rt) || matches!(rt, RType::Func(_, _)) {

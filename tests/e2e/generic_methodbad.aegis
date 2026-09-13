@@ -1,0 +1,30 @@
+// L4a negative: a generic method is only cloned at the exact type-argument
+// arity it was defined with. Wrong arity (or no args at all) must fail.
+
+struct Util {}
+
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let u = Util {}
+        let xs = [1, 2, 3]
+        self.expect(u.first[Int, String](xs) == 1)
+        self.expect(u.identity(xs).length() == 3)
+        return 0
+    }
+}

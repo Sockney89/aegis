@@ -163,6 +163,50 @@ fn parses_loop_variants() {
 }
 
 #[test]
+fn parses_generic_method_def_and_bracketed_call() {
+    let program = parse_source(
+        "impl Util {\n\
+             fn identity[T](self, x: T) -> T {\n\
+                 return x\n\
+             }\n\
+             fn make[T](self, a: T, b: T) -> List[T] {\n\
+                 return [a, b]\n\
+             }\n\
+         }\n\
+         impl S {\n\
+             fn f(mut self) {\n\
+                 let u = Util {}\n\
+                 let r = u.identity[Int](42)\n\
+                 let xs = u.make[String](\"a\", \"b\")\n\
+                 let f = xs[0]\n\
+             }\n\
+         }\n",
+    );
+    assert_eq!(program.items.len(), 2);
+    let crate::ast::Item::Impl(util_impl) = &program.items[0] else {
+        panic!("expected impl");
+    };
+    assert_eq!(util_impl.methods[0].ty_params, vec!["T".to_string()]);
+    assert_eq!(
+        util_impl.methods[1].ty_params,
+        vec!["T".to_string()]
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[1] else {
+        panic!("expected impl");
+    };
+    let mut bracketed = Vec::new();
+    for stmt in &imp.methods[0].body {
+        if let crate::ast::Stmt::Let(l) = stmt {
+            if let crate::ast::Expr::MethodCall(_, ref name, _) = l.value {
+                bracketed.push(name.clone());
+            }
+        }
+    }
+    assert!(bracketed.iter().any(|n| n == "identity[Int]"));
+    assert!(bracketed.iter().any(|n| n == "make[String]"));
+}
+
+#[test]
 fn requires_semicolons_are_not_needed() {
     let program = parse_source(
         "impl S {\n\

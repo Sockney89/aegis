@@ -1259,3 +1259,101 @@ impl S {
         diags
     );
 }
+
+fn analyze_mono(src: &str) -> Vec<(String, String)> {
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse_program().expect("parsing failed");
+    let program = crate::monomorphize::monomorphize(&program);
+    let mut analyzer = Analyzer::new();
+    analyzer.check_program(&program);
+    analyzer
+        .diagnostics
+        .iter()
+        .map(|d| (d.category.to_string(), d.message.clone(), d.line, d.col))
+        .map(|(c, m, _, _)| (c, m))
+        .collect()
+}
+
+#[test]
+fn accepts_generic_methods_after_monomorphization() {
+    let src = r#"
+struct Util { }
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let u = Util {}
+        let r = u.identity[Int](42)
+        let xs: List[Int] = [1, 2]
+        let f = u.first[Int](xs)
+        return r + f
+    }
+}
+"#;
+    let diags = analyze_mono(src);
+    assert!(diags.is_empty(), "{:?}", diags);
+}
+
+#[test]
+fn rejects_generic_method_called_with_wrong_arity() {
+    let src = r#"
+struct Util { }
+impl Util {
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let u = Util {}
+        let xs: List[Int] = [1, 2]
+        return u.first[Int, String](xs)
+    }
+}
+"#;
+    let diags = analyze_mono(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "name" && m.contains("no method 'first[Int, String]'") && m.contains("Util")),
+        "wrong arity must not clone a method: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_generic_method_call_without_type_args() {
+    let src = r#"
+struct Util { }
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let u = Util {}
+        return u.identity(42)
+    }
+}
+"#;
+    let diags = analyze_mono(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "name" && m.contains("no method 'identity'") && m.contains("Util")),
+        "no type args must not clone a method: {:?}",
+        diags
+    );
+}

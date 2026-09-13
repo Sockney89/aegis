@@ -73,6 +73,35 @@ concrete struct with the type parameters substituted. For example, `Box[Int]`
 becomes a struct with `value: Int`, and `Box[String]` becomes a separate
 struct with `value: String`.
 
+## Generic methods
+
+Methods can declare their own type parameters, independent of the receiver:
+
+```
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+}
+```
+
+Call them with explicit type arguments that ride inside the method name:
+
+```
+let v = u.identity[Int](42)
+let head = u.first[String](["a", "b", "c"])
+let nested = u.identity[List[Int]](xs)
+```
+
+The monomorphizer clones the generic definition into a concrete method per
+distinct call-site instantiation, substituting type parameters in the
+parameters, return type, and `let` annotations. Calling with the wrong number
+of type arguments (or none at all) errors with
+`no method '<name>' on type <Receiver>`.
+
 ## Visibility
 
 Structs and fields can be marked as `pub` (public) or left private (default):

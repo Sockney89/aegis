@@ -238,6 +238,16 @@ run_ok run-builtin "$builtinExe"
 echo "ok: builtin suite"
 must_not_compile builtinbad "$root/tests/e2e/builtinbad.aegis" --emit-obj "$tmp/builtinbad.o"
 
+# --- L4a generic methods: type args in the method name, monomorphized clones ---
+gmSuite="$root/tests/e2e/generic_method_suite.aegis"
+gmExe="$tmp/genericmethod"
+rm -f "$gmExe"
+run_ok compile-genericmethod "$compiler" "$gmSuite" --main Suite::run --emit-exe "$gmExe"
+run_ok run-genericmethod "$gmExe"
+[ "$(out_of run-genericmethod)" = "generic methods suite OK" ] || die "genericmethod unexpected output: $(out_of run-genericmethod)"
+echo "ok: generic methods suite"
+must_not_compile genericmethodbad "$root/tests/e2e/generic_methodbad.aegis" --emit-obj "$tmp/genericmethodbad.o"
+
 stackStdlib="$root/stdlib/stack.aegis"
 run_ok compile-stackstd "$compiler" "$stackStdlib" --emit-obj "$tmp/stack_std.o"
 cat "$stackStdlib" "$root/tests/e2e/stack_suite.aegis" >"$tmp/stack_combined.aegis"
@@ -392,4 +402,4 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"

@@ -1,0 +1,51 @@
+struct Util {}
+
+impl Util {
+    fn identity[T](self, x: T) -> T {
+        return x
+    }
+
+    fn first[T](self, xs: List[T]) -> T {
+        return xs[0]
+    }
+
+    fn make_list[T](self, a: T, b: T) -> List[T] {
+        let mut out: List[T] = []
+        out.append(a)
+        out.append(b)
+        return out
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let u = Util {}
+        self.expect(u.identity[Int](42) == 42)
+        self.expect(u.identity[String]("hi") == "hi")
+
+        let xs: List[Int] = [10, 20, 30]
+        self.expect(u.first[Int](xs) == 10)
+
+        let ws = ["a", "b", "c"]
+        self.expect(u.first[String](ws) == "a")
+
+        let m1 = u.make_list[Int](1, 2)
+        self.expect(m1.length() == 2)
+        self.expect(m1[0] == 1 && m1[1] == 2)
+
+        let m2 = u.make_list[String]("x", "y")
+        self.expect(m2.length() == 2)
+
+        let nested = u.identity[List[Int]](m1)
+        self.expect(nested.length() == 2)
+
+        println("generic methods suite OK")
+        return 0
+    }
+}
