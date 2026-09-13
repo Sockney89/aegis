@@ -165,7 +165,13 @@ The small-language features users hit within minutes of real use.
       pointer from the vtable and calls it indirectly with the object pointer.
       Trait references are passed as pointers to `{ object_ptr, vtable_ptr }`
       structs. Demo in `tests/e2e/trait_objects_suite.aegis`.
-      Still open: contract-strength subsumption between spec and impl clauses
+      — DONE (L3): contract-strength subsumption — impl contracts must subsume
+      trait contracts: `requires` clauses must be weaker or equal (accept at least
+      as many inputs), `ensures` clauses must be stronger or equal (guarantee at
+      least as much). The checker handles syntactic equality, boolean literals,
+      and inequality comparisons (`>=`, `<=`, `>`, `<`) with integer constants
+      (including negative numbers). Demo in `tests/e2e/contract_subsumption_suite.aegis`
+      and negative in `contract_subsumptionbad.aegis`.
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
       - **met**: every stdlib module is exercised by a self-checked suite running in
       CI; `tests/e2e/pipeline_suite.aegis` chains filter -> map (scalar capture) ->

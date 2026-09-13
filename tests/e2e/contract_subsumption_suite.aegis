@@ -1,0 +1,113 @@
+// L3: Contract-strength subsumption tests.
+// Tests that impl contracts properly subsume trait contracts:
+// - requires: impl's precondition must be weaker or equal
+// - ensures: impl's postcondition must be stronger or equal
+
+trait Calculator {
+    requires self.value >= 0
+    ensures self.value >= 0
+    fn compute(mut self, x: Int) -> Int
+}
+
+// Valid: identical contracts (syntactic equality)
+struct BasicCalc {
+    mut value: Int
+}
+
+impl Calculator for BasicCalc {
+    requires self.value >= 0
+    ensures self.value >= 0
+    fn compute(mut self, x: Int) -> Int {
+        self.value = self.value + x
+        return self.value
+    }
+}
+
+// Valid: weaker requires (accepts more inputs)
+// Trait requires value >= 0, impl requires value >= -10 (weaker)
+struct LenientCalc {
+    mut value: Int
+}
+
+impl Calculator for LenientCalc {
+    requires self.value >= -10
+    ensures self.value >= 0
+    fn compute(mut self, x: Int) -> Int {
+        if self.value < 0 {
+            self.value = 0
+        }
+        self.value = self.value + x
+        return self.value
+    }
+}
+
+// Valid: stronger ensures (guarantees more)
+// Trait ensures value >= 0, impl ensures value >= 10 (stronger)
+struct StrictCalc {
+    mut value: Int
+}
+
+impl Calculator for StrictCalc {
+    requires self.value >= 0
+    ensures self.value >= 10
+    fn compute(mut self, x: Int) -> Int {
+        self.value = self.value + x
+        if self.value < 10 {
+            self.value = 10
+        }
+        return self.value
+    }
+}
+
+// Valid: both weaker requires and stronger ensures
+struct RobustCalc {
+    mut value: Int
+}
+
+impl Calculator for RobustCalc {
+    requires self.value >= -100
+    ensures self.value >= 100
+    fn compute(mut self, x: Int) -> Int {
+        if self.value < 0 {
+            self.value = 0
+        }
+        self.value = self.value + x
+        while self.value < 100 {
+            self.value = self.value + 1
+        }
+        return self.value
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let mut basic = BasicCalc { value: 5 }
+        let r1 = basic.compute(10)
+        if r1 != 15 {
+            return 1
+        }
+
+        let mut lenient = LenientCalc { value: -5 }
+        let r2 = lenient.compute(10)
+        if r2 != 10 {
+            return 2
+        }
+
+        let mut strict = StrictCalc { value: 5 }
+        let r3 = strict.compute(2)
+        if r3 != 10 {
+            return 3
+        }
+
+        let mut robust = RobustCalc { value: -50 }
+        let r4 = robust.compute(10)
+        if r4 != 100 {
+            return 4
+        }
+
+        println("contract subsumption suite OK")
+        return 0
+    }
+}

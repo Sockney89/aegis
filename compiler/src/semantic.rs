@@ -82,6 +82,123 @@ impl RType {
     }
 }
 
+/// L3: Check if one contract expression subsumes another.
+/// For `requires`: impl's requires should be weaker or equal (accepts at least as many inputs)
+/// For `ensures`: impl's ensures should be stronger or equal (guarantees at least as much)
+/// Returns true if `impl_expr` subsumes `trait_expr` for the given contract kind.
+fn contract_subsumes(
+    trait_expr: &Expr,
+    impl_expr: &Expr,
+    is_requires: bool,
+) -> bool {
+    // Syntactic equality is always sufficient
+    if trait_expr == impl_expr {
+        return true;
+    }
+
+    // Special cases for boolean literals
+    match (trait_expr, impl_expr) {
+        // For requires: `true` is the weakest precondition (accepts everything)
+        // So if impl requires `true`, it subsumes any trait requires
+        (Expr::Bool(true), _) if is_requires => true,
+        // If trait requires `true` but impl requires something else, impl is stronger (not subsumed)
+        (_, Expr::Bool(true)) if is_requires => false,
+
+        // For ensures: `false` is the strongest postcondition (guarantees nothing, but if it holds, anything follows)
+        // Actually, `false` as an ensures means the method never returns normally
+        // If impl ensures `false`, it subsumes any trait ensures (stronger guarantee: never returns)
+        (Expr::Bool(false), _) if !is_requires => true,
+        // If trait ensures `false` but impl ensures something else, impl is weaker (not subsumed)
+        (_, Expr::Bool(false)) if !is_requires => false,
+
+        // For requires: if impl requires `false`, it's stronger (accepts nothing)
+        // This does NOT subsume a trait requires that accepts more
+        (Expr::Bool(false), _) if is_requires => false,
+        // If trait requires `false` but impl requires `true`, impl is weaker (subsumed)
+        (Expr::Bool(false), Expr::Bool(true)) if is_requires => true,
+
+        // For ensures: if impl ensures `true`, it's weaker (guarantees less)
+        // This does NOT subsume a trait ensures that guarantees more
+        (_, Expr::Bool(true)) if !is_requires => false,
+        // If trait ensures `true` (no guarantee), any impl ensures subsumes it
+        (Expr::Bool(true), _) if !is_requires => true,
+
+        // Handle inequality comparisons: x >= a vs x >= b
+        // For requires: x >= a subsumes x >= b if a <= b (weaker precondition)
+        // For ensures: x >= a subsumes x >= b if a >= b (stronger postcondition)
+        (
+            Expr::Binary(op1, left1, right1),
+            Expr::Binary(op2, left2, right2),
+        ) if op1 == op2 && left1 == left2 => {
+            // Same operator and left operand, compare right operands
+            // Extract integer values, handling negative numbers (Unary(Neg, Int(n)))
+            let extract_int = |e: &Expr| -> Option<i64> {
+                match e {
+                    Expr::Int(n) => Some(*n),
+                    Expr::Unary(UnaryOp::Neg, inner) => {
+                        if let Expr::Int(n) = &**inner {
+                            Some(-n)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            };
+
+            if let (Some(a), Some(b)) = (extract_int(right1), extract_int(right2)) {
+                match op1 {
+                    BinaryOp::Gte => {
+                        // x >= a vs x >= b
+                        if is_requires {
+                            // For requires: impl's x >= b should be weaker, so b <= a
+                            b <= a
+                        } else {
+                            // For ensures: impl's x >= b should be stronger, so b >= a
+                            b >= a
+                        }
+                    }
+                    BinaryOp::Lte => {
+                        // x <= a vs x <= b
+                        if is_requires {
+                            // For requires: impl's x <= b should be weaker, so b >= a
+                            b >= a
+                        } else {
+                            // For ensures: impl's x <= b should be stronger, so b <= a
+                            b <= a
+                        }
+                    }
+                    BinaryOp::Gt => {
+                        // x > a vs x > b
+                        if is_requires {
+                            // For requires: impl's x > b should be weaker, so b < a
+                            b < a
+                        } else {
+                            // For ensures: impl's x > b should be stronger, so b > a
+                            b > a
+                        }
+                    }
+                    BinaryOp::Lt => {
+                        // x < a vs x < b
+                        if is_requires {
+                            // For requires: impl's x < b should be weaker, so b > a
+                            b > a
+                        } else {
+                            // For ensures: impl's x < b should be stronger, so b < a
+                            b < a
+                        }
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct StructInfo {
@@ -707,11 +824,25 @@ impl Analyzer {
                     None,
                 ));
             }
-            // L3e: the trait's contracts are the behavioral spec — each impl
+            // L3: the trait's contracts are the behavioral spec — each impl
             // method must redeclare the requires/ensures clauses it agrees to
-            // honour (strength subsumption between the two clauses is future
-            // work; the impl's own clauses are the ones compiled and run).
-            if tm.requires.is_some() && im_m.requires.is_none() {
+            // honour. The impl's contracts must subsume the trait's:
+            // - requires: impl's precondition must be weaker or equal (accepts at least as many inputs)
+            // - ensures: impl's postcondition must be stronger or equal (guarantees at least as much)
+            if let (Some(trait_req), Some(impl_req)) = (&tm.requires, &im_m.requires) {
+                if !contract_subsumes(trait_req, impl_req, true) {
+                    self.diagnostics.push(Diag::new(
+                        "contract",
+                        format!(
+                            "impl of trait '{}' method '{}' requires clause does not subsume trait's requires (impl must be weaker or equal)",
+                            tname, tm.name
+                        ),
+                        im_m.line,
+                        im_m.col,
+                        None,
+                    ));
+                }
+            } else if tm.requires.is_some() && im_m.requires.is_none() {
                 self.diagnostics.push(Diag::new(
                     "contract",
                     format!(
@@ -723,7 +854,20 @@ impl Analyzer {
                     None,
                 ));
             }
-            if tm.ensures.is_some() && im_m.ensures.is_none() {
+            if let (Some(trait_ens), Some(impl_ens)) = (&tm.ensures, &im_m.ensures) {
+                if !contract_subsumes(trait_ens, impl_ens, false) {
+                    self.diagnostics.push(Diag::new(
+                        "contract",
+                        format!(
+                            "impl of trait '{}' method '{}' ensures clause does not subsume trait's ensures (impl must be stronger or equal)",
+                            tname, tm.name
+                        ),
+                        im_m.line,
+                        im_m.col,
+                        None,
+                    ));
+                }
+            } else if tm.ensures.is_some() && im_m.ensures.is_none() {
                 self.diagnostics.push(Diag::new(
                     "contract",
                     format!(

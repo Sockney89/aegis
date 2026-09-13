@@ -1,0 +1,39 @@
+// L3: Negative tests for contract-strength subsumption.
+// These should fail to compile because the impl contracts do not subsume the trait contracts.
+
+trait Validator {
+    requires self.threshold > 0
+    ensures self.threshold > 0
+    fn validate(mut self, x: Int) -> Bool
+}
+
+// Invalid: stronger requires (accepts fewer inputs than trait)
+// Trait requires threshold > 0, impl requires threshold > 100 (stronger, not subsumed)
+struct OverlyStrictValidator {
+    mut threshold: Int
+}
+
+impl Validator for OverlyStrictValidator {
+    requires self.threshold > 100
+    ensures self.threshold > 0
+    fn validate(mut self, x: Int) -> Bool {
+        return x > self.threshold
+    }
+}
+
+// Invalid: weaker ensures (guarantees less than trait)
+// Trait ensures threshold > 0, impl ensures threshold > -1 (weaker, not subsumed)
+struct LaxValidator {
+    mut threshold: Int
+}
+
+impl Validator for LaxValidator {
+    requires self.threshold > 0
+    ensures self.threshold > -1
+    fn validate(mut self, x: Int) -> Bool {
+        if self.threshold <= 0 {
+            self.threshold = 0
+        }
+        return x > self.threshold
+    }
+}
