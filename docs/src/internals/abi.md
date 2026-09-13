@@ -38,6 +38,12 @@ Modifying or allocating strings needs C-level work:
 | `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
 | `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
 | `aegis_list_join(list, sep)` | -> char* | join elements into a string |
+| `aegis_str_to_upper(str)` | -> char* | ASCII uppercase copy |
+| `aegis_str_to_lower(str)` | -> char* | ASCII lowercase copy |
+| `aegis_str_repeat(str, n)` | -> char* | repeated string (fresh) |
+| `aegis_list_contains(list, v)` | -> i64 0/1 | membership probe |
+| `aegis_list_index_of(list, v)` | -> i64 | first match index, -1 absent |
+| `aegis_list_reverse(list)` | -> list handle | fresh reversed copy |
 
 `aegis_str_split` reuses the container helpers (`aegis_list_alloc(0)` +
 `aegis_list_append`), and the compiler wraps the returned handle back into an

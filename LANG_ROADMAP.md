@@ -133,7 +133,17 @@ The small-language features users hit within minutes of real use.
       suite (`set_suite.aegis`, `queue_suite.aegis`) + `mapremovebad` negative.
       Self-checked stdlib suites are also wired into CI as a formal step:
       `.github/workflows/ci.yml` runs the whole `tests/e2e.ps1` gate.
-      Still open: more builtin methods
+      — PARTIAL (L3f): more sealed-builtin stdlib methods land: list
+      membership/shape `contains(x)` (Bool), `index_of(x)` (Int, -1 when
+      absent) and `reverse()` (fresh reversed List) via runtime
+      `aegis_list_contains`/`aegis_list_index_of`/`aegis_list_reverse`;
+      string case + repetition `to_upper()`/`to_lower()` (ASCII) and
+      `repeat(n)` (Int count) via `aegis_str_to_upper`/`aegis_str_to_lower`/
+      `aegis_str_repeat`. Semantic arg validation matches element/count
+      types (`contains element must be Int, got Str`); negatives in
+      `tests/e2e/builtinbad.aegis` + `semantic_tests`. Verified by
+      `tests/e2e/builtin_suite.aegis`.
+      Still open: more builtin/collection methods
 - [~] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
       — PARTIAL (L3e): `trait Name { fn ... }` declarations (method signatures +

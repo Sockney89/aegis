@@ -3641,6 +3641,54 @@ block_terminated: false,
                 let v = self.make_list_value(handle, len, &RType::Str)?;
                 return Ok((v, RType::List(Box::new(RType::Str))));
             }
+            // L3: string case mapping and repetition (both fresh buffers).
+            (RType::Str, "to_upper") | (RType::Str, "to_lower") => {
+                let helper = if name == "to_upper" {
+                    "aegis_str_to_upper"
+                } else {
+                    "aegis_str_to_lower"
+                };
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let f = self.ensure_function(
+                    helper,
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into()], "case")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
+            (RType::Str, "repeat") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: repeat needs a count argument"));
+                };
+                let (n, nt) = self.lower_expr(arg)?;
+                if nt != RType::Int {
+                    return Err(format!("codegen: repeat count must be an Int, got {:?}", nt));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_repeat",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        n.get_type().into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), n.into()], "repeat")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
             // L3b: floor/sqrt can't be expressed in Aegis, so they dispatch to
             // runtime helpers; abs/min/max are real `impl Float` methods.
             (RType::Float, "floor") => {
@@ -3756,6 +3804,114 @@ block_terminated: false,
                     .unwrap_basic();
                 let v = self.from_slot64(r, &*elem)?;
                 return Ok((v, (*elem).clone()));
+            }
+            (RType::List(elem), "contains") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: contains needs one argument"));
+                };
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (av, art) = self.lower_expr(arg)?;
+                if art != *elem {
+                    return Err(format!(
+                        "codegen: contains type mismatch ({:?} vs {:?})",
+                        art, elem
+                    ));
+                }
+                let sv = self.to_slot64(av, &art)?;
+                let f = self.ensure_function(
+                    "aegis_list_contains",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        sv.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into(), sv.into()], "contains")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let b = self
+                    .builder
+                    .build_int_truncate(r.into_int_value(), self.ctx.bool_type(), "b")
+                    .map_err(|e| e.to_string())?;
+                return Ok((b.into(), RType::Bool));
+            }
+            (RType::List(elem), "index_of") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: index_of needs one argument"));
+                };
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (av, art) = self.lower_expr(arg)?;
+                if art != *elem {
+                    return Err(format!(
+                        "codegen: index_of type mismatch ({:?} vs {:?})",
+                        art, elem
+                    ));
+                }
+                let sv = self.to_slot64(av, &art)?;
+                let f = self.ensure_function(
+                    "aegis_list_index_of",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        sv.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[runtime.into(), sv.into()], "index_of")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::List(elem), "reverse") => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let len = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 0, "l.len")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let f = self.ensure_function(
+                    "aegis_list_reverse",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[runtime.into()], "reverse")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let v = self.make_list_value(handle, len, &elem)?;
+                return Ok((v, RType::List(elem)));
             }
             (RType::List(elem), "map") => {
                 return self.lower_hof_map(base_ptr, (*elem).clone(), args);

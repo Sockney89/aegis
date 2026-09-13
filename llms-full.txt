@@ -94,8 +94,9 @@ bash e2e.sh            # Linux end-to-end (needs clang + lld)
 The "stdlib" has two layers:
 
 1. **Compiler builtins** - methods the compiler lowers directly to LLVM
-   (`String.length`, `String.split/join/trim`, `List.map/filter/fold/sort/
-   append/pop/length`, `Map.length/contains/insert`,
+   (`String.length`, `String.split/join/trim`, `String.to_upper/to_lower/
+   repeat`, `List.map/filter/fold/sort/append/pop/length/contains/index_of/
+   reverse`, `Map.length/contains/insert`,
    `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
 2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
    (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`;
@@ -621,12 +622,17 @@ string. `+` concatenates; `==` / `!=` compare by content.
 | `length()` | `Int` | byte length |
 | `trim()` | `Str` | new string with leading/trailing ASCII whitespace removed |
 | `split(delim)` | `List[Str]` | split on a delimiter; empty delim => one whole-string piece; `""` => one empty piece |
+| `to_upper()` | `Str` | ASCII uppercase mapping (fresh copy) |
+| `to_lower()` | `Str` | ASCII lowercase mapping (fresh copy) |
+| `repeat(n)` | `Str` | the string repeated `n` times; empty when `n <= 0` |
 
 ```aegis
 let s = "  a,b,c  "
 let t = s.trim()            // "a,b,c"
 let parts = t.split(",")    // List[Str] ["a","b","c"]
 let joined = parts.join("|") // "a|b|c"
+let up = "abc".to_upper()   // "ABC"
+let bang = "ha".repeat(3)   // "hahaha"
 ```
 
 `trim`/`split` allocate: `trim` returns a `Str`, `split` returns a
@@ -669,6 +675,9 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 | `insert(idx, v)` | `mut` list | - | insert at index |
 | `get(idx)` | - | element | `xs[idx]` indexing is equivalent |
 | `pop()` | `mut` list | element | remove + return the last element |
+| `contains(x)` | - | `Bool` | whether an element equal to `x` is present |
+| `index_of(x)` | - | `Int` | index of first match, `-1` when absent |
+| `reverse()` | - | `List[T]` | fresh reversed copy (original untouched) |
 | `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
 | `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
 | `fold(init, f)` | - | `B` | left fold |
@@ -858,6 +867,12 @@ Modifying or allocating strings needs C-level work:
 | `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
 | `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
 | `aegis_list_join(list, sep)` | -> char* | join elements into a string |
+| `aegis_str_to_upper(str)` | -> char* | ASCII uppercase copy |
+| `aegis_str_to_lower(str)` | -> char* | ASCII lowercase copy |
+| `aegis_str_repeat(str, n)` | -> char* | repeated string (fresh) |
+| `aegis_list_contains(list, v)` | -> i64 0/1 | membership probe |
+| `aegis_list_index_of(list, v)` | -> i64 | first match index, -1 absent |
+| `aegis_list_reverse(list)` | -> list handle | fresh reversed copy |
 
 `aegis_str_split` reuses the container helpers (`aegis_list_alloc(0)` +
 `aegis_list_append`), and the compiler wraps the returned handle back into an
@@ -909,6 +924,10 @@ sum-types).
   presence, signature equality, and contract declaration (the trait's
   `requires`/`ensures` are the behavioral spec). Calls dispatch statically on
   the receiver's concrete type — no trait objects yet.
+- **L3f (done)** more sealed-builtin stdlib methods: `List.contains(x)`,
+  `List.index_of(x)`, `List.reverse()`, `String.to_upper()`, `String.to_lower()`,
+  `String.repeat(n)` with semantic arg validation and a self-checked
+  `tests/e2e/builtin_suite.aegis` (+ `builtinbad` negative).
 - **L3 gate (met)** every stdlib module is exercised by a self-checked suite
   running in CI; `tests/e2e/pipeline_suite.aegis` runs a filter -> map -> fold
   pipeline through `List` and threads the result through `Set`/`Queue`/`Stack`

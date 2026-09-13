@@ -228,6 +228,16 @@ run_ok run-str "$strExe"
 [ "$(out_of run-str)" = "strutils stdlib suite OK" ] || die "strutils unexpected output: $(out_of run-str)"
 echo "ok: strutils suite"
 
+# --- L3f sealed-builtin stdlib methods: List membership/shape + String case/repeat ---
+builtinSuite="$root/tests/e2e/builtin_suite.aegis"
+builtinExe="$tmp/builtin"
+rm -f "$builtinExe"
+run_ok compile-builtin "$compiler" "$builtinSuite" --main Suite::run --emit-exe "$builtinExe"
+run_ok run-builtin "$builtinExe"
+[ "$(out_of run-builtin)" = "builtin stdlib suite OK" ] || die "builtin unexpected output: $(out_of run-builtin)"
+echo "ok: builtin suite"
+must_not_compile builtinbad "$root/tests/e2e/builtinbad.aegis" --emit-obj "$tmp/builtinbad.o"
+
 stackStdlib="$root/stdlib/stack.aegis"
 run_ok compile-stackstd "$compiler" "$stackStdlib" --emit-obj "$tmp/stack_std.o"
 cat "$stackStdlib" "$root/tests/e2e/stack_suite.aegis" >"$tmp/stack_combined.aegis"
@@ -382,4 +392,4 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"

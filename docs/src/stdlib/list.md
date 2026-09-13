@@ -12,6 +12,9 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 | `insert(idx, v)` | `mut` list | - | insert at index |
 | `get(idx)` | - | element | `xs[idx]` indexing is equivalent |
 | `pop()` | `mut` list | element | remove + return the last element |
+| `contains(x)` | - | `Bool` | whether an element equal to `x` is present |
+| `index_of(x)` | - | `Int` | index of first match, `-1` when absent |
+| `reverse()` | - | `List[T]` | fresh reversed copy (original untouched) |
 | `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
 | `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
 | `fold(init, f)` | - | `B` | left fold |

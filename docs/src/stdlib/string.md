@@ -10,12 +10,17 @@ string. `+` concatenates; `==` / `!=` compare by content.
 | `length()` | `Int` | byte length |
 | `trim()` | `Str` | new string with leading/trailing ASCII whitespace removed |
 | `split(delim)` | `List[Str]` | split on a delimiter; empty delim => one whole-string piece; `""` => one empty piece |
+| `to_upper()` | `Str` | ASCII uppercase mapping (fresh copy) |
+| `to_lower()` | `Str` | ASCII lowercase mapping (fresh copy) |
+| `repeat(n)` | `Str` | the string repeated `n` times; empty when `n <= 0` |
 
 ```aegis
 let s = "  a,b,c  "
 let t = s.trim()            // "a,b,c"
 let parts = t.split(",")    // List[Str] ["a","b","c"]
 let joined = parts.join("|") // "a|b|c"
+let up = "abc".to_upper()   // "ABC"
+let bang = "ha".repeat(3)   // "hahaha"
 ```
 
 `trim`/`split` allocate: `trim` returns a `Str`, `split` returns a

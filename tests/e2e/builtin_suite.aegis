@@ -1,0 +1,43 @@
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let xs: List[Int] = [1, 2, 3]
+
+        self.expect(xs.contains(1))
+        self.expect(!xs.contains(9))
+        self.expect(xs.index_of(2) == 1)
+        self.expect(xs.index_of(99) == -1)
+        self.expect(xs.index_of(1) == 0)
+        self.expect(xs.length() == 3)
+
+        let back = xs.reverse()
+        self.expect(back.length() == 3)
+        self.expect(back[0] == 3)
+        self.expect(back[1] == 2)
+        self.expect(back[2] == 1)
+        self.expect(xs[0] == 1)
+
+        let words = ["a", "b", "c"]
+        self.expect(words.contains("b"))
+        self.expect(!words.contains("z"))
+        self.expect(words.index_of("c") == 2)
+        self.expect(words.index_of("a") == 0)
+
+        let low = "aBcD".to_lower()
+        let up = "aBcD".to_upper()
+        self.expect(low == "abcd")
+        self.expect(up == "ABCD")
+
+        self.expect("xyz".repeat(3) == "xyzxyzxyz")
+        self.expect("ab".repeat(0) == "")
+        self.expect("".repeat(5) == "")
+
+        println("builtin stdlib suite OK")
+        return 0
+    }
+}

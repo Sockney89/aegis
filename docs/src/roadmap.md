@@ -34,6 +34,10 @@ sum-types).
   presence, signature equality, and contract declaration (the trait's
   `requires`/`ensures` are the behavioral spec). Calls dispatch statically on
   the receiver's concrete type — no trait objects yet.
+- **L3f (done)** more sealed-builtin stdlib methods: `List.contains(x)`,
+  `List.index_of(x)`, `List.reverse()`, `String.to_upper()`, `String.to_lower()`,
+  `String.repeat(n)` with semantic arg validation and a self-checked
+  `tests/e2e/builtin_suite.aegis` (+ `builtinbad` negative).
 - **L3 gate (met)** every stdlib module is exercised by a self-checked suite
   running in CI; `tests/e2e/pipeline_suite.aegis` runs a filter -> map -> fold
   pipeline through `List` and threads the result through `Set`/`Queue`/`Stack`

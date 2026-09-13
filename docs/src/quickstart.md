@@ -56,8 +56,9 @@ bash e2e.sh            # Linux end-to-end (needs clang + lld)
 The "stdlib" has two layers:
 
 1. **Compiler builtins** - methods the compiler lowers directly to LLVM
-   (`String.length`, `String.split/join/trim`, `List.map/filter/fold/sort/
-   append/pop/length`, `Map.length/contains/insert`,
+   (`String.length`, `String.split/join/trim`, `String.to_upper/to_lower/
+   repeat`, `List.map/filter/fold/sort/append/pop/length/contains/index_of/
+   reverse`, `Map.length/contains/insert`,
    `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
 2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
    (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`;

@@ -163,6 +163,40 @@ int64_t aegis_list_pop(int64_t *list) {
     return l->data[l->len];
 }
 
+/* L3: whether an element equal to `v` appears in the list (0/1). */
+int64_t aegis_list_contains(int64_t *list, int64_t v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    for (size_t i = 0; i < l->len; i++) {
+        if (l->data[i] == v)
+            return 1;
+    }
+    return 0;
+}
+
+/* L3: index of the first element equal to `v`, or -1 when absent. */
+int64_t aegis_list_index_of(int64_t *list, int64_t v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    for (size_t i = 0; i < l->len; i++) {
+        if (l->data[i] == v)
+            return (int64_t)i;
+    }
+    return -1;
+}
+
+/* Fresh reversed copy of `list`. */
+int64_t *aegis_list_reverse(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    aegis_list *o = (aegis_list *)out;
+    for (size_t i = 0; i < l->len; i++) {
+        o->data[i] = l->data[l->len - 1 - i];
+    }
+    return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* L3: closure environments and higher-order list methods.            */
 /*                                                                    */
@@ -960,6 +994,61 @@ char *aegis_str_char(const char *s, int64_t i) {
     if (s != NULL && i >= 0 && (size_t)i < strlen(s)) {
         out[0] = s[i];
     }
+    return out;
+}
+
+/* L3: ASCII-only case mapping; fresh copy, other bytes pass through. */
+static char *str_case_dup(const char *s, int upper) {
+    if (s == NULL) {
+        s = "";
+    }
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (upper) {
+            out[i] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+        } else {
+            out[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+        }
+    }
+    out[n] = '\0';
+    return out;
+}
+
+char *aegis_str_to_upper(const char *s) {
+    return str_case_dup(s, 1);
+}
+
+char *aegis_str_to_lower(const char *s) {
+    return str_case_dup(s, 0);
+}
+
+static char *str_copy_n(const char *start, size_t n);
+
+/* Repeat s n times; empty string when n <= 0 or s is empty. */
+char *aegis_str_repeat(const char *s, int64_t n) {
+    if (s == NULL) {
+        s = "";
+    }
+    if (n <= 0) {
+        return str_copy_n("", 0);
+    }
+    size_t sl = strlen(s);
+    if (sl == 0) {
+        return str_copy_n("", 0);
+    }
+    char *out = (char *)malloc(sl * (size_t)n + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        memcpy(out + (size_t)i * sl, s, sl);
+    }
+    out[sl * (size_t)n] = '\0';
     return out;
 }
 

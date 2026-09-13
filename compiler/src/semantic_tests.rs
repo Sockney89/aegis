@@ -1190,3 +1190,72 @@ impl Harness {
         diags
     );
 }
+
+#[test]
+fn accepts_list_membership_and_shape_builtins() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs: List[Int] = [1, 2, 3]
+        let hit = xs.contains(2)
+        let at = xs.index_of(3)
+        let back = xs.reverse()
+        let s = "aBc"
+        let hi = s.to_upper()
+        let lo = s.to_lower()
+        let rep = s.repeat(2)
+        return xs.length() + back.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(
+        diags.len(),
+        0,
+        "list/string builtins should type-check: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_repeat_with_non_int_count() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let r = "ab".repeat("2")
+        return r.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("repeat count must be an Int") && m.contains("Str")),
+        "repeat count must be Int: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_contains_with_wrong_element_type() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Bool {
+        let xs: List[Int] = [1, 2]
+        return xs.contains("x")
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("contains element must be Int") && m.contains("Str")),
+        "contains element type must match the list: {:?}",
+        diags
+    );
+}

@@ -46,6 +46,8 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("stdlib/stack.aegis", true),
         ("stdlib/set.aegis", true),
         ("stdlib/queue.aegis", true),
+        ("tests/e2e/builtin_suite.aegis", true),
+        ("tests/e2e/builtinbad.aegis", false),
         ("tests/e2e/mathstr_suite.aegis", false),
         ("tests/e2e/mathstrbad.aegis", false),
         ("tests/e2e/strutils_suite.aegis", true),

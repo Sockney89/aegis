@@ -1829,8 +1829,49 @@ impl Analyzer {
                 }
                 Some(RType::Str)
             }
+            // L3: membership + shape queries over lists and fresh string forms.
+            (RType::List(elem), "contains") if args.len() == 1 => {
+                self.check_elem_arg("contains", &**elem, arg_tys.first().and_then(|t| t.clone()));
+                Some(RType::Bool)
+            }
+            (RType::List(elem), "index_of") if args.len() == 1 => {
+                self.check_elem_arg("index_of", &**elem, arg_tys.first().and_then(|t| t.clone()));
+                Some(RType::Int)
+            }
+            (RType::List(elem), "reverse") if args.is_empty() => {
+                Some(RType::List((**elem).clone().into()))
+            }
+            (RType::Str, "to_upper") | (RType::Str, "to_lower") if args.is_empty() => {
+                Some(RType::Str)
+            }
+            (RType::Str, "repeat") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("repeat count must be an Int, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
             _ => None,
         }
+    }
+
+    /// For List membership builtins, verify the argument's checked type
+    /// matches the list element type.
+    fn check_elem_arg(&mut self, name: &str, elem: &RType, at: Option<RType>) {
+        let Some(at) = at else {
+            return;
+        };
+        if at == RType::Any || types_compatible(elem, &at) {
+            return;
+        }
+        self.err_at(
+            "type",
+            format!("{} element must be {:?}, got {:?}", name, elem, at),
+        );
     }
 
     fn check_transition(&mut self, args: &[Expr]) {
