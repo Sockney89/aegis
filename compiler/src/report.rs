@@ -290,9 +290,11 @@ pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
             .map_err(|e| format!("link: shim write: {}", e))?;
     }
     let mut cmd = std::process::Command::new(&cc);
-    if cfg!(windows) {
-        // codegen's COFF object is x86_64-pc-windows-msvc; mirror the e2e recipe
-        cmd.arg("--target=x86_64-pc-windows-msvc").arg("-fuse-ld=lld");
+    cmd.arg(format!("--target={}", crate::codegen::target_triple()))
+        .arg("-fuse-ld=lld");
+    if !cfg!(windows) {
+        // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
+        cmd.arg("-lm");
     }
     cmd.arg(&shim_path).arg(&runtime).arg(&obj_path).arg("-o").arg(exe_path);
     let out = cmd.output().map_err(|e| format!("link: spawn {}: {}", cc.display(), e))?;
@@ -371,7 +373,9 @@ pub fn finish_analysis(
     let exe_path: Option<String> = match emit_exe {
         Some(p) if p.is_empty() && !input_label.starts_with('<') => {
             let mut pb = std::path::PathBuf::from(input_label);
-            pb.set_extension("exe");
+            if cfg!(windows) {
+                pb.set_extension("exe");
+            }
             Some(pb.display().to_string())
         }
         Some(p) if !p.is_empty() => Some(p.clone()),

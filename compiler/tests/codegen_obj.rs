@@ -14,6 +14,26 @@ fn temp_dir() -> PathBuf {
     d
 }
 
+/// Host target triple, mirroring `codegen::target_triple` (the emitted object
+/// format and ABI follow the host).
+fn host_triple() -> &'static str {
+    if cfg!(windows) {
+        "x86_64-pc-windows-msvc"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    }
+}
+
+/// First two bytes of a host-native object: COFF x86-64 machine id on Windows,
+/// the ELF magic `\x7fE` on Linux.
+fn host_obj_magic() -> [u8; 2] {
+    if cfg!(windows) {
+        [0x64, 0x86]
+    } else {
+        [0x7f, 0x45]
+    }
+}
+
 #[test]
 fn codegen_emits_demo_object_and_ir() {
     let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -36,8 +56,13 @@ fn codegen_emits_demo_object_and_ir() {
     );
     let text = String::from_utf8_lossy(&ir.stdout);
 
-    // target triple fixed for a well-defined ABI
-    assert!(text.contains("target triple = \"x86_64-pc-windows-msvc\""));
+    // target triple follows the host for a well-defined per-target ABI
+    assert!(
+        text.contains(&format!("target triple = \"{}\"", host_triple())),
+        "expected triple {}, got:\n{}",
+        host_triple(),
+        text
+    );
     // methods + event + runtime hook are all present
     assert!(text.contains("aegis_BankAccount_deposit"));
     assert!(text.contains("aegis_Order_process_payment"));
@@ -49,8 +74,8 @@ fn codegen_emits_demo_object_and_ir() {
 
     let bytes = std::fs::read(&out).expect("read object");
     assert!(bytes.len() > 100, "object unexpectedly small");
-    // COFF x86-64 machine id is the first field of the file header
-    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+    // the file's magic bytes identify the host-native object format
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
 }
 
 #[test]
@@ -82,7 +107,7 @@ fn codegen_emits_list_abi_as_two_scalar_params() {
         text
     );
     let bytes = std::fs::read(&out).expect("read object");
-    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
 }
 
 #[test]
@@ -113,7 +138,7 @@ fn codegen_emits_arc_retain_and_release() {
     assert!(fn_text.contains("call void @aegis_list_release"), "missing release: {fn_text}");
 
     let bytes = std::fs::read(&out).expect("read object");
-    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
 }
 
 #[test]
@@ -167,7 +192,7 @@ fn codegen_compiles_map_operations() {
     assert!(releases >= 1, "expected a map release: {fn_text}");
 
     let bytes = std::fs::read(&out).expect("read object");
-    assert_eq!(&bytes[0..2], &[0x64, 0x86], "not an x86-64 COFF object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
 }
 
 const PIPELINE_SRC: &str = "struct Pip { ticks: Int }\n\
@@ -310,7 +335,7 @@ fn codegen_lowers_io_builtins() {
     assert!(text.contains("aegis_str_cat"), "{}", text);
 
     let bytes = std::fs::read(&out).expect("read object");
-    assert_eq!(&bytes[0..2], &[0x64, 0x86]);
+    assert_eq!(&bytes[0..2], &host_obj_magic());
 }
 
 

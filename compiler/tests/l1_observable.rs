@@ -24,6 +24,16 @@ fn temp_dir() -> PathBuf {
     d
 }
 
+/// First two bytes of a host-native object: COFF x86-64 machine id on Windows,
+/// the ELF magic `\x7fE` on Linux.
+fn host_obj_magic() -> [u8; 2] {
+    if cfg!(windows) {
+        [0x64, 0x86]
+    } else {
+        [0x7f, 0x45]
+    }
+}
+
 fn compile_to(dir: &PathBuf, name: &str, src: &str, flag: &str, extra: &[&str]) -> Result<PathBuf, String> {
     let file = dir.join(format!("{}.aegis", name));
     std::fs::write(&file, src).unwrap();
@@ -51,7 +61,7 @@ fn infinite_loop_lowers_to_verified_ir() {
     let src = "struct C { }\nimpl C {\n  fn run(mut self) -> Int {\n    let mut i = 0\n    loop {\n      if i >= 3 { break }\n      i = i + 1\n      if i == 2 { continue }\n    }\n    return i\n  }\n}\n";
     let obj = compile_to(&dir, "infloop", src, "--emit-obj", &[])
         .expect("infinite loop must compile to a verified object");
-    assert_eq!(&std::fs::read(&obj).unwrap()[0..2], &[0x64, 0x86]);
+    assert_eq!(&std::fs::read(&obj).unwrap()[0..2], &host_obj_magic());
 }
 
 #[test]
@@ -60,7 +70,7 @@ fn io_builtins_lower() {
     let src = "struct B { }\nimpl B {\n  fn run(mut self) {\n    println(\"x=\" + str(1))\n    print(arg(argc() - 1))\n  }\n}\n";
     let obj = compile_to(&dir, "io", src, "--emit-obj", &[])
         .expect("io builtins must compile");
-    assert_eq!(&std::fs::read(&obj).unwrap()[0..2], &[0x64, 0x86]);
+    assert_eq!(&std::fs::read(&obj).unwrap()[0..2], &host_obj_magic());
 }
 
 // ---------------------------------------------------------------------------

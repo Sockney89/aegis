@@ -50,8 +50,8 @@ fn main() {
                 println!("Usage: aegis [options] <file.aegis> [file2.aegis ...]");
                 println!("  --help            Show this help");
                 println!("  --backend-check   Exercise the LLVM backend and report status");
-                println!("  --emit-obj [path] Emit a native COFF object (default: <input>.o)");
-                println!("  --emit-exe [path] Link a native executable via clang+lld (default: <input>.exe)");
+                println!("  --emit-obj [path] Emit a native object (COFF/ELF per host, default: <input>.o)");
+                println!("  --emit-exe [path] Link a native executable via clang+lld (default: <input>, .exe on Windows)");
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");

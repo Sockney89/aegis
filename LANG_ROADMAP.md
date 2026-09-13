@@ -23,7 +23,8 @@ by a generated `aegis_main` event loop (`--main X::m`); `let`/`let mut`, assignm
 none destructuring, trailing catch-all binding); short-circuit `&&`/`||`, compound
 assignment, `?` propagation; `const` globals; arithmetic/comparison/logical operators;
 method/field/index access; list/map/struct literals; refcounted containers +
-string comparison in the C runtime; x86_64 COFF objects (IR text dump available).
+string comparison in the C runtime; host-native objects (`x86_64-pc-windows-msvc`
+COFF on Windows, `x86_64-unknown-linux-gnu` ELF on Linux; IR text dump available).
 
 **Added since (L1 - observable programs):** `print`/`println`, `str(...)` conversion,
 String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native

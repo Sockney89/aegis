@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# Linux/macOS end-to-end gate. Linux counterpart of tests/e2e.ps1.
+#
+# Requires: bash, cargo-built compiler, clang + lld, a C compiler for the
+# hand-wired scenarios. Env overrides:
+#   LLVM_PREFIX   (default: unset; used to pick $CLANG when given)
+#   CLANG         (default: clang on PATH, else $LLVM_PREFIX/bin/clang)
+#   TRIPLE        (default: derived from `uname -m`, e.g. x86_64-unknown-linux-gnu)
+#
+# Run from anywhere:  bash tests/e2e.sh
+# Must end with the "E2E PASSED" line.
+
+set -u
+root="$(cd "$(dirname "$0")/.." && pwd)"
+compilerDir="$root/compiler"
+tmp="${TMPDIR:-/tmp}/aegis-e2e"
+mkdir -p "$tmp"
+rm -f "$tmp/aegis_e2e"
+
+arch="$(uname -m)"
+case "$arch" in
+    x86_64|aarch64|arm64|riscv64) a="$arch" ;;
+    *) a="$arch" ;;
+esac
+TRIPLE="${TRIPLE:-$a-unknown-linux-gnu}"
+
+if [ -n "${LLVM_PREFIX:-}" ] && [ ! -x "${LLVM_PREFIX}/bin/clang" ]; then
+    echo "e2e: fatal: no clang at \$LLVM_PREFIX/bin/clang" >&2
+    exit 1
+fi
+CLANG="${CLANG:-${LLVM_PREFIX:+$LLVM_PREFIX/bin/clang}}"
+CLANG="${CLANG:-clang}"
+if ! command -v "$CLANG" >/dev/null 2>&1; then
+    echo "e2e: fatal: C driver not found (\$CLANG=$CLANG); set CLANG or LLVM_PREFIX" >&2
+    exit 1
+fi
+
+compiler="$compilerDir/target/debug/compiler"
+if [ ! -x "$compiler" ]; then
+    cargo build --manifest-path "$compilerDir/Cargo.toml" >/dev/null || exit 1
+fi
+
+die() { echo "E2E FAILED: $*" >&2; exit 1; }
+
+# run_ok LABEL cmd... : run and require exit 0, keep stdout in $tmp/LABEL.out
+run_ok() {
+    local label=$1
+    shift
+    "$@" >"$tmp/$label.out" 2>&1
+    local code=$?
+    [ $code -eq 0 ] || die "$label exited $code"
+}
+
+out_of() { cat "$tmp/$1.out"; }
+
+need_out() { # LABEL EXPECTED
+    local got
+    got="$(out_of "$1")"
+    [ "$got" = "$2" ] || die "$1: expected '$2', got '$got'"
+    echo "ok: $1"
+}
+
+# need_output_contains LABEL SUBSTRING
+need_output_contains() {
+    local got
+    got="$(out_of "$1")"
+    case "$got" in
+        *"$2"*) : ;;
+        *) die "$1: expected to contain '$2', got '$got'" ;;
+    esac
+    echo "ok: $1"
+}
+
+# must_not_compile LABEL
+must_not_compile() {
+    if "$compiler" "${@:2}" >/dev/null 2>&1; then
+        die "$1: must NOT compile"
+    fi
+    echo "ok: $1 rejected"
+}
+
+echo "e2e: target=$TRIPLE cc=$CLANG"
+echo "e2e: tmp=$tmp"
+
+# --- first scenario: demo.aegis + hand-written main.c + runtime.c ---
+
+obj="$tmp/demo.o"
+run_ok compile-demo "$compiler" "$root/examples/demo.aegis" --emit-obj "$obj"
+
+"$CLANG" --target="$TRIPLE" -c "$root/compiler/runtime/runtime.c" -o "$tmp/runtime.o"
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/main.c" -o "$tmp/main.o"
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/main.o" "$obj" -o "$tmp/aegis_e2e"
+
+exe="$tmp/aegis_e2e"
+run_ok e2e-positive "$exe"
+[ "$(out_of e2e-positive | tail -n1)" = "ALL TESTS PASSED" ] || die "e2e-positive unexpected output"
+
+"$exe" "fail-requires" >/dev/null 2>&1
+failCode=$?
+if [ "$failCode" -eq 90 ]; then
+    die "requires contract did not abort the call"
+fi
+echo "ok: requires-abort"
+
+# --- second scenario: state machine + match + List/Str features (test.aegis) ---
+
+obj2="$tmp/test.o"
+run_ok compile-test "$compiler" "$root/tests/e2e/test.aegis" --emit-obj "$obj2"
+
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/testmain.c" -o "$tmp/testmain.o"
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/testmain.o" "$obj2" -o "$tmp/test_e2e"
+
+run_ok e2e-test "$tmp/test_e2e"
+[ "$(out_of e2e-test | tail -n1)" = "ALL TESTS PASSED" ] || die "e2e-test unexpected output"
+
+# --- third scenario: event loop with a --main entry point (loop.aegis) ---
+
+obj3="$tmp/loop.o"
+run_ok compile-loop "$compiler" "$root/tests/e2e/loop.aegis" --main Pip::run --emit-obj "$obj3"
+
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/loopmain.c" -o "$tmp/loopmain.o"
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/loopmain.o" "$obj3" -o "$tmp/loop_e2e"
+
+run_ok e2e-loop "$tmp/loop_e2e"
+
+obj4="$tmp/loopbad.o"
+run_ok compile-loopbad "$compiler" "$root/tests/e2e/loopbad.aegis" --main Pip::run --emit-obj "$obj4"
+
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/loopmain.o" "$obj4" -o "$tmp/loopbad_e2e"
+"$tmp/loopbad_e2e" >/dev/null 2>&1
+loopBadCode=$?
+if [ "$loopBadCode" -eq 0 ]; then
+    die "loopbad requires violation did not abort (exit 0)"
+fi
+echo "ok: loopbad requires-abort"
+
+# --- L1 scenario: observable programs, ONE compiler command, zero hand-written C ---
+
+export AEGIS_CC="$CLANG"
+
+helloExe="$tmp/hello"
+rm -f "$helloExe"
+run_ok compile-hello "$compiler" "$root/examples/hello.aegis" --emit-exe "$helloExe"
+run_ok run-hello "$helloExe"
+if [ "$(out_of run-hello | head -n1)" != "hello from aegis" ]; then
+    die "hello unexpected output: $(out_of run-hello)"
+fi
+echo "ok: hello"
+
+fizzExe="$tmp/fizzbuzz"
+rm -f "$fizzExe"
+run_ok compile-fizz "$compiler" "$root/examples/fizzbuzz.aegis" --emit-exe "$fizzExe"
+run_ok run-fizz "$fizzExe"
+fizz="$(out_of run-fizz | paste -sd, -)"
+if [ "$fizz" != "1,2,Fizz,4,Buzz,Fizz,7,8,Fizz,Buzz,11,Fizz,13,14,FizzBuzz" ]; then
+    die "fizzbuzz unexpected output: $fizz"
+fi
+echo "ok: fizzbuzz"
+
+wcExe="$tmp/wordcount"
+rm -f "$wcExe"
+run_ok compile-wc "$compiler" "$root/examples/wordcount.aegis" --emit-exe "$wcExe"
+run_ok run-wc "$wcExe"
+[ "$(out_of run-wc)" = "words=9" ] || die "wordcount unexpected output: $(out_of run-wc)"
+echo "ok: wordcount"
+
+gExe="$tmp/graph"
+rm -f "$gExe"
+run_ok compile-graph "$compiler" "$root/examples/graph.aegis" --emit-exe "$gExe"
+run_ok run-graph "$gExe"
+g="$(out_of run-graph | paste -sd, -)"
+if [ "$g" != "even<10 sum=20,down from 5=5,max=9" ]; then
+    die "graph unexpected output: $g"
+fi
+echo "ok: graph"
+
+# --- L2 scenario: sum types ---
+
+optExe="$tmp/optiondemo"
+rm -f "$optExe"
+run_ok compile-opt "$compiler" "$root/examples/optiondemo.aegis" --emit-exe "$optExe"
+run_ok run-opt "$optExe"
+opt="$(out_of run-opt | paste -sd, -)"
+if [ "$opt" != "present=1,absent,even=8,not-even:odd,present=8,found=7 even=10" ]; then
+    die "optiondemo unexpected output: $opt"
+fi
+echo "ok: optiondemo"
+
+# --- L3 scenario: closures + higher-order list methods (hof.aegis) ---
+
+hofExe="$tmp/hof"
+rm -f "$hofExe"
+run_ok compile-hof "$compiler" "$root/examples/hof.aegis" --main HoF::run --emit-exe "$hofExe"
+run_ok run-hof "$hofExe"
+hof="$(out_of run-hof | paste -sd, -)"
+if [ "$hof" != "doubled sum=56,even count=2,total=28,sorted=[1,2,3,5,8,9],mul=3 tri[0]=15,inc(10)=11,inc2(41)=42,classify(4)=1 classify(3)=0" ]; then
+    die "hof unexpected output: $hof"
+fi
+echo "ok: hof"
+
+# --- L3 negative: container captures must be rejected ---
+
+must_not_compile hofbad "$root/tests/e2e/hofbad.aegis" --emit-obj "$tmp/hofbad.o"
+
+# --- L3 stdlib seed: math + string methods on sealed builtins ---
+
+stdlibFile="$root/stdlib/mathstr.aegis"
+suiteFile="$root/tests/e2e/mathstr_suite.aegis"
+badFile="$root/tests/e2e/mathstrbad.aegis"
+
+run_ok compile-mathstd "$compiler" "$stdlibFile" --emit-obj "$tmp/mathstr_std.o"
+cat "$stdlibFile" "$suiteFile" >"$tmp/mathstr_combined.aegis"
+mathExe="$tmp/mathstr"
+rm -f "$mathExe"
+run_ok compile-math "$compiler" "$tmp/mathstr_combined.aegis" --main Suite::run --emit-exe "$mathExe"
+run_ok run-math "$mathExe"
+[ "$(out_of run-math)" = "mathstr stdlib suite OK" ] || die "mathstr unexpected output: $(out_of run-math)"
+echo "ok: mathstr suite"
+must_not_compile mathstrbad "$badFile" --emit-obj "$tmp/mathstrbad.o"
+
+# --- L3c stdlib: string split/join/trim + Stack ---
+
+strSuite="$root/tests/e2e/strutils_suite.aegis"
+strExe="$tmp/strutils"
+rm -f "$strExe"
+run_ok compile-str "$compiler" "$strSuite" --main Suite::run --emit-exe "$strExe"
+run_ok run-str "$strExe"
+[ "$(out_of run-str)" = "strutils stdlib suite OK" ] || die "strutils unexpected output: $(out_of run-str)"
+echo "ok: strutils suite"
+
+stackStdlib="$root/stdlib/stack.aegis"
+run_ok compile-stackstd "$compiler" "$stackStdlib" --emit-obj "$tmp/stack_std.o"
+cat "$stackStdlib" "$root/tests/e2e/stack_suite.aegis" >"$tmp/stack_combined.aegis"
+stackExe="$tmp/stack"
+rm -f "$stackExe"
+run_ok compile-stack "$compiler" "$tmp/stack_combined.aegis" --main Suite::run --emit-exe "$stackExe"
+run_ok run-stack "$stackExe"
+[ "$(out_of run-stack)" = "stack stdlib suite OK" ] || die "stack unexpected output: $(out_of run-stack)"
+echo "ok: stack suite"
+
+must_not_compile strutilsbad "$root/tests/e2e/strutilsbad.aegis" --emit-obj "$tmp/strutilsbad.o"
+must_not_compile listpopbad "$root/tests/e2e/listpopbad.aegis" --emit-obj "$tmp/listpopbad.o"
+
+# --- L3d collections: Set (Map-backed) and Queue (List-backed) ---
+
+for coll in set queue; do
+    collStdlib="$root/stdlib/$coll.aegis"
+    run_ok "compile-${coll}std" "$compiler" "$collStdlib" --emit-obj "$tmp/${coll}_std.o"
+    cat "$collStdlib" "$root/tests/e2e/${coll}_suite.aegis" >"$tmp/${coll}_combined.aegis"
+    collExe="$tmp/$coll"
+    rm -f "$collExe"
+    run_ok "compile-$coll" "$compiler" "$tmp/${coll}_combined.aegis" --main Suite::run --emit-exe "$collExe"
+    run_ok "run-$coll" "$collExe"
+    [ "$(out_of run-$coll)" = "$coll stdlib suite OK" ] || die "$coll unexpected output: $(out_of run-$coll)"
+    echo "ok: $coll suite"
+done
+
+must_not_compile mapremovebad "$root/tests/e2e/mapremovebad.aegis" --emit-obj "$tmp/mapremovebad.o"
+
+# --- L3e traits: named method sets with contract specs, static dispatch ---
+
+traitSuite="$root/tests/e2e/trait_suite.aegis"
+traitExe="$tmp/trait"
+rm -f "$traitExe"
+run_ok compile-trait "$compiler" "$traitSuite" --main Suite::run --emit-exe "$traitExe"
+run_ok run-trait "$traitExe"
+[ "$(out_of run-trait)" = "trait suite OK" ] || die "trait unexpected output: $(out_of run-trait)"
+echo "ok: trait suite"
+
+must_not_compile traitbad "$root/tests/e2e/traitbad.aegis" --emit-obj "$tmp/traitbad.o"
+
+# --- L3 gate: map/filter/reduce pipeline through stdlib collections ---
+
+pipelineSrc="$tmp/pipeline_combo.aegis"
+cat "$root/stdlib/set.aegis" "$root/stdlib/queue.aegis" "$root/stdlib/stack.aegis" \
+    "$root/tests/e2e/pipeline_suite.aegis" >"$pipelineSrc"
+pipelineExe="$tmp/pipeline"
+rm -f "$pipelineExe"
+run_ok compile-pipeline "$compiler" "$pipelineSrc" --main Suite::run --emit-exe "$pipelineExe"
+run_ok run-pipeline "$pipelineExe"
+[ "$(out_of run-pipeline)" = "pipeline suite OK" ] || die "pipeline unexpected output: $(out_of run-pipeline)"
+echo "ok: pipeline suite"
+
+# --- L4 generics: user-defined generic structs with monomorphization ---
+
+genericExe="$tmp/generic"
+rm -f "$genericExe"
+run_ok compile-generic "$compiler" "$root/tests/e2e/generic_suite.aegis" --main Suite::run --emit-exe "$genericExe"
+run_ok run-generic "$genericExe"
+[ "$(out_of run-generic)" = "generics suite OK" ] || die "generic unexpected output: $(out_of run-generic)"
+echo "ok: generics suite"
+
+must_not_compile genericbad "$root/tests/e2e/genericbad.aegis" --emit-obj "$tmp/genericbad.o"
+
+nestedExe="$tmp/nested"
+rm -f "$nestedExe"
+run_ok compile-nested "$compiler" "$root/tests/e2e/nested_generics.aegis" --main Suite::run --emit-exe "$nestedExe"
+run_ok run-nested "$nestedExe"
+[ "$(out_of run-nested)" = "nested generics OK" ] || die "nested unexpected output: $(out_of run-nested)"
+echo "ok: nested generics"
+
+# --- L4b modules: multi-file compilation ---
+
+modulesExe="$tmp/modules"
+rm -f "$modulesExe"
+run_ok compile-modules "$compiler" "$root/tests/e2e/modules/lib.aegis" "$root/tests/e2e/modules/main.aegis" \
+    --main MainSuite::run --emit-exe "$modulesExe"
+run_ok run-modules "$modulesExe"
+[ "$(out_of run-modules)" = "modules suite OK" ] || die "modules unexpected output: $(out_of run-modules)"
+echo "ok: modules suite"
+
+# --- L4c FFI: extern "C" function declarations ---
+
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/extern_test.c" -o "$tmp/extern_test.o"
+run_ok compile-extern "$compiler" "$root/tests/e2e/extern_suite.aegis" --emit-obj "$tmp/extern_suite.o"
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/extern_main.c" -o "$tmp/extern_main.o"
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/extern_test.o" "$tmp/extern_suite.o" "$tmp/extern_main.o" \
+    -o "$tmp/extern_suite"
+run_ok run-extern "$tmp/extern_suite"
+[ "$(out_of run-extern)" = "extern suite OK" ] || die "extern unexpected output: $(out_of run-extern)"
+echo "ok: extern suite"
+
+# --- L5a timers: scheduled events with 'after' keyword ---
+
+timerExe="$tmp/timer"
+rm -f "$timerExe"
+run_ok compile-timer "$compiler" "$root/tests/e2e/timer_suite.aegis" --main Timer::start --emit-exe "$timerExe"
+run_ok run-timer "$timerExe"
+need_output_contains run-timer "timer suite OK"
+
+# --- L5b actors: spawn, message events via send, on captures self ---
+
+actorExe="$tmp/actor"
+rm -f "$actorExe"
+run_ok compile-actor "$compiler" "$root/tests/e2e/actor_suite.aegis" --main Harness::run --emit-exe "$actorExe"
+run_ok run-actor "$actorExe"
+actor="$(out_of run-actor | paste -sd, -)"
+if [ "$actor" != "spawned false,counter 0 + 1,counter 1 + 2,counter 10 + 3,actor suite OK" ]; then
+    die "actor unexpected output: $actor"
+fi
+echo "ok: actor suite"
+
+must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
+
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers, L5b actors)"

@@ -4,7 +4,14 @@ Aegis is a compiled language under active development. Its compiler is Rust in
 `compiler/`, its runtime is C in `compiler/runtime/runtime.c`, and everything
 else (examples, stdlib, e2e fixtures) is Aegis source.
 
-## Environment (Windows)
+## Environment
+
+The compiler, its C runtime, and the emitted programs are cross-platform. The
+default target triple follows the build host: `x86_64-pc-windows-msvc` (COFF)
+on Windows, `x86_64-unknown-linux-gnu` (ELF) on Linux (see
+`codegen::target_triple`). Overrides are not needed for host-native builds.
+
+### Windows
 
 PowerShell 5.1 is the shell. Notes for shell commands:
 
@@ -15,6 +22,20 @@ PowerShell 5.1 is the shell. Notes for shell commands:
   LLVM install there.
 - `AEGIS_CC` must name a clang-compatible C compiler for linking `--emit-exe`
   (runtime.c is compiled with it).
+
+### Linux
+
+Bash is the shell. Requirements: LLVM 22 (`LLVM_SYS_221_PREFIX` pointing at
+the LLVM install), clang + lld, and libc dev headers. Do **not** reuse the
+Windows `.cargo/config.toml` — its `-C target-feature=+crt-static` is specific
+to the Windows CRT. On Linux either omit that file or create a local one
+without the flag, keeping `LLVM_SYS_221_PREFIX` set (env or `[env]`).
+
+- `AEGIS_CC` must name clang (or a clang-compatible driver). `--emit-exe`
+  links with `--target=$TRIPLE -fuse-ld=lld -lm`.
+- `tests/e2e.sh` is the Linux gate; it needs bash, clang, and lld.
+  Tunables: `LLVM_PREFIX`, `CLANG`, `TRIPLE` (default derived from
+  `uname -m`, e.g. `x86_64-unknown-linux-gnu`).
 
 ## Build & test commands
 
@@ -31,6 +52,16 @@ cd ../tests
 redirecting `2>&1` / `*>` turns the *expected* contract-aborts into
 terminating errors and the script dies mid-run.
 
+On Linux the same steps are:
+
+```bash
+cd compiler
+cargo build                     # dev build
+cargo test                      # 162 unit/integration tests (0 warnings)
+cd ../tests
+bash e2e.sh                     # end-to-end suite
+```
+
 ## TDD loop for language features
 
 Follow this order when adding a language feature:
@@ -42,7 +73,8 @@ Follow this order when adding a language feature:
 4. **Codegen** (`compiler/src/codegen.rs`) - lower to LLVM via inkwell.
 5. **Runtime** (`compiler/runtime/runtime.c`) - C helpers for allocation etc.
 6. **Fixtures**: a positive e2e program + a negative "bad" program under
-   `tests/e2e/`, wired into `tests/e2e.ps1`.
+   `tests/e2e/`, wired into `tests/e2e.ps1` (and its Linux twin
+   `tests/e2e.sh`).
 7. **Stdlib** (if the feature is a method): add to `stdlib/`, with a
    self-checked `tests/e2e/*_suite.aegis` that prints a "suite OK" banner.
 8. **Formatter sample** in `compiler/tests/formatter.rs` (`clean=true` if the
@@ -50,7 +82,8 @@ Follow this order when adding a language feature:
 9. Update `LANG_ROADMAP.md` and the docs (`docs/src/`).
 
 After anything: `cargo test` (must stay green with zero warnings) and
-`& .\e2e.ps1` (must end with the `E2E PASSED` line).
+`& .\e2e.ps1` (must end with the `E2E PASSED` line), or `bash tests/e2e.sh`
+on Linux.
 
 ## Conventions
 
@@ -83,5 +116,5 @@ The docs are generated from a single source of truth (`docs/src/`):
   env blocks, math).
 - `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`) + suites.
 - `examples/` - L1/L2 demo programs.
-- `tests/e2e.ps1` - the end-to-end gate.
+- `tests/e2e.ps1` - the Windows end-to-end gate. `tests/e2e.sh` - its Linux twin.
 - `LANG_ROADMAP.md` - language surface plan (L-track). `ROADMAP.md` - S-track.

@@ -8,6 +8,9 @@ links against the C runtime in `compiler/runtime/runtime.c`.
 - Rust (stable) + Cargo
 - LLVM 22 (`LLVM_SYS_221_PREFIX` must point at the LLVM install)
 - A C compiler exposed as `AEGIS_CC` (the runtime is compiled with clang)
+- On Linux: clang + lld + libc dev headers (the emitted targets are
+  `x86_64-pc-windows-msvc`/COFF on Windows and
+  `x86_64-unknown-linux-gnu`/ELF on Linux)
 - `mdbook` for the docs (see [internals/pipeline.md](internals/pipeline.md))
 
 ## Build
@@ -29,14 +32,14 @@ impl Greeter {
 }
 EOF
 
-./target/release/compiler hello.aegis --main Greeter::greet --emit-exe hello.exe
-./hello.exe
+./target/release/compiler hello.aegis --main Greeter::greet --emit-exe hello
+./hello
 # -> hello, aegis
 ```
 
-`--emit-exe` produces a standalone executable. `--emit-obj` emits an object
-file, `--emit-ll` prints the LLVM IR, and `--fmt` prints the canonical
-formatted source.
+`--emit-exe` produces a standalone executable (`.exe` suffix is appended on
+Windows). `--emit-obj` emits an object file, `--emit-ll` prints the LLVM IR,
+and `--fmt` prints the canonical formatted source.
 
 ## Tests
 
@@ -44,7 +47,8 @@ formatted source.
 cd compiler
 cargo test            # 162 unit/integration tests
 cd ../tests
-powershell -File e2e.ps1   # end-to-end: positive, negative, features, events
+powershell -File e2e.ps1   # Windows end-to-end: positive, negative, features, events
+bash e2e.sh            # Linux end-to-end (needs clang + lld)
 ```
 
 ## Standard library

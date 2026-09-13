@@ -38,6 +38,16 @@ fn mangle_name(name: &str) -> String {
         .replace(' ', "_")
 }
 
+/// The target triple emitted objects and the one-shot link are built for.
+/// Follows the build host: COFF on Windows, ELF on Linux.
+pub fn target_triple() -> &'static str {
+    if cfg!(windows) {
+        "x86_64-pc-windows-msvc"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    }
+}
+
 pub fn check_backend() -> Result<(String, usize), String> {
     let context = Context::create();
     let module = context.create_module("aegis_backend_check");
@@ -79,7 +89,7 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
     Target::initialize_webassembly(&InitializationConfig::default());
     Target::initialize_bpf(&InitializationConfig::default());
     Target::initialize_nvptx(&InitializationConfig::default());
-    let triple = TargetTriple::create("x86_64-pc-windows-msvc");
+    let triple = TargetTriple::create(target_triple());
     let target = Target::from_triple(&triple)
         .map_err(|_| String::from("could not find x86_64 target in LLVM"))?;
     let machine = target
@@ -98,7 +108,7 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
     Ok(obj.as_slice().to_vec())
 }
 
-/// Compile an analyzed program to a native COFF object (x86_64-pc-windows-msvc).
+/// Compile an analyzed program to a native object (COFF/ELF per host triple).
 /// Returns the pretty-printed IR and the object bytes.
 pub fn compile(
     program: &Program,
@@ -233,7 +243,7 @@ struct Backend<'ctx, 'p> {
 impl<'ctx, 'p> Backend<'ctx, 'p> {
     fn new(ctx: &'ctx Context, analyzer: &Analyzer) -> Self {
         let module = ctx.create_module("aegis_module");
-        module.set_triple(&TargetTriple::create("x86_64-pc-windows-msvc"));
+        module.set_triple(&TargetTriple::create(target_triple()));
         let builder = ctx.create_builder();
         let unit_ty = ctx.struct_type(&[], false);
         let assert_fail = module.add_function(

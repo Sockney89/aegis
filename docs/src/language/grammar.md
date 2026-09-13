@@ -97,7 +97,7 @@ The compiler accepts multiple source files and combines them into a single
 program before semantic analysis:
 
 ```bash
-aegis lib.aegis main.aegis --main Main::run --emit-exe main.exe
+aegis lib.aegis main.aegis --main Main::run --emit-exe main
 ```
 
 All items from all input files are available to each other. This enables
