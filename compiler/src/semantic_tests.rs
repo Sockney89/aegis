@@ -144,6 +144,123 @@ fn rejects_unknown_module_import() {
 }
 
 #[test]
+fn rejects_private_struct_from_other_module() {
+    let src = r#"
+@module users
+struct Secret { n: Int }
+@module app
+import @users
+struct App { }
+impl App {
+  fn run(self) -> Int {
+    let s = Secret { n: 1 }
+    return s.n
+  }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "visibility"
+            && m.contains("struct 'Secret' is private to module 'users'")),
+        "unexpected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_private_field_from_other_module() {
+    let src = r#"
+@module users
+pub struct Person { pub name: String, age: Int }
+@module app
+import @users
+struct App { }
+impl App {
+  fn run(self) -> Int {
+    let p = Person { name: "ana" }
+    return p.age
+  }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "visibility"
+            && m.contains("field 'age' of struct 'Person' is private to module 'users'")),
+        "unexpected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_private_field_in_other_module_init() {
+    let src = r#"
+@module users
+pub struct Person { pub name: String, age: Int }
+@module app
+import @users
+struct App { }
+impl App {
+  fn run(self) -> Int {
+    let p = Person { name: "ana", age: 30 }
+    return p.name.length
+  }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "visibility"
+            && m.contains("field 'age' of struct 'Person' is private to module 'users'")),
+        "unexpected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn allows_pub_struct_fields_and_methods_across_modules() {
+    let src = r#"
+@module users
+pub struct Person { pub name: String, pub age: Int }
+impl Person {
+  fn greet(self) -> String { return "hi " + self.name }
+}
+@module app
+import @users
+struct App { }
+impl App {
+  fn run(self) -> Int {
+    let p = Person { name: "ana", age: 30 }
+    if p.name != "ana" { return 1 }
+    if p.greet() != "hi ana" { return 2 }
+    return p.age
+  }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
+fn allows_private_usage_within_own_module() {
+    let src = r#"
+@module users
+struct Person { name: String, age: Int }
+impl Person {
+  fn describe(self) -> String { return self.name + "-" + str(self.age) }
+}
+struct App { }
+impl App {
+  fn run(self) -> Int {
+    let p = Person { name: "ana", age: 30 }
+    if p.name != "ana" { return 1 }
+    return p.describe().length()
+  }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected: {:?}", diags);
+}
+
+#[test]
 fn rejects_return_value_no_return_type() {
     let src = "struct S { }\nimpl S { fn f(mut self) { return 5 } }\n";
     let diags = analyze(src);

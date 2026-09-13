@@ -1,0 +1,21 @@
+// L4b negative: a private field must not be read from another module.
+
+@module users
+
+pub struct Person {
+    pub name: String,
+    age: Int
+}
+
+@module app
+
+import @users
+
+struct VisBad { }
+
+impl VisBad {
+    fn run(self) -> Int {
+        let p = Person { name: "ana" }
+        return p.age
+    }
+}

@@ -309,6 +309,18 @@ run_ok run-modules "$modulesExe"
 [ "$(out_of run-modules)" = "modules suite OK" ] || die "modules unexpected output: $(out_of run-modules)"
 echo "ok: modules suite"
 
+# --- L4b visibility: pub struct/fields/methods across modules ---
+
+visExe="$tmp/visibility"
+rm -f "$visExe"
+run_ok compile-vis "$compiler" "$root/tests/e2e/visibility.aegis" --main VisApp::run --emit-exe "$visExe"
+run_ok run-vis "$visExe"
+[ "$(out_of run-vis)" = "visibility suite OK" ] || die "visibility unexpected output: $(out_of run-vis)"
+echo "ok: visibility suite"
+
+must_not_compile visbad-struct "$root/tests/e2e/visibilitybad.aegis" --emit-obj "$tmp/visbad1.o"
+must_not_compile visbad-field "$root/tests/e2e/visbad_field.aegis" --emit-obj "$tmp/visbad2.o"
+
 # --- L4c FFI: extern "C" function declarations ---
 
 "$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/extern_test.c" -o "$tmp/extern_test.o"
@@ -342,4 +354,4 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers, L5b actors)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4c FFI, L5a timers, L5b actors)"

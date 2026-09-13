@@ -325,6 +325,23 @@ if (($modulesOut -join ",") -ne "modules suite OK") {
     throw "modules.exe unexpected output: $modulesOut"
 }
 
+# (b) positive: pub struct/fields/methods usable across modules (visibility)
+$visExe = Join-Path $tmp "visibility.exe"
+Remove-Item $visExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\visibility.aegis") --main VisApp::run --emit-exe $visExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (visibility.aegis) failed" }
+$visOut = & $visExe
+if ($LASTEXITCODE -ne 0) { throw "visibility.exe failed with exit $LASTEXITCODE" }
+if (($visOut -join ",") -ne "visibility suite OK") {
+    throw "visibility.exe unexpected output: $visOut"
+}
+
+# (c) negative: private struct / private field must not cross modules
+& $compiler (Join-Path $root "tests\e2e\visibilitybad.aegis") --emit-obj (Join-Path $tmp "visbad1.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "visibilitybad.aegis (private struct) must NOT compile" }
+& $compiler (Join-Path $root "tests\e2e\visbad_field.aegis") --emit-obj (Join-Path $tmp "visbad2.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "visbad_field.aegis (private field) must NOT compile" }
+
 # --- L4c FFI: extern "C" function declarations ---
 
 # (a) positive: call C functions from Aegis
@@ -385,4 +402,4 @@ if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter
 & $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers, L5b actors)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4c FFI, L5a timers, L5b actors)"

@@ -165,6 +165,9 @@ pub struct Analyzer {
     imports: Vec<String>,
     consts: HashMap<String, RType>,
     extern_fns: HashMap<String, ExternFnInfo>,
+    /// L4b: the module whose items are being checked (set while collecting and
+    /// while checking bodies; `None` = the root module). Drives visibility.
+    cur_module: Option<String>,
     cur_ret: Option<RType>,
     cur_pos: (usize, usize),
     current_gate: Option<String>,
@@ -222,6 +225,7 @@ impl Analyzer {
             imports: Vec::new(),
             consts: HashMap::new(),
             extern_fns: HashMap::new(),
+            cur_module: None,
             cur_ret: None,
             cur_pos: (0, 0),
             current_gate: None,
@@ -321,13 +325,15 @@ impl Analyzer {
     }
 
     fn collect(&mut self, program: &Program) {
+        let mut cur_module: Option<String> = None;
         for item in &program.items {
             match item {
                 Item::ModuleTag(m) => {
                     self.modules.push(m.name.clone());
+                    cur_module = Some(m.name.clone());
                 }
                 Item::Import(i) => self.imports.push(i.module.clone()),
-                Item::Struct(s) => self.collect_struct(s),
+                Item::Struct(s) => self.collect_struct(s, cur_module.clone()),
                 Item::State(s) => self.collect_state(s),
                 Item::Impl(im) => self.collect_impl(im),
                 Item::Trait(t) => self.collect_trait(t),
@@ -388,7 +394,7 @@ impl Analyzer {
         });
     }
 
-    fn collect_struct(&mut self, s: &StructDef) {
+    fn collect_struct(&mut self, s: &StructDef, module: Option<String>) {
         let fields: Vec<FieldInfo> = s
             .fields
             .iter()
@@ -402,7 +408,7 @@ impl Analyzer {
         self.structs.insert(
             s.name.clone(),
             StructInfo { 
-                module: None, 
+                module,
                 fields, 
                 line: s.line, 
                 col: s.col,
@@ -665,14 +671,78 @@ impl Analyzer {
     }
 
     fn check_bodies(&mut self, program: &Program) {
+        let mut cur_module: Option<String> = None;
         for item in &program.items {
-            if let Item::Impl(im) = item {
-                let target_ty =
-                    builtin_impl_rt(&im.target).unwrap_or_else(|| RType::Named(im.target.clone()));
-                for m in &im.methods {
-                    self.check_method(m, &target_ty, &im.state);
+            match item {
+                Item::ModuleTag(m) => cur_module = Some(m.name.clone()),
+                Item::Impl(im) => {
+                    self.cur_module = cur_module.clone();
+                    let target_ty =
+                        builtin_impl_rt(&im.target).unwrap_or_else(|| RType::Named(im.target.clone()));
+                    for m in &im.methods {
+                        self.check_method(m, &target_ty, &im.state);
+                    }
                 }
+                _ => {}
             }
+        }
+        self.cur_module = None;
+    }
+
+    fn module_display(m: &Option<String>) -> &str {
+        m.as_deref().unwrap_or("root")
+    }
+
+    /// L4b: `pub` gates a struct's use from other modules; otherwise only its
+    /// own module may name/construct it. Emits the diagnosis and returns
+    /// whether cross-module use is allowed.
+    fn gate_struct_visibility(&mut self, name: &str) -> bool {
+        let Some(info) = self.structs.get(name) else {
+            return true;
+        };
+        if info.module == self.cur_module || info.visibility == Visibility::Public {
+            return true;
+        }
+        self.err_at(
+            "visibility",
+            format!(
+                "struct '{}' is private to module '{}'",
+                name,
+                Self::module_display(&info.module)
+            ),
+        );
+        false
+    }
+
+    /// L4b: field reads/writes from another module require both the struct and
+    /// the field to be `pub`.
+    fn gate_field_visibility(&mut self, base_ty: &RType, fname: &str, f: &ResolvedField) {
+        let RType::Named(sname) = base_ty else { return };
+        let Some(info) = self.structs.get(sname) else { return };
+        if info.module == self.cur_module {
+            return;
+        }
+        if info.visibility != Visibility::Public {
+            self.err_at(
+                "visibility",
+                format!(
+                    "struct '{}' is private to module '{}'",
+                    sname,
+                    Self::module_display(&info.module)
+                ),
+            );
+            return;
+        }
+        if f.visibility != Visibility::Public {
+            self.err_at(
+                "visibility",
+                format!(
+                    "field '{}' of struct '{}' is private to module '{}'",
+                    fname,
+                    sname,
+                    Self::module_display(&info.module)
+                ),
+            );
         }
     }
 
@@ -1000,14 +1070,15 @@ impl Analyzer {
                 let base_ty = self.check_expr_inner(base, scope)?;
                 self.check_field_receiver_mut(base, scope);
                 match resolve_field(self, &base_ty, fname) {
-                    Some((ft, mutable)) => {
-                        if !mutable {
+                    Some(f) => {
+                        self.gate_field_visibility(&base_ty, fname, &f);
+                        if !f.mutable {
                             self.err_at(
                                 "mutability",
                                 format!("cannot assign to immutable field '{}'", fname),
                             );
                         }
-                        Some(ft)
+                        Some(f.ty)
                     }
                     None => {
                         self.err_at("name", format!("no field '{}' on type {:?}", fname, base_ty));
@@ -1317,7 +1388,10 @@ impl Analyzer {
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
                 match resolve_field(self, &base_ty, fname) {
-                    Some((t, _)) => t,
+                    Some(f) => {
+                        self.gate_field_visibility(&base_ty, fname, &f);
+                        f.ty
+                    }
                     None => {
                         if base_ty != RType::Any {
                             self.err_at(
@@ -1604,6 +1678,9 @@ impl Analyzer {
             if matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
                 self.check_impl_args(&mi, &arg_tys);
             }
+            if let RType::Named(sname) = &base_ty {
+                self.gate_struct_visibility(sname);
+            }
             return ret;
         }
         if base_ty != RType::Any {
@@ -1806,13 +1883,49 @@ impl Analyzer {
             self.err_at("name", format!("unknown struct '{}'", name));
             return RType::Any;
         };
+        let module = info.module.clone();
+        let visibility = info.visibility.clone();
+        let field_vis: Vec<(String, Visibility)> = info
+            .fields
+            .iter()
+            .map(|f| (f.name.clone(), f.visibility.clone()))
+            .collect();
+
+        let cross_module = module != self.cur_module;
+        if cross_module && visibility != Visibility::Public {
+            self.err_at(
+                "visibility",
+                format!(
+                    "struct '{}' is private to module '{}'",
+                    name,
+                    Self::module_display(&module)
+                ),
+            );
+        }
         let unknown: Vec<&str> = fields
             .iter()
-            .filter(|(fname, _)| !info.fields.iter().any(|f| f.name == *fname))
+            .filter(|(fname, _)| !field_vis.iter().any(|(n, _)| n == fname))
             .map(|(fname, _)| fname.as_str())
             .collect();
         for fname in unknown {
             self.err_at("name", format!("struct '{}' has no field '{}'", name, fname));
+        }
+        if cross_module && visibility == Visibility::Public {
+            for (fname, _) in fields {
+                if let Some((_, fvis)) = field_vis.iter().find(|(n, _)| n == fname) {
+                    if *fvis != Visibility::Public {
+                        self.err_at(
+                            "visibility",
+                            format!(
+                                "field '{}' of struct '{}' is private to module '{}'",
+                                fname,
+                                name,
+                                Self::module_display(&module)
+                            ),
+                        );
+                    }
+                }
+            }
         }
         RType::Named(name.to_string())
     }
@@ -1979,12 +2092,23 @@ fn stmt_node_id(stmt: &Stmt) -> Option<NodeId> {
     }
 }
 
-fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<(RType, bool)> {
+#[derive(Debug, Clone)]
+struct ResolvedField {
+    ty: RType,
+    mutable: bool,
+    visibility: Visibility,
+}
+
+fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<ResolvedField> {
     if let RType::Named(name) = base {
         if fname == "state" {
             if let Some(Some(gate)) = analyzer.impl_gates.get(name) {
                 let state = gate.split("::").next().unwrap_or("").to_string();
-                return Some((RType::Named(state), false));
+                return Some(ResolvedField {
+                    ty: RType::Named(state),
+                    mutable: false,
+                    visibility: Visibility::Public,
+                });
             }
         }
         if let Some(info) = analyzer.structs.get(name) {
@@ -1992,7 +2116,11 @@ fn resolve_field(analyzer: &Analyzer, base: &RType, fname: &str) -> Option<(RTyp
                 .fields
                 .iter()
                 .find(|f| f.name == fname)
-                .map(|f| (f.ty.clone(), f.mutable));
+                .map(|f| ResolvedField {
+                    ty: f.ty.clone(),
+                    mutable: f.mutable,
+                    visibility: f.visibility.clone(),
+                });
         }
     }
     None

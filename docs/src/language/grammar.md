@@ -89,7 +89,20 @@ struct PrivateBox {
 
 Public items are accessible from other modules. Private items are only
 accessible within their own module. The compiler enforces visibility rules
-during semantic analysis.
+during semantic analysis:
+
+- A struct is usable from another module only if declared `pub struct`. Private
+  structs can be named, constructed (`Struct { ... }`), field-accessed and
+  method-called only inside their own module.
+- Inside a `pub` struct, a field is readable/writable from another module only
+  if declared `pub` (or `pub mut`). Private fields stay within their module.
+- Methods inherit the receiver struct's visibility: a `pub` struct's methods
+  are callable cross-module; a private struct's methods are not.
+- Same-module access never requires `pub`.
+
+A module is the namespace introduced by the nearest preceding `@module <name>`
+tag; items before any tag belong to the root module. `import @<name>` records a
+dependency on a module that must exist somewhere in the compiled files.
 
 ## Multi-file compilation
 

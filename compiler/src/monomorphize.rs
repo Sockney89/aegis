@@ -18,6 +18,9 @@ struct Monomorphizer {
     generic_structs: HashMap<String, (Vec<String>, StructDef)>,
     /// Concrete instantiations discovered: "Stack[Int]" -> concrete StructDef
     concrete_structs: HashMap<String, StructDef>,
+    /// Concrete names per generic base, so `build_concrete_program` can splice
+    /// each instantiation at its generic's position and preserve module order.
+    base_to_concretes: HashMap<String, Vec<String>>,
     /// Track which instantiations we've already processed
     processed: HashSet<String>,
 }
@@ -27,6 +30,7 @@ impl Monomorphizer {
         Self {
             generic_structs: HashMap::new(),
             concrete_structs: HashMap::new(),
+            base_to_concretes: HashMap::new(),
             processed: HashSet::new(),
         }
     }
@@ -248,6 +252,10 @@ impl Monomorphizer {
             };
 
             self.concrete_structs.insert(concrete_name.to_string(), concrete_struct);
+            self.base_to_concretes
+                .entry(base_name.to_string())
+                .or_default()
+                .push(concrete_name.to_string());
         }
     }
 
@@ -260,8 +268,16 @@ impl Monomorphizer {
                     if s.ty_params.is_empty() {
                         // Non-generic struct, keep as-is
                         new_items.push(item.clone());
+                    } else if let Some(names) = self.base_to_concretes.get(&s.name) {
+                        // Replace the generic definition with its concrete
+                        // instantiations, in place, so each keeps the module
+                        // position of the generic it came from.
+                        for n in names {
+                            if let Some(sd) = self.concrete_structs.get(n) {
+                                new_items.push(Item::Struct(sd.clone()));
+                            }
+                        }
                     }
-                    // Skip generic structs - they'll be replaced by concrete versions
                 }
                 Item::Impl(impl_def) => {
                     // For now, skip impls on generic structs
@@ -276,9 +292,12 @@ impl Monomorphizer {
             }
         }
 
-        // Add all concrete struct definitions
-        for (_, concrete_struct) in &self.concrete_structs {
-            new_items.push(Item::Struct(concrete_struct.clone()));
+        // Add any concrete struct definitions not tied to a discovered
+        // instantiation (defensive; normally every concrete has a base).
+        for n in self.base_to_concretes.values().flatten() {
+            if let Some(sd) = self.concrete_structs.get(n) {
+                new_items.push(Item::Struct(sd.clone()));
+            }
         }
 
         Program { items: new_items }

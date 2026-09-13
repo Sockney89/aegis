@@ -165,6 +165,9 @@ fn suggested_fix(code: &str) -> Option<&'static str> {
         "module" => Some(
             "Add the missing `@module <name>` tag, or correct the `import`/impl target spelling.",
         ),
+        "visibility" => Some(
+            "Declare the struct or field `pub` to use it from another module, or keep the use inside its own module.",
+        ),
         "state" => Some("Use a variant declared in the corresponding `state { ... }` block."),
         "result" => Some(
             "Handle the Result with `match` on Ok(...)/Err(...), or propagate it with `return Err(...)`.",

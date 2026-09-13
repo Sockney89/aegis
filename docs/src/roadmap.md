@@ -50,13 +50,16 @@ sum-types).
   mangled for LLVM symbols. Formatter correctly outputs generic definitions
   and instantiations. Nested generic instantiations work (e.g. `Box[Box[Int]]`).
   Still open: generic methods, generic traits, trait bounds/constraints.
-- **L4b (partial)** real modules: multi-file compilation (compiler accepts
+- **L4b (done)** real modules: multi-file compilation (compiler accepts
   multiple .aegis files and combines them into a single program), `pub`
   visibility modifier for structs and fields (parsed, stored in AST, formatted
-  correctly). Cross-module symbol resolution works implicitly since all files
-  are combined before semantic analysis. Visibility enforcement (checking that
-  private items aren't accessed from other modules) is not yet implemented.
-  Separate compilation to archives and archive linking are not yet implemented.
+  correctly), and visibility enforcement during semantic analysis: cross-module
+  struct construction, field access, and method calls require `pub` structs and
+  `pub` fields (methods inherit the struct's visibility; same-module access is
+  unrestricted). `import @<module>` requires the module to exist. Monomorphized
+  generic instantiations keep their generic's module position, so visibility
+  holds for generic types too. Separate compilation to archives and archive
+  linking are not yet implemented.
 - **L4c (done)** FFI: `extern "C" fn` declarations to call C functions from
   Aegis code. Extern functions are declared with C calling convention and
   linked at compile time. Supports primitive parameter and return types.

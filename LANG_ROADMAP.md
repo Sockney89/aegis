@@ -24,7 +24,9 @@ none destructuring, trailing catch-all binding); short-circuit `&&`/`||`, compou
 assignment, `?` propagation; `const` globals; arithmetic/comparison/logical operators;
 method/field/index access; list/map/struct literals; refcounted containers +
 string comparison in the C runtime; host-native objects (`x86_64-pc-windows-msvc`
-COFF on Windows, `x86_64-unknown-linux-gnu` ELF on Linux; IR text dump available).
+COFF on Windows, `x86_64-unknown-linux-gnu` ELF on Linux; IR text dump available);
+multi-file compilation with `pub` struct/field visibility enforced across
+`@module` boundaries (same-module access unrestricted).
 
 **Added since (L1 - observable programs):** `print`/`println`, `str(...)` conversion,
 String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
@@ -168,11 +170,17 @@ The small-language features users hit within minutes of real use.
       compilation → archive linking (pairs with the existing C-WAL/materializer)
       - PARTIAL (L4b): multi-file compilation (compiler accepts multiple .aegis files
       and combines them into a single program), `pub` visibility modifier for structs
-      and fields (parsed, stored in AST, formatted correctly). Cross-module symbol
-      resolution works implicitly since all files are combined before semantic analysis.
-      Visibility enforcement (checking that private items aren't accessed from other
-      modules) is not yet implemented. Separate compilation to archives and archive
-      linking are not yet implemented.
+      and fields (parsed, stored in AST, formatted correctly), and **visibility
+      enforcement** (DONE): cross-module struct construction, field access, and
+      method calls require `pub` structs and `pub` fields; methods inherit the
+      struct's visibility; same-module access is unrestricted; `import @<module>`
+      requires the module to exist. Monomorphized generic instantiations keep their
+      generic's module position so visibility holds for generic types too.
+      Verified by `tests/e2e/visibility.aegis` (positive) + `visibilitybad.aegis`
+      (private struct) and `visbad_field.aegis` (private field) negatives, plus
+      semantic unit tests. Cross-module symbol resolution works implicitly since
+      all files are combined before semantic analysis.
+      Still open: separate compilation to archives and archive linking
 - [x] FFI: `extern "C" fn` declarations to call into C (file/network come free without
       growing the runtime)
       - DONE (L4c): extern function declarations with C calling convention, semantic

@@ -1,0 +1,20 @@
+// L4b negative: a private struct must not be initialised from another module.
+
+@module users
+
+struct Secret {
+    n: Int
+}
+
+@module app
+
+import @users
+
+struct VisBad { }
+
+impl VisBad {
+    fn run(self) -> Int {
+        let s = Secret { n: 1 }
+        return s.n
+    }
+}

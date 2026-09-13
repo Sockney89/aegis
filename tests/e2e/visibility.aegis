@@ -1,0 +1,38 @@
+// L4b: visibility — pub struct + pub fields + methods are usable from
+// another module; same-file module switching via @module tags.
+
+@module users
+
+pub struct Person {
+    pub name: String,
+    pub age: Int
+}
+
+impl Person {
+    fn describe(self) -> String {
+        return self.name + " is " + str(self.age)
+    }
+}
+
+@module app
+
+import @users
+
+struct VisApp { }
+
+impl VisApp {
+    fn run(self) -> Int {
+        let p = Person { name: "ana", age: 30 }
+        if p.name != "ana" {
+            return 1
+        }
+        if p.describe() != "ana is 30" {
+            return 2
+        }
+        if p.age != 30 {
+            return 3
+        }
+        println("visibility suite OK")
+        return 0
+    }
+}
