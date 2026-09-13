@@ -1,0 +1,27 @@
+// L4: archive suite - compiled to a static archive via --emit-archive, then
+// linked into an executable with the archive as the sole compiler input.
+
+@module archive
+
+struct Math { }
+
+impl Math {
+    fn sum(self, a: Int, b: Int) -> Int {
+        return a + b
+    }
+}
+
+struct ArchiveSuite { }
+
+impl ArchiveSuite {
+    fn run(self) -> Int {
+        let m = Math { }
+        let r = m.sum(20, 22)
+        if r != 42 {
+            println("math failed")
+            return 1
+        }
+        println("archive suite OK")
+        return 0
+    }
+}

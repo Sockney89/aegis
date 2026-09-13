@@ -342,6 +342,43 @@ if ($LASTEXITCODE -eq 0) { throw "visibilitybad.aegis (private struct) must NOT 
 & $compiler (Join-Path $root "tests\e2e\visbad_field.aegis") --emit-obj (Join-Path $tmp "visbad2.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "visbad_field.aegis (private field) must NOT compile" }
 
+# --- L4 archive linking: --emit-archive + archive/object link mode ---
+
+$archiveLib = Join-Path $tmp "archive_suite.a"
+$archiveExe = Join-Path $tmp "archive_suite.exe"
+$archiveObj = Join-Path $tmp "archive_suite.o"
+$archiveObjExe = Join-Path $tmp "archive_suite_obj.exe"
+Remove-Item $archiveLib, $archiveExe, $archiveObj, $archiveObjExe -ErrorAction SilentlyContinue
+
+# (a) compile sources to a static archive
+& $compiler (Join-Path $root "tests\e2e\archive_suite.aegis") --main ArchiveSuite::run --emit-archive $archiveLib | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-archive (archive_suite.aegis) failed" }
+if (-not (Test-Path $archiveLib)) { throw "archive not produced: $archiveLib" }
+
+# (b) link the archive alone into an executable
+& $compiler $archiveLib --emit-exe $archiveExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis archive --emit-exe failed" }
+$archiveOut = & $archiveExe
+if ($LASTEXITCODE -ne 0) { throw "archive_suite.exe failed with exit $LASTEXITCODE" }
+if (($archiveOut -join ",") -ne "archive suite OK") {
+    throw "archive_suite.exe unexpected output: $archiveOut"
+}
+
+# (c) object linking: compile to .o, then link the object alone into an exe
+& $compiler (Join-Path $root "tests\e2e\archive_suite.aegis") --main ArchiveSuite::run --emit-obj $archiveObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (archive_suite.aegis) failed" }
+& $compiler $archiveObj --emit-exe $archiveObjExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis object --emit-exe failed" }
+$archiveObjOut = & $archiveObjExe
+if ($LASTEXITCODE -ne 0) { throw "archive_suite_obj.exe failed with exit $LASTEXITCODE" }
+if (($archiveObjOut -join ",") -ne "archive suite OK") {
+    throw "archive_suite_obj.exe unexpected output: $archiveObjOut"
+}
+
+# (d) negative: mixing sources with objects is a usage error
+& $compiler (Join-Path $root "tests\e2e\archive_suite.aegis") $archiveObj --emit-exe (Join-Path $tmp "mixed.exe") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "mixing .aegis with object inputs must be rejected" }
+
 # --- L4c FFI: extern "C" function declarations ---
 
 # (a) positive: call C functions from Aegis
@@ -402,4 +439,4 @@ if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter
 & $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4c FFI, L5a timers, L5b actors)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"

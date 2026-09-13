@@ -321,6 +321,34 @@ echo "ok: visibility suite"
 must_not_compile visbad-struct "$root/tests/e2e/visibilitybad.aegis" --emit-obj "$tmp/visbad1.o"
 must_not_compile visbad-field "$root/tests/e2e/visbad_field.aegis" --emit-obj "$tmp/visbad2.o"
 
+# --- L4 archive linking: --emit-archive + archive/object link mode ---
+
+archiveLib="$tmp/archive_suite.a"
+archiveExe="$tmp/archive_suite"
+archiveObj="$tmp/archive_suite.o"
+archiveObjExe="$tmp/archive_suite_obj"
+rm -f "$archiveLib" "$archiveExe" "$archiveObj" "$archiveObjExe"
+
+run_ok compile-archive "$compiler" "$root/tests/e2e/archive_suite.aegis" \
+    --main ArchiveSuite::run --emit-archive "$archiveLib"
+[ -f "$archiveLib" ] || die "archive not produced: $archiveLib"
+run_ok link-archive "$compiler" "$archiveLib" --emit-exe "$archiveExe"
+run_ok run-archive "$archiveExe"
+[ "$(out_of run-archive)" = "archive suite OK" ] || die "archive unexpected output: $(out_of run-archive)"
+echo "ok: archive suite"
+
+run_ok compile-archive-obj "$compiler" "$root/tests/e2e/archive_suite.aegis" \
+    --main ArchiveSuite::run --emit-obj "$archiveObj"
+run_ok link-obj "$compiler" "$archiveObj" --emit-exe "$archiveObjExe"
+run_ok run-archive-obj "$archiveObjExe"
+[ "$(out_of run-archive-obj)" = "archive suite OK" ] || die "archive-obj unexpected output: $(out_of run-archive-obj)"
+echo "ok: object link"
+
+if "$compiler" "$root/tests/e2e/archive_suite.aegis" "$archiveObj" --emit-exe "$tmp/mixed" >/dev/null 2>&1; then
+    die "mixing .aegis with object inputs must be rejected"
+fi
+echo "ok: mixed-input rejected"
+
 # --- L4c FFI: extern "C" function declarations ---
 
 "$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/extern_test.c" -o "$tmp/extern_test.o"
@@ -354,4 +382,4 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4c FFI, L5a timers, L5b actors)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"

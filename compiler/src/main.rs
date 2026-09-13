@@ -35,6 +35,7 @@ fn main() {
     let mut input_files: Vec<String> = Vec::new();
     let mut emit_obj: Option<String> = None;
     let mut emit_exe: Option<String> = None;
+    let mut emit_archive: Option<String> = None;
     let mut dump_ir = false;
     let mut json_mode = false;
     let mut main_spec: Option<String> = None;
@@ -52,6 +53,8 @@ fn main() {
                 println!("  --backend-check   Exercise the LLVM backend and report status");
                 println!("  --emit-obj [path] Emit a native object (COFF/ELF per host, default: <input>.o)");
                 println!("  --emit-exe [path] Link a native executable via clang+lld (default: <input>, .exe on Windows)");
+                println!("  --emit-archive [path]");
+                println!("                    Wrap the emitted object in a static archive via llvm-ar (default: <input>.a)");
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");
@@ -61,7 +64,7 @@ fn main() {
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
-                println!("(L4: multi-file compilation, modules, generics)");
+                println!("(L4: multi-file compilation, modules, generics, archive linking; object/archive inputs link directly)");
                 return;
             }
             "--backend-check" => {
@@ -82,6 +85,14 @@ fn main() {
                     emit_exe = Some(args[i].clone());
                 } else {
                     emit_exe = Some(String::new());
+                }
+            }
+            "--emit-archive" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    emit_archive = Some(args[i].clone());
+                } else {
+                    emit_archive = Some(String::new());
                 }
             }
             "--ir" => {
@@ -192,6 +203,42 @@ fn main() {
             eprintln!("error: no input file");
         }
         process::exit(1);
+    }
+
+    // L4: object/archive inputs link directly (no sources to parse).
+    let obj_count = input_files.iter().filter(|f| is_binary_input(f)).count();
+    if obj_count > 0 && obj_count < input_files.len() {
+        let msg = "cannot mix .aegis sources with object/archive inputs".to_string();
+        if json_mode {
+            print_report(Report {
+                ok: false,
+                phase: "cli",
+                input: "",
+                diagnostics: vec![JsonDiag::error(
+                    "cli-error".into(),
+                    msg,
+                    None,
+                    None,
+                    None,
+                )],
+                items: None,
+                checks: None,
+                artifact: None,
+                ir: None,
+            });
+        } else {
+            eprintln!("error: {}", msg);
+        }
+        process::exit(1);
+    }
+    if obj_count > 0 && obj_count == input_files.len() {
+        run_link_mode(
+            json_mode,
+            &emit_exe,
+            input_files.as_slice(),
+            main_spec.is_some() || emit_obj.is_some() || emit_archive.is_some()
+                || dump_ir || fmt_mode || ast_json_mode,
+        );
     }
 
     // L4: Parse all input files and combine into a single program
@@ -314,6 +361,7 @@ fn main() {
         main_spec.as_deref(),
         &emit_obj,
         &emit_exe,
+        &emit_archive,
         dump_ir,
         json_mode,
         &primary_file,
@@ -482,6 +530,7 @@ fn run_stream(
         main_spec.as_deref(),
         &emit_obj,
         &None,
+        &None,
         dump_ir,
         json_mode,
         "<stream>",
@@ -489,6 +538,118 @@ fn run_stream(
     );
     if !ok {
         process::exit(1);
+    }
+}
+
+fn is_binary_input(f: &str) -> bool {
+    std::path::Path::new(f)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e, "o" | "obj" | "a" | "lib"))
+        .unwrap_or(false)
+}
+
+/// L4: link prebuilt object/archive inputs into an executable. No sources are
+/// parsed; only `--emit-exe` is meaningful here.
+fn run_link_mode(
+    json_mode: bool,
+    emit_exe: &Option<String>,
+    inputs: &[String],
+    has_compile_flags: bool,
+) -> ! {
+    if has_compile_flags {
+        let msg = "link mode (object/archive inputs) takes only --emit-exe".to_string();
+        if json_mode {
+            print_report(Report {
+                ok: false,
+                phase: "cli",
+                input: "",
+                diagnostics: vec![JsonDiag::error(
+                    "cli-error".into(),
+                    msg,
+                    None,
+                    None,
+                    None,
+                )],
+                items: None,
+                checks: None,
+                artifact: None,
+                ir: None,
+            });
+        } else {
+            eprintln!("error: {}", msg);
+        }
+        process::exit(1);
+    }
+    let exe_path: String = match emit_exe {
+        Some(p) if !p.is_empty() => p.clone(),
+        Some(_) => {
+            let mut pb = std::path::PathBuf::from(&inputs[0]);
+            if cfg!(windows) {
+                pb.set_extension("exe");
+            }
+            pb.display().to_string()
+        }
+        None => {
+            let msg = "link mode (object/archive inputs) requires --emit-exe".to_string();
+            if json_mode {
+                print_report(Report {
+                    ok: false,
+                    phase: "cli",
+                    input: "",
+                    diagnostics: vec![JsonDiag::error(
+                        "cli-error".into(),
+                        msg,
+                        None,
+                        None,
+                        None,
+                    )],
+                    items: None,
+                    checks: None,
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                eprintln!("error: {}", msg);
+            }
+            process::exit(1);
+        }
+    };
+    match report::link_objects(&exe_path, inputs) {
+        Ok(len) => {
+            if json_mode {
+                print_report(Report {
+                    ok: true,
+                    phase: "link",
+                    input: &inputs[0],
+                    diagnostics: vec![],
+                    items: None,
+                    checks: None,
+                    artifact: Some((exe_path.clone(), len)),
+                    ir: None,
+                });
+            } else {
+                println!("Exe OK: {} ({} bytes)", exe_path, len);
+            }
+            process::exit(0);
+        }
+        Err(e) => {
+            if json_mode {
+                print_report(Report {
+                    ok: false,
+                    phase: "link",
+                    input: &inputs[0],
+                    diagnostics: vec![JsonDiag::error("link-error".into(), e.clone(), None, None, None)],
+                    items: None,
+                    checks: None,
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                eprintln!("{}", e);
+            }
+            process::exit(1);
+        }
     }
 }
 

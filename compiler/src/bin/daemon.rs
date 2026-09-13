@@ -184,6 +184,7 @@ impl Session {
                     None,
                     &self.emit_obj,
                     &None, // exe is a batch-only artifact; the daemon has no source filename
+                    &None,
                     false,
                     true,
                     "<daemon>",

@@ -58,8 +58,13 @@ sum-types).
   `pub` fields (methods inherit the struct's visibility; same-module access is
   unrestricted). `import @<module>` requires the module to exist. Monomorphized
   generic instantiations keep their generic's module position, so visibility
-  holds for generic types too. Separate compilation to archives and archive
-  linking are not yet implemented.
+  holds for generic types too. **Archive linking (L4):** `--emit-archive [path]`
+  wraps the compiled program object in a static archive via `llvm-ar rcs`
+  (GNU-format archives link with lld on both ELF and COFF); object/archive
+  inputs (`*.o`, `*.obj`, `*.a`, `*.lib`) handed to `--emit-exe` with no source
+  files go straight to the linker with the shim + runtime; mixing sources with
+  objects is a usage error. The archive tool is `AEGIS_AR`, else `llvm-ar`
+  beside clang (LLVM_SYS_221_PREFIX/LLVM_DIR), else on PATH.
 - **L4c (done)** FFI: `extern "C" fn` declarations to call C functions from
   Aegis code. Extern functions are declared with C calling convention and
   linked at compile time. Supports primitive parameter and return types.

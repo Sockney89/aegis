@@ -266,9 +266,9 @@ int main(int argc, char **argv) {
 }
 ";
 
-/// Links object bytes + the generated main-shim + runtime.c via clang/lld.
-/// Returns the executable size. The exact recipe proven by `tests/e2e.ps1`.
-pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
+/// Common link tail: generate the main shim, then link `inputs` plus the
+/// shim + runtime.c with clang/lld. Returns the executable size.
+fn run_link(exe_path: &str, inputs: &[std::path::PathBuf]) -> Result<usize, String> {
     use std::io::Write;
     let cc = find_clang().ok_or_else(|| {
         "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
@@ -282,11 +282,8 @@ pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("aegis-link-{}-{}", std::process::id(), nanos));
     fs::create_dir_all(&dir).map_err(|e| format!("link: temp dir: {}", e))?;
-    let obj_path = dir.join("aegis_obj.obj");
     let shim_path = dir.join("aegis_shim.c");
     {
-        let mut f = fs::File::create(&obj_path).map_err(|e| format!("link: obj write: {}", e))?;
-        f.write_all(obj).map_err(|e| format!("link: obj write: {}", e))?;
         let mut s =
             fs::File::create(&shim_path).map_err(|e| format!("link: shim write: {}", e))?;
         s.write_all(EXE_SHIM.as_bytes())
@@ -299,7 +296,11 @@ pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
         cmd.arg("-lm");
     }
-    cmd.arg(&shim_path).arg(&runtime).arg(&obj_path).arg("-o").arg(exe_path);
+    cmd.arg(&shim_path).arg(&runtime);
+    for i in inputs {
+        cmd.arg(i);
+    }
+    cmd.arg("-o").arg(exe_path);
     let out = cmd.output().map_err(|e| format!("link: spawn {}: {}", cc.display(), e))?;
     if !out.status.success() {
         return Err(format!(
@@ -316,6 +317,99 @@ pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
     Ok(len as usize)
 }
 
+/// Links object bytes + the generated main-shim + runtime.c via clang/lld.
+/// Returns the executable size. The exact recipe proven by `tests/e2e.ps1`.
+pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
+    use std::io::Write;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("aegis-obj-{}-{}", std::process::id(), nanos));
+    let obj_path = dir.join("aegis_obj.obj");
+    let write = fs::create_dir_all(&dir)
+        .and_then(|_| fs::File::create(&obj_path))
+        .and_then(|mut f| f.write_all(obj));
+    if let Err(e) = write {
+        return Err(format!("link: obj write: {}", e));
+    }
+    let r = run_link(exe_path, &[obj_path]);
+    let _ = fs::remove_dir_all(&dir);
+    r
+}
+
+/// L4: links prebuilt object/archive files (no sources) into an executable,
+/// passing them to clang/lld alongside the generated shim and runtime.c.
+pub fn link_objects(exe_path: &str, inputs: &[String]) -> Result<usize, String> {
+    let paths: Vec<std::path::PathBuf> = inputs.iter().map(std::path::PathBuf::from).collect();
+    run_link(exe_path, &paths)
+}
+
+/// Locate llvm-ar, the static archive tool used by `--emit-archive`.
+pub fn find_ar() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("AEGIS_AR") {
+        let p = std::path::PathBuf::from(p);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let exe = if cfg!(windows) { "llvm-ar.exe" } else { "llvm-ar" };
+    for var in ["LLVM_SYS_221_PREFIX", "LLVM_DIR"] {
+        if let Ok(prefix) = std::env::var(var) {
+            let p = std::path::PathBuf::from(prefix).join("bin").join(exe);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    if std::process::Command::new("llvm-ar")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        return Some(std::path::PathBuf::from("llvm-ar"));
+    }
+    None
+}
+
+/// L4: wraps compiled object bytes in a static archive via `llvm-ar rcs`.
+/// The GNU-format archive links with lld on both ELF and COFF targets.
+/// Returns the archive size.
+pub fn write_archive(archive_path: &str, obj: &[u8]) -> Result<usize, String> {
+    use std::io::Write;
+    let ar = find_ar().ok_or_else(|| {
+        "archive: no llvm-ar found (set AEGIS_AR, or point LLVM_SYS_221_PREFIX/LLVM_DIR at an LLVM install)".to_string()
+    })?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("aegis-ar-{}-{}", std::process::id(), nanos));
+    fs::create_dir_all(&dir).map_err(|e| format!("archive: temp dir: {}", e))?;
+    let obj_path = dir.join("aegis_member.o");
+    let write = fs::File::create(&obj_path).and_then(|mut f| f.write_all(obj));
+    if let Err(e) = write {
+        return Err(format!("archive: member write: {}", e));
+    }
+    let out = std::process::Command::new(&ar)
+        .args(["rcs", archive_path])
+        .arg(&obj_path)
+        .output()
+        .map_err(|e| format!("archive: spawn {}: {}", ar.display(), e))?;
+    let _ = fs::remove_dir_all(&dir);
+    if !out.status.success() {
+        return Err(format!(
+            "archive failed ({}):\n{}",
+            ar.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let len = fs::metadata(archive_path)
+        .map_err(|e| format!("archive: stat {}: {}", archive_path, e))?
+        .len();
+    Ok(len as usize)
+}
+
 /// Runs semantic analysis + codegen on a completed program, emitting JSON
 /// reports through `on_report` at each phase (semantic / codegen / emit / done)
 /// in JSON mode. Returns `true` on success. Shared by the batch path, the
@@ -325,6 +419,7 @@ pub fn finish_analysis(
     main_spec: Option<&str>,
     emit_obj: &Option<String>,
     emit_exe: &Option<String>,
+    emit_archive: &Option<String>,
     dump_ir: bool,
     json_mode: bool,
     input_label: &str,
@@ -385,11 +480,21 @@ pub fn finish_analysis(
         _ => None,
     };
 
-    // `--emit-exe` without an explicit --main falls back to the default entry.
+    // L4: resolve --emit-archive (default <input>.a)
+    let archive_path: Option<String> = match emit_archive {
+        Some(p) if p.is_empty() && !input_label.starts_with('<') => {
+            Some(format!("{}.a", input_label))
+        }
+        Some(p) if !p.is_empty() => Some(p.clone()),
+        _ => None,
+    };
+
+    // `--emit-exe`/`--emit-archive` without an explicit --main falls back to
+    // the default entry.
     let main_owned: Option<String> = match main_spec {
         Some(s) => Some(s.to_string()),
         None => {
-            if exe_path.is_some() {
+            if exe_path.is_some() || archive_path.is_some() {
                 default_entry(program).map(|(s, m)| format!("{}::{}", s, m))
             } else {
                 None
@@ -457,6 +562,37 @@ pub fn finish_analysis(
         }
     }
 
+    // L4: --emit-archive wraps the emitted object into a static archive.
+    let archive_artifact: Option<(String, usize)> = match &archive_path {
+        Some(ap) => match write_archive(ap, &obj) {
+            Ok(len) => Some((ap.clone(), len)),
+            Err(e) => {
+                if json_mode {
+                    on_report(&report_to_string(&Report {
+                        ok: false,
+                        phase: "archive",
+                        input: input_label,
+                        diagnostics: vec![JsonDiag::error(
+                            "io-error".into(),
+                            e,
+                            None,
+                            None,
+                            None,
+                        )],
+                        items: Some(program.items.len()),
+                        checks: Some(analyzer.checks),
+                        artifact: None,
+                        ir: None,
+                    }));
+                } else {
+                    eprintln!("{}", e);
+                }
+                return false;
+            }
+        },
+        None => None,
+    };
+
     // L1: --emit-exe links the object with runtime.c + a generated main shim.
     let exe_artifact: Option<(String, usize)> = match &exe_path {
         Some(ep) => match link_exe(ep, &obj) {
@@ -490,10 +626,15 @@ pub fn finish_analysis(
             diagnostics: vec![],
             items: Some(program.items.len()),
             checks: Some(analyzer.checks),
-            artifact: exe_artifact.or_else(|| out_path.map(|p| (p, obj.len()))),
+            artifact: exe_artifact
+                .or(archive_artifact)
+                .or_else(|| out_path.map(|p| (p, obj.len()))),
             ir: if dump_ir { Some(&ir) } else { None },
         }));
     } else {
+        if let Some((p, len)) = &archive_artifact {
+            println!("Archive OK: {} ({} bytes)", p, len);
+        }
         match &exe_artifact {
             Some((p, len)) => println!("Exe OK: {} ({} bytes)", p, len),
             None => match &emit_obj {

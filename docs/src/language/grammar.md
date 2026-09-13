@@ -116,6 +116,26 @@ aegis lib.aegis main.aegis --main Main::run --emit-exe main
 All items from all input files are available to each other. This enables
 building programs from multiple modules without explicit import statements.
 
+## Archive linking
+
+A compiled program can be wrapped in a static archive and later linked into an
+executable, so builds can split into a library archive step and an app link
+step:
+
+```bash
+aegis lib.aegis app.aegis --main App::run --emit-archive app.a
+aegis app.a --emit-exe app
+```
+
+`--emit-archive` wraps the emitted object with `llvm-ar rcs` (located via the
+`AEGIS_AR` env, else beside clang). Object and archive files (`*.o`, `*.obj`,
+`*.a`, `*.lib`) can be passed directly to `--emit-exe`: when every input is a
+compiled artifact the compiler skips parsing and links them with the shim and
+`runtime.c` via clang/lld. Mixing `.aegis` sources with object inputs is a
+usage error. Like `--emit-exe`, `--emit-archive` resolves the entry point from
+`--main` or the default `impl X { fn main(self) }` method, so an archive
+produced this way links into a running executable.
+
 ## Foreign Function Interface (FFI)
 
 Aegis can call C functions using `extern "C"` declarations:

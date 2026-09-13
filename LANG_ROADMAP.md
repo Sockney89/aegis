@@ -166,21 +166,31 @@ The small-language features users hit within minutes of real use.
       Nested generic instantiations work (e.g. `Box[Box[Int]]`).
       Still open: generic methods (methods with their own type parameters), generic traits,
       trait bounds/constraints
-- [~] Real modules: visibility (`pub`), cross-module symbol resolution, separate
+- [x] Real modules: visibility (`pub`), cross-module symbol resolution, separate
       compilation → archive linking (pairs with the existing C-WAL/materializer)
-      - PARTIAL (L4b): multi-file compilation (compiler accepts multiple .aegis files
+      - DONE (L4b+L4): multi-file compilation (compiler accepts multiple .aegis files
       and combines them into a single program), `pub` visibility modifier for structs
       and fields (parsed, stored in AST, formatted correctly), and **visibility
-      enforcement** (DONE): cross-module struct construction, field access, and
-      method calls require `pub` structs and `pub` fields; methods inherit the
-      struct's visibility; same-module access is unrestricted; `import @<module>`
-      requires the module to exist. Monomorphized generic instantiations keep their
-      generic's module position so visibility holds for generic types too.
-      Verified by `tests/e2e/visibility.aegis` (positive) + `visibilitybad.aegis`
-      (private struct) and `visbad_field.aegis` (private field) negatives, plus
-      semantic unit tests. Cross-module symbol resolution works implicitly since
-      all files are combined before semantic analysis.
-      Still open: separate compilation to archives and archive linking
+      enforcement**: cross-module struct construction, field access, and method calls
+      require `pub` structs and `pub` fields; methods inherit the struct's visibility;
+      same-module access is unrestricted; `import @<module>` requires the module to
+      exist. Monomorphized generic instantiations keep their generic's module
+      position so visibility holds for generic types too. Verified by
+      `tests/e2e/visibility.aegis` (positive) + `visibilitybad.aegis` (private struct)
+      and `visbad_field.aegis` (private field) negatives, plus semantic unit tests.
+      Cross-module symbol resolution works implicitly since all files are combined
+      before semantic analysis.
+      - **Archive linking** (DONE, L4): `--emit-archive [path]` wraps the compiled
+      program object in a static archive via `llvm-ar rcs` (GNU-format archives link
+      with lld on both ELF and COFF). Object/archive inputs (`*.o`, `*.obj`, `*.a`,
+      `*.lib`) handed to `--emit-exe` with no `.aegis` sources go straight to the
+      linker (shim + runtime.c + inputs via clang/lld); mixing sources with objects
+      is a usage error. `--emit-archive` resolves the entry point like `--emit-exe`
+      (explicit `--main` or the default `impl X { fn main(self) }`). Archive tool:
+      `AEGIS_AR` env, else `llvm-ar` beside clang (LLVM_SYS_221_PREFIX/LLVM_DIR),
+      else on PATH. Round-trip proven by `tests/e2e/archive_suite.aegis`:
+      `aegis archive_suite.aegis --main ArchiveSuite::run --emit-archive out.a`, then
+      `aegis out.a --emit-exe app` (same for the `.o` path).
 - [x] FFI: `extern "C" fn` declarations to call into C (file/network come free without
       growing the runtime)
       - DONE (L4c): extern function declarations with C calling convention, semantic

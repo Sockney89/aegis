@@ -66,6 +66,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/visibility.aegis", true),
         ("tests/e2e/visibilitybad.aegis", false),
         ("tests/e2e/visbad_field.aegis", false),
+        ("tests/e2e/archive_suite.aegis", true),
         ("tests/e2e/loop.aegis", true),
         ("tests/e2e/loopbad.aegis", true),
         ("tests/e2e/hofbad.aegis", false),
