@@ -65,6 +65,7 @@ mod tests {
             line: 3,
             col: 1,
             visibility: Visibility::Public,
+            is_actor: false,
         })
     }
 

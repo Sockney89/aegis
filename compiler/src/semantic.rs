@@ -36,6 +36,10 @@ pub enum RType {
     List(Box<RType>),
     Map(Box<RType>, Box<RType>),
     Any,
+    /// L5b: an actor handle — the routing id returned by `spawn Name { ... }`.
+    /// Only produced by spawn expressions (never by a type annotation), so an
+    /// actor handle cannot be confused with a plain Int.
+    Actor(String),
     /// L3: `fn(A, B) -> R` — a closure. Values are environment pointers.
     Func(Vec<RType>, Box<RType>),
 }
@@ -83,6 +87,8 @@ pub struct StructInfo {
     pub col: usize,
     /// L4b: visibility modifier
     pub visibility: Visibility,
+    /// L5b: declared with `actor` — spawnable into independent instances.
+    pub is_actor: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -90,7 +96,8 @@ pub struct FieldInfo {
     pub name: String,
     pub ty: RType,
     pub mutable: bool,
-    /// L4b: visibility modifier
+    /// L4b: visibility modifier (semantic check data; not consulted by codegen)
+    #[allow(dead_code)]
     pub visibility: Visibility,
 }
 
@@ -150,6 +157,10 @@ pub struct Analyzer {
     traits: HashMap<String, TraitInfo>,
     impl_gates: HashMap<String, Option<String>>,
     on_handlers: HashMap<String, Vec<RType>>,
+    /// L5b: events whose `on` handler is declared inside an actor impl — these
+    /// are actor *messages* delivered via `send(handle, Event(...))` to the
+    /// targeted instance. Map: event name -> actor struct name.
+    message_events: HashMap<String, String>,
     modules: Vec<String>,
     imports: Vec<String>,
     consts: HashMap<String, RType>,
@@ -206,6 +217,7 @@ impl Analyzer {
             traits: HashMap::new(),
             impl_gates: HashMap::new(),
             on_handlers: HashMap::new(),
+            message_events: HashMap::new(),
             modules: Vec::new(),
             imports: Vec::new(),
             consts: HashMap::new(),
@@ -248,6 +260,8 @@ impl Analyzer {
         for item in &program.items {
             let Item::Impl(im) = item else { continue };
             let target_ty = RType::Named(im.target.clone());
+            let handler_scope_is_actor =
+                self.structs.get(&im.target).map(|s| s.is_actor).unwrap_or(false);
             for m in &im.methods {
                 for stmt in &m.body {
                     let Stmt::On(o) = stmt else { continue };
@@ -257,6 +271,28 @@ impl Analyzer {
                         .iter()
                         .map(|p| RType::from_ast(&p.ty, &target_ty))
                         .collect();
+                    // L5b: an on-handler in an actor impl captures the targeted
+                    // instance as `self`, so the event becomes an actor message
+                    // delivered via `send(handle, Event(...))`.
+                    if handler_scope_is_actor {
+                        match self.message_events.get(&name) {
+                            Some(other) if *other != im.target => {
+                                self.diagnostics.push(Diag::new(
+                                    "event",
+                                    format!(
+                                        "'{}' is a message of actor '{}', cannot also be a message of '{}'",
+                                        name, other, im.target
+                                    ),
+                                    o.line,
+                                    o.col,
+                                    Some(o.id),
+                                ));
+                            }
+                            Some(_) | None => {
+                                self.message_events.insert(name.clone(), im.target.clone());
+                            }
+                        }
+                    }
                     match self.on_handlers.get(&name) {
                         None => {
                             self.on_handlers.insert(name, tys);
@@ -278,6 +314,10 @@ impl Analyzer {
                 }
             }
         }
+    }
+
+    fn is_actor(&self, name: &str) -> bool {
+        self.structs.get(name).map(|s| s.is_actor).unwrap_or(false)
     }
 
     fn collect(&mut self, program: &Program) {
@@ -367,6 +407,7 @@ impl Analyzer {
                 line: s.line, 
                 col: s.col,
                 visibility: s.visibility.clone(),
+                is_actor: s.is_actor,
             },
         );
     }
@@ -770,6 +811,13 @@ impl Analyzer {
             }
             Stmt::On(o) => {
                 let mut inner = Scope::new(Some(Box::new(scope.clone())));
+                // L5b: in an actor impl, the on-handler captures the targeted
+                // actor instance as a mutable `self`.
+                if let RType::Named(sname) = target {
+                    if self.is_actor(sname) {
+                        inner.push("self".to_string(), target.clone(), true);
+                    }
+                }
                 for p in &o.params {
                     inner.push(
                         p.name.clone(),
@@ -1009,6 +1057,84 @@ impl Analyzer {
             .iter()
             .filter_map(|a| self.check_expr_inner(a, scope))
             .collect();
+        // L5b: actor-message events are delivered via `send`, never plain emit.
+        if let Some(actor) = self.message_events.get(&name).cloned() {
+            self.err_at(
+                "event",
+                format!(
+                    "'{}' is a message of actor '{}'; use send(handle, {}(...))",
+                    name, actor, name
+                ),
+            );
+        }
+        if let Some(expected) = self.on_handlers.get(&name) {
+            let expected = expected.clone();
+            self.check_event_payload(&name, &arg_tys, &expected);
+        }
+    }
+
+    fn check_send(&mut self, args: &[Expr], scope: &Scope) {
+        if args.len() != 2 {
+            self.err_at(
+                "type",
+                format!(
+                    "send takes exactly two arguments: send(handle, Event(...)), got {}",
+                    args.len()
+                ),
+            );
+            return;
+        }
+        let handle_ty = self.check_expr_inner(&args[0], scope);
+        let Some(RType::Actor(actor)) = handle_ty else {
+            if let Some(ty) = handle_ty {
+                self.err_at(
+                    "type",
+                    format!("send's first argument must be an actor handle, got {:?}", ty),
+                );
+            }
+            return;
+        };
+        let (name, ev_args) = match &args[1] {
+            Expr::Call(callee, a) => {
+                let Expr::Ident(n) = &**callee else {
+                    self.err_at("event", "send requires a named event call");
+                    return;
+                };
+                (n.clone(), a)
+            }
+            Expr::Ident(n) => (n.clone(), &Vec::new()),
+            _ => {
+                self.err_at("event", "send requires a named event call");
+                return;
+            }
+        };
+        match self.message_events.get(&name) {
+            Some(target_actor) if *target_actor == actor => {}
+            Some(target_actor) => {
+                self.err_at(
+                    "event",
+                    format!(
+                        "'{}' is a message of actor '{}', but the handle is for '{}'",
+                        name, target_actor, actor
+                    ),
+                );
+                return;
+            }
+            None => {
+                self.err_at(
+                    "event",
+                    format!(
+                        "'{}' is not an actor message; declare its on-handler inside an actor impl",
+                        name
+                    ),
+                );
+                return;
+            }
+        }
+        let arg_tys: Vec<RType> = ev_args
+            .iter()
+            .filter_map(|a| self.check_expr_inner(a, scope))
+            .collect();
         if let Some(expected) = self.on_handlers.get(&name) {
             let expected = expected.clone();
             self.check_event_payload(&name, &arg_tys, &expected);
@@ -1147,6 +1273,11 @@ impl Analyzer {
                             }
                             ty = RType::Str;
                         }
+                        "send" => {
+                            builtin = true;
+                            self.check_send(args, scope);
+                            ty = RType::Bool;
+                        }
                         _ => {}
                     }
                 }
@@ -1202,6 +1333,17 @@ impl Analyzer {
                 self.check_method_call(base, name, args, scope, RType::Any)
             }
             Expr::StructInit(name, fields) => self.check_struct_init(name, fields),
+            Expr::Spawn(inner) => {
+                let Expr::StructInit(name, fields) = &**inner else {
+                    self.err_at("type", "spawn requires an actor initializer");
+                    return None;
+                };
+                let _ = self.check_struct_init(name, fields);
+                if !self.is_actor(name) {
+                    self.err_at("type", format!("cannot spawn non-actor '{}'", name));
+                }
+                RType::Actor(name.clone())
+            }
             Expr::List(items) => {
                 let mut elem = RType::Any;
                 for it in items {
@@ -1792,6 +1934,8 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
                 && dp.iter().zip(ap.iter()).all(|(a, b)| types_compatible(a, b))
                 && types_compatible(dr, ar)
         }
+        // Actor handles match only when they refer to the same actor type.
+        (RType::Actor(a), RType::Actor(b)) => a == b,
         _ => false,
     }
 }

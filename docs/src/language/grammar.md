@@ -156,6 +156,54 @@ The delay is specified in milliseconds. The runtime maintains a timer queue
 and checks it on each event loop iteration. When a timer expires, the event
 is moved to the main event queue for processing.
 
+## Actors
+
+Actors are structs whose instances run independently, driven only by message
+events. Declare one with `actor`, create an instance with `spawn`, and deliver
+a message with `send`. An `on` handler declared inside an actor's impl captures
+the targeted instance as a mutable `self`:
+
+```
+actor Counter {
+    mut value: Int
+}
+
+impl Counter {
+    fn create() -> Int {
+        on Bump(amount: Int) {
+            self.value = self.value + amount
+        }
+        return 0
+    }
+}
+
+struct Harness {
+    mut seen: Int
+}
+
+impl Harness {
+    fn run(mut self) -> Int {
+        let alpha = spawn Counter { value: 0 }
+        let beta = spawn Counter { value: 10 }
+
+        send(alpha, Bump(1))
+        send(beta, Bump(3))
+
+        return 0
+    }
+}
+```
+
+- `spawn Name { fields }` builds an actor instance and returns an opaque
+  `Actor[Name]` handle; the runtime keeps a private heap copy per instance.
+- `send(handle, Event(args))` delivers the event to that exact instance; its
+  payload must match the `on` handler's signature.
+- A message event can only be delivered with `send`; emitting it plainly is a
+  semantic error. Plain events are still emitted with `emit` (target `-1`).
+- Actor handles support `==` / `!=`, and the compiler rejects `emit` of a
+  message, `send` of a non-message, sending a message to the wrong actor type,
+  and spawning a non-actor struct.
+
 ## Receivers
 
 Methods take an explicit `self`. Use `mut self` to mutate fields, `self` to

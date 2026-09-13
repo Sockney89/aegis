@@ -104,10 +104,20 @@ pub struct StructDef {
     /// L4b: visibility modifier
     #[serde(default, skip_serializing_if = "is_private")]
     pub visibility: Visibility,
+    /// L5b: actor marker. An actor is a struct that can be spawned (`spawn
+    /// Name { ... }`) into an independent instance; `on` handlers inside its
+    /// impl capture the targeted instance as `self`. Always plain structs
+    /// unless written with `actor` instead of `struct`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_actor: bool,
 }
 
 fn is_private(v: &Visibility) -> bool {
     matches!(v, Visibility::Private)
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -319,6 +329,10 @@ pub enum Expr {
     /// Integer range `lo..hi` — exclusive upper bound, valid only as a
     /// `loop i in lo..hi` iterable (mirrors Rust's `Range`).
     Range(Box<Expr>, Box<Expr>),
+    /// L5b: `spawn Counter { ... }` — create an independent actor instance and
+    /// evaluate to its actor handle (an Int routing id). The inner expression
+    /// is the struct initializer for the actor type.
+    Spawn(Box<Expr>),
     /// `|x, y| body` — anonymous closure. Evaluates to an owned closure value
     /// that can be called with `f(args)` or passed to `map`/`filter`/`fold`/
     /// `sort`. Captures enclosing scalar locals by value.
@@ -452,6 +466,9 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             Expr::Range(lo, hi) => {
                 ref_expr(lo, referenced, bound);
                 ref_expr(hi, referenced, bound);
+            }
+            Expr::Spawn(inner) => {
+                ref_expr(inner, referenced, bound);
             }
             Expr::Lambda(lam) => match &lam.body {
                 LambdaBody::Expr(be) => ref_expr(be, referenced, bound),

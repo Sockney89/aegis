@@ -208,9 +208,10 @@ fn codegen_generates_event_loop_entry_point_with_main() {
     assert!(text.contains("declare i64 @aegis_event_id()"));
     assert!(text.contains("call i64 @aegis_Pip_run(ptr"), "seed call missing");
 
-    // `emit` enqueues a slot-encoded payload instead of calling the handler
+    // `emit` enqueues a slot-encoded payload instead of calling the handler;
+    // the second slot is the actor target, -1 for plain emits.
     assert!(
-        text.contains("call void @aegis_event_enqueue(i64 1, i64 1, i64 1,"),
+        text.contains("call void @aegis_event_enqueue(i64 1, i64 -1, i64 1,"),
         "seed emit did not enqueue Start(1):\n{}",
         text
     );

@@ -368,4 +368,21 @@ if (($timerOut -join ",") -notmatch "timer suite OK") {
     throw "timer.exe unexpected output: $timerOut"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers)"
+# --- L5b actors: spawn, message events via send, on captures self ---
+
+# (a) positive: independent actor instances
+$actorExe = Join-Path $tmp "actor.exe"
+Remove-Item $actorExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\actor_suite.aegis") --main Harness::run --emit-exe $actorExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (actor_suite.aegis) failed" }
+$actorOut = & $actorExe
+if ($LASTEXITCODE -ne 0) { throw "actor.exe failed with exit $LASTEXITCODE" }
+if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter 10 + 3,actor suite OK") {
+    throw "actor.exe unexpected output: $actorOut"
+}
+
+# (b) negative: emitting an actor message (must use send) must not compile
+& $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
+
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L4 generics ok+bad, L4b modules, L4c FFI, L5a timers, L5b actors)"

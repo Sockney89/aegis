@@ -67,6 +67,13 @@ sum-types).
   delayed events, runtime timer queue with platform-specific time functions,
   event loop integration with timer checking and sleep-wait.
 
+- **L5b (done) actors:** `actor` types, `spawn Name { ... }` expressions that
+  return opaque `Actor[Name]` handles, `send(handle, Event(args))` message
+  delivery routed to a specific instance, and `on` handlers in actor impls that
+  capture the target as `self`. Runtime owns a private heap copy per instance;
+  events carry a target in the queue header. Plain `emit` of a message, `send`
+  of a non-message, wrong-actor sends, and spawning non-actors are errors.
+
 ## Beyond
 
 - Atomicity/WAL strengthenings and persistence for the daemon protocol.

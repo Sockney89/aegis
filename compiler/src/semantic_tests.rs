@@ -961,3 +961,115 @@ fn rejects_duplicate_trait() {
         diags
     );
 }
+
+#[test]
+fn rejects_plain_emit_of_actor_message() {
+    let src = r#"
+actor Worker {
+    mut busy: Int
+}
+impl Worker {
+    fn idle(self) -> Int {
+        on Start(n: Int) { self.busy = n }
+        return 0
+    }
+}
+struct Bad { mut x: Int }
+impl Bad {
+    fn run(mut self) -> Int {
+        emit Start(1)
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "event" && m.contains("use send(handle, Start(...))")),
+        "plain emit of an actor message must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_spawn_and_send_of_matching_actor() {
+    let src = r#"
+actor Counter { mut value: Int }
+impl Counter {
+    fn idle(mut self) -> Int {
+        on Bump(amount: Int) {
+            self.value = self.value + amount
+        }
+        return 0
+    }
+}
+struct Harness { mut seen: Int }
+impl Harness {
+    fn run(mut self) -> Int {
+        let alpha = spawn Counter { value: 0 }
+        let sent = send(alpha, Bump(1))
+        let both = send(alpha, Bump(1))
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.is_empty(),
+        "spawn + matching send must be clean: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_send_of_message_to_wrong_actor() {
+    let src = r#"
+actor A { mut x: Int }
+actor B { mut x: Int }
+impl B {
+    fn idle(mut self) -> Int {
+        on Ping(n: Int) { self.x = n }
+        return 0
+    }
+}
+struct Harness { mut seen: Int }
+impl Harness {
+    fn run(mut self) -> Int {
+        let h = spawn A { x: 0 }
+        send(h, Ping(1))
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "event" && m.contains("but the handle is for 'A'")),
+        "sending B's message to an A handle must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_spawn_of_plain_struct() {
+    let src = r#"
+struct NotActor { mut x: Int }
+struct Harness { mut seen: Int }
+impl Harness {
+    fn run(mut self) -> Int {
+        let h = spawn NotActor { x: 1 }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("cannot spawn non-actor")),
+        "spawn of a plain struct must be rejected: {:?}",
+        diags
+    );
+}

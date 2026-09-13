@@ -186,8 +186,15 @@ The small-language features users hit within minutes of real use.
       with platform-specific time functions (Windows QueryPerformanceCounter, POSIX clock_gettime),
       event loop integration with timer checking and sleep-wait, e2e test demonstrating
       scheduled events firing in order
-- [ ] Multiple cooperative event loops / lightweight actors (message = existing event
+- [x] Multiple cooperative event loops / lightweight actors (message = existing event
       serialization)
+      - DONE (L5b): `actor Name { ... }` types, `spawn Name { ... }` expression returning an
+      opaque `Actor[Name]` handle, `send(handle, Event(args))` message delivery, and `on`
+      handlers inside actor impls that capture the targeted instance as a mutable `self`.
+      The runtime owns a private heap copy per instance (`aegis_actor_spawn`/
+      `aegis_actor_instance`); events carry a target handle in the queue header (`-1` for
+      plain emits). Plain `emit` of an actor message is a semantic error. e2e test spawns two
+      independent counters and verifies messages route to the right instance.
 - [ ] Optional static contract verification (`--verify`, SMT) — runtime asserts remain
       the default
 - Gate: two interleaving pipelines remain deterministic and streamable

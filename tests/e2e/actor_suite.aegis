@@ -1,0 +1,40 @@
+// L5b: Actor test - independent actor instances, message events with 'send',
+// and 'on' handlers that capture the targeted instance as 'self'.
+
+actor Counter {
+    mut value: Int
+}
+
+impl Counter {
+    fn create() -> Int {
+        on Bump(amount: Int) {
+            println("counter " + str(self.value) + " + " + str(amount))
+            self.value = self.value + amount
+        }
+        return 0
+    }
+}
+
+struct Harness {
+    mut seen: Int
+}
+
+impl Harness {
+    fn run(mut self) -> Int {
+        let alpha = spawn Counter { value: 0 }
+        let beta = spawn Counter { value: 10 }
+
+        send(alpha, Bump(1))
+        send(alpha, Bump(2))
+        send(beta, Bump(3))
+
+        on Finish(n: Int) {
+            println("actor suite OK")
+        }
+
+        println("spawned " + str(alpha == beta))
+        emit Finish(1)
+
+        return 0
+    }
+}

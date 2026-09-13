@@ -140,6 +140,7 @@ impl Monomorphizer {
 
     fn walk_expr(&mut self, expr: &Expr) {
         match expr {
+            Expr::Spawn(inner) => self.walk_expr(inner),
             Expr::StructInit(name, fields) => {
                 // Check if this is a generic instantiation
                 if let Some((base_name, type_args)) = parse_generic_name(name) {
@@ -243,6 +244,7 @@ impl Monomorphizer {
                 line: generic_def.line,
                 col: generic_def.col,
                 visibility: generic_def.visibility.clone(),
+                is_actor: generic_def.is_actor,
             };
 
             self.concrete_structs.insert(concrete_name.to_string(), concrete_struct);

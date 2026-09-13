@@ -567,6 +567,7 @@ int64_t aegis_map_rc(int64_t *m) {
 
 typedef struct {
     int64_t id;
+    int64_t target;  /* L5b: actor handle the event is addressed to, -1 otherwise */
     int64_t n;
     int64_t args[AEGIS_EVENT_MAX_ARGS];
 } aegis_event;
@@ -589,7 +590,7 @@ static size_t timer_cap = 0;
 static size_t timer_len = 0;
 
 /* Forward declaration for aegis_event_enqueue */
-void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                          int64_t a4, int64_t a5, int64_t a6, int64_t a7);
 
 /* Get current time in milliseconds (platform-specific) */
@@ -622,7 +623,7 @@ static void aegis_timer_check(void) {
             timer_queue[i] = timer_queue[timer_len - 1];
             timer_len--;
             /* Enqueue the event */
-            aegis_event_enqueue(ready.event.id, ready.event.n,
+            aegis_event_enqueue(ready.event.id, ready.event.target, ready.event.n,
                                ready.event.args[0], ready.event.args[1],
                                ready.event.args[2], ready.event.args[3],
                                ready.event.args[4], ready.event.args[5],
@@ -633,7 +634,7 @@ static void aegis_timer_check(void) {
     }
 }
 
-void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                          int64_t a4, int64_t a5, int64_t a6, int64_t a7) {
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
         fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
@@ -659,6 +660,7 @@ void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t 
     }
     aegis_event *slot = &event_queue[(event_head + event_len) % event_cap];
     slot->id = id;
+    slot->target = target;
     slot->n = n;
     slot->args[0] = a0;
     slot->args[1] = a1;
@@ -672,7 +674,7 @@ void aegis_event_enqueue(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t 
 }
 
 /* L5: Enqueue an event with a delay in milliseconds */
-void aegis_event_enqueue_delayed(int64_t id, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                                   int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t delay_ms) {
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
         fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
@@ -706,6 +708,7 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t n, int64_t a0, int64_t a1, 
     /* Add timer entry */
     aegis_timer *slot = &timer_queue[timer_len];
     slot->event.id = id;
+    slot->event.target = target;
     slot->event.n = n;
     slot->event.args[0] = a0;
     slot->event.args[1] = a1;
@@ -763,6 +766,61 @@ int64_t aegis_event_arg(int64_t i) {
         abort();
     }
     return event_current.args[i];
+}
+
+/* L5b: actor handle the current event is addressed to, -1 for plain emits. */
+int64_t aegis_event_target(void) {
+    return event_current.target;
+}
+
+/* ------------------------------------------------------------------ */
+/* Actor instances (L5b)                                               */
+/*                                                                     */
+/* `spawn Name { ... }` copies the built struct into a private heap    */
+/* instance owned by the runtime; the returned handle is its table     */
+/* index. Message handlers fetch it back with aegis_actor_instance.    */
+/* ------------------------------------------------------------------ */
+
+#define AEGIS_ACTOR_MAX 256
+
+typedef struct {
+    void *instance;
+} aegis_actor_slot;
+
+static aegis_actor_slot actor_table[AEGIS_ACTOR_MAX];
+static int64_t actor_count = 0;
+
+/* Returns the handle (table index) of a fresh actor instance. The
+   runtime takes an owned heap copy so the source frame can unwind. */
+int64_t aegis_actor_spawn(void *instance, int64_t size) {
+    if (instance == NULL || size <= 0) {
+        fprintf(stderr, "AEGIS ACTOR SPAWN INVALID: instance=%p size=%lld\n", instance, (long long)size);
+        fflush(stderr);
+        abort();
+    }
+    if (actor_count >= AEGIS_ACTOR_MAX) {
+        fprintf(stderr, "AEGIS ACTOR TABLE FULL: %d instances\n", (int)AEGIS_ACTOR_MAX);
+        fflush(stderr);
+        abort();
+    }
+    void *copy = malloc((size_t)size);
+    if (copy == NULL) {
+        fprintf(stderr, "AEGIS ACTOR ALLOC FAILED\n");
+        fflush(stderr);
+        abort();
+    }
+    memcpy(copy, instance, (size_t)size);
+    actor_table[actor_count].instance = copy;
+    return actor_count++;
+}
+
+void *aegis_actor_instance(int64_t id) {
+    if (id < 0 || id >= actor_count) {
+        fprintf(stderr, "AEGIS ACTOR HANDLE OUT OF RANGE: %lld\n", (long long)id);
+        fflush(stderr);
+        abort();
+    }
+    return actor_table[id].instance;
 }
 
 int64_t aegis_event_count(void) {

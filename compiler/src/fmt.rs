@@ -52,12 +52,13 @@ impl Formatter {
             Item::Struct(s) => {
                 self.write_indent();
                 let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };
+                let kind = if s.is_actor { "actor" } else { "struct" };
                 let ty_params = if s.ty_params.is_empty() {
                     String::new()
                 } else {
                     format!("[{}]", s.ty_params.join(", "))
                 };
-                self.out.push_str(&format!("{}struct {}{} {{\n", vis, s.name, ty_params));
+                self.out.push_str(&format!("{}{} {}{} {{\n", vis, kind, s.name, ty_params));
                 self.indent += 1;
                 for f in &s.fields {
                     let mut prefix = String::new();
@@ -448,6 +449,10 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         Expr::Try(inner) => {
             let s = fmt_expr(inner, 8);
             wrap_if(prec > 8, &format!("{}?", s))
+        }
+        Expr::Spawn(inner) => {
+            let s = fmt_expr(inner, 0);
+            wrap_if(prec > 8, &format!("spawn {}", s))
         }
         Expr::Lambda(lam) => {
             let mut params = Vec::new();

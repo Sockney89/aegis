@@ -1,0 +1,26 @@
+// L5b negative: an actor message must be delivered with send(handle, ...),
+// never a plain emit.
+
+actor Worker {
+    mut busy: Int
+}
+
+impl Worker {
+    fn idle(self) -> Int {
+        on Start(n: Int) {
+            self.busy = n
+        }
+        return 0
+    }
+}
+
+struct Bad {
+    mut x: Int
+}
+
+impl Bad {
+    fn run(mut self) -> Int {
+        emit Start(1)
+        return 0
+    }
+}

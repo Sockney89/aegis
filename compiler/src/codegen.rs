@@ -26,7 +26,7 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use inkwell::targets::TargetTriple;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// L4: Mangle struct names for LLVM symbols.
 /// Generic instantiations like "Box[Int]" become "Box_Int_" to be valid LLVM identifiers.
@@ -196,6 +196,11 @@ struct Backend<'ctx, 'p> {
     event_ids: HashMap<String, u64>,
     event_payloads: HashMap<String, Vec<RType>>,
     event_next_id: u64,
+    // L5b: event name -> actor struct that owns it (actor-message events);
+    // such events carry a target handle in the queue header.
+    event_actors: HashMap<String, String>,
+    // L5b: structs declared with `actor`.
+    actor_types: HashSet<String>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -240,6 +245,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
         let mut layouts = HashMap::new();
         let mut states = HashMap::new();
         let mut gates = HashMap::new();
+        let mut actor_types = HashSet::new();
         for (name, info) in analyzer.states() {
             states.insert(name.clone(), info.variants.clone());
         }
@@ -257,6 +263,9 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
                     state_idx: None,
                 },
             );
+            if info.is_actor {
+                actor_types.insert(name.clone());
+            }
         }
         for (name, gate) in analyzer.impl_gates() {
             if let Some(layout) = layouts.get_mut(name) {
@@ -284,6 +293,8 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             event_ids: HashMap::new(),
             event_payloads: HashMap::new(),
             event_next_id: 1,
+            event_actors: HashMap::new(),
+            actor_types,
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -404,6 +415,8 @@ block_terminated: false,
                 .struct_type(&[self.ctx.i64_type().into(), ptr.into()], false)
                 .into(),
             RType::Any => self.ctx.i64_type().into(),
+            // L5b: actor handles are opaque instance ids.
+            RType::Actor(_) => self.ctx.i64_type().into(),
         })
     }
 
@@ -552,6 +565,11 @@ block_terminated: false,
                     };
                     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
                     let mut payloads: Vec<RType> = Vec::new();
+                    // L5b: an on-handler inside an actor impl also receives the
+                    // targeted instance as its first argument.
+                    if self.actor_types.contains(&im.target) {
+                        param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                    }
                     for p in &on.params {
                         let rt = self.rtype_of(&p.ty, Some(&im.target));
                         payloads.push(rt.clone());
@@ -574,6 +592,9 @@ block_terminated: false,
                     )?;
                     self.event_id(&name);
                     self.event_payloads.insert(name.clone(), payloads);
+                    if self.actor_types.contains(&im.target) {
+                        self.event_actors.insert(name.clone(), im.target.clone());
+                    }
                     self.event_fns.insert(name, fnv);
                     pending.push((fnv, on.clone()));
                 }
@@ -616,6 +637,31 @@ block_terminated: false,
             );
             self.begin_function(shim);
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+            // L5b: route the message to the targeted actor instance, which the
+            // handler takes as its first argument.
+            if self.event_actors.contains_key(&name) {
+                let ptr = self.ctx.ptr_type(AddressSpace::default());
+                let target_fn =
+                    self.ensure_function("aegis_event_target", vec![], Some(i64t.into()))?;
+                let inst_fn = self.ensure_function(
+                    "aegis_actor_instance",
+                    vec![i64t.into()],
+                    Some(ptr.into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(target_fn, &[], "ev_target")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let inst = self
+                    .builder
+                    .build_call(inst_fn, &[handle.into()], "actor_inst")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                call_args.push(inst.into());
+            }
             for (idx, rt) in payloads.iter().enumerate() {
                 let raw = self
                     .builder
@@ -2223,6 +2269,18 @@ block_terminated: false,
     ) -> Result<(), String> {
         self.begin_function(fnv);
         let mut abi_idx = 0u32;
+        // L5b: actor-message handlers take the targeted instance pointer first,
+        // bound as a mutable `self`.
+        let actor_ev = event_name(&on.event)
+            .and_then(|n| self.event_actors.get(&n).cloned());
+        if let Some(actor) = actor_ev {
+            let param = fnv
+                .get_nth_param(0)
+                .ok_or_else(|| String::from("codegen: actor event self param missing"))?;
+            let ptr = param.into_pointer_value();
+            self.define_var("self", ptr, RType::Named(actor), true);
+            abi_idx = 1;
+        }
         for p in &on.params {
             let rt = self.rtype_of(&p.ty, None);
             match &rt {
@@ -2295,7 +2353,7 @@ block_terminated: false,
             arg_vals.push((v.0, v.1));
         }
         if self.main_spec.is_some() {
-            return self.lower_emit_async(&name, &arg_vals, delay);
+            return self.lower_emit_async(&name, &arg_vals, delay, None);
         }
         let fnv = if let Some(f) = self.event_fns.get(&name) {
             *f
@@ -2343,12 +2401,15 @@ block_terminated: false,
     }
 
     /// Queue the event for `aegis_main` instead of calling the handler inline.
-    /// Payloads are slot-encoded into the fixed 8-argument enqueue call.
+    /// Payloads are slot-encoded into the fixed 8-argument enqueue call. When
+    /// `target` is set the event is a message addressed to that actor handle;
+    /// otherwise it carries the sentinel -1 and dispatches globally.
     fn lower_emit_async(
         &mut self,
         name: &str,
         arg_vals: &[(BasicValueEnum<'ctx>, RType)],
         delay: Option<&Expr>,
+        target: Option<IntValue<'ctx>>,
     ) -> Result<(), String> {
         let id = self.event_id(name);
         let mut payloads: Vec<RType> = Vec::new();
@@ -2385,6 +2446,7 @@ block_terminated: false,
         let i64t = self.ctx.i64_type();
         
         // L5: handle delayed events
+        let target = target.unwrap_or_else(|| i64t.const_int((-1i64) as u64, true));
         if let Some(delay_expr) = delay {
             let delay_val = self.lower_expr(delay_expr)?;
             let delay_i64 = match delay_val.0 {
@@ -2394,18 +2456,19 @@ block_terminated: false,
             
             let enqueue_delayed = self.ensure_function(
                 "aegis_event_enqueue_delayed",
-                vec![i64t.into(); 11],  // id, n, args[8], delay_ms
+                vec![i64t.into(); 12],  // id, target, n, args[8], delay_ms
                 None,
             )?;
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
-                Vec::with_capacity(11);
+                Vec::with_capacity(12);
             call_args.push(i64t.const_int(id, false).into());
+            call_args.push(target.into());
             call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
             for (v, rt) in arg_vals {
                 let slot = self.to_slot64(*v, rt)?;
                 call_args.push(slot.into());
             }
-            while call_args.len() < 10 {
+            while call_args.len() < 11 {
                 call_args.push(i64t.const_zero().into());
             }
             call_args.push(delay_i64.into());
@@ -2415,18 +2478,19 @@ block_terminated: false,
         } else {
             let enqueue = self.ensure_function(
                 "aegis_event_enqueue",
-                vec![i64t.into(); 10],
+                vec![i64t.into(); 11],  // id, target, n, args[8]
                 None,
             )?;
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
-                Vec::with_capacity(10);
+                Vec::with_capacity(11);
             call_args.push(i64t.const_int(id, false).into());
+            call_args.push(target.into());
             call_args.push(i64t.const_int(arg_vals.len() as u64, false).into());
             for (v, rt) in arg_vals {
                 let slot = self.to_slot64(*v, rt)?;
                 call_args.push(slot.into());
             }
-            while call_args.len() < 10 {
+            while call_args.len() < 11 {
                 call_args.push(i64t.const_zero().into());
             }
             self.builder
@@ -3108,6 +3172,7 @@ block_terminated: false,
                 Ok((agg, RType::Option(Box::new(RType::Any))))
             }
             Expr::StructInit(name, fields) => self.lower_struct_init(name, fields),
+            Expr::Spawn(inner) => self.lower_spawn(inner),
             Expr::Lambda(lam) => self.lower_lambda(lam, None),
             Expr::Field(_, field) => {
                 let (ptr, ty) = self.lower_lvalue(expr)?;
@@ -3116,6 +3181,10 @@ block_terminated: false,
             }
             Expr::Call(callee, args) => {
                 if let Expr::Ident(n) = &**callee {
+                    if n == "send" {
+                        let sent = self.lower_send(args)?;
+                        return Ok((sent, RType::Bool));
+                    }
                     if matches!(n.as_str(), "print" | "println" | "str" | "argc" | "arg") {
                         return self.lower_io_builtin(n, args);
                     }
@@ -3965,6 +4034,123 @@ block_terminated: false,
         Ok((agg, RType::Named(name.to_string())))
     }
 
+    /// L5b: `spawn Name { ... }` boxes the built aggregate and hands the block
+    /// to the runtime, which takes an owned heap copy; the returned handle is
+    /// the Actor[Name] value that event `send` cannot use.
+    fn lower_spawn(
+        &mut self,
+        inner: &Expr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let Expr::StructInit(name, fields) = inner else {
+            return Err(String::from("codegen: spawn requires an actor initializer"));
+        };
+        if !self.actor_types.contains(name) {
+            return Err(format!(
+                "codegen: cannot spawn non-actor '{}'",
+                name
+            ));
+        }
+        let sty = self.struct_ty(name)?;
+        let (agg, _rt) = self.lower_struct_init(name, fields)?;
+        let BasicValueEnum::StructValue(sv) = agg else {
+            return Err(format!(
+                "codegen: actor '{}' did not lower to a struct value",
+                name
+            ));
+        };
+        let box_ptr = self.entry_alloca(sty.into(), "actor_box")?;
+        self.builder
+            .build_store(box_ptr, sv)
+            .map_err(|e| e.to_string())?;
+        let i64t = self.ctx.i64_type();
+        // sizeof(Name): `&((T*)0)[1]` — a single pointer-array index, valid
+        // even against an as-yet-opaque struct type.
+        let null_base = self.ctx.ptr_type(AddressSpace::default()).const_null();
+        let gep = unsafe {
+            self.builder.build_gep(
+                sty,
+                null_base,
+                &[i64t.const_int(1, false)],
+                "size_gep",
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let size = self
+            .builder
+            .build_ptr_to_int(gep, i64t, "sizeof")
+            .map_err(|e| e.to_string())?;
+        let spawn = self.ensure_function(
+            "aegis_actor_spawn",
+            vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let handle = self
+            .builder
+            .build_call(
+                spawn,
+                &[box_ptr.into(), size.into()],
+                "actor_handle",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        Ok((handle, RType::Actor(name.to_string())))
+    }
+
+    /// L5b: `send(handle, Event(args))` — enqueue an actor-message event
+    /// addressed to the actor instance `handle`. Mirrors `emit` but routes the
+    /// target in the queue header instead of dispatching globally.
+    fn lower_send(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err(format!(
+                "codegen: send takes exactly two arguments, got {}",
+                args.len()
+            ));
+        }
+        let (handle, hrt) = self.lower_expr(&args[0])?;
+        let RType::Actor(actor) = &hrt else {
+            return Err(format!(
+                "codegen: send first argument must be an actor handle, got {:?}",
+                describe_rt(&hrt)
+            ));
+        };
+        let target = match handle {
+            BasicValueEnum::IntValue(iv) => iv,
+            _ => return Err(String::from("codegen: actor handle is not an Int")),
+        };
+        let (name, ev_args) = match &args[1] {
+            Expr::Call(callee, a) => {
+                let Expr::Ident(n) = &**callee else {
+                    return Err(String::from("codegen: send requires a named event call"));
+                };
+                (n.clone(), a)
+            }
+            _ => return Err(String::from("codegen: send requires a named event call")),
+        };
+        match self.event_actors.get(&name) {
+            Some(owner) if *owner == *actor => {}
+            Some(owner) => {
+                return Err(format!(
+                    "codegen: '{}' is a message of actor '{}', but this handle is for '{}'",
+                    name, owner, actor
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "codegen: '{}' is not an actor message",
+                    name
+                ));
+            }
+        }
+        let mut arg_vals = Vec::new();
+        for a in ev_args {
+            let (v, rt) = self.lower_expr(a)?;
+            arg_vals.push((v, rt));
+        }
+        self.lower_emit_async(&name, &arg_vals, None, Some(target))?;
+        Ok(self.ctx.bool_type().const_int(1, false).into())
+    }
+
     fn insert_struct<AV: AggregateValue<'ctx>>(
         &self,
         agg: AV,
@@ -4190,6 +4376,8 @@ block_terminated: false,
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
+            // L5b: actor handle ids pass through verbatim.
+            (RType::Actor(_), BasicValueEnum::IntValue(i)) => i,
             (RType::Any, BasicValueEnum::IntValue(i)) => i,
             (RType::Any, BasicValueEnum::FloatValue(f)) => self
                 .builder
@@ -4269,6 +4457,8 @@ block_terminated: false,
             }
             RType::Any => v.into(),
             RType::Error => v.into(),
+            // L5b: actor handle ids flow through event slots verbatim.
+            RType::Actor(_) => v.into(),
             RType::Empty => self.unit_ty.const_zero().into(),
             RType::Named(n) => {
                 let sty = self.struct_ty(n)?;
@@ -4616,6 +4806,14 @@ fn lower_io_builtin(
                     }
                 })
             }
+            RType::Actor(_) => {
+                let (l, r) = (l.into_int_value(), r.into_int_value());
+                Ok(match op {
+                    BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    _ => return Err(String::from("codegen: actor handles only support == and !=")),
+                })
+            }
             other => Err(format!("codegen: binary op on {:?}", other)),
         }
     }
@@ -4723,6 +4921,7 @@ fn describe_rt(rt: &RType) -> String {
             args.iter().map(describe_rt).collect::<Vec<_>>().join(", "),
             describe_rt(ret)
         ),
+        RType::Actor(name) => format!("Actor[{}]", name),
     }
 }
 

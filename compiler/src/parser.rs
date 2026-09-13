@@ -180,6 +180,9 @@ impl Parser {
                 Ok(Item::Const(ConstDef { name, ty, value, line: t.line, col: t.col }))
             }
             TokenKind::Ident(s) if s == "state" => self.parse_state(),
+            // L5b: `actor Name { ... }` declares an actor type (a struct that
+            // can be spawned into independent instances).
+            TokenKind::Ident(s) if s == "actor" => self.parse_actor(),
             TokenKind::Extern => self.parse_extern_fn(),
             k => {
                 let t = self.peek().clone();
@@ -194,6 +197,23 @@ impl Parser {
 
     fn parse_struct(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Struct)?;
+        self.parse_struct_like(t.line, t.col, false)
+    }
+
+    /// L5b: `actor Name { ... }` — same declaration as a struct plus the actor
+    /// marker, so the type can be `spawn`ed into independent instances.
+    fn parse_actor(&mut self) -> Result<Item, ParseError> {
+        let t = self.peek().clone();
+        self.advance(); // 'actor'
+        self.parse_struct_like(t.line, t.col, true)
+    }
+
+    fn parse_struct_like(
+        &mut self,
+        line: usize,
+        col: usize,
+        is_actor: bool,
+    ) -> Result<Item, ParseError> {
         let name = self.expect_ident("struct name")?;
         let mut ty_params = Vec::new();
         if self.advance_if(&TokenKind::LBracket) {
@@ -226,9 +246,10 @@ impl Parser {
             name, 
             ty_params, 
             fields, 
-            line: t.line, 
-            col: t.col,
+            line, 
+            col,
             visibility: Visibility::Private,
+            is_actor,
         }))
     }
 
@@ -1118,70 +1139,40 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
-                // Check for generic struct init: Name[TypeArgs] { fields }
-                if !self.suppress_struct_init && self.check(&TokenKind::LBracket) {
-                    // Lookahead: try to parse type args and see if { follows
-                    let saved_pos = self.pos;
-                    self.advance(); // consume [
-                    let mut type_args = Vec::new();
-                    let mut parse_ok = true;
-                    loop {
-                        match self.parse_type() {
-                            Ok(ty) => type_args.push(ty),
-                            Err(_) => { parse_ok = false; break; }
+                // L5b: `spawn Name { ... }` creates an independent actor
+                // instance and evaluates to its actor handle.
+                if name == "spawn" && !self.suppress_struct_init {
+                    let sname = self.expect_ident("actor name after 'spawn'")?;
+                    match self.parse_struct_init_after_name(sname.clone())? {
+                        Some(init) => return Ok(Expr::Spawn(Box::new(init))),
+                        None => {
+                            let t = self.peek().clone();
+                            return Err(ParseError {
+                                message: format!(
+                                    "expected struct fields after actor name '{}'",
+                                    sname
+                                ),
+                                line: t.line,
+                                col: t.col,
+                            });
                         }
-                        if !self.advance_if(&TokenKind::Comma) {
-                            break;
-                        }
-                    }
-                    if !self.check(&TokenKind::RBracket) {
-                        parse_ok = false;
-                    } else {
-                        self.advance(); // consume ]
-                    }
-                    if parse_ok && self.check(&TokenKind::LBrace) {
-                        // It's a generic struct init
-                        let args_str = type_args.iter()
-                            .map(|t| Parser::type_to_string(t))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let full_name = format!("{}[{}]", name, args_str);
-                        self.advance(); // consume {
-                        let mut fields = Vec::new();
-                        while !self.check(&TokenKind::RBrace) {
-                            let fname = self.expect_ident("field name")?;
-                            self.expect(&TokenKind::Colon)?;
-                            let fval = self.parse_expr()?;
-                            fields.push((fname, fval));
-                            self.advance_if(&TokenKind::Comma);
-                        }
-                        self.expect(&TokenKind::RBrace)?;
-                        return Ok(Expr::StructInit(full_name, fields));
-                    } else {
-                        // Not a struct init, restore position
-                        self.pos = saved_pos;
                     }
                 }
-                // Struct init: Name { field: value, ... }
-                if !self.suppress_struct_init && self.check(&TokenKind::LBrace) {
-                    self.advance();
-                    let mut fields = Vec::new();
-                    while !self.check(&TokenKind::RBrace) {
-                        let fname = self.expect_ident("field name")?;
-                        self.expect(&TokenKind::Colon)?;
-                        let fval = self.parse_expr()?;
-                        fields.push((fname, fval));
-                        self.advance_if(&TokenKind::Comma);
-                    }
-                    self.expect(&TokenKind::RBrace)?;
-                    Ok(Expr::StructInit(name, fields))
+                let init = if !self.suppress_struct_init {
+                    self.parse_struct_init_after_name(name.clone())?
                 } else {
-                    // Path syntax: Module::Item or State::Variant
-                    if self.advance_if(&TokenKind::ColonColon) {
-                        let second = self.expect_ident("path element after '::'")?;
-                        Ok(Expr::Ident(format!("{}::{}", name, second)))
-                    } else {
-                        Ok(Expr::Ident(name))
+                    None
+                };
+                match init {
+                    Some(init) => Ok(init),
+                    None => {
+                        // Path syntax: Module::Item or State::Variant
+                        if self.advance_if(&TokenKind::ColonColon) {
+                            let second = self.expect_ident("path element after '::'")?;
+                            Ok(Expr::Ident(format!("{}::{}", name, second)))
+                        } else {
+                            Ok(Expr::Ident(name))
+                        }
                     }
                 }
             }
@@ -1231,5 +1222,73 @@ impl Parser {
                 col: t.col,
             }),
         }
+    }
+
+    /// After a leading identifier has been consumed, check whether the next
+    /// tokens form a struct initializer: either `Name { field: value, ... }`
+    /// or a generic `Name[TyArgs] { field: value, ... }` (validated with a
+    /// lookahead so an index `xs[0]` is never misread). Returns `None` when
+    /// no initializer follows.
+    fn parse_struct_init_after_name(
+        &mut self,
+        name: String,
+    ) -> Result<Option<Expr>, ParseError> {
+        if self.check(&TokenKind::LBracket) {
+            let saved_pos = self.pos;
+            self.advance(); // consume [
+            let mut type_args = Vec::new();
+            let mut parse_ok = true;
+            loop {
+                match self.parse_type() {
+                    Ok(ty) => type_args.push(ty),
+                    Err(_) => {
+                        parse_ok = false;
+                        break;
+                    }
+                }
+                if !self.advance_if(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            if !self.check(&TokenKind::RBracket) {
+                parse_ok = false;
+            } else {
+                self.advance(); // consume ]
+            }
+            if parse_ok && self.check(&TokenKind::LBrace) {
+                let args_str = type_args
+                    .iter()
+                    .map(|t| Parser::type_to_string(t))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let full_name = format!("{}[{}]", name, args_str);
+                self.advance(); // consume {
+                let fields = self.parse_struct_init_fields()?;
+                return Ok(Some(Expr::StructInit(full_name, fields)));
+            }
+            // Not a generic struct init — restore position
+            self.pos = saved_pos;
+        }
+        if self.check(&TokenKind::LBrace) {
+            self.advance();
+            let fields = self.parse_struct_init_fields()?;
+            return Ok(Some(Expr::StructInit(name, fields)));
+        }
+        Ok(None)
+    }
+
+    /// `{ field: value, ... }` — the field list of a struct or actor
+    /// initializer (the `{` is already consumed).
+    fn parse_struct_init_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
+        let mut fields = Vec::new();
+        while !self.check(&TokenKind::RBrace) {
+            let fname = self.expect_ident("field name")?;
+            self.expect(&TokenKind::Colon)?;
+            let fval = self.parse_expr()?;
+            fields.push((fname, fval));
+            self.advance_if(&TokenKind::Comma);
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Ok(fields)
     }
 }
