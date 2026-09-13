@@ -1,0 +1,41 @@
+// L5: Static contract verification test - satisfiable contracts
+
+struct Counter {
+    mut value: Int
+}
+
+impl Counter {
+    requires self.value >= 0
+    ensures self.value >= 0
+    fn increment(mut self) -> Int {
+        self.value = self.value + 1
+        return self.value
+    }
+
+    requires self.value >= 0
+    ensures self.value >= 0
+    fn decrement(mut self) -> Int {
+        if self.value > 0 {
+            self.value = self.value - 1
+        }
+        return self.value
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let mut c = Counter { value: 5 }
+        let r1 = c.increment()
+        if r1 != 6 {
+            return 1
+        }
+        let r2 = c.decrement()
+        if r2 != 5 {
+            return 2
+        }
+        println("verify suite OK")
+        return 0
+    }
+}

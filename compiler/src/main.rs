@@ -9,6 +9,7 @@ mod semantic;
 mod stream;
 mod symbols;
 mod token;
+mod verify;
 mod wire;
 
 use std::env;
@@ -18,6 +19,7 @@ use std::process;
 
 use lexer::Lexer;
 use parser::Parser;
+use semantic::Analyzer;
 
 use report::{
     finish_analysis, opt_col, opt_line, print_report, JsonDiag, Report,
@@ -42,6 +44,7 @@ fn main() {
     let mut fmt_mode = false;
     let mut ast_json_mode = false;
     let mut stream_mode = false;
+    let mut verify_mode = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -63,6 +66,7 @@ fn main() {
                 println!(
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
+                println!("  --verify          Run static contract verification on requires/ensures clauses");
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
                 println!("(L4: multi-file compilation, modules, generics, archive linking; object/archive inputs link directly)");
                 return;
@@ -109,6 +113,9 @@ fn main() {
             }
             "--stream" => {
                 stream_mode = true;
+            }
+            "--verify" => {
+                verify_mode = true;
             }
             "--main" => {
                 i += 1;
@@ -355,6 +362,52 @@ fn main() {
 
     // L4: Monomorphize generic structs before semantic analysis
     let program = monomorphize::monomorphize(&program);
+
+    // L5: Optional static contract verification
+    if verify_mode {
+        let mut analyzer = Analyzer::new();
+        analyzer.check_program(&program);
+        
+        let mut verifier = verify::Verifier::new(&analyzer);
+        verifier.verify_program(&program);
+        
+        let verify_results = verifier.diagnostics();
+        if !verify_results.is_empty() {
+            if json_mode {
+                let diags: Vec<JsonDiag> = verify_results
+                    .iter()
+                    .map(|d| {
+                        JsonDiag::error(
+                            d.category.into(),
+                            d.message.clone(),
+                            Some(d.line),
+                            Some(d.col),
+                            None,
+                        )
+                    })
+                    .collect();
+                print_report(Report {
+                    ok: false,
+                    phase: "verify",
+                    input: &primary_file,
+                    diagnostics: diags,
+                    items: Some(program.items.len()),
+                    checks: None,
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                for d in verify_results {
+                    eprintln!("verification error [{}] at {}:{}: {}", d.category, d.line, d.col, d.message);
+                }
+            }
+            process::exit(1);
+        }
+        
+        if !json_mode {
+            println!("Verification passed");
+        }
+    }
 
     let ok = finish_analysis(
         &program,

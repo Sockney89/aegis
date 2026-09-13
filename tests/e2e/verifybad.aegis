@@ -1,0 +1,14 @@
+// L5: Static contract verification negative test - unsatisfiable contracts
+
+struct BadCounter {
+    mut value: Int
+}
+
+impl BadCounter {
+    // This requires clause is unsatisfiable: value cannot be both < 0 and >= 0
+    requires self.value < 0 && self.value >= 0
+    ensures self.value >= 0
+    fn broken(mut self) -> Int {
+        return self.value
+    }
+}

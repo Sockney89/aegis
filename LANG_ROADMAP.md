@@ -257,8 +257,15 @@ The small-language features users hit within minutes of real use.
       `aegis_actor_instance`); events carry a target handle in the queue header (`-1` for
       plain emits). Plain `emit` of an actor message is a semantic error. e2e test spawns two
       independent counters and verifies messages route to the right instance.
-- [ ] Optional static contract verification (`--verify`, SMT) — runtime asserts remain
+- [x] Optional static contract verification (`--verify`, SMT) — runtime asserts remain
       the default
+      - DONE (L5): `--verify` flag enables static verification of `requires` and `ensures`
+      clauses. The verifier uses abstract interpretation with integer ranges and boolean
+      logic to detect unsatisfiable contracts and contradictory conditions. It checks that
+      requires clauses are satisfiable (not trivially false) and detects obvious
+      contradictions like `x < 0 && x >= 0`. Verification runs before semantic analysis
+      and reports errors with source locations. Demo in `tests/e2e/verify_suite.aegis`
+      and negative in `verifybad.aegis`.
 - Gate: two interleaving pipelines remain deterministic and streamable
 
 ## Non-goals (identity guardrails)
