@@ -264,6 +264,14 @@ impl Analyzer {
         &self.extern_fns
     }
 
+    pub fn traits(&self) -> &HashMap<String, TraitInfo> {
+        &self.traits
+    }
+
+    pub fn trait_impls(&self) -> &HashMap<String, Vec<String>> {
+        &self.trait_impls
+    }
+
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
         self.collect_event_handlers(program);
@@ -1750,6 +1758,11 @@ impl Analyzer {
             return ret;
         }
 
+        // L3: trait references - dynamic dispatch through vtable
+        if let RType::TraitRef(trait_name) = &base_ty {
+            return self.check_trait_method_call(trait_name, name, &arg_tys);
+        }
+
         // Sealed builtins resolve their impl methods by receiver type just like
         // structs: Int -> "Int", Float -> "Float", String -> "String".
         let impl_key = match &base_ty {
@@ -1780,6 +1793,55 @@ impl Analyzer {
             self.err_at("name", format!("no method '{}' on type {:?}", name, base_ty));
         }
         RType::Any
+    }
+
+    /// L3: Check a method call on a trait reference (dynamic dispatch).
+    /// Look up the method in the trait definition and return its return type.
+    fn check_trait_method_call(&mut self, trait_name: &str, method_name: &str, arg_tys: &[Option<RType>]) -> RType {
+        let traits = self.traits.clone();
+        let Some(trait_info) = traits.get(trait_name) else {
+            self.err_at("name", format!("unknown trait '{}'", trait_name));
+            return RType::Any;
+        };
+
+        // Find the method in the trait
+        let Some(method) = trait_info.methods.iter().find(|m| m.name == method_name) else {
+            self.err_at("name", format!("no method '{}' on trait '{}'", method_name, trait_name));
+            return RType::Any;
+        };
+
+        // Check argument types (skip self parameter)
+        let expected_params: Vec<_> = method.params.iter().skip(1).collect();
+        if arg_tys.len() != expected_params.len() {
+            self.err_at(
+                "type",
+                format!(
+                    "method '{}::{}' expects {} arguments, got {}",
+                    trait_name, method_name, expected_params.len(), arg_tys.len()
+                ),
+            );
+            return RType::Any;
+        }
+
+        for (i, (param, arg_ty)) in expected_params.iter().zip(arg_tys.iter()).enumerate() {
+            if let Some(arg_ty) = arg_ty {
+                let param_ty = RType::from_ast(&param.ty, &RType::Any);
+                if !types_compatible(&param_ty, arg_ty) {
+                    self.err_at(
+                        "type",
+                        format!(
+                            "arg {} of {}::{}: expected {:?}, got {:?}",
+                            i, trait_name, method_name, param_ty, arg_ty
+                        ),
+                    );
+                }
+            }
+        }
+
+        // Return the method's return type
+        method.ret_ty.as_ref()
+            .map(|t| RType::from_ast(t, &RType::Any))
+            .unwrap_or(RType::Empty)
     }
 
     /// For methods declared on sealed builtin types, verify each non-lambda

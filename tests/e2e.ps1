@@ -250,6 +250,18 @@ if (($tbOut -join ",") -ne "trait bounds suite OK") {
 & $compiler (Join-Path $root "tests\e2e\trait_boundsbad.aegis") --emit-obj (Join-Path $tmp "trait_boundsbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "trait_boundsbad.aegis (bound violation) must NOT compile" }
 
+# --- L3 trait objects: dynamic dispatch through trait references ---
+$toSuite = Join-Path $root "tests\e2e\trait_objects_suite.aegis"
+$toExe = Join-Path $tmp "traitobjects.exe"
+Remove-Item $toExe -ErrorAction SilentlyContinue
+& $compiler $toSuite --main Suite::run --emit-exe $toExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (trait_objects_suite.aegis) failed" }
+$toOut = & $toExe
+if ($LASTEXITCODE -ne 0) { throw "traitobjects.exe failed with exit $LASTEXITCODE" }
+if (($toOut -join ",") -ne "trait objects suite OK") {
+    throw "traitobjects.exe unexpected output: $toOut"
+}
+
 # (b) the Stack stdlib compiles standalone to an object file
 $stackStdlib = Join-Path $root "stdlib\stack.aegis"
 $stackStdObj = Join-Path $tmp "stack_std.o"
@@ -495,4 +507,4 @@ if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter
 & $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok)"

@@ -110,9 +110,9 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
 
 /// Compile an analyzed program to a native object (COFF/ELF per host triple).
 /// Returns the pretty-printed IR and the object bytes.
-pub fn compile(
-    program: &Program,
-    analyzer: &Analyzer,
+pub fn compile<'p>(
+    program: &'p Program,
+    analyzer: &'p Analyzer,
     main: Option<&str>,
 ) -> Result<(String, Vec<u8>), String> {
     let context = Context::create();
@@ -184,6 +184,7 @@ struct FnState<'ctx, 'p> {
 
 struct Backend<'ctx, 'p> {
     ctx: &'ctx Context,
+    analyzer: &'p Analyzer,
     module: Module<'ctx>,
     builder: Builder<'ctx>,
     layouts: HashMap<String, StructLayout<'ctx>>,
@@ -238,10 +239,14 @@ struct Backend<'ctx, 'p> {
     /// L3: true while lowering the body of a generated closure function, so
     /// `return` slots its value instead of using the method ABI.
     closure_mode: bool,
+    /// L3: vtable information for trait objects. Maps trait name to vtable struct type.
+    vtable_types: HashMap<String, StructType<'ctx>>,
+    /// L3: Maps "TraitName::StructName" to the vtable global variable.
+    vtable_globals: HashMap<String, PointerValue<'ctx>>,
 }
 
 impl<'ctx, 'p> Backend<'ctx, 'p> {
-    fn new(ctx: &'ctx Context, analyzer: &Analyzer) -> Self {
+    fn new(ctx: &'ctx Context, analyzer: &'p Analyzer) -> Self {
         let module = ctx.create_module("aegis_module");
         module.set_triple(&TargetTriple::create(target_triple()));
         let builder = ctx.create_builder();
@@ -285,6 +290,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
         }
         Backend {
             ctx,
+            analyzer,
             module,
             builder,
             layouts,
@@ -320,6 +326,8 @@ block_terminated: false,
             cur_ret_rt: None,
             closure_seq: 0,
             closure_mode: false,
+            vtable_types: HashMap::new(),
+            vtable_globals: HashMap::new(),
         }
     }
 
@@ -556,6 +564,9 @@ block_terminated: false,
                 }
             }
         }
+        // L3: Generate vtables for trait implementations before filling method bodies
+        // so that trait reference creation and method calls can find the vtables.
+        self.generate_vtables(program)?;
         for item in &program.items {
             if let Item::Impl(im) = item {
                 for m in &im.methods {
@@ -567,6 +578,68 @@ block_terminated: false,
             self.compile_event_body(*fnv, on)?;
         }
         Ok(())
+    }
+
+    /// L3: Generate vtables for trait implementations.
+    /// For each `impl Trait for Struct`, create a vtable global containing
+    /// function pointers to the trait methods.
+    fn generate_vtables(&mut self, program: &'p Program) -> Result<(), String> {
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+
+        for item in &program.items {
+            if let Item::Impl(im) = item {
+                // Only process trait implementations
+                if let Some(trait_name) = &im.trait_name {
+                    let struct_name = &im.target;
+                    let vtable_key = format!("{}::{}", trait_name, struct_name);
+
+                    // Get the trait's method signatures to determine vtable layout
+                    let trait_methods = self.get_trait_methods(trait_name)?;
+
+                    // Create vtable struct type: one function pointer per method
+                    let fn_ptr_ty = ptr_ty;
+                    let vtable_fields: Vec<_> = trait_methods.iter().map(|_| fn_ptr_ty.into()).collect();
+                    let vtable_ty = self.ctx.struct_type(&vtable_fields, false);
+
+                    // Store the vtable type for this trait
+                    self.vtable_types.insert(trait_name.clone(), vtable_ty);
+
+                    // Create the vtable global with initializers
+                    let mut initializers: Vec<BasicValueEnum<'ctx>> = Vec::new();
+                    for method_name in &trait_methods {
+                        let method_key = format!("{}::{}", struct_name, method_name);
+                        let fnv = self.method_fns.get(&method_key)
+                            .ok_or_else(|| format!("codegen: missing method '{}' for trait impl '{}'", method_name, vtable_key))?;
+                        initializers.push(fnv.as_global_value().as_pointer_value().into());
+                    }
+
+                    // Create the global vtable constant
+                    let vtable_global = self.module.add_global(vtable_ty, None, &format!("aegis_vtable_{}", mangle_name(&vtable_key)));
+                    let vtable_const = vtable_ty.const_named_struct(&initializers);
+                    vtable_global.set_initializer(&vtable_const);
+                    vtable_global.set_constant(true);
+                    vtable_global.set_linkage(Linkage::Internal);
+
+                    self.vtable_globals.insert(vtable_key, vtable_global.as_pointer_value());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Get the method names declared in a trait.
+    fn get_trait_methods(&self, trait_name: &str) -> Result<Vec<String>, String> {
+        // Handle generic trait names like "Sink[Int]" - extract base name "Sink"
+        let base_name = if let Some(bracket_pos) = trait_name.find('[') {
+            &trait_name[..bracket_pos]
+        } else {
+            trait_name
+        };
+        
+        let traits = self.analyzer.traits();
+        let trait_info = traits.get(base_name)
+            .ok_or_else(|| format!("codegen: unknown trait '{}'", base_name))?;
+        Ok(trait_info.methods.iter().map(|m| m.name.clone()).collect())
     }
 
     fn declare_event_handlers(
@@ -987,6 +1060,8 @@ block_terminated: false,
                     param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
                 }
                 RType::Named(_) => param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into()),
+                // L3: Trait references are passed as pointers to the { object_ptr, vtable_ptr } struct
+                RType::TraitRef(_) => param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into()),
                 RType::Empty => {}
                 other => param_tys.push(self.basic_ty(other)?.into()),
             }
@@ -1080,6 +1155,15 @@ block_terminated: false,
                 }
                 RType::Named(_) => {
                     // self / by-pointer struct params
+                    let param = fnv
+                        .get_nth_param(abi_i as u32)
+                        .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
+                    let ptr = param.into_pointer_value();
+                    self.define_var(&p.name, ptr, rt, true);
+                    abi_idx += 1;
+                }
+                RType::TraitRef(_) => {
+                    // L3: Trait references are passed as pointers to the { object_ptr, vtable_ptr } struct
                     let param = fnv
                         .get_nth_param(abi_i as u32)
                         .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
@@ -3428,8 +3512,48 @@ block_terminated: false,
                     )),
                 }
             }
-            Expr::TraitRef(_, trait_name) => {
-                Err(format!("codegen: trait objects (&{}) not yet implemented", trait_name))
+            Expr::TraitRef(inner, trait_name) => {
+                // L3: Create a trait reference { object_ptr, vtable_ptr }
+                let (inner_val, inner_ty) = self.lower_expr(inner)?;
+
+                // Get the concrete type name
+                let struct_name = match &inner_ty {
+                    RType::Named(name) => name.clone(),
+                    _ => return Err(format!("codegen: trait reference requires a struct type, got {:?}", inner_ty)),
+                };
+
+                // Get the vtable global for this trait + struct combination
+                let vtable_key = format!("{}::{}", trait_name, struct_name);
+                let vtable_global = *self.vtable_globals.get(&vtable_key)
+                    .ok_or_else(|| format!("codegen: no vtable for trait '{}' implemented by '{}'", trait_name, struct_name))?;
+
+                // Get the object pointer
+                // If the inner value is a struct, we need to get its pointer
+                let object_ptr = match &inner_ty {
+                    RType::Named(_) => {
+                        // For struct types, we need to allocate and store the value, then get the pointer
+                        let struct_ty = self.basic_ty(&inner_ty)?;
+                        let alloca = self.entry_alloca(struct_ty, "trait.obj")?;
+                        self.builder.build_store(alloca, inner_val).map_err(|e| e.to_string())?;
+                        alloca
+                    }
+                    _ => return Err(format!("codegen: trait reference requires a struct type, got {:?}", inner_ty)),
+                };
+
+                // Create the trait reference struct { object_ptr, vtable_ptr }
+                let trait_ref_ty = self.ctx.struct_type(&[
+                    self.ctx.ptr_type(AddressSpace::default()).into(),
+                    self.ctx.ptr_type(AddressSpace::default()).into(),
+                ], false);
+                let mut trait_ref = trait_ref_ty.const_zero();
+                trait_ref = self.builder.build_insert_value(trait_ref, object_ptr, 0, "trait.ref.obj")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value();
+                trait_ref = self.builder.build_insert_value(trait_ref, vtable_global, 1, "trait.ref.vtable")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value();
+
+                Ok((trait_ref.into(), RType::TraitRef(trait_name.clone())))
             }
         }
     }
@@ -4106,6 +4230,10 @@ block_terminated: false,
             }
             _ => {}
         }
+        // L3: trait references - dynamic dispatch through vtable
+        if let RType::TraitRef(trait_name) = &base_ty {
+            return self.lower_trait_method_call(base, trait_name, name, args);
+        }
         // Sealed builtin types resolve their impl methods by receiver type just
         // like structs do (Int -> "Int", Float -> "Float", String -> "String").
         let sname = match &base_ty {
@@ -4146,6 +4274,12 @@ block_terminated: false,
                     .map_err(|e| e.to_string())?;
                 call_args.push(len.into());
                 call_args.push(handle.into());
+            } else if let RType::TraitRef(_) = &v.1 {
+                // L3: Trait references are passed as pointers to the { object_ptr, vtable_ptr } struct
+                let trait_ref_ty = self.basic_ty(&v.1)?;
+                let slot = self.entry_alloca(trait_ref_ty, "trait.arg")?;
+                self.builder.build_store(slot, v.0).map_err(|e| e.to_string())?;
+                call_args.push(slot.into());
             } else {
                 call_args.push(v.0.into());
             }
@@ -4186,6 +4320,109 @@ block_terminated: false,
                         .map_err(|e| e.to_string())?;
                     r.try_as_basic_value().unwrap_basic()
                 };
+                Ok((v, rt))
+            }
+        }
+    }
+
+    /// L3: Lower a method call on a trait reference (dynamic dispatch).
+    /// The trait reference is a struct { object_ptr, vtable_ptr }.
+    /// We load the function pointer from the vtable and call it with the object pointer.
+    fn lower_trait_method_call(
+        &mut self,
+        base: &Expr,
+        trait_name: &str,
+        method_name: &str,
+        args: &[Expr],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        // Lower the trait reference expression
+        let (trait_ref_val, trait_ref_ty) = self.lower_expr(base)?;
+
+        // The trait reference might be a pointer (if it's a parameter) or a struct value
+        let trait_ref_struct = if matches!(trait_ref_ty, RType::TraitRef(_)) {
+            // Check if it's a pointer (parameter) or a struct value (local)
+            if trait_ref_val.is_pointer_value() {
+                // It's a pointer, load the struct
+                let struct_ty = self.ctx.struct_type(&[
+                    self.ctx.ptr_type(AddressSpace::default()).into(),
+                    self.ctx.ptr_type(AddressSpace::default()).into(),
+                ], false);
+                self.builder.build_load(struct_ty, trait_ref_val.into_pointer_value(), "trait.ref")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value()
+            } else {
+                // It's already a struct value
+                trait_ref_val.into_struct_value()
+            }
+        } else {
+            return Err(format!("codegen: expected trait reference, got {:?}", trait_ref_ty));
+        };
+
+        // Extract object pointer and vtable pointer
+        let object_ptr = self.builder.build_extract_value(trait_ref_struct, 0, "obj.ptr")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+        let vtable_ptr = self.builder.build_extract_value(trait_ref_struct, 1, "vtable.ptr")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+
+        // Get the trait's method list to find the method index
+        let trait_methods = self.get_trait_methods(trait_name)?;
+        let method_idx = trait_methods.iter().position(|m| m == method_name)
+            .ok_or_else(|| format!("codegen: trait '{}' has no method '{}'", trait_name, method_name))?;
+
+        // Get the vtable type
+        let vtable_ty = *self.vtable_types.get(trait_name)
+            .ok_or_else(|| format!("codegen: no vtable type for trait '{}'", trait_name))?;
+
+        // Load the function pointer from the vtable
+        let fn_ptr_ptr = self.builder.build_struct_gep(vtable_ty, vtable_ptr, method_idx as u32, "fn.ptr.ptr")
+            .map_err(|e| e.to_string())?;
+        let fn_ptr = self.builder.build_load(self.ctx.ptr_type(AddressSpace::default()), fn_ptr_ptr, "fn.ptr")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+
+        // Get the method's function type from the concrete implementation
+        // We need to find any implementation of this trait to get the function signature
+        let trait_impls = self.analyzer.trait_impls();
+        let impl_types = trait_impls.get(trait_name)
+            .ok_or_else(|| format!("codegen: no implementations for trait '{}'", trait_name))?;
+        let first_impl = impl_types.first()
+            .ok_or_else(|| format!("codegen: trait '{}' has no implementations", trait_name))?;
+        let method_key = format!("{}::{}", first_impl, method_name);
+        let fnv = self.method_fns.get(&method_key)
+            .ok_or_else(|| format!("codegen: unknown method '{}'", method_key))?;
+        let fn_type = fnv.get_type();
+
+        // Build the call arguments: object_ptr first, then the method arguments
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+        call_args.push(object_ptr.into());
+
+        for a in args {
+            let v = self.lower_expr(a)?;
+            if v.1 == RType::Empty {
+                continue;
+            }
+            if let RType::List(_) = &v.1 {
+                let sv = v.0.into_struct_value();
+                let len = self.builder.build_extract_value(sv, 0, "arg.len").map_err(|e| e.to_string())?;
+                let handle = self.builder.build_extract_value(sv, 1, "arg.rt").map_err(|e| e.to_string())?;
+                call_args.push(len.into());
+                call_args.push(handle.into());
+            } else {
+                call_args.push(v.0.into());
+            }
+        }
+
+        // Call the function pointer
+        let ret_rt = self.method_returns.get(&method_key).cloned().unwrap_or(None);
+        let result = self.builder.build_indirect_call(fn_type, fn_ptr, &call_args, "trait.call")
+            .map_err(|e| e.to_string())?;
+
+        match ret_rt {
+            None => Ok((self.ctx.i64_type().const_zero().into(), RType::Empty)),
+            Some(rt) => {
+                let v = result.try_as_basic_value().unwrap_basic();
                 Ok((v, rt))
             }
         }

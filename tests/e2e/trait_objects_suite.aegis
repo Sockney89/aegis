@@ -1,0 +1,52 @@
+// L3: trait objects - dynamic dispatch through trait references.
+// A trait reference `&TraitName` holds a pointer to an object and its vtable,
+// enabling dynamic dispatch of trait methods.
+
+trait Animal {
+    fn speak(self) -> String
+}
+
+struct Dog {
+    name: String
+}
+
+impl Animal for Dog {
+    fn speak(self) -> String {
+        return "Woof!"
+    }
+}
+
+struct Cat {
+    name: String
+}
+
+impl Animal for Cat {
+    fn speak(self) -> String {
+        return "Meow!"
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    fn make_sound(self, a: &Animal) -> String {
+        return a.speak()
+    }
+
+    fn run(self) -> Int {
+        let dog = Dog { name: "Rex" }
+        let cat = Cat { name: "Whiskers" }
+
+        let dog_ref: &Animal = &Animal(dog)
+        let cat_ref: &Animal = &Animal(cat)
+
+        let dog_sound = self.make_sound(dog_ref)
+        let cat_sound = self.make_sound(cat_ref)
+
+        if dog_sound == "Woof!" && cat_sound == "Meow!" {
+            println("trait objects suite OK")
+            return 0
+        }
+        return 1
+    }
+}

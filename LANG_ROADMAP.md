@@ -157,13 +157,15 @@ The small-language features users hit within minutes of real use.
       `aloud.greet(...)` compiles and runs); state-gated trait impls
       (`impl T for S @ StM`) work since methods are checked per-impl. Demo +
       negative in `tests/e2e/trait_suite.aegis` / `traitbad.aegis`.
-      — PARTIAL (L3): trait objects / dynamic dispatch — type system support for
+      — DONE (L3): trait objects / dynamic dispatch — type system support for
       trait references (`&TraitName`), parsing for `&TraitName(expr)` syntax,
-      semantic checking that the concrete type implements the trait. The
-      infrastructure is in place (RType::TraitRef, Expr::TraitRef), but actual
-      vtable generation and dynamic dispatch in codegen are not yet implemented.
-      Still open: vtable generation, dynamic dispatch, method calls on trait
-      references; contract-strength subsumption between spec and impl clauses
+      semantic checking that the concrete type implements the trait. Vtable
+      generation creates a global vtable for each trait implementation containing
+      function pointers to the trait methods. Dynamic dispatch loads the function
+      pointer from the vtable and calls it indirectly with the object pointer.
+      Trait references are passed as pointers to `{ object_ptr, vtable_ptr }`
+      structs. Demo in `tests/e2e/trait_objects_suite.aegis`.
+      Still open: contract-strength subsumption between spec and impl clauses
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
       - **met**: every stdlib module is exercised by a self-checked suite running in
       CI; `tests/e2e/pipeline_suite.aegis` chains filter -> map (scalar capture) ->
