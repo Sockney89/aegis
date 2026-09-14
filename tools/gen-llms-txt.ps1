@@ -16,6 +16,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $entries = [ordered]@{
     "docs/src/introduction.md"   = "What Aegis is, its design principles, and current status"
     "docs/src/quickstart.md"     = "Prerequisites, building the compiler, hello world, tests"
+    "docs/src/examples.md"       = "Real project: the two-module wordfreq CLI plus measured exe sizes and runtime vs C"
     "docs/src/language/grammar.md" = "Keyword set, top-level items, generics, receivers, diagnostics"
     "docs/src/language/types.md" = "Value types, the container ABI, memory and aliasing rules"
     "docs/src/language/control-flow.md" = "if/else, the single loop, match, errors-as-values"
@@ -64,6 +65,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 
 ## Using Aegis
 - [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests
+- [docs/src/examples.md](docs/src/examples.md): Real project: the two-module wordfreq CLI plus measured exe sizes and runtime vs C
 
 ## Compiler internals
 - [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced

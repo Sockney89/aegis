@@ -42,6 +42,8 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("examples/constants.aegis", true),
         ("examples/optiondemo.aegis", true),
         ("examples/hof.aegis", true),
+        ("examples/apps/wordfreq/lib.aegis", true),
+        ("examples/apps/wordfreq/main.aegis", false),
         ("stdlib/mathstr.aegis", true),
         ("stdlib/stack.aegis", true),
         ("stdlib/set.aegis", true),

@@ -1,0 +1,48 @@
+@module wordfreq
+
+pub struct Frequencies {
+    pub mut words: List[String],
+    pub mut counts: Map[String, Int]
+}
+
+impl Frequencies {
+    fn add(mut self, w: String) {
+        if self.counts.contains(w) {
+            self.counts.insert(w, self.counts[w] + 1)
+        } else {
+            self.counts.insert(w, 1)
+            self.words.append(w)
+        }
+    }
+
+    // First-seen words ordered descending by count, ties resolved
+    // alphabetically. Built by repeated extraction: no index writes,
+    // and closure comparators cannot capture the counts map (v1:
+    // scalar captures only), so this is an explicit selection loop.
+    fn order_by_count(self) -> List[String] {
+        let n = self.words.length()
+        let mut ordered: List[String] = []
+        let mut taken: Map[String, Bool] = {}
+        loop pass in 0..n {
+            let mut best = -1
+            loop j in 0..n {
+                let w = self.words[j]
+                if taken.contains(w) {
+                    continue
+                }
+                if best == -1 {
+                    best = j
+                } else {
+                    let bw = self.words[best]
+                    if self.counts[w] > self.counts[bw] || (self.counts[w] == self.counts[bw] && w < bw) {
+                        best = j
+                    }
+                }
+            }
+            let w = self.words[best]
+            taken.insert(w, true)
+            ordered.append(w)
+        }
+        return ordered
+    }
+}

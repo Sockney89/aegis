@@ -1517,8 +1517,10 @@ block_terminated: false,
                     let (val, mut rt) = self.lower_expr(&ls.value)?;
                     // An empty literal carries no element type; the annotation
                     // does. Record the annotation's type for shape-sensitive
-                    // methods (append/contains/...).
-                    if matches!(&rt, RType::List(e) if **e == RType::Empty) {
+                    // methods (append/contains/insert/...).
+                    if (matches!(&rt, RType::List(e) if **e == RType::Empty)
+                        || matches!(&rt, RType::Map(k, v) if **k == RType::Any && **v == RType::Any))
+                    {
                         if let Some(ann) = &ls.ty {
                             rt = self.rtype_of(ann, None);
                         }
@@ -5114,6 +5116,10 @@ fn lower_io_builtin(
             ));
         }
         let rv1 = rv.into_int_value();
+        // The RHS value lives in the block where it was produced: `rhs_b`
+        // for a plain expression, but an inner `sc.join` when the RHS is
+        // itself a short-circuit chain (a || (b && c)).
+        let rhs_val_block = self.cur_block.clone();
         if !self.block_terminated {
             self.builder
                 .build_unconditional_branch(join_b)
@@ -5124,7 +5130,9 @@ fn lower_io_builtin(
         self.move_to(join_b);
         let phi = self.builder.build_phi(i1t, "sc").map_err(|e| e.to_string())?;
         if !rhs_term {
-            phi.add_incoming(&[(&rv1, rhs_b)]);
+            if let Some(b) = rhs_val_block {
+                phi.add_incoming(&[(&rv1, b)]);
+            }
         }
         phi.add_incoming(&[(&decided, skip_b)]);
         Ok((phi.as_basic_value(), RType::Bool))

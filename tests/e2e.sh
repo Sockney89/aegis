@@ -402,4 +402,18 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors)"
+# --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
+
+wfLib="$root/examples/apps/wordfreq/lib.aegis"
+wfMain="$root/examples/apps/wordfreq/main.aegis"
+wfExe="$tmp/wordfreq"
+rm -f "$wfExe"
+run_ok compile-wordfreq "$compiler" "$wfLib" "$wfMain" --emit-exe "$wfExe"
+run_ok run-wordfreq "$wfExe" "the" "quick" "brown" "fox" "the" "lazy" "dog" "the"
+wf="$(out_of run-wordfreq | paste -sd, -)"
+if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 unique=6" ]; then
+    die "wordfreq unexpected output: $wf"
+fi
+echo "ok: wordfreq"
+
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L-app wordfreq ok)"

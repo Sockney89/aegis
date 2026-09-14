@@ -2,6 +2,7 @@
 
 [Introduction](introduction.md)
 [Quickstart](quickstart.md)
+[Real project: wordfreq CLI](examples.md)
 
 - [Language](language/index.md)
   - [Grammar & keywords](language/grammar.md)

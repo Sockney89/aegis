@@ -1,0 +1,27 @@
+@module wordfreq_main
+
+import @wordfreq
+
+const MIN_ARGS = 2
+
+struct App { }
+
+impl App {
+    fn main(self) {
+        if argc() < MIN_ARGS {
+            println("usage: wordfreq <word> [word ...]")
+            return
+        }
+        let mut freq = Frequencies { words: [], counts: {} }
+        loop i in 1..argc() {
+            freq.add(arg(i))
+        }
+        let ordered = freq.order_by_count()
+        let n = ordered.length()
+        loop i in 0..n {
+            println(ordered[i] + ": " + str(freq.counts[ordered[i]]))
+        }
+        println("----")
+        println("tokens=" + str(argc() - 1) + " unique=" + str(n))
+    }
+}
