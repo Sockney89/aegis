@@ -26,8 +26,10 @@ and lowers to LLVM IR. Flags:
 | `--emit-ll` / `--emit-ir` | print LLVM IR |
 | `--main  Struct::method` | choose the entry point |
 
-The `aegis-daemon` binary exposes the same front-end over a thin protocol for
-IDE-style integration.
+The `aegis-daemon` / `aegis-ws` pair expose the same front-end over the
+streaming WebSocket protocol (live unresolved-reference reports, EoS gating,
+sync/rollback snapshots) for IDE-style and agentic integration. See
+[Streaming & the compiler daemon](streaming.md).
 
 ## How the source-of-truth doc set is produced
 

@@ -111,7 +111,12 @@ The docs are generated from a single source of truth (`docs/src/`):
 ## Where things live
 
 - `compiler/src/` - lexer, parser, semantic, codegen, optimize, symbols,
-  formatter, daemon binary, unit test suites (incl. `semantic_tests.rs`).
+  formatter, stream/wire/ws, unit test suites (incl. `semantic_tests.rs`).
+- `compiler/src/bin/` - auxiliary binaries: `aegis-fix` (repair loop),
+  `aegis-mat` (stream materializer), `aegis-daemon` (WS streaming server,
+  `docs/src/internals/streaming.md`), `aegis-ws` (its thin WS client). Their
+  integration tests live in `compiler/tests/` (`daemon.rs`, `wsclient.rs`,
+  `stream.rs`, `materialize.rs`).
 - `compiler/runtime/runtime.c` - the C runtime (containers, string helpers,
   env blocks, math).
 - `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`) + suites.

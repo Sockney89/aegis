@@ -19,3 +19,7 @@ path = "src/bin/materialize.rs"
 [[bin]]
 name = "aegis-daemon"
 path = "src/bin/daemon.rs"
+
+[[bin]]
+name = "aegis-ws"
+path = "src/bin/wsclient.rs"

@@ -18,5 +18,6 @@
   - [Collections](stdlib/collections.md)
 - [Compiler internals](internals/index.md)
   - [Pipeline](internals/pipeline.md)
+  - [Streaming & the compiler daemon](internals/streaming.md)
   - [Runtime ABI](internals/abi.md)
 - [Roadmap](roadmap.md)
