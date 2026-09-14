@@ -67,6 +67,6 @@ The "stdlib" has two layers:
    reverse`, `Map.length/contains/insert`,
    `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
 2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
-   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`;
-   `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
+   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`,
+   `String.to_int`; `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
    suite under `tests/e2e/`.

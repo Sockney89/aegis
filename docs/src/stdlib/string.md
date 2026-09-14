@@ -38,6 +38,12 @@ the sealed builtin target in `stdlib/mathstr.aegis` and compose with the
 builtins above. `List[Str].join(separator)` produces a string from the
 elements; the separator must be a `String`.
 
+`String.to_int()` is also a sealed `impl String` method in
+`stdlib/mathstr.aegis`. It parses a signed decimal integer and returns
+`Result[Int, String]`: `"42".to_int()` is `ok(42)`, `"-17".to_int()` is
+`ok(-17)`, and empty input or a non-digit character yields `err(...)`. This
+is the primitive for argv parsing with `argc()` / `arg(i)`.
+
 ## Map operations
 
 `Map` is a native hash container with the following builtins:
