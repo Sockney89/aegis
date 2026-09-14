@@ -124,7 +124,7 @@ builtins (layer 1) need no file — they are always in scope.
 the first "real project" built start-to-finish with the Aegis compiler. It
 exercises the same surface a normal CLI needs: cross-module visibility, a
 `Map[String, Int]` accumulator, `List` iteration, `argc()`/`arg(i)` argv
-parsing, string interpolation and output formatting.
+parsing, and output formatting by string concatenation (`str(v)` + `+`).
 
 The app was written to run on the compiler as-is. Along the way it surfaced
 two real compiler bugs that are now fixed:
