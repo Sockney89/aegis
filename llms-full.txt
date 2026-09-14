@@ -1100,7 +1100,7 @@ The CLI harness is single-shot: an EoS that fails prints the errors and exits 1.
 one isolated compile session, framed as JSON text documents over RFC 6455.
 
 ```powershell
-aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH]
+aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH] [--main S::m]
 ```
 
 - default port `8787`; `--port 0` binds an ephemeral port and prints
@@ -1108,6 +1108,10 @@ aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH]
 - `DIR/.aegis/snapshot.json` is where `sync` freezes the session,
 - one connection per session: dropping the connection drops the session state
   (unless it was synced).
+- `--main S::m` mirrors the batch compiler's entry flag. Without it the emitted
+  object has no `aegis_main` and cannot be linked into an executable later:
+  `compiler app.o --emit-exe app.exe` would fail with `undefined symbol: aegis_main`.
+  Pass it to match the program's default entry (e.g. `--main SumArgs::main`).
 
 ### Protocol
 

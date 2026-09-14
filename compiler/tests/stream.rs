@@ -143,6 +143,25 @@ fn same_impl_self_call_is_resolved_without_extra_items() {
 }
 
 #[test]
+fn let_struct_init_binding_tracks_method_refs() {
+    // `let s = SumArgs { ... }` is a statically-known receiver: its method
+    // calls must feed the missing-implementation list and clear on definition.
+    let mut sc = ingest_all(
+        "struct SumArgs { mut total: Int }\nimpl SumArgs {\n  fn main(self) {\n    let mut s = SumArgs { total: 0 }\n    s.add(s.parse())\n  }\n  fn add(mut self, n: Int) { self.total = self.total + n }\n}",
+    );
+    let miss = sc.missing_list();
+    assert_eq!(miss.len(), 1, "{:?}", miss);
+    assert_eq!(miss[0].kind, "method");
+    assert_eq!(miss[0].symbol, "SumArgs.parse()");
+
+    for it in parse_items("impl SumArgs { fn parse(self) -> Int { return 1 } }") {
+        sc.ingest(&it);
+    }
+    assert!(sc.missing_list().is_empty(), "defining impl must clear the reference");
+    assert!(sc.eos().is_ok());
+}
+
+#[test]
 fn named_receiver_param_method_resolves() {
     // Method calls on a statically-Named receiver (the on-handler param `src`)
     // resolve against the other struct's impl once its chunk arrives.

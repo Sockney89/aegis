@@ -287,8 +287,17 @@ fn walk_stmt(
         Stmt::Let(l) => {
             let pos = (l.line, l.col);
             let node = Some(l.id);
+            // A struct-literal binding (or an explicit Named annotation) is a
+            // receiver we can resolve method calls on mid-stream, exactly like
+            // a named-struct-typed parameter (`s.add(...)` where `let s = S {...}`).
             if let Some(t) = &l.ty {
                 walk_type(t, pos, node, out);
+                if let Some(n) = named_struct_ty(t) {
+                    receivers.insert(l.name.clone(), n);
+                }
+            }
+            if let Expr::StructInit(init_name, _) = &l.value {
+                receivers.insert(l.name.clone(), init_name.clone());
             }
             walk_expr(&l.value, receivers, pos, node, out);
         }

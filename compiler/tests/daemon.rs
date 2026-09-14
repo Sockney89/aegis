@@ -29,6 +29,13 @@ fn temp_ws() -> PathBuf {
 }
 
 fn spawn_daemon(workspace: &std::path::Path) -> (Child, String, PathBuf) {
+    spawn_daemon_with(workspace, &[])
+}
+
+fn spawn_daemon_with(
+    workspace: &std::path::Path,
+    extra: &[(&str, &str)],
+) -> (Child, String, PathBuf) {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -42,11 +49,15 @@ fn spawn_daemon(workspace: &std::path::Path) -> (Child, String, PathBuf) {
     let _ = std::fs::remove_file(&errlog);
     let errf = std::fs::File::create(&errlog).expect("stderr log");
     let log_path = errlog.clone();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aegis-daemon"))
-        .arg("--port")
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_aegis-daemon"));
+    cmd.arg("--port")
         .arg("0")
         .arg("--workspace")
-        .arg(workspace)
+        .arg(workspace);
+    for (k, v) in extra {
+        cmd.arg(*k).arg(*v);
+    }
+    let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::from(errf))
         .spawn()
@@ -294,5 +305,52 @@ fn daemon_answers_ping_and_survives_close() {
     // give the daemon a moment to see and echo the close; it then drops the conn.
     drop(c);
 
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// --main + --emit-obj produces a linkable object with aegis_main
+// ---------------------------------------------------------------------------
+
+#[test]
+fn daemon_with_main_emits_linkable_object() {
+    let ws = temp_ws();
+    let obj_path = ws.join("out.o");
+    let (child, addr, log) = spawn_daemon_with(
+        &ws,
+        &[
+            ("--emit-obj", obj_path.to_str().unwrap()),
+            ("--main", "SumArgs::main"),
+        ],
+    );
+    let mut c = WsClient::connect(&addr, child, log);
+
+    let prog = concat!(
+        "struct SumArgs { mut total: Int }\n",
+        "impl SumArgs {\n",
+        "  fn main(self) {\n",
+        "    let mut s = SumArgs { total: 0 }\n",
+        "    s.add(s.parse())\n",
+        "  }\n",
+        "  fn add(mut self, n: Int) { self.total = self.total + n }\n",
+        "  fn parse(self) -> Int { return 1 }\n",
+        "}",
+    );
+    let chunks = chunks_of(&ws, prog);
+    assert!(chunks.len() >= 2, "at least struct + impl: {:?}", chunks.len());
+    for ch in &chunks {
+        c.send(ch);
+        let _ = c.recv();
+    }
+
+    c.send(EOS_CHUNK);
+    let r = c.recv();
+    assert!(r.contains("\"ok\": true"), "clean EoS must succeed: {}", r);
+    assert!(r.contains("\"phase\": \"done\""), "{}", r);
+    assert!(r.contains("\"artifact\":"), "done report carries artifact: {}", r);
+
+    assert!(obj_path.exists(), "object file must exist after clean EoS");
+    let _ = c.child.kill();
+    let _ = c.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
 }

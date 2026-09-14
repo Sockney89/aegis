@@ -11,8 +11,10 @@
 //!
 //! Server frames are unmasked text; client frames must be masked (RFC 6455).
 //!
-//! Usage: aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH]
+//! Usage: aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH] [--main S::m]
 //!   --port 0 binds an ephemeral port and prints the chosen address on stdout.
+//!   --main mirrors the batch compiler's entry flag: without it the emitted
+//!   object has no `aegis_main` and cannot be linked into an executable.
 
 // The compiler modules vendored into this bin are partially consumed here
 // (analyzers check a lot more than the daemon exercises), so silence that.
@@ -65,15 +67,17 @@ struct Session {
     phase: Phase,
     snapshot_path: PathBuf,
     emit_obj: Option<String>,
+    main_spec: Option<String>,
 }
 
 impl Session {
-    fn new(workspace: &Path, emit_obj: Option<String>) -> Session {
+    fn new(workspace: &Path, emit_obj: Option<String>, main_spec: Option<String>) -> Session {
         Session {
             sc: stream::StreamCompiler::new(),
             phase: Phase::Live,
             snapshot_path: workspace.join(".aegis").join("snapshot.json"),
             emit_obj,
+            main_spec,
         }
     }
 
@@ -184,7 +188,7 @@ impl Session {
                 self.phase = Phase::Done;
                 let ok = finish_analysis(
                     &program,
-                    None,
+                    self.main_spec.as_deref(),
                     &self.emit_obj,
                     &None, // exe is a batch-only artifact; the daemon has no source filename
                     &None,
@@ -274,8 +278,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn handle_conn(mut conn: ws::WsConn, workspace: &Path, emit_obj: Option<String>) {
-    let mut sess = Session::new(workspace, emit_obj);
+fn handle_conn(mut conn: ws::WsConn, workspace: &Path, emit_obj: Option<String>, main_spec: Option<String>) {
+    let mut sess = Session::new(workspace, emit_obj, main_spec);
     loop {
         match conn.read_text() {
             Ok(Some(text)) => match sess.dispatch(&text, &mut conn) {
@@ -309,6 +313,7 @@ fn main() {
     let mut port = DEFAULT_PORT;
     let mut workspace = PathBuf::from(".");
     let mut emit_obj: Option<String> = None;
+    let mut main_spec: Option<String> = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -338,8 +343,16 @@ fn main() {
                     }),
                 );
             }
+            "--main" => {
+                main_spec = Some(
+                    args.next().unwrap_or_else(|| {
+                        eprintln!("aegis-daemon: --main needs a 'Struct::method' value");
+                        process::exit(2);
+                    }),
+                );
+            }
             "-h" | "--help" => {
-                println!("Usage: aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH]");
+                println!("Usage: aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH] [--main S::m]");
                 println!("S6: RFC 6455 WS streaming-compiler daemon (JSON text frames).");
                 return;
             }
@@ -364,8 +377,9 @@ fn main() {
         };
         let w = workspace.clone();
         let emit = emit_obj.clone();
+        let main = main_spec.clone();
         thread::spawn(move || match ws::WsConn::server_handshake(stream) {
-            Ok(conn) => handle_conn(conn, &w, emit),
+            Ok(conn) => handle_conn(conn, &w, emit, main),
             Err(e) => eprintln!("daemon: handshake: {}", e),
         });
     }
