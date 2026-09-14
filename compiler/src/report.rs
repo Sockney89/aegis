@@ -464,7 +464,7 @@ pub fn finish_analysis(
         return false;
     }
     if !json_mode && !input_label.starts_with('<') {
-        println!("Semantic analysis passed ({} checks)", analyzer.checks);
+        eprintln!("Semantic analysis passed ({} checks)", analyzer.checks);
     }
 
     // resolve --emit-exe (empty string = default name, like --emit-obj)
@@ -633,14 +633,14 @@ pub fn finish_analysis(
         }));
     } else {
         if let Some((p, len)) = &archive_artifact {
-            println!("Archive OK: {} ({} bytes)", p, len);
+            eprintln!("Archive OK: {} ({} bytes)", p, len);
         }
         match &exe_artifact {
-            Some((p, len)) => println!("Exe OK: {} ({} bytes)", p, len),
+            Some((p, len)) => eprintln!("Exe OK: {} ({} bytes)", p, len),
             None => match &emit_obj {
-                Some(p) if !p.is_empty() => println!("Codegen OK: {} ({} bytes)", p, obj.len()),
+                Some(p) if !p.is_empty() => eprintln!("Codegen OK: {} ({} bytes)", p, obj.len()),
                 None if !input_label.starts_with('<') => {
-                    println!("Codegen OK: {} ({} bytes)", input_label, obj.len());
+                    eprintln!("Codegen OK: {} ({} bytes)", input_label, obj.len());
                 }
                 _ => {}
             },

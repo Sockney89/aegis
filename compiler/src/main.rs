@@ -357,7 +357,7 @@ fn main() {
     }
 
     if !json_mode {
-        println!("Parsed {} top-level items", program.items.len());
+        eprintln!("Parsed {} top-level items", program.items.len());
     }
 
     // L4: Monomorphize generic structs before semantic analysis
@@ -405,7 +405,7 @@ fn main() {
         }
         
         if !json_mode {
-            println!("Verification passed");
+            eprintln!("Verification passed");
         }
     }
 
@@ -682,7 +682,7 @@ fn run_link_mode(
                     ir: None,
                 });
             } else {
-                println!("Exe OK: {} ({} bytes)", exe_path, len);
+                eprintln!("Exe OK: {} ({} bytes)", exe_path, len);
             }
             process::exit(0);
         }

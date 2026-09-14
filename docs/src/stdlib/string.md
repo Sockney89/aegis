@@ -1,7 +1,9 @@
 # String operations
 
 `String` (spelled `Str` in type annotations) is an ARC-copied immutable
-string. `+` concatenates; `==` / `!=` compare by content.
+string. `+` concatenates; `==` / `!=` compare by content. Individual
+characters are reached with a `loop c in s` iteration, which binds `c` to a
+single-character `Str` (see [control flow](../language/control-flow.md)).
 
 ## Compiler builtins
 

@@ -104,4 +104,45 @@ impl String {
         }
         return false
     }
+
+    fn digit_of(self, c: String) -> Int {
+        match c {
+            "0" => { return 0 }
+            "1" => { return 1 }
+            "2" => { return 2 }
+            "3" => { return 3 }
+            "4" => { return 4 }
+            "5" => { return 5 }
+            "6" => { return 6 }
+            "7" => { return 7 }
+            "8" => { return 8 }
+            "9" => { return 9 }
+            _ => { return -1 }
+        }
+    }
+
+    fn to_int(self) -> Result[Int, String] {
+        let mut v = 0
+        let mut neg = false
+        let mut first = true
+        loop c in self {
+            if first && c == "-" {
+                neg = true
+            } else {
+                let d = self.digit_of(c)
+                if d < 0 {
+                    return err("invalid digit")
+                }
+                v = v * 10 + d
+            }
+            first = false
+        }
+        if first {
+            return err("empty input")
+        }
+        if neg {
+            return ok(0 - v)
+        }
+        return ok(v)
+    }
 }

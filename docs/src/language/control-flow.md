@@ -20,6 +20,21 @@ loop { ... }                 // infinite; requires break
 
 `break` and `continue` are available.
 
+`loop c in s` also walks a `Str` one character at a time, binding `c` to a
+fresh single-character `Str` each iteration:
+
+```aegis
+loop c in "a b" {
+    if c == " " {
+        // space
+    }
+}
+```
+
+This is how string character work is done — there is no `String[0]` char
+index primitive, only the loop. It pairs naturally with `match` on the
+single-char binding (`"0" => ...`, `_ => ...`).
+
 ## match
 
 Sum types destructure with `match`:
