@@ -37,18 +37,27 @@ single-char binding (`"0" => ...`, `_ => ...`).
 
 ## match
 
-Sum types destructure with `match`:
+Sum types destructure with `match`. Every arm is `pattern => { ... }` — the
+body is a statement block and there are no commas between arms:
 
 ```aegis
 match r {
-    ok(v)  => println(str(v)),
-    err(e) => println("failed")
+    ok(v) => {
+        println(str(v))
+    }
+    err(e) => {
+        println("failed")
+    }
 }
 ```
 
-Patterns cover the error constructors: `ok(v)` / `err(e)` for
-`Result[T, E]` and `some(v)` / `none` for `Option[T]`. The compiler rejects
-unhandled `Result`/`Option` scrutinees; `?` propagates them.
+`|` joins alternative patterns in one arm (`1 | 2 | 3 => { ... }`). `_` is
+the catch-all wildcard, usable only as the whole pattern of an arm — it
+cannot appear inside a constructor pattern (`err(_)` is not accepted; bind
+the field as `err(e)` and ignore `e`). Patterns cover the error
+constructors: `ok(v)` / `err(e)` for `Result[T, E]` and `some(v)` / `none`
+for `Option[T]`. The compiler rejects unhandled `Result`/`Option`
+scrutinees; `?` propagates them.
 
 ## Errors as values
 

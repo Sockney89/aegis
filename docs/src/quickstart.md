@@ -38,8 +38,10 @@ EOF
 ```
 
 `--emit-exe` produces a standalone executable (`.exe` suffix is appended on
-Windows). `--emit-obj` emits an object file, `--emit-ll` prints the LLVM IR,
-and `--fmt` prints the canonical formatted source.
+Windows). Without an explicit filename the executable is written next to the
+first input file under that file's basename; pass a path (`--emit-exe app.exe`)
+to control it. `--emit-obj` emits an object file, `--emit-ll` prints the LLVM
+IR, and `--fmt` prints the canonical formatted source.
 
 The entry point defaults to the method named `main` (an `impl X { fn main(self) }`)
 and can be overridden with `--main X::y`. There is no `args: List[String]`
@@ -70,3 +72,8 @@ The "stdlib" has two layers:
    (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`,
    `String.to_int`; `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
    suite under `tests/e2e/`.
+
+Seed modules are **not auto-loaded**: to use their methods, list the module
+files among the compiler inputs, e.g.
+`compiler stdlib/mathstr.aegis app.aegis --emit-exe app.exe`. Compiler
+builtins (layer 1) need no file — they are always in scope.
