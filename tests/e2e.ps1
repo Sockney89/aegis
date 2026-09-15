@@ -360,7 +360,22 @@ if (($traitOut -join ",") -ne "trait suite OK") {
 & $compiler (Join-Path $root "tests\e2e\traitbad.aegis") --emit-obj (Join-Path $tmp "traitbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "traitbad.aegis (missing trait method) must NOT compile" }
 
-# --- L3 gate: map/filter/reduce pipeline runs end-to-end through stdlib collections ---
+# --- L3c string interpolation: first-class {expr} holes in string literals ---
+
+$interpSuite = Join-Path $root "tests\e2e\interp_suite.aegis"
+$interpExe = Join-Path $tmp "interp.exe"
+Remove-Item $interpExe -ErrorAction SilentlyContinue
+& $compiler $interpSuite --main Suite::run --emit-exe $interpExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (interp_suite.aegis) failed" }
+$interpOut = & $interpExe
+if ($LASTEXITCODE -ne 0) { throw "interp.exe failed with exit $LASTEXITCODE" }
+if (($interpOut -join ",") -ne "interp suite OK") {
+    throw "interp.exe unexpected output: $interpOut"
+}
+& $compiler (Join-Path $root "tests\e2e\interpbad.aegis") --emit-obj (Join-Path $tmp "interpbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "interpbad.aegis (container interpolation) must NOT compile" }
+
+# --- L3 gateway: map/filter/reduce pipeline runs end-to-end through stdlib collections ---
 
 $pipelineExe = Join-Path $tmp "pipeline.exe"
 Remove-Item $pipelineExe -ErrorAction SilentlyContinue
@@ -555,4 +570,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L-app wordfreq ok)"

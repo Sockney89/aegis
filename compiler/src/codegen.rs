@@ -13,7 +13,7 @@
 //! (compiler-generated default no-op). Contracts lower to calls of the
 //! external `@aegis_assert_fail(i8*)` supplied by the Aegis runtime.
 
-use crate::ast::{BinaryOp, Expr, ImplDef, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
+use crate::ast::{BinaryOp, Expr, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
 use crate::semantic::{Analyzer, FieldInfo, RType};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
@@ -1366,6 +1366,62 @@ block_terminated: false,
         let p = gv.as_pointer_value().const_cast(self.ctx.ptr_type(AddressSpace::default()));
         self.string_globals.insert(key, p);
         p
+    }
+
+    fn to_str_value(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        match (rt.clone(), v) {
+            (RType::Str, BasicValueEnum::PointerValue(pv)) => Ok(pv.into()),
+            (RType::Int, BasicValueEnum::IntValue(i)) => {
+                let f =
+                    self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[i.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
+            (RType::Bool, BasicValueEnum::IntValue(i)) => {
+                let w = self
+                    .builder
+                    .build_int_z_extend(i, i64t, "b64")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_of_bool",
+                    vec![i64t.into()],
+                    Some(ptr.into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[w.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
+            (RType::Float, BasicValueEnum::FloatValue(fv)) => {
+                let f = self.ensure_function(
+                    "aegis_str_of_float",
+                    vec![self.ctx.f64_type().into()],
+                    Some(ptr.into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[fv.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
+            (other, _) => Err(format!("codegen: cannot convert {:?} to string", other)),
+        }
     }
 
     fn assert_fail(&mut self, msg: &str) -> Result<(), String> {
@@ -3193,6 +3249,45 @@ block_terminated: false,
                 let p = self.string_ptr(s);
                 Ok((p.into(), RType::Str))
             }
+            Expr::Interp(parts) => {
+                let mut cur: Option<BasicValueEnum<'ctx>> = None;
+                for part in parts {
+                    let piece = match part {
+                        InterpPart::Lit(s) => self.string_ptr(s).into(),
+                        InterpPart::Expr(hole) => {
+                            let (v, rt) = self.lower_expr(hole)?;
+                            if !matches!(
+                                rt,
+                                RType::Int | RType::Float | RType::Bool | RType::Str
+                            ) {
+                                return Err(format!(
+                                    "codegen: interpolated value of type {:?} is not str()-able",
+                                    rt
+                                ));
+                            }
+                            self.to_str_value(v, &rt)?
+                        }
+                    };
+                    cur = Some(match cur {
+                        None => piece,
+                        Some(prev) => {
+                            let ptr = self.ctx.ptr_type(AddressSpace::default());
+                            let f = self.ensure_function(
+                                "aegis_str_cat",
+                                vec![ptr.into(), ptr.into()],
+                                Some(ptr.into()),
+                            )?;
+                            self.builder
+                                .build_call(f, &[prev.into(), piece.into()], "cat")
+                                .map_err(|e| e.to_string())?
+                                .try_as_basic_value()
+                                .unwrap_basic()
+                        }
+                    });
+                }
+                let p = cur.ok_or_else(|| String::from("codegen: empty interpolation"))?;
+                Ok((p, RType::Str))
+            }
             Expr::Ident(name) => {
                 if name.contains("::") {
                     let disc = self.lower_state_ref(name)?;
@@ -4984,55 +5079,8 @@ fn lower_io_builtin(
                     ));
                 }
                 let (v, rt) = self.lower_expr(&args[0])?;
-                match (rt.clone(), v) {
-                    (RType::Str, BasicValueEnum::PointerValue(pv)) => Ok((pv.into(), RType::Str)),
-                    (RType::Int, BasicValueEnum::IntValue(i)) => {
-                        let f =
-                            self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
-                        let r = self
-                            .builder
-                            .build_call(f, &[i.into()], "str")
-                            .map_err(|e| e.to_string())?
-                            .try_as_basic_value()
-                            .unwrap_basic();
-                        Ok((r, RType::Str))
-                    }
-                    (RType::Bool, BasicValueEnum::IntValue(i)) => {
-                        let w = self
-                            .builder
-                            .build_int_z_extend(i, i64t, "b64")
-                            .map_err(|e| e.to_string())?;
-                        let f = self.ensure_function(
-                            "aegis_str_of_bool",
-                            vec![i64t.into()],
-                            Some(ptr.into()),
-                        )?;
-                        let r = self
-                            .builder
-                            .build_call(f, &[w.into()], "str")
-                            .map_err(|e| e.to_string())?
-                            .try_as_basic_value()
-                            .unwrap_basic();
-                        Ok((r, RType::Str))
-                    }
-                    (RType::Float, BasicValueEnum::FloatValue(fv)) => {
-                        let f = self.ensure_function(
-                            "aegis_str_of_float",
-                            vec![self.ctx.f64_type().into()],
-                            Some(ptr.into()),
-                        )?;
-                        let r = self
-                            .builder
-                            .build_call(f, &[fv.into()], "str")
-                            .map_err(|e| e.to_string())?
-                            .try_as_basic_value()
-                            .unwrap_basic();
-                        Ok((r, RType::Str))
-                    }
-                    (other, _) => {
-                        Err(format!("codegen: cannot convert {:?} to string", other))
-                    }
-                }
+                let r = self.to_str_value(v, &rt)?;
+                Ok((r, RType::Str))
             }
             "argc" => {
                 if !args.is_empty() {

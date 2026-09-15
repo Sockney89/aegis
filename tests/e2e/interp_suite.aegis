@@ -1,0 +1,50 @@
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let n = 42
+        let pi = 3.25
+        let flag = true
+        let name = "aegis"
+
+        let r1 = "n={n}"
+        self.expect(r1 == "n=42")
+
+        let r2 = "pi={pi}"
+        self.expect(r2 == "pi=3.25")
+
+        let r3 = "flag={flag}"
+        self.expect(r3 == "flag=true")
+
+        let r4 = "name={name}"
+        self.expect(r4 == "name=aegis")
+
+        let r5 = "sum={n + 1}"
+        self.expect(r5 == "sum=43")
+
+        let r6 = "both {n} and {name}"
+        self.expect(r6 == "both 42 and aegis")
+
+        let r7 = "{n}{n}{n}"
+        self.expect(r7 == "424242")
+
+        let r8 = "bare{flag}braces"
+        self.expect(r8 == "baretruebraces")
+
+        let r9 = "escaped \{n} literal"
+        self.expect(r9 == "escaped \{n} literal")
+
+        let r10 = "deep {name.length()}"
+        self.expect(r10 == "deep 5")
+
+        let r11 = "all zero: {0}"
+        self.expect(r11 == "all zero: 0")
+
+        println("interp suite OK")
+        return 0
+    }
+}

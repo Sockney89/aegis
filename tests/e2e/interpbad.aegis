@@ -1,0 +1,10 @@
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let xs = [1, 2, 3]
+        let msg = "items: {xs}"
+        println(msg)
+        return 0
+    }
+}

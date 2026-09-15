@@ -384,6 +384,13 @@ fn walk_expr(
 ) {
     match expr {
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) => {}
+        Expr::Interp(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(hole) = part {
+                    walk_expr(hole, receivers, pos, node, out);
+                }
+            }
+        }
         Expr::Ident(name) => {
             if let Some((state, variant)) = split_path(name) {
                 out.push(RefSite {

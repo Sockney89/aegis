@@ -54,6 +54,8 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/mathstrbad.aegis", false),
         ("tests/e2e/strutils_suite.aegis", true),
         ("tests/e2e/strutilsbad.aegis", false),
+        ("tests/e2e/interp_suite.aegis", true),
+        ("tests/e2e/interpbad.aegis", false),
         ("tests/e2e/stack_suite.aegis", false),
         ("tests/e2e/listpopbad.aegis", false),
         ("tests/e2e/set_suite.aegis", false),

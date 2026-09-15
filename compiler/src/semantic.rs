@@ -1481,6 +1481,25 @@ impl Analyzer {
             Expr::Int(_) => RType::Int,
             Expr::Float(_) => RType::Float,
             Expr::Str(_) => RType::Str,
+            Expr::Interp(parts) => {
+                for part in parts {
+                    let InterpPart::Expr(hole) = part else { continue };
+                    let t = self.check_expr_inner(hole, scope)?;
+                    match &t {
+                        RType::Int | RType::Float | RType::Bool | RType::Str => {}
+                        _ => {
+                            self.err_at(
+                                "type",
+                                format!(
+                                    "interpolated values must be str()-able scalars or String, got {:?}",
+                                    t
+                                ),
+                            );
+                        }
+                    }
+                }
+                RType::Str
+            }
             Expr::Bool(_) => RType::Bool,
             Expr::Ident(name) => self.resolve_ident(name, scope),
             Expr::Old(inner) => self.check_expr_inner(inner, scope)?,

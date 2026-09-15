@@ -37,6 +37,12 @@ pub enum TokenKind {
     Int(i64),
     Float(f64),
     Str(String),
+    /// Literal chunk of an interpolated string (v1: `"a {x} b"`).
+    StrPart(String),
+    /// `{` opening an interpolation expression inside a string literal.
+    InterpStart,
+    /// `}` closing an interpolation expression inside a string literal.
+    InterpEnd,
     Bool(bool),
 
     // Symbols

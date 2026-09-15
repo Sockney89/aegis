@@ -38,6 +38,12 @@ sum-types).
   `List.index_of(x)`, `List.reverse()`, `String.to_upper()`, `String.to_lower()`,
   `String.repeat(n)` with semantic arg validation and a self-checked
   `tests/e2e/builtin_suite.aegis` (+ `builtinbad` negative).
+- **L3g (done)** string interpolation: `"a {x} b"` with str()-able scalar/String
+  holes (Int/Float/Bool/Str; containers rejected with a type diagnostic). A
+  first-class `Expr::Interp` node round-trips through the S3 wire schema and the
+  formatter; `\{`/`\}` escape literal braces. Lowering folds parts through the
+  runtime `aegis_str_cat` helper reusing the `str()` conversion path.
+  Self-checked `tests/e2e/interp_suite.aegis` (+ `interpbad` negative).
 - **L3 gate (met)** every stdlib module is exercised by a self-checked suite
   running in CI; `tests/e2e/pipeline_suite.aegis` runs a filter -> map -> fold
   pipeline through `List` and threads the result through `Set`/`Queue`/`Stack`

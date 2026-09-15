@@ -386,6 +386,20 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             }
         }
         Expr::Str(s) => format!("\"{}\"", escape_string(s)),
+        Expr::Interp(parts) => {
+            let mut body = String::new();
+            for part in parts {
+                match part {
+                    InterpPart::Lit(lit) => body.push_str(&escape_string(lit)),
+                    InterpPart::Expr(hole) => {
+                        body.push('{');
+                        body.push_str(&fmt_expr(hole, 0));
+                        body.push('}');
+                    }
+                }
+            }
+            format!("\"{}\"", body)
+        }
         Expr::Bool(b) => b.to_string(),
         Expr::Ident(s) => s.clone(),
         Expr::Old(inner) => {
@@ -515,6 +529,10 @@ fn escape_string(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\0' => out.push_str("\\0"),
+            // Unescaped braces now start/end interpolation, so literal text
+            // must escape them to round-trip.
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
             c => out.push(c),
         }
     }

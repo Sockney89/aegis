@@ -1,4 +1,5 @@
 use crate::token::{Token, TokenKind};
+use std::collections::VecDeque;
 
 pub struct Lexer<'a> {
     #[allow(dead_code)]
@@ -7,6 +8,7 @@ pub struct Lexer<'a> {
     pos: usize,
     line: usize,
     col: usize,
+    pending: VecDeque<Token>,
 }
 
 #[derive(Debug)]
@@ -24,6 +26,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             line: 1,
             col: 1,
+            pending: VecDeque::new(),
         }
     }
 
@@ -61,162 +64,166 @@ impl<'a> Lexer<'a> {
     }
 
     fn next_token(&mut self) -> Result<Token, LexError> {
+        if let Some(tok) = self.pending.pop_front() {
+            return Ok(tok);
+        }
         self.skip_whitespace_and_comments();
         let line = self.line;
         let col = self.col;
         let offset = self.pos;
+        let kind = self.scan_char(line, col)?;
+        Ok(Token::new(kind, line, col, offset))
+    }
 
+    fn scan_char(&mut self, line: usize, col: usize) -> Result<TokenKind, LexError> {
         let Some(c) = self.peek() else {
-            return Ok(Token::new(TokenKind::Eof, line, col, offset));
+            return Ok(TokenKind::Eof);
         };
-
-        let kind = match c {
-            '(' => { self.advance(); TokenKind::LParen }
-            ')' => { self.advance(); TokenKind::RParen }
-            '{' => { self.advance(); TokenKind::LBrace }
-            '}' => { self.advance(); TokenKind::RBrace }
-            '[' => { self.advance(); TokenKind::LBracket }
-            ']' => { self.advance(); TokenKind::RBracket }
-            ',' => { self.advance(); TokenKind::Comma }
+        match c {
+            '(' => { self.advance(); Ok(TokenKind::LParen) }
+            ')' => { self.advance(); Ok(TokenKind::RParen) }
+            '{' => { self.advance(); Ok(TokenKind::LBrace) }
+            '}' => { self.advance(); Ok(TokenKind::RBrace) }
+            '[' => { self.advance(); Ok(TokenKind::LBracket) }
+            ']' => { self.advance(); Ok(TokenKind::RBracket) }
+            ',' => { self.advance(); Ok(TokenKind::Comma) }
             ':' => {
                 self.advance();
                 if self.peek() == Some(':') {
                     self.advance();
-                    TokenKind::ColonColon
+                    Ok(TokenKind::ColonColon)
                 } else {
-                    TokenKind::Colon
+                    Ok(TokenKind::Colon)
                 }
             }
-            ';' => { self.advance(); TokenKind::Semicolon }
+            ';' => { self.advance(); Ok(TokenKind::Semicolon) }
             '.' => {
                 self.advance();
                 if self.peek() == Some('.') {
                     self.advance();
-                    TokenKind::DotDot
+                    Ok(TokenKind::DotDot)
                 } else {
-                    TokenKind::Dot
+                    Ok(TokenKind::Dot)
                 }
             }
-            '\\' => { self.advance(); TokenKind::Backslash }
-            '_' => { self.advance(); TokenKind::Underscore }
+            '\\' => { self.advance(); Ok(TokenKind::Backslash) }
+            '_' => { self.advance(); Ok(TokenKind::Underscore) }
             '+' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::PlusAssign
+                    Ok(TokenKind::PlusAssign)
                 } else {
-                    TokenKind::Plus
+                    Ok(TokenKind::Plus)
                 }
             }
             '-' => {
                 self.advance();
                 if self.peek() == Some('>') {
                     self.advance();
-                    TokenKind::Arrow
+                    Ok(TokenKind::Arrow)
                 } else if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::MinusAssign
+                    Ok(TokenKind::MinusAssign)
                 } else {
-                    TokenKind::Minus
+                    Ok(TokenKind::Minus)
                 }
             }
             '*' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::StarAssign
+                    Ok(TokenKind::StarAssign)
                 } else {
-                    TokenKind::Star
+                    Ok(TokenKind::Star)
                 }
             }
             '/' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::SlashAssign
+                    Ok(TokenKind::SlashAssign)
                 } else {
-                    TokenKind::Slash
+                    Ok(TokenKind::Slash)
                 }
             }
             '%' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::PercentAssign
+                    Ok(TokenKind::PercentAssign)
                 } else {
-                    TokenKind::Percent
+                    Ok(TokenKind::Percent)
                 }
             }
             '=' => {
                 self.advance();
                 if self.peek() == Some('>') {
                     self.advance();
-                    TokenKind::Arrow
+                    Ok(TokenKind::Arrow)
                 } else if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::Eq
+                    Ok(TokenKind::Eq)
                 } else {
-                    TokenKind::Assign
+                    Ok(TokenKind::Assign)
                 }
             }
             '!' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::NotEq
+                    Ok(TokenKind::NotEq)
                 } else {
-                    TokenKind::Not
+                    Ok(TokenKind::Not)
                 }
             }
             '<' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::Lte
+                    Ok(TokenKind::Lte)
                 } else {
-                    TokenKind::Lt
+                    Ok(TokenKind::Lt)
                 }
             }
             '>' => {
                 self.advance();
                 if self.peek() == Some('=') {
                     self.advance();
-                    TokenKind::Gte
+                    Ok(TokenKind::Gte)
                 } else {
-                    TokenKind::Gt
+                    Ok(TokenKind::Gt)
                 }
             }
             '&' => {
                 self.advance();
                 if self.peek() == Some('&') {
                     self.advance();
-                    TokenKind::And
+                    Ok(TokenKind::And)
                 } else {
-                    TokenKind::Ampersand
+                    Ok(TokenKind::Ampersand)
                 }
             }
             '|' => {
                 self.advance();
                 if self.peek() == Some('|') {
                     self.advance();
-                    TokenKind::Or
+                    Ok(TokenKind::Or)
                 } else {
-                    TokenKind::Pipe
+                    Ok(TokenKind::Pipe)
                 }
             }
-            '@' => { self.advance(); TokenKind::At }
-            '?' => { self.advance(); TokenKind::Question }
-            '"' => self.read_string(line, col, offset)?,
+            '@' => { self.advance(); Ok(TokenKind::At) }
+            '?' => { self.advance(); Ok(TokenKind::Question) }
+            '"' => self.read_string(line, col, self.pos),
             '\n' => {
                 self.advance();
-                TokenKind::Newline
+                Ok(TokenKind::Newline)
             }
-            '0'..='9' => self.read_number(line, col, offset)?,
-            c if c.is_alphabetic() => self.read_ident(line, col, offset),
-            _ => return Err(self.error(&format!("unexpected character '{}'", c))),
-        };
-
-        Ok(Token::new(kind, line, col, offset))
+            '0'..='9' => self.read_number(line, col, self.pos),
+            c if c.is_alphabetic() => Ok(self.read_ident(line, col, self.pos)),
+            _ => Err(self.error(&format!("unexpected character '{}'", c))),
+        }
     }
 
     fn skip_whitespace_and_comments(&mut self) {
@@ -328,34 +335,98 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn read_string(&mut self, _line: usize, _col: usize, _offset: usize) -> Result<TokenKind, LexError> {
+    fn read_string(&mut self, line: usize, col: usize, offset: usize) -> Result<TokenKind, LexError> {
         self.advance(); // opening quote
-        let mut s = String::new();
+        let mut tokens: Vec<Token> = Vec::new();
+        let mut literal = String::new();
+
         loop {
             let Some(c) = self.advance() else {
                 return Err(self.error("unterminated string literal"));
             };
             if c == '"' {
-                break;
+                if tokens.is_empty() {
+                    return Ok(TokenKind::Str(literal));
+                }
+                if !literal.is_empty() {
+                    tokens.push(Token::new(TokenKind::StrPart(literal), line, col, offset));
+                }
+                self.pending.extend(tokens);
+                return Ok(self.pending.pop_front().unwrap().kind);
             }
             if c == '\\' {
                 let Some(esc) = self.advance() else {
                     return Err(self.error("unterminated escape sequence"));
                 };
                 match esc {
-                    'n' => s.push('\n'),
-                    't' => s.push('\t'),
-                    'r' => s.push('\r'),
-                    '\\' => s.push('\\'),
-                    '"' => s.push('"'),
-                    '0' => s.push('\0'),
+                    'n' => literal.push('\n'),
+                    't' => literal.push('\t'),
+                    'r' => literal.push('\r'),
+                    '\\' => literal.push('\\'),
+                    '"' => literal.push('"'),
+                    '0' => literal.push('\0'),
+                    '{' => literal.push('{'),
+                    '}' => literal.push('}'),
                     _ => return Err(self.error(&format!("invalid escape '\\{}'", esc))),
                 }
+            } else if c == '{' {
+                if !literal.is_empty() {
+                    tokens.push(Token::new(TokenKind::StrPart(literal.clone()), line, col, offset));
+                    literal.clear();
+                }
+                tokens.push(Token::new(TokenKind::InterpStart, line, col, offset));
+                self.lex_interp_body(&mut tokens)?;
             } else {
-                s.push(c);
+                literal.push(c);
             }
         }
-        Ok(TokenKind::Str(s))
+    }
+
+    fn lex_interp_body(&mut self, tokens: &mut Vec<Token>) -> Result<(), LexError> {
+        let mut depth = 1u32;
+        loop {
+            while matches!(self.peek(), Some(c) if c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                self.advance();
+            }
+            let line = self.line;
+            let col = self.col;
+            let offset = self.pos;
+
+            let c = self.peek().ok_or_else(|| LexError {
+                message: "unterminated interpolation".into(),
+                line: self.line,
+                col: self.col,
+            })?;
+
+            match c {
+                '{' => {
+                    depth += 1;
+                    self.advance();
+                    tokens.push(Token::new(TokenKind::LBrace, line, col, offset));
+                }
+                '}' => {
+                    if depth == 1 {
+                        self.advance();
+                        tokens.push(Token::new(TokenKind::InterpEnd, line, col, offset));
+                        return Ok(());
+                    }
+                    depth -= 1;
+                    self.advance();
+                    tokens.push(Token::new(TokenKind::RBrace, line, col, offset));
+                }
+                '"' => {
+                    return Err(LexError {
+                        message: "string literals inside interpolation are not supported".into(),
+                        line: self.line,
+                        col: self.col,
+                    });
+                }
+                _ => {
+                    let kind = self.scan_char(line, col)?;
+                    tokens.push(Token::new(kind, line, col, offset));
+                }
+            }
+        }
     }
 
     fn error(&self, msg: &str) -> LexError {

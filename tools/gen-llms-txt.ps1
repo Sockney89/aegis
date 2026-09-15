@@ -24,7 +24,7 @@ $entries = [ordered]@{
     "docs/src/language/events.md" = "Actor-model emit/on and native state machines"
     "docs/src/language/closures.md" = "Lambda syntax, capture rules, higher-order list methods"
     "docs/src/stdlib/math.md"    = "Int/Float math builtins and the mathstr.aegis seed"
-    "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join, case/repeat"
+    "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join, case/repeat, interpolation"
     "docs/src/stdlib/list.md"    = "List operations: append/pop/contains/index_of/reverse/map/filter/fold/sort/join"
     "docs/src/stdlib/collections.md" = "In-Aegis collections: Stack, Set and Queue stdlib modules"
     "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
@@ -59,7 +59,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 
 ## Standard library
 - [docs/src/stdlib/math.md](docs/src/stdlib/math.md): Int/Float math builtins and the mathstr.aegis seed
-- [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join, case/repeat
+- [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join, case/repeat, interpolation
 - [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/contains/index_of/reverse/map/filter/fold/sort/join
 - [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections: the Stack, Set and Queue stdlib modules
 

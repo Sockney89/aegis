@@ -323,10 +323,22 @@ impl MatchArm {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum InterpPart {
+    /// Literal text between interpolations.
+    Lit(String),
+    /// A `{expr}` interpolation hole.
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Expr {
     Int(i64),
     Float(f64),
     Str(String),
+    /// L-track: `"a {x} b"` — literal/interpolation parts, lowered to
+    /// `aegis_str_cat` with `str(...)` conversions. Round-trips through the
+    /// S3 wire schema and the formatter.
+    Interp(Vec<InterpPart>),
     Bool(bool),
     Ident(String),
     Old(Box<Expr>),
@@ -446,6 +458,13 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
     ) {
         match e {
             Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => {}
+            Expr::Interp(parts) => {
+                for part in parts {
+                    if let InterpPart::Expr(hole) = part {
+                        ref_expr(hole, referenced, bound);
+                    }
+                }
+            }
             Expr::Ident(name) => {
                 if !bound.contains(name) {
                     referenced.insert(name.clone());

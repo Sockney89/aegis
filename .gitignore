@@ -5,3 +5,4 @@
 /compiler/src/bin/*.o
 /compiler/.cargo/config.toml
 /docs/book/
+/.opencode/

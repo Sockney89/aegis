@@ -782,6 +782,26 @@ string. `+` concatenates; `==` / `!=` compare by content. Individual
 characters are reached with a `loop c in s` iteration, which binds `c` to a
 single-character `Str` (see [control flow](../language/control-flow.md)).
 
+## Interpolation
+
+A string literal can embed `{expr}` holes that are evaluated and stringified
+at run time:
+
+```aegis
+let n = 42
+let msg = "score: {n} of {n + 1}"   // "score: 42 of 43"
+let who = "world"
+println("hello {who}")              // "hello world"
+```
+
+Only str()-able scalar holes are allowed — `Int`, `Float`, `Bool`, and
+`String`. Containers are rejected with
+`interpolated values must be str()-able scalars or String, got List(Int)`.
+Literal braces are written `\{` and `\}` (an unescaped `{` always starts a
+hole). Interpolation is a first-class AST node (`Expr::Interp`), so it
+round-trips through the S3 wire schema (`--ast-json`) and the deterministic
+formatter (`--fmt`).
+
 ## Compiler builtins
 
 | Method | Returns | Notes |
@@ -1101,6 +1121,12 @@ sum-types).
   `List.index_of(x)`, `List.reverse()`, `String.to_upper()`, `String.to_lower()`,
   `String.repeat(n)` with semantic arg validation and a self-checked
   `tests/e2e/builtin_suite.aegis` (+ `builtinbad` negative).
+- **L3g (done)** string interpolation: `"a {x} b"` with str()-able scalar/String
+  holes (Int/Float/Bool/Str; containers rejected with a type diagnostic). A
+  first-class `Expr::Interp` node round-trips through the S3 wire schema and the
+  formatter; `\{`/`\}` escape literal braces. Lowering folds parts through the
+  runtime `aegis_str_cat` helper reusing the `str()` conversion path.
+  Self-checked `tests/e2e/interp_suite.aegis` (+ `interpbad` negative).
 - **L3 gate (met)** every stdlib module is exercised by a self-checked suite
   running in CI; `tests/e2e/pipeline_suite.aegis` runs a filter -> map -> fold
   pipeline through `List` and threads the result through `Set`/`Queue`/`Stack`

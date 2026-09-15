@@ -174,6 +174,13 @@ impl Monomorphizer {
     fn walk_expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Spawn(inner) => self.walk_expr(inner),
+            Expr::Interp(parts) => {
+                for part in parts {
+                    if let InterpPart::Expr(hole) = part {
+                        self.walk_expr(hole);
+                    }
+                }
+            }
             Expr::StructInit(name, fields) => {
                 // Check if this is a generic instantiation
                 if let Some((base_name, type_args)) = parse_generic_name(name) {
@@ -597,6 +604,13 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
         },
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
         | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => vec![],
+        Expr::Interp(parts) => parts
+            .iter_mut()
+            .filter_map(|p| match p {
+                InterpPart::Expr(e) => Some(&mut *e),
+                InterpPart::Lit(_) => None,
+            })
+            .collect(),
         Expr::TraitRef(inner, _) => vec![&mut **inner],
     };
     for child in children {

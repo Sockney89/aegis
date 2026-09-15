@@ -50,6 +50,18 @@ other level (nothing beyond it is testable by humans otherwise).
 - [x] IO builtins: `println(x)`, `print(x)` for Int/Float/Bool/String
 - [x] Int→String / Float→String / Bool→String conversion: `str(x)`
 - [x] String concatenation: `a + b`
+- [x] String interpolation: `"a {x} b"` — first-class `Expr::Interp` on the AST that
+      round-trips through the S3 wire schema (`--ast-json`) and the formatter
+      (`--fmt`). The lexer splits strings on unescaped `{`/`}` (emitting
+      `StrPart`/`InterpStart`/`InterpEnd` tokens and lexing the embedded
+      expression with brace-depth tracking; `\{`/`\}` escape literal braces).
+      Holes must be str()-able scalars or String (Int/Float/Bool/Str);
+      containers are rejected (`interpolated values must be str()-able scalars
+      or String, got List(Int)`). Lowering folds each part through
+      `aegis_str_cat` (reusing the `str()` conversion path). Formatter escapes
+      braces in literal text so round-trips are idempotent. Positive
+      `tests/e2e/interp_suite.aegis` + negative `interpbad.aegis` wired into
+      both `tests/e2e.ps1` and `tests/e2e.sh`.
 - [x] Process arguments: `argc()`, `arg(i)`
 - [x] `--emit-exe` single-command artifact: object + runtime + generated `main` shim
   linked via clang/lld (the link recipe already proven in `tests/e2e.ps1`); C driver

@@ -1253,6 +1253,40 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Str(s))
             }
+            TokenKind::StrPart(_) | TokenKind::InterpStart => {
+                let mut parts = Vec::new();
+                if let TokenKind::StrPart(first) = self.peek().kind.clone() {
+                    parts.push(InterpPart::Lit(first));
+                    self.advance();
+                }
+                loop {
+                    match self.peek().kind.clone() {
+                        TokenKind::InterpStart => {
+                            self.advance();
+                            let hole = self.parse_expr()?;
+                            let end = self.peek().clone();
+                            if end.kind != TokenKind::InterpEnd {
+                                return Err(ParseError {
+                                    message: format!(
+                                        "expected '}}' to close interpolation, got {:?}",
+                                        end.kind
+                                    ),
+                                    line: end.line,
+                                    col: end.col,
+                                });
+                            }
+                            self.advance();
+                            parts.push(InterpPart::Expr(hole));
+                        }
+                        TokenKind::StrPart(seg) => {
+                            self.advance();
+                            parts.push(InterpPart::Lit(seg));
+                        }
+                        _ => break,
+                    }
+                }
+                Ok(Expr::Interp(parts))
+            }
             TokenKind::Bool(b) => {
                 self.advance();
                 Ok(Expr::Bool(b))

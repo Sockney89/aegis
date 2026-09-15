@@ -289,6 +289,17 @@ echo "ok: trait suite"
 
 must_not_compile traitbad "$root/tests/e2e/traitbad.aegis" --emit-obj "$tmp/traitbad.o"
 
+# --- L3c string interpolation: first-class {expr} holes in string literals ---
+
+interpSuite="$root/tests/e2e/interp_suite.aegis"
+interpExe="$tmp/interp"
+rm -f "$interpExe"
+run_ok compile-interp "$compiler" "$interpSuite" --main Suite::run --emit-exe "$interpExe"
+run_ok run-interp "$interpExe"
+[ "$(out_of run-interp)" = "interp suite OK" ] || die "interp unexpected output: $(out_of run-interp)"
+echo "ok: interp suite"
+must_not_compile interpbad "$root/tests/e2e/interpbad.aegis" --emit-obj "$tmp/interpbad.o"
+
 # --- L3 gate: map/filter/reduce pipeline through stdlib collections ---
 
 pipelineSrc="$tmp/pipeline_combo.aegis"
@@ -416,4 +427,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics ok+bad, L4a generic methods ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L-app wordfreq ok)"
