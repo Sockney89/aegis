@@ -1,19 +1,22 @@
 # Collections
 
 Beyond the builtin containers, the standard library ships seed collections
-written in Aegis itself under `stdlib/`.
+written in Aegis itself under `stdlib/`. Each is generic: `Stack[T]`, `Set[T]`,
+`Queue[T]` are monomorphized into one concrete struct per element type used
+(`Stack[Int]`, `Stack[String]`, ...) so a single stdlib definition serves every
+element type.
 
 ## Stack (`stdlib/stack.aegis`)
 
 ```aegis
-struct Stack { mut items: List[Int] }
+struct Stack[T] { mut items: List[T] }
 
-impl Stack {
-    fn push(mut self, v: Int) -> Empty
+impl Stack[T] {
+    fn push(mut self, v: T) -> Empty
     requires !self.is_empty()
-    fn pop(mut self) -> Int
+    fn pop(mut self) -> T
     requires !self.is_empty()
-    fn peek(self) -> Int
+    fn peek(self) -> T
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
@@ -25,29 +28,41 @@ program that pops an empty stack aborts with the requires diagnostic at
 runtime.
 
 ```aegis
-let s = Stack { items: [] }
+let s = Stack[Int] { items: [] }
 s.push(10)
 s.push(20)
 let top = s.pop()        // 20
 let n = s.len()          // 1
+
+let names = Stack[String] { items: [] }
+names.push("aegis")
+names.pop()              // "aegis"
 ```
 
 ## Set (`stdlib/set.aegis`)
 
-A `Map`-backed set of integers. `Map.remove` is a native builtin (see
+A `Map`-backed set of elements. `Map.remove` is a native builtin (see
 [String operations](string.md)), so `remove` on a missing key returns `false`
-rather than aborting.
+rather than aborting. v1 `Map` keys support `Int`, `Bool`, and `String`, so
+`Set[T]` instantiates for those element types only.
 
 ```aegis
-struct Set { mut data: Map[Int, Int] }
+struct Set[T] { mut data: Map[T, Int] }
 
-impl Set {
-    fn add(mut self, v: Int) -> Empty
-    fn remove(mut self, v: Int) -> Bool  // false if absent
-    fn contains(self, v: Int) -> Bool
+impl Set[T] {
+    fn add(mut self, v: T) -> Empty
+    fn remove(mut self, v: T) -> Bool  // false if absent
+    fn contains(self, v: T) -> Bool
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
+```
+
+```aegis
+let s = Set[Int] { data: {} }
+s.add(10)
+s.add(10)          // no-op, still length 1
+s.contains(10)     // true
 ```
 
 ## Queue (`stdlib/queue.aegis`)
@@ -56,18 +71,35 @@ A FIFO queue backed by a grow-only `List` with a `head` index. `pop`/`peek`
 are guarded by `requires !self.is_empty()`.
 
 ```aegis
-struct Queue { mut items: List[Int], mut head: Int, mut len: Int }
+struct Queue[T] { mut items: List[T], mut head: Int, mut len: Int }
 
-impl Queue {
-    fn push(mut self, v: Int) -> Empty
+impl Queue[T] {
+    fn push(mut self, v: T) -> Empty
     requires !self.is_empty()
-    fn pop(mut self) -> Int
+    fn pop(mut self) -> T
     requires !self.is_empty()
-    fn peek(self) -> Int
+    fn peek(self) -> T
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
 ```
+
+```aegis
+let q = Queue[Int] { items: [], head: 0, len: 0 }
+q.push(5)
+q.push(6)
+q.pop()            // 5 (FIFO order)
+```
+
+## Generic impls
+
+The `impl Stack[T]` blocks above are templates: the compiler expands one
+concrete impl per used instantiation (`Stack[Int]`, `Stack[String]`, ...),
+substituting the struct's type parameters in the method signatures and bodies.
+The type arguments in the impl must be the struct's own parameter names
+(`impl Stack[T]` for `struct Stack[T]`); an impl pinning concrete types
+(`impl Container[Int]`) remains a hand-written impl on that one instantiation.
+An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 
 ## Roadmap
 

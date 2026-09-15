@@ -1,17 +1,18 @@
-// L3d collections: a FIFO Queue over a grow-only List backing. pop advances a
-// head index (no shrinking primitive, so the backing list grows with peak use
-// - a demonstration stdlib, not a bounded store).
+// L4 generic collections: a FIFO Queue over a grow-only List backing. pop
+// advances a head index (no shrinking primitive, so the backing list grows with
+// peak use - a demonstration stdlib, not a bounded store). Instantiated per
+// concrete element type via monomorphization of `Queue[T]`.
 
-struct Queue { mut items: List[Int], mut head: Int, mut len: Int }
+struct Queue[T] { mut items: List[T], mut head: Int, mut len: Int }
 
-impl Queue {
-    fn push(mut self, v: Int) -> Empty {
+impl Queue[T] {
+    fn push(mut self, v: T) -> Empty {
         self.items.append(v)
         self.len = self.len + 1
     }
 
     requires !self.is_empty()
-    fn pop(mut self) -> Int {
+    fn pop(mut self) -> T {
         let v = self.items[self.head]
         self.head = self.head + 1
         self.len = self.len - 1
@@ -19,7 +20,7 @@ impl Queue {
     }
 
     requires !self.is_empty()
-    fn peek(self) -> Int {
+    fn peek(self) -> T {
         return self.items[self.head]
     }
 

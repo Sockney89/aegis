@@ -143,6 +143,13 @@ The small-language features users hit within minutes of real use.
       `stdlib/queue.aegis` a head-indexed FIFO over List[Int]
       (push/pop/peek/is_empty/len), each verified by its own self-checked
       suite (`set_suite.aegis`, `queue_suite.aegis`) + `mapremovebad` negative.
+      — PARTIAL (L4): the seed collections are genericized to
+      `struct Stack[T]`/`Set[T]`/`Queue[T]` with `impl Stack[T]`-style
+      template impls. The monomorphizer expands one concrete impl per used
+      instantiation (`Stack[Int]`, `Stack[String]`, ... — suites now exercise
+      string elements too), substituting the struct's type parameters in the
+      method signatures and bodies. Concrete-arg impls (`impl Container[Int]`)
+      stay hand-written; arity-mismatched templates fail (`generic_implbad`).
       Self-checked stdlib suites are also wired into CI as a formal step:
       `.github/workflows/ci.yml` runs the whole `tests/e2e.ps1` gate.
       — PARTIAL (L3f): more sealed-builtin stdlib methods land: list
@@ -199,6 +206,14 @@ The small-language features users hit within minutes of real use.
       Struct names with type arguments are mangled for LLVM symbols (e.g. `Box[Int]` → `aegis.Box_Int_`).
       Formatter correctly outputs generic definitions and instantiations.
       Nested generic instantiations work (e.g. `Box[Box[Int]]`).
+      - DONE (L4): generic impl templates — `impl Stack[T]` implements a generic
+      struct using its own type parameters. The monomorphizer recognizes a
+      template when the impl's type args exactly match the struct's parameter
+      names, keeps only the template (it is spliced out of the final program),
+      and clones one concrete impl per instantiation (`impl Stack[Int]`), so
+      methods register and compile per concrete element type. `impl Container[Int]`
+      (concrete-arg impl pinning one instantiation) remains supported; a wrong
+      arity is a compile error.
       - DONE (L4a): generic methods — methods with their own type parameters
       (`fn first[T](self, xs: List[T]) -> T`). Type arguments ride inside the
       method name at the call site (`u.first[Int](xs)`), the monomorphizer clones

@@ -25,6 +25,10 @@ struct Monomorphizer {
     generic_methods: HashMap<String, GenericMethodDef>,
     /// Concrete method clones per impl target, spliced into that impl.
     concrete_methods: HashMap<String, Vec<Method>>,
+    /// L4: generic impl templates (`impl Stack[T]`), keyed by template target.
+    generic_impls: HashMap<String, GenericImplDef>,
+    /// Concrete impl clones per concrete instantiation ("Stack[Int]").
+    concrete_impls: HashMap<String, Vec<ImplDef>>,
     /// Track which instantiations we've already processed
     processed: HashSet<String>,
 }
@@ -38,6 +42,19 @@ struct GenericMethodDef {
     method: Method,
 }
 
+/// L4: a generic impl template such as `impl Stack[T]`, whose type parameters
+/// are exactly the generic struct's own. Expanded once per concrete
+/// instantiation of that struct (e.g. `impl Stack[Int]` with T -> Int).
+#[derive(Clone)]
+struct GenericImplDef {
+    /// Generic struct base name, e.g. "Stack".
+    base: String,
+    /// Type-parameter name order of the struct (used to map args to params).
+    params: Vec<String>,
+    /// The template impl (target still `Stack[T]`).
+    impl_def: ImplDef,
+}
+
 impl Monomorphizer {
     fn new() -> Self {
         Self {
@@ -46,6 +63,8 @@ impl Monomorphizer {
             base_to_concretes: HashMap::new(),
             generic_methods: HashMap::new(),
             concrete_methods: HashMap::new(),
+            generic_impls: HashMap::new(),
+            concrete_impls: HashMap::new(),
             processed: HashSet::new(),
         }
     }
@@ -71,7 +90,30 @@ impl Monomorphizer {
                     );
                 }
             }
+        }
+        for item in &program.items {
             if let Item::Impl(im) = item {
+                if let Some((base, args)) = parse_generic_name(&im.target) {
+                    if let Some((ty_params, _)) = self.generic_structs.get(&base) {
+                        let param_names: Vec<String> = ty_params
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .collect();
+                        let is_template =
+                            param_names.len() == args.len()
+                                && param_names.iter().zip(&args).all(|(p, a)| p == a);
+                        if is_template {
+                            self.generic_impls.insert(
+                                im.target.clone(),
+                                GenericImplDef {
+                                    base: base.clone(),
+                                    params: param_names,
+                                    impl_def: im.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
                 for m in &im.methods {
                     if !m.ty_params.is_empty() {
                         self.generic_methods.insert(
@@ -309,6 +351,41 @@ impl Monomorphizer {
                 .entry(base_name.to_string())
                 .or_default()
                 .push(concrete_name.to_string());
+
+            // L4: expand generic impl templates (`impl Stack[T]`) into concrete
+            // impls for this instantiation (`impl Stack[Int]`), substituting the
+            // struct's type parameters in every method.
+            for gi in self.generic_impls.values() {
+                if gi.base != base_name {
+                    continue;
+                }
+                if gi.params.len() != type_args.len() {
+                    continue;
+                }
+                let mut impl_def = gi.impl_def.clone();
+                impl_def.target = concrete_name.to_string();
+                for method in &mut impl_def.methods {
+                    for p in &mut method.params {
+                        p.ty = substitute_type(&p.ty, &subst);
+                    }
+                    if let Some(ret) = &mut method.ret_ty {
+                        *ret = substitute_type(ret, &subst);
+                    }
+                    if let Some(req) = &mut method.requires {
+                        substitute_expr_types(req, &subst);
+                    }
+                    if let Some(ens) = &mut method.ensures {
+                        substitute_expr_types(ens, &subst);
+                    }
+                    for stmt in &mut method.body {
+                        substitute_stmt_types(stmt, &subst);
+                    }
+                }
+                self.concrete_impls
+                    .entry(concrete_name.to_string())
+                    .or_default()
+                    .push(impl_def);
+            }
         }
     }
 
@@ -365,6 +442,11 @@ impl Monomorphizer {
                                 if let Some(sd) = self.concrete_structs.get(n) {
                                     new_items.push(Item::Struct(sd.clone()));
                                 }
+                                if let Some(impls) = self.concrete_impls.get(n) {
+                                    for imp in impls {
+                                        new_items.push(Item::Impl(imp.clone()));
+                                    }
+                                }
                             }
                         }
                     }
@@ -372,6 +454,11 @@ impl Monomorphizer {
                 Item::Impl(impl_def) => {
                     // Impls on generic structs stay unsupported (L4a) — skip.
                     if self.generic_structs.contains_key(&impl_def.target) {
+                        continue;
+                    }
+                    // L4: `impl Stack[T]` is a template, not a real impl — its
+                    // concrete clones are spliced in above next to the structs.
+                    if self.generic_impls.contains_key(&impl_def.target) {
                         continue;
                     }
                     // L4a: drop generic method definitions (only their concrete

@@ -9,7 +9,7 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let q = Queue { items: [], head: 0, len: 0 }
+        let q = Queue[Int] { items: [], head: 0, len: 0 }
         self.expect(q.is_empty())
         self.expect(q.len() == 0)
         q.push(5)
@@ -32,6 +32,15 @@ impl Suite {
         self.expect(q.peek() == 1)
         let d = q.pop()
         self.expect(d == 1)
+
+        let tq = Queue[String] { items: [], head: 0, len: 0 }
+        tq.push("front")
+        tq.push("back")
+        self.expect(tq.peek() == "front")
+        self.expect(tq.pop() == "front")
+        self.expect(tq.pop() == "back")
+        self.expect(tq.is_empty())
+
         println("queue stdlib suite OK")
         return 0
     }

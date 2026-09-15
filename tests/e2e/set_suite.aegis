@@ -9,7 +9,7 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let s = Set { data: {} }
+        let s = Set[Int] { data: {} }
         self.expect(s.is_empty())
         self.expect(s.len() == 0)
         s.add(10)
@@ -27,6 +27,17 @@ impl Suite {
         self.expect(s.len() == 2)
         self.expect(!s.remove(123))
         self.expect(!s.is_empty())
+
+        let ss = Set[String] { data: {} }
+        ss.add("aegis")
+        ss.add("rocks")
+        ss.add("aegis")
+        self.expect(ss.len() == 2)
+        self.expect(ss.contains("aegis"))
+        self.expect(!ss.contains("nope"))
+        self.expect(ss.remove("rocks"))
+        self.expect(!ss.contains("rocks"))
+
         println("set stdlib suite OK")
         return 0
     }

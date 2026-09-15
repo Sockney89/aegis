@@ -64,6 +64,12 @@ sum-types).
   params, returns, and `let` annotations are type-substituted; wrong arity or
   missing type args produce precise "no method ..." diagnostics, and composite
   args like `identity[List[Int]]` work.
+  Generic impl templates (`impl Stack[T]`) implement a generic struct with its
+  own type parameters: the monomorphizer clones one concrete impl per used
+  instantiation, so the stdlib collections are generic (`Stack[T]`, `Set[T]`,
+  `Queue[T]`) and serve Int *and* String elements. Concrete-arg impls
+  (`impl Container[Int]`) stay hand-written; wrong impl arity is a compile
+  error.
   Still open: generic traits, trait bounds/constraints.
 - **L4b (done)** real modules: multi-file compilation (compiler accepts
   multiple .aegis files and combines them into a single program), `pub`

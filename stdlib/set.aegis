@@ -1,19 +1,20 @@
-// L3d collections: a Set over integer keys, backed by a Map. Map is a native
-// hash container so contains/remove are O(1). add/re-add of an existing key
-// is a no-op (Map.insert overwrites).
+// L4 generic collections: a Set over element keys, backed by a Map. Map is a
+// native hash container so contains/remove are O(1). add/re-add of an existing
+// key is a no-op (Map.insert overwrites). v1 Map keys support Int, Bool, and
+// String, so `Set[T]` instantiates for those element types only.
 
-struct Set { mut data: Map[Int, Int] }
+struct Set[T] { mut data: Map[T, Int] }
 
-impl Set {
-    fn add(mut self, v: Int) -> Empty {
+impl Set[T] {
+    fn add(mut self, v: T) -> Empty {
         self.data.insert(v, 0)
     }
 
-    fn remove(mut self, v: Int) -> Bool {
+    fn remove(mut self, v: T) -> Bool {
         return self.data.remove(v)
     }
 
-    fn contains(self, v: Int) -> Bool {
+    fn contains(self, v: T) -> Bool {
         return self.data.contains(v)
     }
 

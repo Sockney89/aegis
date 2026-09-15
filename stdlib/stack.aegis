@@ -1,21 +1,22 @@
-// L3c collections: an Aegis Stack over a mutable List backing. push/pop are
-// O(1) on the grow-only backing list (pop is `List.pop()`, which truncates
-// the logical length).
+// L4 generic collections: an Aegis Stack over a mutable List backing. push/pop
+// are O(1) on the grow-only backing list (pop is `List.pop()`, which truncates
+// the logical length). Instantiated per concrete element type: the compiler
+// monomorphizes `Stack[T]` into e.g. `Stack[Int]` at each use site.
 
-struct Stack { mut items: List[Int] }
+struct Stack[T] { mut items: List[T] }
 
-impl Stack {
-    fn push(mut self, v: Int) -> Empty {
+impl Stack[T] {
+    fn push(mut self, v: T) -> Empty {
         self.items.append(v)
     }
 
     requires !self.is_empty()
-    fn pop(mut self) -> Int {
+    fn pop(mut self) -> T {
         return self.items.pop()
     }
 
     requires !self.is_empty()
-    fn peek(self) -> Int {
+    fn peek(self) -> T {
         return self.items[self.items.length() - 1]
     }
 

@@ -1,0 +1,21 @@
+// L4 negative: a generic impl whose type arguments don't match the struct's
+// type parameter list must be rejected by semantic analysis.
+
+struct Stack[T] {
+    mut items: List[T]
+}
+
+// bad: Stack takes 1 type param, impl provides 2
+impl Stack[Int, String] {
+    fn push(mut self, v: Int) -> Empty {
+        self.items.append(v)
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        return 1
+    }
+}

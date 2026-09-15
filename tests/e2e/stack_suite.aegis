@@ -6,7 +6,7 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let s = Stack { items: [] }
+        let s = Stack[Int] { items: [] }
         self.expect(s.is_empty())
         self.expect(s.len() == 0)
 
@@ -29,6 +29,14 @@ impl Suite {
         self.expect(s.peek() == 2)
         self.expect(s.pop() == 2)
         self.expect(s.pop() == 1)
+
+        let ts = Stack[String] { items: [] }
+        ts.push("alpha")
+        ts.push("beta")
+        self.expect(ts.peek() == "beta")
+        self.expect(ts.pop() == "beta")
+        self.expect(ts.pop() == "alpha")
+        self.expect(ts.is_empty())
 
         println("stack stdlib suite OK")
         return 0

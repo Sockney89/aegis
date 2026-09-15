@@ -14,9 +14,9 @@ impl Suite {
         let scaled = keep.map(|x| x * mul)
         let total = scaled.fold(0, |acc, x| acc + x)
 
-        let seen = Set { data: {} }
-        let q = Queue { items: [], head: 0, len: 0 }
-        let st = Stack { items: [] }
+        let seen = Set[Int] { data: {} }
+        let q = Queue[Int] { items: [], head: 0, len: 0 }
+        let st = Stack[Int] { items: [] }
         let n = scaled.length()
         loop i in 0..n {
             seen.add(scaled[i])
