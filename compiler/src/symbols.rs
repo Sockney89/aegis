@@ -36,6 +36,7 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "max",
     "floor",
     "sqrt",
+    "to_float",
     "starts_with",
     "ends_with",
     "trim",

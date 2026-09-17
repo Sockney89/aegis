@@ -2055,6 +2055,13 @@ impl Analyzer {
                 }
                 Some(RType::List(Box::new(RType::Str)))
             }
+            // L3c: String.to_float can't be expressed in Aegis (no Int->Float
+            // conversion, so a mantissa can't be accumulated from digits), so
+            // like floor/sqrt it is a compiler builtin dispatching to a runtime
+            // helper; the ok payload is a Float and the err payload a String.
+            (RType::Str, "to_float") if args.is_empty() => {
+                Some(RType::Result(Box::new(RType::Float), Box::new(RType::Str)))
+            }
             // L3b: floor/sqrt cannot be expressed in Aegis (no pow/round base
             // op), so they are compiler builtins — everything else in the math
             // stdlib (abs/min/max) is a real `impl Float` method.

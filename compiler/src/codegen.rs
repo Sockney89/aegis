@@ -3963,6 +3963,77 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Float));
             }
+            (RType::Str, "to_float") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let out = self
+                    .builder
+                    .build_alloca(self.ctx.f64_type(), "tf.out")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_to_float",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let ok = self
+                    .builder
+                    .build_call(f, &[p.into(), out.into()], "tf.ok")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let okb = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::NE,
+                        ok,
+                        self.ctx.i64_type().const_zero(),
+                        "tf.okb",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let ok_slot = {
+                    let fv = self
+                        .builder
+                        .build_load(self.ctx.f64_type(), out, "tf.v")
+                        .map_err(|e| e.to_string())?
+                        .into_float_value();
+                    self.builder
+                        .build_bit_cast(fv, self.ctx.i64_type(), "tf.bits")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value()
+                };
+                let err_s = self.string_ptr("invalid float literal");
+                let err_slot = self
+                    .builder
+                    .build_ptr_to_int(err_s, self.ctx.i64_type(), "tf.err")
+                    .map_err(|e| e.to_string())?;
+                let slot = self
+                    .builder
+                    .build_select::<inkwell::values::IntValue<'ctx>, inkwell::values::IntValue<'ctx>>(
+                        okb,
+                        ok_slot,
+                        err_slot,
+                        "tf.slot",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let wrapper = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self
+                    .insert_struct(agg, okb.into(), 0)?
+                    .into_struct_value();
+                agg = self
+                    .insert_struct(agg, slot.into(), 1)?
+                    .into_struct_value();
+                let agg: BasicValueEnum<'ctx> = agg.into();
+                return Ok((
+                    agg,
+                    RType::Result(Box::new(RType::Float), Box::new(RType::Str)),
+                ));
+            }
             (RType::List(_), "length") => {
                 let lv = self
                     .builder

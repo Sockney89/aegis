@@ -1,0 +1,14 @@
+// L3c negative: String.to_float takes a self and returns Result[Float, String];
+// its only form is `"s".to_float()` with zero arguments. Passing an argument
+// (whether a float or anything else) must be rejected at semantic analysis.
+// e2e suites assert the compiler rejects this file.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let f = "1.5".to_float(3.5)
+        println("unreachable: " + str(f))
+        return 0
+    }
+}

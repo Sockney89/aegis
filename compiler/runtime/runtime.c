@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
+#include <errno.h>
 
 /* L5: Timer support - platform-specific includes */
 #ifdef _WIN32
@@ -1064,6 +1065,29 @@ double aegis_math_sqrt(double x) {
     if (x < 0.0)
         return NAN; /* Aegis has no NaN handling; the caller owns bad inputs */
     return sqrt(x);
+}
+
+/* String.to_float parser. Full-consumption: parses a leading double with
+ * strtod, then rejects it unless the remainder is only whitespace. Returns
+ * 1 on success (double written to *out) and 0 on failure. Unlike strtod we
+ * reject NaN and +/-Inf (Aegis has no NaN/Inf literal, so they can't be
+ * stored), and reject empty input. Also rejects ERANGE overflow/underflow. */
+#include <errno.h>
+int64_t aegis_str_to_float(const char *s, double *out) {
+    if (!s) return 0;
+    const char *p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p == '\0') return 0; /* empty */
+    errno = 0;
+    char *end = NULL;
+    double v = strtod(p, &end);
+    if (end == p) return 0;              /* no conversion */
+    if (errno == ERANGE) return 0;       /* overflow/underflow */
+    if (!(v == v)) return 0;             /* NaN */
+    while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r') end++;
+    if (*end != '\0') return 0;          /* trailing junk */
+    *out = v;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
