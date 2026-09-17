@@ -29,6 +29,7 @@ $entries = [ordered]@{
     "docs/src/stdlib/collections.md" = "In-Aegis collections: Stack, Set and Queue stdlib modules"
     "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
     "docs/src/internals/streaming.md" = "Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop"
+    "docs/src/internals/mcp.md" = "aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration"
     "docs/src/internals/abi.md"  = "Runtime C ABI: containers, strings, closures"
     "docs/src/roadmap.md"        = "L1-L5 feature plan and status"
 }
@@ -71,6 +72,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 ## Compiler internals
 - [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced
 - [docs/src/internals/streaming.md](docs/src/internals/streaming.md): Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop
+- [docs/src/internals/mcp.md](docs/src/internals/mcp.md): aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration
 - [docs/src/internals/abi.md](docs/src/internals/abi.md): Runtime C ABI: containers, strings, closures
 
 ## Plan

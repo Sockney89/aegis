@@ -23,3 +23,7 @@ path = "src/bin/daemon.rs"
 [[bin]]
 name = "aegis-ws"
 path = "src/bin/wsclient.rs"
+
+[[bin]]
+name = "aegis-mcp"
+path = "src/bin/mcp.rs"

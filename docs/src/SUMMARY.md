@@ -19,5 +19,6 @@
 - [Compiler internals](internals/index.md)
   - [Pipeline](internals/pipeline.md)
   - [Streaming & the compiler daemon](internals/streaming.md)
+  - [aegis-mcp: the compiler as MCP tools](internals/mcp.md)
   - [Runtime ABI](internals/abi.md)
 - [Roadmap](roadmap.md)

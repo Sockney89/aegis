@@ -1,0 +1,262 @@
+//! S7: `aegis-mcp`, the Model Context Protocol (stdio) server for the streaming
+//! compiler, exercised over a real JSON-RPC 2.0 / one-JSON-object-per-line
+//! connection to the actual bin.
+//!
+//! - initialize / ping / tools/list / resources/list+read surface,
+//! - the live repair loop over MCP tools: source chunk -> live warning -> EoS
+//!   gate fails but the session stays open -> fix chunk clears it -> EoS emits
+//!   a linkable object,
+//! - sync/rollback persist and restore a session snapshot,
+//! - link_object turns the emitted object into an executable,
+//! - spec resources read from disk and reject path traversal.
+
+use serde_json::json;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let d = std::env::temp_dir().join(format!("aegis-mcp-{}-{}-{}", name, std::process::id(), nanos));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+struct Mcp {
+    child: Child,
+    stdin: ChildStdin,
+    out: BufReader<ChildStdout>,
+}
+
+impl Mcp {
+    fn spawn(workspace: &std::path::Path, compiler: &str) -> Mcp {
+        let docs = workspace.join("docs");
+        let stdlib = workspace.join("stdlib");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&stdlib).unwrap();
+        std::fs::write(docs.join("spec.md"), "# The Aegis Spec\n\nThis is the draft.\n").unwrap();
+        std::fs::write(stdlib.join("math.aegis"), "state Math\n").unwrap();
+        std::fs::write(workspace.join("llms.txt"), "llms index\n").unwrap();
+        std::fs::write(workspace.join("llms-full.txt"), "llms full corpus\n").unwrap();
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aegis-mcp"))
+            .arg("--docs")
+            .arg(&docs)
+            .arg("--stdlib")
+            .arg(&stdlib)
+            .arg("--llms")
+            .arg(workspace.join("llms.txt"))
+            .arg("--llms-full")
+            .arg(workspace.join("llms-full.txt"))
+            .arg("--compiler")
+            .arg(compiler)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn aegis-mcp");
+        let stdin = child.stdin.take().expect("mcp stdin");
+        let stdout = child.stdout.take().expect("mcp stdout");
+        Mcp {
+            child,
+            stdin,
+            out: BufReader::new(stdout),
+        }
+    }
+
+    fn send(&mut self, line: &str) {
+        writeln!(self.stdin, "{}", line).expect("write to mcp");
+        self.stdin.flush().expect("flush stdin");
+    }
+
+    fn recv(&mut self) -> String {
+        let mut line = String::new();
+        let n = self.out.read_line(&mut line).expect("read from mcp");
+        assert!(n > 0, "mcp closed the pipe");
+        line
+    }
+
+    fn req(&mut self, id: u64, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string());
+        let line = self.recv();
+        let v: serde_json::Value = serde_json::from_str(&line).expect("response must be JSON");
+        assert_eq!(v["id"], json!(id), "response id must echo request: {}", line);
+        v
+    }
+
+    fn notify(&mut self, method: &str, params: serde_json::Value) {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string());
+    }
+
+    fn tool(&mut self, id: u64, name: &str, args: serde_json::Value) -> (String, bool) {
+        let r = self.req(id, "tools/call", json!({"name": name, "arguments": args}));
+        let result = &r["result"];
+        let text = result["content"][0]["text"].as_str().expect("tool text").to_string();
+        let is_error = result["isError"].as_bool().unwrap_or(false);
+        (text, is_error)
+    }
+
+    fn shutdown(&mut self) {
+        let _ = self.req(999, "shutdown", json!({}));
+        self.notify("exit", json!({}));
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn compiler_exe() -> &'static str {
+    env!("CARGO_BIN_EXE_compiler")
+}
+
+const DRAFT_STRUCT: &str = "struct SumArgs { mut total: Int }";
+const DRAFT_IMPL: &str = "impl SumArgs {\n  fn main(self) {\n    let mut s = SumArgs { total: 0 }\n    s.add(s.parse())\n  }\n  fn add(mut self, n: Int) { self.total = self.total + n }\n}";
+const FIX_IMPL: &str = "impl SumArgs {\n  fn parse(self) -> Int { return 1 }\n}";
+
+// ---------------------------------------------------------------------------
+// protocol + spec-resource surface
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_surface_tools_and_resources() {
+    let ws = temp_dir("surface");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    let init = m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    assert_eq!(init["result"]["serverInfo"]["name"], json!("aegis-mcp"), "{}", init);
+    assert_eq!(init["result"]["protocolVersion"], json!("2025-06-18"));
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    m.notify("notifications/initialized", json!({}));
+
+    let pong = m.req(2, "ping", json!({}));
+    assert_eq!(pong["result"], json!({}), "{}", pong);
+
+    let tools = m.req(3, "tools/list", json!({}));
+    let names: Vec<String> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "close_session"] {
+        assert!(names.contains(&want.to_string()), "tools must expose {}: {:?}", want, names);
+    }
+
+    let res = m.req(4, "resources/list", json!({}));
+    let uris: Vec<String> = res["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap().to_string())
+        .collect();
+    for want in ["aegis://docs/spec.md", "aegis://stdlib/math.aegis", "aegis://llms.txt", "aegis://llms-full.txt"] {
+        assert!(uris.contains(&want.to_string()), "resources must expose {}: {:?}", want, uris);
+    }
+
+    let doc = m.req(5, "resources/read", json!({"uri": "aegis://docs/spec.md"}));
+    let text = doc["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(text.contains("draft"), "{}", text);
+
+    let bad = m.req(6, "resources/read", json!({"uri": "aegis://docs/../stdlib/math.aegis"}));
+    assert!(bad["error"].is_object(), "path traversal must be rejected: {}", bad);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// live repair loop over tools, sync/rollback, link
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_repair_loop_sync_and_link() {
+    let ws = temp_dir("loop");
+    let obj = ws.join("app.o");
+    let exe = ws.join("app.exe");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": obj.to_str().unwrap(),
+            "main": "SumArgs::main"
+        }
+    }));
+    let sid = created["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(sid.contains("\"session_id\":\"mcp-1\""), "first session is mcp-1: {}", sid);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_STRUCT}));
+    assert!(!err, "struct adds no refs: {}", r);
+    assert!(r.contains("\"items\": 1"), "{}", r);
+
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_IMPL}));
+    assert!(!err, "{}", r);
+    assert!(r.contains("\"severity\": \"warning\""), "live warning: {}", r);
+    assert!(r.contains("not yet defined"), "{}", r);
+    assert!(r.contains("\"items\": 2"), "{}", r);
+
+    let (r, err) = m.tool(5, "sync", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"verb\":\"sync\""), "{}", r);
+    assert!(ws.join(".aegis").join("snapshot.json").exists(), "snapshot written");
+
+    let (r, err) = m.tool(6, "stream_source", json!({"session_id": "mcp-1", "source": "struct Trash { }"}));
+    assert!(!err && r.contains("\"items\": 3"), "trash item lands: {}", r);
+
+    let (r, err) = m.tool(7, "rollback", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"items\":\"2\""), "rollback restores the snapshot: {}", r);
+
+    let (r, err) = m.tool(8, "eos", json!({"session_id": "mcp-1"}));
+    assert!(err, "gate must fail on the unresolved ref: {}", r);
+    assert!(r.contains("\"ok\": false"), "{}", r);
+    assert!(r.contains("unresolved method"), "{}", r);
+
+    let (r, err) = m.tool(9, "stream_source", json!({"session_id": "mcp-1", "source": FIX_IMPL}));
+    assert!(!err, "{}", r);
+    assert!(!r.contains("unresolved"), "fix clears the warning: {}", r);
+
+    let (r, err) = m.tool(10, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err, "clean EoS: {}", r);
+    assert!(r.contains("\"ok\": true"), "{}", r);
+    assert!(r.contains("\"phase\": \"done\""), "{}", r);
+    assert!(r.contains("\"artifact\":"), "{}", r);
+    assert!(obj.exists(), "object emitted after clean EoS");
+
+    // chunk_source splits a source file on disk into wire chunks
+    let split = ws.join("split.aegis");
+    std::fs::write(&split, format!("{}\n{}", DRAFT_STRUCT, FIX_IMPL)).unwrap();
+    let (r, err) = m.tool(11, "chunk_source", json!({"path": split.to_str().unwrap()}));
+    assert!(!err && !r.is_empty(), "{}", r);
+    assert_eq!(r.lines().count(), 2, "one chunk per top-level item: {}", r);
+    assert!(r.starts_with("{\"schema\":1,\"item\":"), "{}", r);
+
+    if std::env::var("AEGIS_CC").is_ok() && std::env::var("AEGIS_RUNTIME").is_ok() {
+        let (r, err) = m.tool(12, "link_object", json!({
+            "object": obj.to_str().unwrap(),
+            "exe": exe.to_str().unwrap()
+        }));
+        assert!(!err, "link must succeed: {}", r);
+        assert!(exe.exists(), "executable must exist after link_object");
+        assert!(r.contains("exit 0"), "{}", r);
+    }
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}

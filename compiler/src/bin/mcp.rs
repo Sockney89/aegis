@@ -1,0 +1,832 @@
+//! aegis-mcp: Model Context Protocol (stdio) server for the streaming compiler.
+//!
+//! Exposes the S6 daemon's session model as MCP *tools* (create a compile
+//! session, stream top-level items with live unresolved warnings, hit the EoS
+//! gate, repair in the same session, sync/rollback, link the object) and the
+//! language corpus as MCP *resources* (docs, stdlib, llms.txt) so agents can
+//! bootstrap a fresh session by reading the specs instead of having them copied
+//! into every sandbox.
+//!
+//! Transport: newline-delimited JSON-RPC 2.0 over stdio (the MCP stdio
+//! framing). One line in from the client = one request/notification; the
+//! server answers requests with one line out. Sessions live in-process and
+//! persist across calls.
+//!
+//! Usage: aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compiler EXE]
+
+// The compiler modules vendored into this bin are partially consumed here, so
+// silence the analyzer noise exactly like the other aux bins.
+#![allow(dead_code)]
+
+#[path = "../ast.rs"]
+mod ast;
+
+#[path = "../codegen.rs"]
+mod codegen;
+
+#[path = "../lexer.rs"]
+mod lexer;
+
+#[path = "../monomorphize.rs"]
+mod monomorphize;
+
+#[path = "../parser.rs"]
+mod parser;
+
+#[path = "../token.rs"]
+mod token;
+
+#[path = "../report.rs"]
+mod report;
+
+#[path = "../semantic.rs"]
+mod semantic;
+
+#[path = "../stream.rs"]
+mod stream;
+
+#[path = "../symbols.rs"]
+mod symbols;
+
+#[path = "../wire.rs"]
+mod wire;
+
+use report::{finish_analysis, opt_col, opt_line, JsonDiag, Report};
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+
+const PROTOCOL_VERSION: &str = "2025-06-18";
+const SERVER_NAME: &str = "aegis-mcp";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Live,
+    Done,
+}
+
+/// One in-process compile session, mirroring the daemon's per-connection
+/// session but without the WebSocket: the agent holds a `session_id`.
+struct Session {
+    sc: stream::StreamCompiler,
+    phase: Phase,
+    snapshot_path: Option<PathBuf>,
+    emit_obj: Option<String>,
+    main_spec: Option<String>,
+}
+
+impl Session {
+    fn new(
+        workspace: Option<&Path>,
+        emit_obj: Option<String>,
+        main_spec: Option<String>,
+    ) -> Session {
+        Session {
+            sc: stream::StreamCompiler::new(),
+            phase: Phase::Live,
+            snapshot_path: workspace.map(|w| w.join(".aegis").join("snapshot.json")),
+            emit_obj,
+            main_spec,
+        }
+    }
+
+    fn stream_report(&self) -> String {
+        let missing = self.sc.missing_list();
+        let diags: Vec<JsonDiag> = missing
+            .iter()
+            .map(|m| {
+                JsonDiag::warning(
+                    "unresolved".into(),
+                    m.warning_message(),
+                    opt_line(m.line),
+                    opt_col(m.col),
+                    m.node.map(|n| n.0),
+                )
+            })
+            .collect();
+        report::report_to_string(&Report {
+            ok: true,
+            phase: "stream",
+            input: "",
+            diagnostics: diags,
+            items: Some(self.sc.item_count()),
+            checks: Some(self.sc.checks() as usize),
+            artifact: None,
+            ir: None,
+        })
+    }
+
+    fn ingest(&mut self, item: &ast::Item) -> String {
+        self.sc.ingest(item);
+        self.stream_report()
+    }
+
+    /// End of stream. Returns (report text, session closed). A failed gate
+    /// keeps the session Live so the fix can be streamed and re-eosed.
+    fn eos(&mut self) -> (String, bool) {
+        if self.phase == Phase::Done {
+            return (simple_json(false, "eos", "session closed after EoS"), true);
+        }
+        match self.sc.eos() {
+            Err(missing) => {
+                let diags: Vec<JsonDiag> = missing
+                    .iter()
+                    .map(|m| {
+                        JsonDiag::error(
+                            "unresolved".into(),
+                            m.error_message(),
+                            opt_line(m.line),
+                            opt_col(m.col),
+                            m.node.map(|n| n.0),
+                        )
+                    })
+                    .collect();
+                (
+                    report::report_to_string(&Report {
+                        ok: false,
+                        phase: "eos",
+                        input: "",
+                        diagnostics: diags,
+                        items: Some(self.sc.item_count()),
+                        checks: Some(self.sc.checks() as usize),
+                        artifact: None,
+                        ir: None,
+                    }),
+                    false,
+                )
+            }
+            Ok(program) => {
+                self.phase = Phase::Done;
+                let mut reports: Vec<String> = Vec::new();
+                let ok = finish_analysis(
+                    &program,
+                    self.main_spec.as_deref(),
+                    &self.emit_obj,
+                    &None, // exe is a batch-only artifact; use tool `link_object`
+                    &None,
+                    false,
+                    true,
+                    "<mcp>",
+                    &mut |s| reports.push(s.to_string()),
+                );
+                let text = reports.join("\n");
+                if text.trim().is_empty() {
+                    (simple_json(ok, "eos", if ok { "done" } else { "failed" }), true)
+                } else {
+                    (text, true)
+                }
+            }
+        }
+    }
+
+    fn sync(&self) -> String {
+        let Some(path) = &self.snapshot_path else {
+            return simple_json(false, "sync", "session has no workspace; create it with --workspace");
+        };
+        let snapshot = self.sc.freeze();
+        let json = match serde_json::to_string(&snapshot) {
+            Ok(j) => j,
+            Err(e) => return simple_json(false, "sync", &format!("serialize: {}", e)),
+        };
+        if let Err(e) = write_atomic(path, json.as_bytes()) {
+            return simple_json(false, "sync", &format!("write: {}", e));
+        }
+        serde_json::json!({ "ok": true, "verb": "sync", "path": path.display().to_string() })
+            .to_string()
+    }
+
+    fn rollback(&mut self) -> String {
+        let Some(path) = &self.snapshot_path else {
+            return simple_json(false, "rollback", "session has no workspace; create it with --workspace");
+        };
+        let data = match std::fs::read(path) {
+            Ok(d) => d,
+            Err(e) => return simple_json(false, "rollback", &format!("read: {}", e)),
+        };
+        let snapshot: stream::StreamSnapshot = match serde_json::from_slice(&data) {
+            Ok(s) => s,
+            Err(e) => return simple_json(false, "rollback", &format!("parse: {}", e)),
+        };
+        let sc = match stream::StreamCompiler::resume(snapshot) {
+            Ok(s) => s,
+            Err(e) => return simple_json(false, "rollback", &e),
+        };
+        self.sc = sc;
+        self.phase = Phase::Live;
+        let items = self.sc.item_count();
+        let checks = self.sc.checks();
+        serde_json::json!({
+            "ok": true,
+            "verb": "rollback",
+            "items": items.to_string(),
+            "checks": checks.to_string(),
+        })
+        .to_string()
+    }
+}
+
+fn simple_json(ok: bool, verb: &str, note: &str) -> String {
+    serde_json::json!({ "ok": ok, "verb": verb, "note": note }).to_string()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// tool implementations
+// ---------------------------------------------------------------------------
+
+struct Tools {
+    sessions: HashMap<String, Session>,
+    next_id: u64,
+    compiler_exe: PathBuf,
+}
+
+impl Tools {
+    fn call(&mut self, name: &str, args: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        match name {
+            "create_session" => self.create_session(args),
+            "close_session" => self.close_session(args),
+            "stream_item" => self.stream_item(args),
+            "stream_source" => self.stream_source(args),
+            "eos" => self.eos(args),
+            "sync" => self.tool_sync(args),
+            "rollback" => self.tool_rollback(args),
+            "chunk_source" => self.chunk_source(args),
+            "link_object" => self.link_object(args),
+            "sessions" => self.sessions_list(),
+            other => (err_text(&format!("unknown tool '{}'", other)), true),
+        }
+    }
+
+    fn create_session(
+        &mut self,
+        a: &serde_json::Map<String, serde_json::Value>,
+    ) -> (String, bool) {
+        let workspace = a.get("workspace").and_then(|v| v.as_str()).map(PathBuf::from);
+        let emit_obj = a.get("emit_obj").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let main = a.get("main").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let id = format!("mcp-{}", self.next_id);
+        self.next_id += 1;
+        self.sessions.insert(
+            id.clone(),
+            Session::new(workspace.as_deref(), emit_obj, main),
+        );
+        let mut note = "created in-process compile session (Live)".to_string();
+        if let Some(o) = &workspace {
+            note.push_str(&format!("; workspace {}", o.display()));
+        }
+        if let Some(m) = a.get("main").and_then(|v| v.as_str()) {
+            note.push_str(&format!("; entry {} (emit aegis_main needed to link)", m));
+        }
+        (
+            serde_json::json!({ "ok": true, "session_id": id, "note": note }).to_string(),
+            false,
+        )
+    }
+
+    fn close_session(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        match a.get("session_id").and_then(|v| v.as_str()) {
+            Some(id) => {
+                self.sessions.remove(id);
+                (serde_json::json!({ "ok": true, "closed": id }).to_string(), false)
+            }
+            None => (err_text("missing 'session_id'"), true),
+        }
+    }
+
+    fn stream_item(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let id = a.get("session_id").and_then(|v| v.as_str());
+        let chunk = a.get("chunk").and_then(|v| v.as_str());
+        let (Some(id), Some(chunk)) = (id, chunk) else {
+            return (err_text("requires 'session_id' and 'chunk' (a wire chunk line like {\"schema\":1,\"item\":...})"), true);
+        };
+        let Some(sess) = self.sessions.get_mut(id) else {
+            return (err_text(&format!("no such session '{}'", id)), true);
+        };
+        match wire::decode(chunk) {
+            Ok((_schema, None)) => {
+                let (text, _closed) = sess.eos();
+                (text, false)
+            }
+            Ok((_schema, Some(item))) => (sess.ingest(&item), false),
+            Err(e) => (err_text(&format!("wire: {}", e)), true),
+        }
+    }
+
+    fn stream_source(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let id = a.get("session_id").and_then(|v| v.as_str());
+        let src = a.get("source").and_then(|v| v.as_str());
+        let (Some(id), Some(src)) = (id, src) else {
+            return (err_text("requires 'session_id' and 'source' (one top-level item, e.g. an impl or struct)"), true);
+        };
+        let Some(sess) = self.sessions.get_mut(id) else {
+            return (err_text(&format!("no such session '{}'", id)), true);
+        };
+        match parse_items(src) {
+            Ok(items) if items.len() == 1 => (sess.ingest(&items[0]), false),
+            Ok(items) => (
+                err_text(&format!("expected exactly one top-level item, got {}", items.len())),
+                true,
+            ),
+            Err(e) => (err_text(&format!("parse: {}", e)), true),
+        }
+    }
+
+    fn eos(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(id) = a.get("session_id").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'session_id'"), true);
+        };
+        let Some(sess) = self.sessions.get_mut(id) else {
+            return (err_text(&format!("no such session '{}'", id)), true);
+        };
+        let (text, _closed) = sess.eos();
+        let is_error = !text.contains("\"ok\": true");
+        (text, is_error)
+    }
+
+    fn tool_sync(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(id) = a.get("session_id").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'session_id'"), true);
+        };
+        match self.sessions.get(id) {
+            Some(sess) => (sess.sync(), false),
+            None => (err_text(&format!("no such session '{}'", id)), true),
+        }
+    }
+
+    fn tool_rollback(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(id) = a.get("session_id").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'session_id'"), true);
+        };
+        match self.sessions.get_mut(id) {
+            Some(sess) => (sess.rollback(), false),
+            None => (err_text(&format!("no such session '{}'", id)), true),
+        }
+    }
+
+    fn chunk_source(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(path) = a.get("path").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'path' to a .aegis source file"), true);
+        };
+        let src = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => return (err_text(&format!("read {}: {}", path, e)), true),
+        };
+        let items = match parse_items(&src) {
+            Ok(items) => items,
+            Err(e) => return (err_text(&format!("parse {}: {}", path, e)), true),
+        };
+        match wire::encode_program(&ast::Program { items }) {
+            Ok(lines) => (lines.join("\n"), false),
+            Err(e) => (err_text(&format!("wire: {}", e)), true),
+        }
+    }
+
+    fn link_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let obj = a.get("object").and_then(|v| v.as_str());
+        let exe = a.get("exe").and_then(|v| v.as_str());
+        let (Some(obj), Some(exe)) = (obj, exe) else {
+            return (err_text("requires 'object' (.o) and 'exe' output path"), true);
+        };
+        if !self.compiler_exe.exists() {
+            return (
+                err_text(&format!("compiler not found at {}", self.compiler_exe.display())),
+                true,
+            );
+        }
+        let out = match process::Command::new(&self.compiler_exe)
+            .arg(obj)
+            .arg("--emit-exe")
+            .arg(exe)
+            .output()
+        {
+            Ok(o) => o,
+            Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
+        };
+        let mut text = String::new();
+        if !out.stdout.is_empty() {
+            text.push_str(&String::from_utf8_lossy(&out.stdout));
+        }
+        if !out.stderr.is_empty() {
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+        }
+        text.push_str(&format!("exit {}", out.status.code().unwrap_or(-1)));
+        if text.trim().is_empty() {
+            text = format!("ok (exit {})", out.status.code().unwrap_or(-1));
+        }
+        (text, !out.status.success())
+    }
+
+    fn sessions_list(&self) -> (String, bool) {
+        let list: Vec<String> = self.sessions.keys().cloned().collect();
+        (serde_json::json!({ "sessions": list }).to_string(), false)
+    }
+}
+
+fn parse_items(src: &str) -> Result<Vec<ast::Item>, String> {
+    let tokens = lexer::Lexer::new(src)
+        .tokenize()
+        .map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
+    let program = parser::Parser::new(tokens)
+        .parse_program()
+        .map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
+    Ok(program.items)
+}
+
+fn err_text(msg: &str) -> String {
+    format!("error: {}", msg)
+}
+
+// ---------------------------------------------------------------------------
+// spec resources (the language corpus served from disk)
+// ---------------------------------------------------------------------------
+
+struct Resources {
+    docs: PathBuf,
+    stdlib: PathBuf,
+    llms: Option<PathBuf>,
+    llms_full: Option<PathBuf>,
+}
+
+impl Resources {
+    fn list(&self) -> Vec<serde_json::Value> {
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        if let Ok(entries) = walk_files(&self.docs) {
+            for p in entries {
+                if p.to_string_lossy().ends_with(".md") {
+                    out.push(resource("aegis://docs/", &self.docs, &p, "text/markdown"));
+                }
+            }
+        }
+        if let Ok(entries) = walk_files(&self.stdlib) {
+            for p in entries {
+                if p.to_string_lossy().ends_with(".aegis") {
+                    out.push(resource("aegis://stdlib/", &self.stdlib, &p, "text/plain"));
+                }
+            }
+        }
+        if let Some(p) = &self.llms {
+            out.push(serde_json::json!({
+                "uri": "aegis://llms.txt",
+                "name": "llms.txt",
+                "mimeType": "text/plain",
+                "description": "TOC index of the language corpus (docs + stdlib)."
+            }));
+            let _ = p;
+        }
+        if let Some(p) = &self.llms_full {
+            out.push(serde_json::json!({
+                "uri": "aegis://llms-full.txt",
+                "name": "llms-full.txt",
+                "mimeType": "text/plain",
+                "description": "Entire language corpus concatenated: read this first to bootstrap a virgin session."
+            }));
+            let _ = p;
+        }
+        out
+    }
+
+    fn read(&self, uri: &str) -> Result<String, String> {
+        let rest = uri.strip_prefix("aegis://").ok_or_else(|| format!("unsupported uri '{}'", uri))?;
+        if rest == "llms.txt" {
+            return self.read_file(&self.llms, "llms.txt");
+        }
+        if rest == "llms-full.txt" {
+            return self.read_file(&self.llms_full, "llms-full.txt");
+        }
+        let (root, rel) = if let Some(r) = rest.strip_prefix("docs/") {
+            (&self.docs, r)
+        } else if let Some(r) = rest.strip_prefix("stdlib/") {
+            (&self.stdlib, r)
+        } else {
+            return Err(format!("unknown resource '{}'", uri));
+        };
+        let joined = root.join(rel);
+        let canonical =
+            std::fs::canonicalize(&joined).map_err(|e| format!("read {}: {}", uri, e))?;
+        let root_can = std::fs::canonicalize(root).map_err(|e| format!("root: {}", e))?;
+        if !canonical.starts_with(&root_can) {
+            return Err(format!("resource outside root: '{}'", uri));
+        }
+        std::fs::read_to_string(&canonical).map_err(|e| format!("read {}: {}", uri, e))
+    }
+
+    fn read_file(&self, opt: &Option<PathBuf>, name: &str) -> Result<String, String> {
+        match opt {
+            Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", name, e)),
+            None => Err(format!("{} not configured; pass --llms/--llms-full", name)),
+        }
+    }
+}
+
+fn resource(prefix: &str, root: &Path, file: &Path, mime: &str) -> serde_json::Value {
+    let rel = file.strip_prefix(root).unwrap_or(file);
+    let uri = format!("{}{}", prefix, rel.to_string_lossy().replace('\\', "/"));
+    serde_json::json!({
+        "uri": uri,
+        "name": uri.trim_start_matches("aegis://"),
+        "mimeType": mime,
+        "description": format!("Aegis spec document: {}", uri),
+    })
+}
+
+fn walk_files(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC 2.0 over stdio (MCP framing: one JSON object per line)
+// ---------------------------------------------------------------------------
+
+struct Server {
+    tools: Tools,
+    resources: Resources,
+}
+
+impl Server {
+    fn handle(&mut self, msg: &serde_json::Value) -> Option<serde_json::Value> {
+        let method = msg.get("method")?.as_str()?.to_string();
+        let id: serde_json::Value = msg
+            .get("id")
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Null);
+        match self.dispatch(&method, msg) {
+            Ok(result) => Some(json_rpc(&id, result, None)),
+            Err((code, message)) => Some(json_rpc(&id, serde_json::Value::Null, Some((code, message)))),
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        method: &str,
+        msg: &serde_json::Value,
+    ) -> Result<serde_json::Value, (i64, String)> {
+        let params = msg.get("params").unwrap_or(&serde_json::Value::Null);
+        match method {
+            "initialize" => {
+                let client_ver = params
+                    .get("protocolVersion")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(PROTOCOL_VERSION)
+                    .to_string();
+                Ok(serde_json::json!({
+                    "protocolVersion": client_ver,
+                    "capabilities": { "tools": {}, "resources": {} },
+                    "serverInfo": { "name": SERVER_NAME, "version": "0.1.0" }
+                }))
+            }
+            "ping" => Ok(serde_json::json!({})),
+            "tools/list" => {
+                Ok(serde_json::json!({ "tools": tool_definitions() }))
+            }
+            "tools/call" => {
+                let name = params
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .ok_or((-32602i64, "tools/call needs 'name'".to_string()))?
+                    .to_string();
+                let args = params
+                    .get("arguments")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                let (text, is_error) = self.tools.call(&name, &args);
+                Ok(serde_json::json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": is_error
+                }))
+            }
+            "resources/list" => {
+                Ok(serde_json::json!({ "resources": self.resources.list() }))
+            }
+            "resources/read" => {
+                let uri = params
+                    .get("uri")
+                    .and_then(|v| v.as_str())
+                    .ok_or((-32602i64, "resources/read needs 'uri'".to_string()))?;
+                let text = self.resources.read(uri).map_err(|e| (-32602, e))?;
+                Ok(serde_json::json!({
+                    "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": text }]
+                }))
+            }
+            "shutdown" => {
+                Ok(serde_json::json!({}))
+            }
+            other => Err((-32601, format!("method not found: {}", other))),
+        }
+    }
+}
+
+fn json_rpc(id: &serde_json::Value, result: serde_json::Value, err: Option<(i64, String)>) -> serde_json::Value {
+    match err {
+        Some((code, message)) => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": code, "message": message }
+        }),
+        None => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": result
+        }),
+    }
+}
+
+fn tool_definitions() -> Vec<serde_json::Value> {
+    fn tool(name: &str, description: &str, props: &[(&str, &str)], required: &[&str]) -> serde_json::Value {
+        let mut properties = serde_json::Map::new();
+        for (k, ty) in props {
+            properties.insert(
+                (*k).into(),
+                serde_json::json!({ "type": ty, "description": format!("{}", (*k).replace('_', " ")) }),
+            );
+        }
+        serde_json::json!({
+            "name": name,
+            "description": description,
+            "inputSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": required
+            }
+        })
+    }
+
+    vec![
+        tool(
+            "create_session",
+            "Open an isolated, live compile session. The agent streams top-level items into it and gets per-item semantic feedback BEFORE full compilation. Returned session_id is used by stream_item/stream_source/eos/sync/rollback.",
+            &[("workspace", "string"), ("emit_obj", "string"), ("main", "string")],
+            &[],
+        ),
+        tool(
+            "stream_source",
+            "Stream ONE top-level item of Aegis source (a struct, impl, state/case, module tag...) into a session. It must be exactly one item. Returns the live stream report: unresolved references appear as warnings and clear the moment their defining chunk arrives.",
+            &[("session_id", "string"), ("source", "string")],
+            &["session_id", "source"],
+        ),
+        tool(
+            "chunk_source",
+            "Split an entire .aegis source file into wire chunks (one JSON line per top-level item, same as `compiler --ast-json`). Returns the chunk lines so you can inspect or forward them item by item.",
+            &[("path", "string")],
+            &["path"],
+        ),
+        tool(
+            "eos",
+            "Close the stream of a session and run the full analysis. If the session still references undefined symbols the gate FAILS with ok:false and the session STAYS open so you can stream the fix and call eos again. On success it returns ok:true with an artifact path (emit_obj) or a compile error report.",
+            &[("session_id", "string")],
+            &["session_id"],
+        ),
+        tool(
+            "sync",
+            "Freeze the session to <workspace>/.aegis/snapshot.json so a dropped connection does not lose state.",
+            &[("session_id", "string")],
+            &["session_id"],
+        ),
+        tool(
+            "rollback",
+            "Restore a session from its last sync snapshot (undoes everything streamed since).",
+            &[("session_id", "string")],
+            &["session_id"],
+        ),
+        tool(
+            "link_object",
+            "Link a compiled object into an executable: `compiler <object> --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session).",
+            &[("object", "string"), ("exe", "string")],
+            &["object", "exe"],
+        ),
+        tool(
+            "close_session",
+            "Drop a session and free its state.",
+            &[("session_id", "string")],
+            &["session_id"],
+        ),
+    ]
+}
+
+fn main() {
+    let mut docs = PathBuf::from("docs/src");
+    let mut stdlib = PathBuf::from("stdlib");
+    let mut llms: Option<PathBuf> = Some(PathBuf::from("llms.txt"));
+    let mut llms_full: Option<PathBuf> = Some(PathBuf::from("llms-full.txt"));
+    let mut compiler_exe: Option<PathBuf> = None;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut next = || args.next();
+        match arg.as_str() {
+            "--docs" => docs = PathBuf::from(next().unwrap_or_else(|| {
+                eprintln!("aegis-mcp: --docs needs a directory");
+                process::exit(2);
+            })),
+            "--stdlib" => stdlib = PathBuf::from(next().unwrap_or_else(|| {
+                eprintln!("aegis-mcp: --stdlib needs a directory");
+                process::exit(2);
+            })),
+            "--llms" => llms = Some(PathBuf::from(next().unwrap_or_else(|| {
+                eprintln!("aegis-mcp: --llms needs a path");
+                process::exit(2);
+            }))),
+            "--llms-full" => llms_full = Some(PathBuf::from(next().unwrap_or_else(|| {
+                eprintln!("aegis-mcp: --llms-full needs a path");
+                process::exit(2);
+            }))),
+            "--compiler" => {
+                compiler_exe = Some(PathBuf::from(next().unwrap_or_else(|| {
+                    eprintln!("aegis-mcp: --compiler needs a path");
+                    process::exit(2);
+                })))
+            }
+            "-h" | "--help" => {
+                println!("Usage: aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compiler EXE]");
+                println!("MCP stdio server for the Aegis streaming compiler (JSON-RPC 2.0, one JSON object per line).");
+                return;
+            }
+            other => {
+                eprintln!("aegis-mcp: unknown option: {}", other);
+                process::exit(2);
+            }
+        }
+    }
+
+    let compiler_exe = compiler_exe.unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .map(|p| p.with_file_name(if cfg!(windows) { "compiler.exe" } else { "compiler" }))
+            .unwrap_or_else(|| PathBuf::from("compiler"))
+    });
+
+    let mut server = Server {
+        tools: Tools {
+            sessions: HashMap::new(),
+            next_id: 1,
+            compiler_exe,
+        },
+        resources: Resources {
+            docs,
+            stdlib,
+            llms,
+            llms_full,
+        },
+    };
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: serde_json::Value = match serde_json::from_str(&line) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if msg.get("method").is_none() {
+            // responses to requests we never sent; ignore
+            continue;
+        }
+        if let Some(method) = msg.get("method").and_then(|m| m.as_str()) {
+            if method == "exit" {
+                break;
+            }
+            if msg.get("id").is_none() {
+                // notification: no reply expected
+                continue;
+            }
+        }
+        if let Some(reply) = server.handle(&msg) {
+            if let Err(e) = writeln!(out, "{}", reply) {
+                eprintln!("aegis-mcp: write: {}", e);
+                break;
+            }
+            let _ = out.flush();
+        }
+    }
+}
