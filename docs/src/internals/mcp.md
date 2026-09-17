@@ -18,11 +18,40 @@ aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compil
 ```
 
 - `--docs`/`--stdlib`/`--llms`/`--llms-full` point the **resource** surface at
-  the language corpus (defaults: `docs/src`, `stdlib`, `llms.txt`,
-  `llms-full.txt` relative to the working directory — pass absolute paths).
+  the language corpus. When a flag is omitted, the server resolves that path
+  relative to its own executable (an installed layout of
+  `<root>/bin/aegis-mcp.exe` with `<root>/docs/src`, `<root>/stdlib` and
+  `<root>/llms*` next to it works with **no flags**), then falls back to the
+  working directory. Pass absolute paths to point anywhere explicitly.
 - `--compiler` locates the batch compiler used by `link_object`; default: the
   `compiler` binary next to `aegis-mcp`. `link_object` also needs `AEGIS_CC`
   and `AEGIS_RUNTIME` in the server environment.
+
+## Distributing & installing
+
+`tools/package.ps1` stamps the whole toolchain into a relocatable
+`dist/Aegis-<version>.zip`:
+
+```powershell
+& .\tools\package.ps1 [-Build] [-Version 0.1.0]
+```
+
+The bundle is a folder that works from anywhere — `bin/` (all four binaries),
+`runtime/runtime.c`, `stdlib/`, `docs/src/`, `llms.txt`, `llms-full.txt`,
+`README.txt` and `register-opencode.ps1`. The binaries statically embed LLVM
+and the CRT, so there is nothing else to install; the only external
+requirement, clang for the final `--emit-exe` link, is selected through
+`AEGIS_CC`.
+
+`register-opencode.ps1` wires the installed server into opencode with the
+minimal command (the server self-discovers its corpus), per project or
+globally:
+
+```powershell
+.\register-opencode.ps1                          # <pwd>\opencode.json
+.\register-opencode.ps1 -Global                  # ~/.config/opencode/opencode.json
+.\register-opencode.ps1 -Global -Cc C:\LLVM\bin\clang.exe -Runtime C:\aegis\runtime\runtime.c
+```
 
 ## Transport & protocol
 

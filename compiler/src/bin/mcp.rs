@@ -727,11 +727,29 @@ fn tool_definitions() -> Vec<serde_json::Value> {
     ]
 }
 
+/// Resolve a corpus path next to the running binary so an installed layout
+/// (`<root>/bin/aegis-mcp.exe` + `<root>/docs/src`, `<root>/stdlib`, ...) works
+/// without flags. Falls back to CWD-relative paths so the repo build keeps
+/// working when run from the repo root.
+fn neighbor_rel(exe: &Option<PathBuf>, rel: &str) -> Option<PathBuf> {
+    let dir = exe.as_ref()?.parent()?;
+    for root in [dir.parent()?, dir] {
+        let cand = root.join(rel);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
 fn main() {
-    let mut docs = PathBuf::from("docs/src");
-    let mut stdlib = PathBuf::from("stdlib");
-    let mut llms: Option<PathBuf> = Some(PathBuf::from("llms.txt"));
-    let mut llms_full: Option<PathBuf> = Some(PathBuf::from("llms-full.txt"));
+    let exe_current = std::env::current_exe().ok();
+    let mut docs = neighbor_rel(&exe_current, "docs/src").unwrap_or_else(|| PathBuf::from("docs/src"));
+    let mut stdlib = neighbor_rel(&exe_current, "stdlib").unwrap_or_else(|| PathBuf::from("stdlib"));
+    let mut llms: Option<PathBuf> = neighbor_rel(&exe_current, "llms.txt")
+        .or_else(|| Some(PathBuf::from("llms.txt")));
+    let mut llms_full: Option<PathBuf> = neighbor_rel(&exe_current, "llms-full.txt")
+        .or_else(|| Some(PathBuf::from("llms-full.txt")));
     let mut compiler_exe: Option<PathBuf> = None;
 
     let mut args = std::env::args().skip(1);

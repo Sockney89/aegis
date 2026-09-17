@@ -5,4 +5,8 @@
 /compiler/src/bin/*.o
 /compiler/.cargo/config.toml
 /docs/book/
+/dist/
 /.opencode/
+/opencode.json
+/opencode.jsonc
+
