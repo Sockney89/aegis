@@ -20,9 +20,11 @@ use std::collections::{HashMap, HashSet};
 /// Builtin type names that never need a definition (never emitted as refs).
 pub const BUILTIN_TYPES: &[&str] = &["Int", "Float", "String", "Bool", "Empty", "Error", "Self"];
 
-/// Builtin / pseudo methods that are not user symbols (never emitted as refs).
-/// L3b: the math/string stdlib names are compiler builtins (floor/sqrt) or
-/// sealed-builtin impl methods, so they never register as struct-looking refs.
+/// Builtin / pseudo method names. These are suppressed as unresolved refs only
+/// when the receiver is a sealed builtin type (see `walk_expr`'s MethodCall arm),
+/// i.e. `self` inside `impl Int/Float/String`; the names are compiler builtins
+/// (floor/sqrt/to_float/...) or sealed-builtin impl methods. A same-named method
+/// on a user struct is still tracked and resolved normally.
 pub const BUILTIN_METHODS: &[&str] = &[
     "length",
     "append",
@@ -37,6 +39,17 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "floor",
     "sqrt",
     "to_float",
+    "to_int",
+    "round",
+    "ceil",
+    "trunc",
+    "pow",
+    "sin",
+    "cos",
+    "tan",
+    "log",
+    "log10",
+    "exp",
     "starts_with",
     "ends_with",
     "trim",
@@ -434,9 +447,14 @@ fn walk_expr(
         }
         Expr::Field(base, _fname) => walk_expr(base, receivers, pos, node, out),
         Expr::MethodCall(base, name, args) => {
-            if !BUILTIN_METHODS.contains(&name.as_str()) {
-                if let Expr::Ident(r) = base.as_ref() {
-                    if let Some(on) = receivers.get(r) {
+            if let Expr::Ident(r) = base.as_ref() {
+                if let Some(on) = receivers.get(r) {
+                    // A builtin method name is only suppressed when the receiver
+                    // is a sealed builtin (i.e. `self` inside `impl Int/Float/
+                    // String`). A same-named method on a user struct is a real
+                    // reference and must be reported until its impl arrives.
+                    let builtin_recv = BUILTIN_TYPES.contains(&on.as_str());
+                    if !(builtin_recv && BUILTIN_METHODS.contains(&name.as_str())) {
                         out.push(RefSite {
                             reference: SymRef::Method { on: on.clone(), name: name.clone() },
                             line: pos.0,

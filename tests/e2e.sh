@@ -217,6 +217,41 @@ run_ok run-math "$mathExe"
 [ "$(out_of run-math)" = "mathstr stdlib suite OK" ] || die "mathstr unexpected output: $(out_of run-math)"
 echo "ok: mathstr suite"
 must_not_compile mathstrbad "$badFile" --emit-obj "$tmp/mathstrbad.o"
+must_not_compile mathbad "$root/tests/e2e/mathbad.aegis" --emit-obj "$tmp/mathbad.o"
+
+# --- M3 file IO: write_file/read_file/file_exists ---
+
+ioSuite="$root/tests/e2e/io_suite.aegis"
+ioExe="$tmp/io"
+ioData="$tmp/io_data.txt"
+rm -f "$ioExe" "$ioData"
+run_ok compile-io "$compiler" "$ioSuite" --main Suite::run --emit-exe "$ioExe"
+run_ok run-io "$ioExe" "$ioData"
+[ "$(out_of run-io)" = "io suite OK" ] || die "io unexpected output: $(out_of run-io)"
+echo "ok: io suite"
+must_not_compile iobad "$root/tests/e2e/iobad.aegis" --emit-obj "$tmp/iobad.o"
+
+# --- M4 time + randomness ---
+
+randSuite="$root/tests/e2e/rand_suite.aegis"
+randExe="$tmp/rand"
+rm -f "$randExe"
+run_ok compile-rand "$compiler" "$randSuite" --main Suite::run --emit-exe "$randExe"
+run_ok run-rand "$randExe"
+[ "$(out_of run-rand)" = "rand suite OK" ] || die "rand unexpected output: $(out_of run-rand)"
+echo "ok: rand suite"
+must_not_compile randbad "$root/tests/e2e/randbad.aegis" --emit-obj "$tmp/randbad.o"
+
+# --- M5 collections: list slice + map keys/values/get_or ---
+
+collSuite="$root/tests/e2e/coll_suite.aegis"
+collExe="$tmp/coll"
+rm -f "$collExe"
+run_ok compile-coll "$compiler" "$collSuite" --main Suite::run --emit-exe "$collExe"
+run_ok run-coll "$collExe"
+[ "$(out_of run-coll)" = "coll suite OK" ] || die "coll unexpected output: $(out_of run-coll)"
+echo "ok: coll suite"
+must_not_compile collbad "$root/tests/e2e/collbad.aegis" --emit-obj "$tmp/collbad.o"
 
 # --- L3c stdlib: string split/join/trim + Stack ---
 

@@ -91,6 +91,32 @@ q.push(6)
 q.pop()            // 5 (FIFO order)
 ```
 
+## Map enumeration (`keys` / `values` / `get_or`)
+
+The native `Map[K, V]` gained (M5) a non-aborting lookup and entry
+enumeration, so maps can be traversed without knowing the keys in advance:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `get_or(k, default)` | `V` | the value, or `default` when `k` is absent (unlike `m[k]`, which aborts) |
+| `keys()` | `List[K]` | fresh list of the live keys (hash order) |
+| `values()` | `List[V]` | fresh list of the live values, matching `keys()` order |
+
+```aegis
+let mut m = {"a": 1, "b": 2, "c": 3}
+let ks = m.keys()
+let vs = m.values()
+let mut total = 0
+loop v in vs {
+    total = total + v
+}
+let hit = m.get_or("a", 0)      // 1
+let miss = m.get_or("z", -1)    // -1
+```
+
+`keys()` / `values()` allocate, so (like other list-valued results) bind the
+result to a name before calling further methods on it.
+
 ## Generic impls
 
 The `impl Stack[T]` blocks above are templates: the compiler expands one

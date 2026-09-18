@@ -18,3 +18,5 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 - [String operations](string.md)
 - [List operations](list.md)
 - [Collections](collections.md)
+- [File IO & stdin](io.md)
+- [Time & randomness](time-rand.md)

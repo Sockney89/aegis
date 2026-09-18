@@ -16,6 +16,8 @@
   - [String operations](stdlib/string.md)
   - [List operations](stdlib/list.md)
   - [Collections](stdlib/collections.md)
+  - [File IO & stdin](stdlib/io.md)
+  - [Time & randomness](stdlib/time-rand.md)
 - [Compiler internals](internals/index.md)
   - [Pipeline](internals/pipeline.md)
   - [Streaming & the compiler daemon](internals/streaming.md)

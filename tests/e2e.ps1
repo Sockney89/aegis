@@ -180,6 +180,49 @@ $mathBadObj = Join-Path $tmp "mathstrbad.o"
 & $compiler $badFile --emit-obj $mathBadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "mathstrbad.aegis (arg type mismatch) must NOT compile" }
 
+# (d) M1 negative: math builtin arg types (pow exponent must be a Float)
+$powBadObj = Join-Path $tmp "mathbad.o"
+& $compiler (Join-Path $root "tests\e2e\mathbad.aegis") --emit-obj $powBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "mathbad.aegis (pow exponent type) must NOT compile" }
+
+# --- M3 file IO: write_file/read_file/file_exists (scratch path via argv[1]) ---
+$ioSuite = Join-Path $root "tests\e2e\io_suite.aegis"
+$ioExe = Join-Path $tmp "io.exe"
+$ioData = Join-Path $tmp "io_data.txt"
+Remove-Item $ioExe -ErrorAction SilentlyContinue
+Remove-Item $ioData -ErrorAction SilentlyContinue
+& $compiler $ioSuite --main Suite::run --emit-exe $ioExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (io_suite.aegis) failed" }
+$ioOut = & $ioExe $ioData
+if ($LASTEXITCODE -ne 0) { throw "io.exe failed with exit $LASTEXITCODE" }
+if (($ioOut -join ",") -ne "io suite OK") { throw "io.exe unexpected output: $ioOut" }
+& $compiler (Join-Path $root "tests\e2e\iobad.aegis") --emit-obj (Join-Path $tmp "iobad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "iobad.aegis (read_file arg type) must NOT compile" }
+
+# --- M4 time + randomness: seeded PRNG reproducible; now_ms monotonic ---
+$randSuite = Join-Path $root "tests\e2e\rand_suite.aegis"
+$randExe = Join-Path $tmp "rand.exe"
+Remove-Item $randExe -ErrorAction SilentlyContinue
+& $compiler $randSuite --main Suite::run --emit-exe $randExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (rand_suite.aegis) failed" }
+$randOut = & $randExe
+if ($LASTEXITCODE -ne 0) { throw "rand.exe failed with exit $LASTEXITCODE" }
+if (($randOut -join ",") -ne "rand suite OK") { throw "rand.exe unexpected output: $randOut" }
+& $compiler (Join-Path $root "tests\e2e\randbad.aegis") --emit-obj (Join-Path $tmp "randbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "randbad.aegis (rand_int bound type) must NOT compile" }
+
+# --- M5 collections: list slice + map keys/values/get_or ---
+$collSuite = Join-Path $root "tests\e2e\coll_suite.aegis"
+$collExe = Join-Path $tmp "coll.exe"
+Remove-Item $collExe -ErrorAction SilentlyContinue
+& $compiler $collSuite --main Suite::run --emit-exe $collExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (coll_suite.aegis) failed" }
+$collOut = & $collExe
+if ($LASTEXITCODE -ne 0) { throw "coll.exe failed with exit $LASTEXITCODE" }
+if (($collOut -join ",") -ne "coll suite OK") { throw "coll.exe unexpected output: $collOut" }
+& $compiler (Join-Path $root "tests\e2e\collbad.aegis") --emit-obj (Join-Path $tmp "collbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "collbad.aegis (slice bound type) must NOT compile" }
+
 # --- L3c stdlib: string split/join/trim builtins + an Aegis Stack collection ---
 
 # (a) string builtins self-test (no external deps): split/join/trim

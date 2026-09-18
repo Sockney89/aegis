@@ -1,0 +1,61 @@
+// M5 stdlib self-test: list slicing and map enumeration/lookup. Every
+// expectation is a `requires` guard, so a nonzero exit means failure.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        // List.slice is half-open [start, end) and clamped to the source.
+        let xs = [10, 20, 30, 40, 50]
+        let mid = xs.slice(1, 4)
+        self.expect(mid.length() == 3)
+        self.expect(mid[0] == 20)
+        self.expect(mid[2] == 40)
+        let empty = xs.slice(0, 0)
+        self.expect(empty.length() == 0)
+        let inverted = xs.slice(3, 1)
+        self.expect(inverted.length() == 0)
+        let clamped = xs.slice(2, 99)
+        self.expect(clamped.length() == 3)
+        let neg = xs.slice(-5, 2)
+        self.expect(neg.length() == 2)
+
+        // Map.get_or returns the value, or the default when absent.
+        let mut m = {"a": 1, "b": 2, "c": 3}
+        self.expect(m.get_or("a", 0) == 1)
+        self.expect(m.get_or("c", 0) == 3)
+        self.expect(m.get_or("zzz", -1) == -1)
+
+        // Map.keys()/values() enumerate the live entries.
+        let ks = m.keys()
+        self.expect(ks.length() == 3)
+        let vs = m.values()
+        self.expect(vs.length() == 3)
+        let mut sum = 0
+        loop v in vs {
+            sum = sum + v
+        }
+        self.expect(sum == 6)
+        let mut all_present = true
+        loop k in ks {
+            if !m.contains(k) {
+                all_present = false
+            }
+        }
+        self.expect(all_present)
+
+        // Int-keyed map: keys decode as Int.
+        let mut im = {1: 100, 2: 200}
+        let iks = im.keys()
+        self.expect(iks.length() == 2)
+        self.expect(im.get_or(1, 0) == 100)
+        self.expect(im.get_or(9, -5) == -5)
+
+        println("coll suite OK")
+        return 0
+    }
+}

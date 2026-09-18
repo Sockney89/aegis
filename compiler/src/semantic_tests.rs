@@ -807,6 +807,44 @@ impl S {
 }
 
 #[test]
+fn accepts_numeric_math_builtins() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Float {
+        let a = (3).to_float()
+        let b = (3.9).to_int()
+        let c = (2.5).round() + (2.1).ceil() + (2.9).trunc()
+        let d = (2.0).pow(3.0)
+        let e = (0.5).sin() + (0.5).cos() + (0.5).tan()
+        let g = (1.0).log() + (100.0).log10() + (0.0).exp()
+        return a + b.to_float() + c + d + e + g
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "numeric math builtins should type-check: {:?}", diags);
+}
+
+#[test]
+fn rejects_pow_with_int_exponent() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Float {
+        return (2.0).pow(3)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("pow exponent") && m.contains("Float")),
+        "pow with an Int exponent must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn accepts_empty_list_for_list_field() {
     let src = r#"
 struct Stack { mut items: List[Int] }

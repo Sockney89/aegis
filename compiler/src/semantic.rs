@@ -1588,6 +1588,90 @@ impl Analyzer {
                             }
                             ty = RType::Str;
                         }
+                        "read_file" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("read_file takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Str) {
+                                    self.err_at("type", format!("read_file path must be a String, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Result(Box::new(RType::Str), Box::new(RType::Str));
+                        }
+                        "write_file" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("write_file takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                for a in args {
+                                    if let Some(other) = self.check_expr_inner(a, scope) {
+                                        if !matches!(other, RType::Any | RType::Str) {
+                                            self.err_at("type", format!("write_file arguments must be Strings, got {:?}", other));
+                                        }
+                                    }
+                                }
+                            }
+                            ty = RType::Result(Box::new(RType::Int), Box::new(RType::Str));
+                        }
+                        "file_exists" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("file_exists takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Str) {
+                                    self.err_at("type", format!("file_exists path must be a String, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Bool;
+                        }
+                        "read_line" => {
+                            builtin = true;
+                            if !args.is_empty() {
+                                self.err_at("type", "read_line takes no arguments");
+                            }
+                            ty = RType::Result(Box::new(RType::Str), Box::new(RType::Str));
+                        }
+                        "now_ms" => {
+                            builtin = true;
+                            if !args.is_empty() {
+                                self.err_at("type", "now_ms takes no arguments");
+                            }
+                            ty = RType::Int;
+                        }
+                        "rand_seed" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("rand_seed takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Int) {
+                                    self.err_at("type", format!("rand_seed argument must be an Int, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Empty;
+                        }
+                        "rand_int" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("rand_int takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                for a in args {
+                                    if let Some(other) = self.check_expr_inner(a, scope) {
+                                        if !matches!(other, RType::Any | RType::Int) {
+                                            self.err_at("type", format!("rand_int bounds must be Ints, got {:?}", other));
+                                        }
+                                    }
+                                }
+                            }
+                            ty = RType::Int;
+                        }
+                        "rand_float" => {
+                            builtin = true;
+                            if !args.is_empty() {
+                                self.err_at("type", "rand_float takes no arguments");
+                            }
+                            ty = RType::Float;
+                        }
                         "send" => {
                             builtin = true;
                             self.check_send(args, scope);
@@ -2067,6 +2151,35 @@ impl Analyzer {
             // stdlib (abs/min/max) is a real `impl Float` method.
             (RType::Float, "floor") if args.is_empty() => Some(RType::Float),
             (RType::Float, "sqrt") if args.is_empty() => Some(RType::Float),
+            // M1: numeric conversions + transcendental math. Inexpressible in
+            // Aegis (no Int<->Float cast, no libm), so compiler builtins like
+            // floor/sqrt. Int.pow stays a real `impl Int` method (stdlib).
+            (RType::Int, "to_float") if args.is_empty() => Some(RType::Float),
+            (RType::Float, "to_int") if args.is_empty() => Some(RType::Int),
+            (RType::Float, "round")
+            | (RType::Float, "ceil")
+            | (RType::Float, "trunc")
+            | (RType::Float, "sin")
+            | (RType::Float, "cos")
+            | (RType::Float, "tan")
+            | (RType::Float, "log")
+            | (RType::Float, "log10")
+            | (RType::Float, "exp")
+                if args.is_empty() =>
+            {
+                Some(RType::Float)
+            }
+            (RType::Float, "pow") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if at != &RType::Float {
+                        self.err_at(
+                            "type",
+                            format!("pow exponent must be a Float, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Float)
+            }
             (RType::List(_), "length") if args.is_empty() => Some(RType::Int),
             (RType::List(_), "append") if args.len() == 1 => {
                 if let Expr::Ident(n) = base {
@@ -2101,6 +2214,29 @@ impl Analyzer {
                     }
                 }
                 Some(RType::Bool)
+            }
+            // M5: map enumeration + get_or, and list slice.
+            (RType::Map(kty, _vty), "keys") if args.is_empty() => {
+                Some(RType::List(kty.clone()))
+            }
+            (RType::Map(_kty, vty), "values") if args.is_empty() => {
+                Some(RType::List(vty.clone()))
+            }
+            (RType::Map(_kty, vty), "get_or") if args.len() == 2 => {
+                Some((**vty).clone())
+            }
+            (RType::List(elem), "slice") if args.len() == 2 => {
+                for t in arg_tys.iter() {
+                    if let Some(at) = t {
+                        if !matches!(at, RType::Int | RType::Any) {
+                            self.err_at(
+                                "type",
+                                format!("slice bounds must be Ints, got {:?}", at),
+                            );
+                        }
+                    }
+                }
+                Some(RType::List(elem.clone()))
             }
             (RType::List(elem), "map") if args.len() == 1 => {
                 let ex = (**elem).clone();

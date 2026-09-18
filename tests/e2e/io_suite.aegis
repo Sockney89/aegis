@@ -1,0 +1,39 @@
+// M3 stdlib self-test: file IO builtins. The harness receives a scratch file
+// path as argv[1] (arg(0) is the program path), writes to it, reads it back,
+// and checks the failure path for a missing file. Every expectation is a
+// `requires` guard, so a nonzero exit means the IO builtins are broken.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let path = arg(1)
+
+        match write_file(path, "hello\nworld\n") {
+            ok(n) => { self.expect(n == 12) }
+            err(e) => { self.expect(false) }
+        }
+        self.expect(file_exists(path))
+        self.expect(file_exists(path + ".missing") == false)
+
+        match read_file(path) {
+            ok(s) => {
+                self.expect(s == "hello\nworld\n")
+                self.expect(s.length() == 12)
+            }
+            err(e) => { self.expect(false) }
+        }
+
+        match read_file(path + ".missing") {
+            ok(s) => { self.expect(false) }
+            err(e) => { self.expect(e.length() > 0) }
+        }
+
+        println("io suite OK")
+        return 0
+    }
+}

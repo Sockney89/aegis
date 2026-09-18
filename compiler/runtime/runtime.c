@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -583,6 +587,57 @@ int64_t aegis_map_rc(int64_t *m) {
     return map == NULL ? 0 : map->rc;
 }
 
+/* M5: map enumeration + non-aborting lookup, and list slicing.
+ * Keys/values are copied into a fresh list; String keys land in the slot as
+ * their pointer, exactly as elsewhere. */
+int64_t *aegis_map_keys(int64_t *mp) {
+    aegis_map *m = (aegis_map *)mp;
+    int64_t *out = aegis_list_alloc(m == NULL ? 0 : (int64_t)m->len);
+    if (m == NULL) return out;
+    int64_t j = 0;
+    for (size_t i = 0; i < m->cap; i++) {
+        if (!m->used[i]) continue;
+        int64_t slot = (m->keys[i].kind == 3)
+            ? (int64_t)(intptr_t)m->keys[i].a
+            : m->keys[i].a;
+        aegis_list_set(out, j++, slot);
+    }
+    return out;
+}
+
+int64_t *aegis_map_values(int64_t *mp) {
+    aegis_map *m = (aegis_map *)mp;
+    int64_t *out = aegis_list_alloc(m == NULL ? 0 : (int64_t)m->len);
+    if (m == NULL) return out;
+    int64_t j = 0;
+    for (size_t i = 0; i < m->cap; i++) {
+        if (!m->used[i]) continue;
+        aegis_list_set(out, j++, m->vals[i]);
+    }
+    return out;
+}
+
+int64_t aegis_map_get_or(int64_t *mp, int64_t kind, int64_t a, int64_t b, int64_t def) {
+    aegis_map *m = (aegis_map *)mp;
+    if (m == NULL) return def;
+    aegis_map_key k = { kind, a, b };
+    int64_t *slot = map_find_slot(m, &k);
+    return slot != NULL ? *slot : def;
+}
+
+/* Half-open [start, end), clamped to the source bounds. */
+int64_t *aegis_list_slice(int64_t *list, int64_t start, int64_t end) {
+    int64_t n = aegis_list_len(list);
+    if (start < 0) start = 0;
+    if (end > n) end = n;
+    if (end < start) end = start;
+    int64_t count = end - start;
+    int64_t *out = aegis_list_alloc(count);
+    for (int64_t i = 0; i < count; i++)
+        aegis_list_set(out, i, aegis_list_get(list, start + i));
+    return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* Event queue                                                         */
 /*                                                                     */
@@ -1067,6 +1122,18 @@ double aegis_math_sqrt(double x) {
     return sqrt(x);
 }
 
+/* M1: numeric math builtins — libm wrappers (inexpressible in Aegis). */
+double aegis_math_round(double x) { return round(x); }
+double aegis_math_ceil(double x) { return ceil(x); }
+double aegis_math_trunc(double x) { return trunc(x); }
+double aegis_math_pow(double x, double y) { return pow(x, y); }
+double aegis_math_sin(double x) { return sin(x); }
+double aegis_math_cos(double x) { return cos(x); }
+double aegis_math_tan(double x) { return tan(x); }
+double aegis_math_log(double x) { return log(x); }
+double aegis_math_log10(double x) { return log10(x); }
+double aegis_math_exp(double x) { return exp(x); }
+
 /* String.to_float parser. Full-consumption: parses a leading double with
  * strtod, then rejects it unless the remainder is only whitespace. Returns
  * 1 on success (double written to *out) and 0 on failure. Unlike strtod we
@@ -1088,6 +1155,113 @@ int64_t aegis_str_to_float(const char *s, double *out) {
     if (*end != '\0') return 0;          /* trailing junk */
     *out = v;
     return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* M3 file IO + stdin. Strings are malloc'd C strings like the rest of */
+/* the runtime; each helper reports success/failure via its return.    */
+/* ------------------------------------------------------------------ */
+
+int64_t aegis_file_exists(const char *path) {
+    if (!path) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+/* Reads the whole file into a fresh string; 1 on success (written to *out),
+ * 0 when the file cannot be opened or read. */
+int64_t aegis_file_read(const char *path, char **out) {
+    if (!path || !out) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); return 0; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return 0; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    buf[got] = '\0';
+    *out = buf;
+    return 1;
+}
+
+/* Writes the whole string; returns the byte count, or -1 on failure. */
+int64_t aegis_file_write(const char *path, const char *data) {
+    if (!path || !data) return -1;
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t n = strlen(data);
+    size_t w = fwrite(data, 1, n, f);
+    fclose(f);
+    if (w != n) return -1;
+    return (int64_t)w;
+}
+
+/* Reads one line from stdin (newline stripped). Returns 1 when a line was
+ * read (written to *out), 0 at EOF before any character. */
+int64_t aegis_read_line(char **out) {
+    if (!out) return 0;
+    size_t cap = 128, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return 0;
+    int c = EOF;
+    int any = 0;
+    while ((c = fgetc(stdin)) != EOF) {
+        any = 1;
+        if (c == '\n') break;
+        if (len + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); return 0; }
+            buf = nb;
+        }
+        buf[len++] = (char)c;
+    }
+    if (!any && c == EOF) { free(buf); return 0; }
+    buf[len] = '\0';
+    *out = buf;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* M4 time + randomness. `now_ms` exposes the monotonic clock already  */
+/* used by the timer queue; the RNG is a deterministic xorshift64* so  */
+/* seeding makes test sequences reproducible.                          */
+/* ------------------------------------------------------------------ */
+
+int64_t aegis_now_ms(void) {
+    return aegis_time_ms();
+}
+
+static uint64_t aegis_rand_state = 0x9E3779B97F4A7C15ULL;
+
+static uint64_t aegis_rand_next(void) {
+    uint64_t x = aegis_rand_state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    aegis_rand_state = x;
+    return x * 0x2545F4914F6CDD1DULL;
+}
+
+void aegis_rand_seed(int64_t s) {
+    aegis_rand_state = (uint64_t)s ? (uint64_t)s : 0x9E3779B97F4A7C15ULL;
+}
+
+/* Half-open [lo, hi); returns lo when the range is empty. */
+int64_t aegis_rand_int(int64_t lo, int64_t hi) {
+    if (hi <= lo) return lo;
+    uint64_t span = (uint64_t)(hi - lo);
+    return lo + (int64_t)(aegis_rand_next() % span);
+}
+
+/* Uniform in [0.0, 1.0). */
+double aegis_rand_float(void) {
+    return (double)(aegis_rand_next() >> 11) / 9007199254740992.0;
 }
 
 /* ------------------------------------------------------------------ */

@@ -162,6 +162,41 @@ The small-language features users hit within minutes of real use.
       types (`contains element must be Int, got Str`); negatives in
       `tests/e2e/builtinbad.aegis` + `semantic_tests`. Verified by
       `tests/e2e/builtin_suite.aegis`.
+      — PARTIAL (M1): numeric foundation. Conversions + transcendental math
+      become compiler builtins: `Int.to_float()`, `Float.to_int()` (truncates
+      toward zero), `Float.round()/ceil()/trunc()`, `Float.pow(Float)` and
+      `Float.sin/cos/tan/log/log10/exp()` via libm wrappers; integer
+      `Int.pow(Int)` lands as a real `impl Int` seed method. Removes the need
+      for an `extern` C shim in numeric programs. Also fixes a latent symbol
+      hazard: builtin-method suppression is now receiver-aware (only `self`
+      inside a sealed builtin impl), so a user struct method named
+      `pow`/`log`/... is a real reference again. Verified by the extended
+      `mathstr_suite.aegis` + `mathbad.aegis` negative.
+      — PARTIAL (M2): string deepening. `index_of`/`substring`/`replace`,
+      char classification (`is_digit`/`is_alpha`/`is_space`) and
+      `pad_left`/`pad_right` land as real `impl String` methods in
+      `stdlib/mathstr.aegis` (char indexing + `+` suffice), verified by the
+      extended `mathstr_suite.aegis`.
+      — PARTIAL (M3): file IO + stdin builtins `read_file`/`write_file`/
+      `file_exists`/`read_line` (runtime `aegis_file_read`/`aegis_file_write`/
+      `aegis_file_exists`/`aegis_read_line`), returning `Result` so failures
+      are values. Fixes a latent codegen bug found here: a method call on a
+      match-bound `Result`/`Option` payload (stored `is_ref`) dereferenced the
+      payload as if it were an lvalue slot; by-value sealed-builtin receivers
+      now pass as temporaries. Verified by `tests/e2e/io_suite.aegis` + the
+      `iobad.aegis` negative.
+      — PARTIAL (M4): time + randomness builtins `now_ms` (monotonic clock,
+      reuses the timer queue's `aegis_time_ms`) and a deterministic
+      `xorshift64*` PRNG (`rand_seed`/`rand_int`/`rand_float`). Seedability
+      keeps suites and save/replay deterministic. Verified by
+      `tests/e2e/rand_suite.aegis` + `randbad.aegis`.
+      — PARTIAL (M5): collection polish. `Map.get_or(k, default)` (non-aborting
+      lookup) and `Map.keys()`/`Map.values()` enumeration (runtime
+      `aegis_map_keys`/`aegis_map_values` copy live entries into a fresh list),
+      plus `List.slice(a, b)` (`aegis_list_slice`, half-open, clamped). Verified
+      by `tests/e2e/coll_suite.aegis` + `collbad.aegis`. Still open: map
+      iteration sugar, element-wise `List` dedupe/`Deque`, string-keyed
+      `contains` by content in list helpers.
       Still open: more builtin/collection methods
 - [~] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait

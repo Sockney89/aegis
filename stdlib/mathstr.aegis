@@ -28,6 +28,15 @@ impl Int {
         }
         return o
     }
+
+    requires e >= 0
+    fn pow(self, e: Int) -> Int {
+        let mut r = 1
+        loop k in 0..e {
+            r = r * self
+        }
+        return r
+    }
 }
 
 impl Float {
@@ -144,5 +153,103 @@ impl String {
             return ok(0 - v)
         }
         return ok(v)
+    }
+
+    // M2 string deepening. All real Aegis: char indexing + concat are the only
+    // primitives needed (there is still no source-level substring primitive,
+    // so `substring` builds its result one character at a time).
+    fn index_of(self, sub: String) -> Int {
+        let n = self.length()
+        let m = sub.length()
+        if m == 0 {
+            return 0
+        }
+        if m > n {
+            return -1
+        }
+        loop j in 0..(n - m + 1) {
+            let mut same = true
+            loop i in 0..m {
+                if self[j + i] != sub[i] {
+                    same = false
+                }
+            }
+            if same {
+                return j
+            }
+        }
+        return -1
+    }
+
+    requires start >= 0 && end >= start && end <= self.length()
+    fn substring(self, start: Int, end: Int) -> String {
+        let mut out = ""
+        let mut i = start
+        while i < end {
+            out = out + self[i]
+            i = i + 1
+        }
+        return out
+    }
+
+    fn replace(self, from: String, to: String) -> String {
+        let m = from.length()
+        if m == 0 {
+            return self
+        }
+        let n = self.length()
+        let mut out = ""
+        let mut i = 0
+        while i < n {
+            if i + m <= n && self.substring(i, i + m) == from {
+                out = out + to
+                i = i + m
+            } else {
+                out = out + self[i]
+                i = i + 1
+            }
+        }
+        return out
+    }
+
+    fn is_digit(self) -> Bool {
+        if self >= "0" && self <= "9" {
+            return true
+        }
+        return false
+    }
+
+    fn is_alpha(self) -> Bool {
+        if (self >= "a" && self <= "z") || (self >= "A" && self <= "Z") {
+            return true
+        }
+        return false
+    }
+
+    fn is_space(self) -> Bool {
+        if self == " " || self == "\t" || self == "\n" || self == "\r" {
+            return true
+        }
+        return false
+    }
+
+    fn pad_left(self, width: Int, fill: String) -> String {
+        let mut out = ""
+        let mut need = width - self.length()
+        while need > 0 {
+            out = out + fill
+            need = need - 1
+        }
+        return out + self
+    }
+
+    fn pad_right(self, width: Int, fill: String) -> String {
+        let mut out = self
+        let mut need = width - self.length()
+        while need > 0 {
+            out = out + fill
+            need = need - 1
+        }
+        return out
     }
 }

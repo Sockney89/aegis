@@ -1,0 +1,63 @@
+// M4 stdlib self-test: time + randomness builtins. The PRNG is a
+// deterministic xorshift64*, so a seed reproduces the same sequence; the suite
+// checks reproducibility and range invariants rather than hard-coded values.
+// Every expectation is a `requires` guard, so a nonzero exit means failure.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        // Reproducible after re-seeding with the same value.
+        rand_seed(42)
+        let a1 = rand_int(0, 1000)
+        let a2 = rand_int(0, 1000)
+        let a3 = rand_int(0, 1000)
+        rand_seed(42)
+        self.expect(rand_int(0, 1000) == a1)
+        self.expect(rand_int(0, 1000) == a2)
+        self.expect(rand_int(0, 1000) == a3)
+
+        // rand_int is half-open [lo, hi); an empty range yields lo.
+        rand_seed(7)
+        let mut i = 0
+        let mut in_range = true
+        while i < 200 {
+            let v = rand_int(0, 10)
+            if v < 0 || v >= 10 {
+                in_range = false
+            }
+            i = i + 1
+        }
+        self.expect(in_range)
+        self.expect(rand_int(5, 5) == 5)
+
+        // rand_float is in [0.0, 1.0).
+        rand_seed(7)
+        let mut j = 0
+        let mut f_in_range = true
+        while j < 200 {
+            let f = rand_float()
+            if f < 0.0 || f >= 1.0 {
+                f_in_range = false
+            }
+            j = j + 1
+        }
+        self.expect(f_in_range)
+
+        // now_ms is monotonic (non-decreasing).
+        let t0 = now_ms()
+        let mut spin = 0
+        while spin < 1000 {
+            spin = spin + 1
+        }
+        let t1 = now_ms()
+        self.expect(t1 >= t0)
+
+        println("rand suite OK")
+        return 0
+    }
+}

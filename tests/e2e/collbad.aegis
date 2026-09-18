@@ -1,0 +1,11 @@
+// M5 negative: `slice` bounds must be Ints, so `xs.slice("a", 3)` must fail
+// semantic analysis. e2e twins assert rejection.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let xs = [1, 2, 3]
+        return xs.slice("a", 3).length()
+    }
+}

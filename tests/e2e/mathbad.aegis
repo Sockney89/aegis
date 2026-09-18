@@ -1,0 +1,13 @@
+// M1 negative: math builtin argument types are checked. `Float.pow` takes a
+// Float exponent, so `(2.0).pow(3)` (an Int) must fail semantic analysis.
+// e2e twins assert the compiler rejects this file.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let p = (2.0).pow(3)
+        println("p=" + str(p))
+        return 0
+    }
+}

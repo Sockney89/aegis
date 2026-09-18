@@ -15,6 +15,7 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 | `contains(x)` | - | `Bool` | whether an element equal to `x` is present |
 | `index_of(x)` | - | `Int` | index of first match, `-1` when absent |
 | `reverse()` | - | `List[T]` | fresh reversed copy (original untouched) |
+| `slice(a, b)` | - | `List[T]` | fresh copy of the half-open range `[a, b)`, clamped to `[0, len]` |
 | `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
 | `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
 | `fold(init, f)` | - | `B` | left fold |

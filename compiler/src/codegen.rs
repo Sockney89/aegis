@@ -3394,7 +3394,12 @@ block_terminated: false,
                         let sent = self.lower_send(args)?;
                         return Ok((sent, RType::Bool));
                     }
-                    if matches!(n.as_str(), "print" | "println" | "str" | "argc" | "arg") {
+                    if matches!(
+                        n.as_str(),
+                        "print" | "println" | "str" | "argc" | "arg" | "read_file"
+                            | "write_file" | "file_exists" | "read_line" | "now_ms"
+                            | "rand_seed" | "rand_int" | "rand_float"
+                    ) {
                         return self.lower_io_builtin(n, args);
                     }
                     if let Some(v) = self.lookup_var(n) {
@@ -3790,8 +3795,21 @@ block_terminated: false,
         let mut tmp_self: Option<(BasicValueEnum<'ctx>, RType)> = None;
         match self.lower_lvalue(base) {
             Ok((p, t)) => {
-                base_ptr = p;
-                base_ty = t;
+                // A match-bound payload is stored by reference (`is_ref`): its
+                // pointer *is* the value. The by-value sealed builtins must be
+                // passed as a temporary, not dereferenced as a slot address.
+                let ref_scalar = matches!(t, RType::Int | RType::Float | RType::Str)
+                    && matches!(base, Expr::Ident(n)
+                        if self.lookup_var(n).map(|v| v.is_ref).unwrap_or(false));
+                if ref_scalar {
+                    let v: BasicValueEnum<'ctx> = p.into();
+                    tmp_self = Some((v, t.clone()));
+                    base_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
+                    base_ty = t;
+                } else {
+                    base_ptr = p;
+                    base_ty = t;
+                }
             }
             Err(_) => {
                 // Non-lvalue receivers (literals, parenthesized temps) lower as
@@ -3958,6 +3976,79 @@ block_terminated: false,
                 let r = self
                     .builder
                     .build_call(f, &[fv.into()], "sqrt")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Float));
+            }
+            // M1: numeric conversions + transcendental math (compiler builtins).
+            (RType::Int, "to_float") => {
+                let v = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let r = self
+                    .builder
+                    .build_signed_int_to_float(v.into_int_value(), self.ctx.f64_type(), "itof")
+                    .map_err(|e| e.to_string())?;
+                return Ok((r.into(), RType::Float));
+            }
+            (RType::Float, "to_int") => {
+                let v = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let r = self
+                    .builder
+                    .build_float_to_signed_int(v.into_float_value(), self.ctx.i64_type(), "ftoi")
+                    .map_err(|e| e.to_string())?;
+                return Ok((r.into(), RType::Int));
+            }
+            (RType::Float, "round")
+            | (RType::Float, "ceil")
+            | (RType::Float, "trunc")
+            | (RType::Float, "sin")
+            | (RType::Float, "cos")
+            | (RType::Float, "tan")
+            | (RType::Float, "log")
+            | (RType::Float, "log10")
+            | (RType::Float, "exp") => {
+                let helper = match name {
+                    "round" => "aegis_math_round",
+                    "ceil" => "aegis_math_ceil",
+                    "trunc" => "aegis_math_trunc",
+                    "sin" => "aegis_math_sin",
+                    "cos" => "aegis_math_cos",
+                    "tan" => "aegis_math_tan",
+                    "log" => "aegis_math_log",
+                    "log10" => "aegis_math_log10",
+                    _ => "aegis_math_exp",
+                };
+                let fv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let f = self.ensure_function(
+                    helper,
+                    vec![self.ctx.f64_type().into()],
+                    Some(self.ctx.f64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[fv.into()], "math")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Float));
+            }
+            (RType::Float, "pow") => {
+                let bv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: pow needs an exponent argument"));
+                };
+                let (ev, et) = self.lower_expr(arg)?;
+                if et != RType::Float {
+                    return Err(format!("codegen: pow exponent must be a Float, got {:?}", et));
+                }
+                let f = self.ensure_function(
+                    "aegis_math_pow",
+                    vec![self.ctx.f64_type().into(), self.ctx.f64_type().into()],
+                    Some(self.ctx.f64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[bv.into(), ev.into()], "pow")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic();
@@ -4226,6 +4317,62 @@ block_terminated: false,
                 let v = self.make_list_value(handle, len, &elem)?;
                 return Ok((v, RType::List(elem)));
             }
+            (RType::List(elem), "slice") => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (Some(sarg), Some(ea)) = (args.first(), args.get(1)) else {
+                    return Err(String::from("codegen: slice needs two arguments"));
+                };
+                let (sv, st) = self.lower_expr(sarg)?;
+                if st != RType::Int {
+                    return Err(format!("codegen: slice bounds must be Ints, got {:?}", st));
+                }
+                let (ev, et) = self.lower_expr(ea)?;
+                if et != RType::Int {
+                    return Err(format!("codegen: slice bounds must be Ints, got {:?}", et));
+                }
+                let f = self.ensure_function(
+                    "aegis_list_slice",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.i64_type().into(),
+                        self.ctx.i64_type().into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(
+                        f,
+                        &[runtime.into(), sv.into_int_value().into(), ev.into_int_value().into()],
+                        "slice",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "slice.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let v = self.make_list_value(handle, len, &elem)?;
+                return Ok((v, RType::List(elem)));
+            }
             (RType::List(elem), "map") => {
                 return self.lower_hof_map(base_ptr, (*elem).clone(), args);
             }
@@ -4395,6 +4542,114 @@ block_terminated: false,
                     .build_int_truncate(r.into_int_value(), self.ctx.bool_type(), "b")
                     .map_err(|e| e.to_string())?;
                 return Ok((b.into(), RType::Bool));
+            }
+            (RType::Map(kty, _vty), "keys") => {
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_map_keys",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[mp.into()], "keys")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "keys.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let v = self.make_list_value(handle, len, &kty)?;
+                return Ok((v, RType::List(kty)));
+            }
+            (RType::Map(_kty, vty), "values") => {
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_map_values",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[mp.into()], "values")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "values.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let v = self.make_list_value(handle, len, &vty)?;
+                return Ok((v, RType::List(vty)));
+            }
+            (RType::Map(_kty, vty), "get_or") => {
+                let (Some(karg), Some(darg)) = (args.first(), args.get(1)) else {
+                    return Err(String::from("codegen: get_or needs two arguments"));
+                };
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (kind, a, b, _) = self.map_key_slot(karg)?;
+                let (dv, drt) = self.lower_expr(darg)?;
+                if drt != *vty {
+                    return Err(format!(
+                        "codegen: get_or default type mismatch ({:?} vs {:?})",
+                        drt, vty
+                    ));
+                }
+                let ds = self.to_slot64(dv, &drt)?;
+                let f = self.ensure_function(
+                    "aegis_map_get_or",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        kind.get_type().into(),
+                        a.get_type().into(),
+                        b.get_type().into(),
+                        ds.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(
+                        f,
+                        &[mp.into(), kind.into(), a.into(), b.into(), ds.into()],
+                        "get_or",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                let v = self.from_slot64(r, &vty)?;
+                return Ok((v, (*vty).clone()));
             }
             _ => {}
         }
@@ -5187,8 +5442,259 @@ fn lower_io_builtin(
                     .unwrap_basic();
                 Ok((v, RType::Str))
             }
+            "read_file" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: read_file takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (path, pt) = self.lower_expr(&args[0])?;
+                if pt != RType::Str {
+                    return Err(format!("codegen: read_file path must be a String, got {:?}", pt));
+                }
+                let out = self
+                    .builder
+                    .build_alloca(ptr, "rf.out")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_file_read",
+                    vec![ptr.into(), ptr.into()],
+                    Some(i64t.into()),
+                )?;
+                let ok = self
+                    .builder
+                    .build_call(f, &[path.into(), out.into()], "rf.ok")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let okb = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, ok, i64t.const_zero(), "rf.okb")
+                    .map_err(|e| e.to_string())?;
+                let ok_slot = {
+                    let sp = self
+                        .builder
+                        .build_load(ptr, out, "rf.str")
+                        .map_err(|e| e.to_string())?
+                        .into_pointer_value();
+                    self.builder
+                        .build_ptr_to_int(sp, i64t, "rf.slot")
+                        .map_err(|e| e.to_string())?
+                };
+                let agg = self.build_result_wrapper(okb, ok_slot, "cannot read file")?;
+                Ok((agg, RType::Result(Box::new(RType::Str), Box::new(RType::Str))))
+            }
+            "write_file" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "codegen: write_file takes two arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let (path, pt) = self.lower_expr(&args[0])?;
+                if pt != RType::Str {
+                    return Err(format!("codegen: write_file path must be a String, got {:?}", pt));
+                }
+                let (data, dt) = self.lower_expr(&args[1])?;
+                if dt != RType::Str {
+                    return Err(format!(
+                        "codegen: write_file content must be a String, got {:?}",
+                        dt
+                    ));
+                }
+                let f = self.ensure_function(
+                    "aegis_file_write",
+                    vec![ptr.into(), ptr.into()],
+                    Some(i64t.into()),
+                )?;
+                let n = self
+                    .builder
+                    .build_call(f, &[path.into(), data.into()], "wf.n")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let okb = self
+                    .builder
+                    .build_int_compare(IntPredicate::SGE, n, i64t.const_zero(), "wf.okb")
+                    .map_err(|e| e.to_string())?;
+                let agg = self.build_result_wrapper(okb, n, "cannot write file")?;
+                Ok((agg, RType::Result(Box::new(RType::Int), Box::new(RType::Str))))
+            }
+            "file_exists" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: file_exists takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (path, pt) = self.lower_expr(&args[0])?;
+                if pt != RType::Str {
+                    return Err(format!("codegen: file_exists path must be a String, got {:?}", pt));
+                }
+                let f = self.ensure_function(
+                    "aegis_file_exists",
+                    vec![ptr.into()],
+                    Some(i64t.into()),
+                )?;
+                let v = self
+                    .builder
+                    .build_call(f, &[path.into()], "fe")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let b = self
+                    .builder
+                    .build_int_truncate(v, self.ctx.bool_type(), "fe.b")
+                    .map_err(|e| e.to_string())?;
+                Ok((b.into(), RType::Bool))
+            }
+            "read_line" => {
+                if !args.is_empty() {
+                    return Err(String::from("codegen: read_line takes no arguments"));
+                }
+                let out = self
+                    .builder
+                    .build_alloca(ptr, "rl.out")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_read_line",
+                    vec![ptr.into()],
+                    Some(i64t.into()),
+                )?;
+                let ok = self
+                    .builder
+                    .build_call(f, &[out.into()], "rl.ok")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let okb = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, ok, i64t.const_zero(), "rl.okb")
+                    .map_err(|e| e.to_string())?;
+                let ok_slot = {
+                    let sp = self
+                        .builder
+                        .build_load(ptr, out, "rl.str")
+                        .map_err(|e| e.to_string())?
+                        .into_pointer_value();
+                    self.builder
+                        .build_ptr_to_int(sp, i64t, "rl.slot")
+                        .map_err(|e| e.to_string())?
+                };
+                let agg = self.build_result_wrapper(okb, ok_slot, "no more input")?;
+                Ok((agg, RType::Result(Box::new(RType::Str), Box::new(RType::Str))))
+            }
+            "now_ms" => {
+                if !args.is_empty() {
+                    return Err(String::from("codegen: now_ms takes no arguments"));
+                }
+                let f = self.ensure_function("aegis_now_ms", vec![], Some(i64t.into()))?;
+                let v = self
+                    .builder
+                    .build_call(f, &[], "now")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((v, RType::Int))
+            }
+            "rand_seed" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: rand_seed takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (s, st) = self.lower_expr(&args[0])?;
+                if st != RType::Int {
+                    return Err(format!("codegen: rand_seed argument must be an Int, got {:?}", st));
+                }
+                let f = self.ensure_function("aegis_rand_seed", vec![i64t.into()], None)?;
+                self.builder
+                    .build_call(f, &[s.into()], "")
+                    .map_err(|e| e.to_string())?;
+                Ok((i64t.const_zero().into(), RType::Empty))
+            }
+            "rand_int" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "codegen: rand_int takes two arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let (lo, lot) = self.lower_expr(&args[0])?;
+                if lot != RType::Int {
+                    return Err(format!("codegen: rand_int bounds must be Ints, got {:?}", lot));
+                }
+                let (hi, hit) = self.lower_expr(&args[1])?;
+                if hit != RType::Int {
+                    return Err(format!("codegen: rand_int bounds must be Ints, got {:?}", hit));
+                }
+                let f = self.ensure_function(
+                    "aegis_rand_int",
+                    vec![i64t.into(), i64t.into()],
+                    Some(i64t.into()),
+                )?;
+                let v = self
+                    .builder
+                    .build_call(f, &[lo.into(), hi.into()], "rand")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((v, RType::Int))
+            }
+            "rand_float" => {
+                if !args.is_empty() {
+                    return Err(String::from("codegen: rand_float takes no arguments"));
+                }
+                let f = self.ensure_function(
+                    "aegis_rand_float",
+                    vec![],
+                    Some(self.ctx.f64_type().into()),
+                )?;
+                let v = self
+                    .builder
+                    .build_call(f, &[], "randf")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((v, RType::Float))
+            }
             other => Err(format!("codegen: unknown builtin '{}'", other)),
         }
+    }
+
+    /// Builds a `{ bool, i64 }` Result wrapper from an ok flag and the ok
+    /// payload slot; the err slot is a constant message string.
+    fn build_result_wrapper(
+        &mut self,
+        okb: inkwell::values::IntValue<'ctx>,
+        ok_slot: inkwell::values::IntValue<'ctx>,
+        err_msg: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        let err_p = self.string_ptr(err_msg);
+        let err_slot = self
+            .builder
+            .build_ptr_to_int(err_p, i64t, "res.err")
+            .map_err(|e| e.to_string())?;
+        let slot = self
+            .builder
+            .build_select::<inkwell::values::IntValue<'ctx>, inkwell::values::IntValue<'ctx>>(
+                okb, ok_slot, err_slot, "res.slot",
+            )
+            .map_err(|e| e.to_string())?;
+        let wrapper = self
+            .ctx
+            .struct_type(&[self.ctx.bool_type().into(), i64t.into()], false);
+        let mut agg = wrapper.const_zero();
+        agg = self.insert_struct(agg, okb.into(), 0)?.into_struct_value();
+        agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
+        Ok(agg.into())
     }
 
     /// Short-circuit lowering for Bool `&&` / `||`: the RHS is evaluated only

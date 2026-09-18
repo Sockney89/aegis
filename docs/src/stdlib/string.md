@@ -35,6 +35,7 @@ formatter (`--fmt`).
 | `to_upper()` | `Str` | ASCII uppercase mapping (fresh copy) |
 | `to_lower()` | `Str` | ASCII lowercase mapping (fresh copy) |
 | `repeat(n)` | `Str` | the string repeated `n` times; empty when `n <= 0` |
+| `to_float()` | `Result[Float, Str]` | parse a full float literal; `err` on empty/junk/overflow |
 
 ```aegis
 let s = "  a,b,c  "
@@ -63,6 +64,32 @@ elements; the separator must be a `String`.
 `Result[Int, String]`: `"42".to_int()` is `ok(42)`, `"-17".to_int()` is
 `ok(-17)`, and empty input or a non-digit character yields `err(...)`. This
 is the primitive for argv parsing with `argc()` / `arg(i)`.
+
+### Slicing, search and padding (M2)
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `index_of(sub)` | `Int` | first index of `sub`, or `-1` when absent; `""` yields `0` |
+| `substring(start, end)` | `Str` | half-open `[start, end)`; `requires 0 <= start <= end <= length` |
+| `replace(from, to)` | `Str` | every non-overlapping `from`; empty `from` returns self |
+| `is_digit()` | `Bool` | one-char `"0"`..`"9"` |
+| `is_alpha()` | `Bool` | one-char ASCII letter |
+| `is_space()` | `Bool` | space, `\t`, `\n`, or `\r` |
+| `pad_left(width, fill)` | `Str` | left-pad with `fill` toward `width` (no-op once wide enough) |
+| `pad_right(width, fill)` | `Str` | right-pad with `fill` toward `width` |
+
+```aegis
+let w = "hello world"
+w.index_of("world")       // 6
+w.substring(0, 5)         // "hello"
+w.replace("o", "0")       // "hell0 w0rld"
+"7".pad_left(3, "0")      // "007"
+"7".is_digit()            // true
+```
+
+These are ordinary Aegis methods built from char indexing and `+`. There is
+still no source-level substring primitive, so `substring` concatenates one
+character at a time.
 
 ## Map operations
 
