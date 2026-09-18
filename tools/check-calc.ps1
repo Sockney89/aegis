@@ -27,7 +27,7 @@ foreach ($line in $cases) {
     $raw = ((& $Exe @argv 2>&1) | Out-String)
     # Score the last non-empty line, so a banner or an `expr = result` echo is
     # tolerated; a value must be the whole line or follow `= `/whitespace.
-    $lines = $raw -split "\r?\n" | Where-Object { $_.Trim().Length -gt 0 }
+    $lines = @($raw -split "\r?\n" | Where-Object { $_.Trim().Length -gt 0 })
     $last = if ($lines.Count -gt 0) { $lines[-1].Trim() } else { "" }
     $ok = if ($want -eq "error") {
         $last -match "error"
