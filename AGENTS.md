@@ -123,6 +123,9 @@ The docs are generated from a single source of truth (`docs/src/`):
   env blocks, math).
 - `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`, `set.aegis`,
   `queue.aegis`) + suites.
-- `examples/` - L1/L2 demo programs.
+- `examples/` - L1/L2 demo programs. `examples/calc.aegis` is the calculator
+  **reference**; `tools/check-calc.ps1 -Exe <calc.exe>` + `tools/calc-cases.txt`
+  diff any implementation's behavior against it (kept out of the served corpus
+  so a fresh calculator test stays unspoiled).
 - `tests/e2e.ps1` - the Windows end-to-end gate. `tests/e2e.sh` - its Linux twin.
 - `LANG_ROADMAP.md` - language surface plan (L-track). `ROADMAP.md` - S-track.

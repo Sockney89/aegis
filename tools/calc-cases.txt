@@ -1,0 +1,21 @@
+# Calculator behavior cases: `expr | expected`.
+# `error` as the expected value matches any output beginning with "error".
+# Used by tools/check-calc.ps1 to diff an implementation against the reference
+# (examples/calc.aegis).
+1 + 2 * 3|7
+2 + 3 * 4|14
+(1 + 2) * 3|9
+sqrt(16) + 2^10|1028
+2^3^2|512
+-2^2|-4
+10 / 4|2.5
+3.5 * 2|7
+sin(pi / 2)|1
+cos(0) + floor(2.9)|3
+log(e)|1
+abs(-2) - 3.5|-1.5
+round(2.5) + ceil(0.1)|4
+trunc(-2.9)|-2
+foo(3)|error
+2 + (3 * 4|error
+1 + |error

@@ -254,6 +254,24 @@ if ($dunAll -notmatch "the gate opens") { throw "dungeon.exe gate did not open: 
 if ($dunAll -notmatch "gold=100 hp=26 rooms=5 steps=9") { throw "dungeon.exe unexpected summary: $dunAll" }
 if ($dunAll -notmatch "dungeon done") { throw "dungeon.exe did not finish: $dunAll" }
 
+# --- reference calculator example + behavior cases ---
+$calcSrc = Join-Path $root "examples\calc.aegis"
+$calcExe = Join-Path $tmp "calc.exe"
+Remove-Item $calcExe -ErrorAction SilentlyContinue
+& $compiler $calcSrc --main Calc::main --emit-exe $calcExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (examples\calc.aegis) failed" }
+foreach ($case in @(
+    @("1 + 2 * 3", "7"),
+    @("sqrt(16) + 2^10", "1028"),
+    @("2^3^2", "512"),
+    @("-2^2", "-4"),
+    @("10 / 4", "2.5")
+)) {
+    $argv = @($case[0] -split '\s+')
+    $out = ((& $calcExe @argv 2>&1) | Out-String).Trim()
+    if ($out -ne $case[1]) { throw "calc.exe '$($case[0])' -> '$out' (want $($case[1]))" }
+}
+
 # --- L3c stdlib: string split/join/trim builtins + an Aegis Stack collection ---
 
 # (a) string builtins self-test (no external deps): split/join/trim

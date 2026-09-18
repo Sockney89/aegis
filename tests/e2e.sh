@@ -279,6 +279,23 @@ need_output_contains run-dungeon "dungeon done"
 rm -f "$tmp/dungeon_save.txt"
 echo "ok: dungeon flagship"
 
+# --- reference calculator example + behavior cases ---
+
+calcExe="$tmp/calc"
+rm -f "$calcExe"
+run_ok compile-calc "$compiler" "$root/examples/calc.aegis" --main Calc::main --emit-exe "$calcExe"
+check_calc() {
+    local expr=$1 want=$2 got
+    got=$("$calcExe" $expr | tr -d '\r')
+    [ "$got" = "$want" ] || die "calc '$expr' -> '$got' (want '$want')"
+}
+check_calc "1 + 2 * 3" "7"
+check_calc "sqrt(16) + 2^10" "1028"
+check_calc "2^3^2" "512"
+check_calc "-2^2" "-4"
+check_calc "10 / 4" "2.5"
+echo "ok: calc example"
+
 # --- L3c stdlib: string split/join/trim + Stack ---
 
 strSuite="$root/tests/e2e/strutils_suite.aegis"
