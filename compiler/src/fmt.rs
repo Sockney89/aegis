@@ -42,6 +42,41 @@ impl Formatter {
         self.out.push('\n');
     }
 
+    fn fmt_if(&mut self, i: &IfStmt) {
+        self.write_indent();
+        self.out.push_str(&format!("if {} {{\n", fmt_expr(&i.condition, 0)));
+        self.indent += 1;
+        self.fmt_stmts(&i.then_body);
+        self.indent -= 1;
+        self.fmt_else_tail(&i.else_body);
+    }
+
+    /// Prints the `else` tail. An `else` whose body is exactly one `if` is the
+    /// canonical `else if` chain (the parser desugars it to a nested block).
+    fn fmt_else_tail(&mut self, else_body: &Option<Vec<Stmt>>) {
+        match else_body {
+            None => self.writeln_indent("}"),
+            Some(bs) if bs.len() == 1 && matches!(bs[0], Stmt::If(_)) => {
+                let Stmt::If(inner) = &bs[0] else { return };
+                self.write_indent();
+                self.out
+                    .push_str(&format!("}} else if {} {{\n", fmt_expr(&inner.condition, 0)));
+                self.indent += 1;
+                self.fmt_stmts(&inner.then_body);
+                self.indent -= 1;
+                self.fmt_else_tail(&inner.else_body);
+            }
+            Some(bs) => {
+                self.write_indent();
+                self.out.push_str("} else {\n");
+                self.indent += 1;
+                self.fmt_stmts(bs);
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
+        }
+    }
+
     fn fmt_program(&mut self, p: &Program) {
         for (idx, item) in p.items.iter().enumerate() {
             if idx > 0 {
@@ -274,21 +309,7 @@ impl Formatter {
                 self.writeln_indent("}");
             }
             Stmt::If(i) => {
-                self.write_indent();
-                self.out.push_str(&format!("if {} {{\n", fmt_expr(&i.condition, 0)));
-                self.indent += 1;
-                self.fmt_stmts(&i.then_body);
-                self.indent -= 1;
-                if let Some(else_body) = &i.else_body {
-                    self.write_indent();
-                    self.out.push_str("} else {\n");
-                    self.indent += 1;
-                    self.fmt_stmts(else_body);
-                    self.indent -= 1;
-                    self.writeln_indent("}");
-                } else {
-                    self.writeln_indent("}");
-                }
+                self.fmt_if(i);
             }
             Stmt::Match(m) => {
                 self.write_indent();

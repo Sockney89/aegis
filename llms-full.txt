@@ -215,6 +215,33 @@ read the counts map, and index assignment targets are not yet supported, so
 (`taken: Map[String, Bool]` guards extraction). The app reads via
 `self.counts[w]` and appends into fresh lists — no index writes required.
 
+# Flagship: the dungeon adventure
+
+`examples/dungeon.aegis` is the stress test for the standard library added in
+M1–M5: a deterministic, argv-driven text adventure. The e2e gate splices it
+after `stdlib/mathstr.aegis`, `stdlib/stack.aegis` and `stdlib/set.aegis`, then
+runs a fixed command script:
+
+```text
+compiler <stdlib...> examples/dungeon.aegis --main Dungeon::run --emit-exe dungeon.exe
+dungeon.exe "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look"
+```
+
+A single run exercises a native **state machine** (the treasure gate,
+`Gate @ GateState::Locked` → `Unlocked`), **contracts**
+(`requires self.room == 3` on `attack`), `Map`/`List` builtins, the
+`Stack`/`Set` seed collections (the action history is a `Stack[String]`, visited
+rooms a `Set[Int]`), **string parsing** (`trim` / `to_lower` / `split`), seeded
+**randomness** (combat), and **file IO** (the run summary is written and read
+back). The transcript ends `gold=100 hp=26 rooms=5 steps=9`.
+
+Writing it pinned three language limits worth knowing:
+
+- **`else if` was missing** at the time — command dispatch is a `match` on the
+  verb string (this has since been implemented),
+- struct literals must be single-line (statements are newline-terminated);
+  nested literals are fine as long as the whole literal stays on one line.
+
 # language/grammar
 
 # Grammar & keywords
@@ -552,6 +579,22 @@ tracked by the compiler and copied where the semantics require it.
 if cond { ... } else { ... }
 ```
 
+`else if` chains are supported and are printed back canonically:
+
+```aegis
+if n >= 90 {
+    grade = "A"
+} else if n >= 80 {
+    grade = "B"
+} else {
+    grade = "F"
+}
+```
+
+The parser desugars `else if` into a nested `else { if ... }`; the deterministic
+formatter recognises that shape and emits `else if` again, so formatting stays
+idempotent.
+
 Conditions must be `Bool`; a non-`Bool` condition is a type error.
 
 ## The single loop
@@ -577,8 +620,8 @@ loop c in "a b" {
 }
 ```
 
-This is how string character work is done — there is no `String[0]` char
-index primitive, only the loop. It pairs naturally with `match` on the
+Individual characters are also reachable with `s[i]`, which yields a
+single-character `Str`. The loop pairs naturally with `match` on the
 single-char binding (`"0" => ...`, `_ => ...`).
 
 ## match
@@ -731,17 +774,53 @@ semantically.
 
 # Int & Float math
 
-## Compiler builtins
+## Numeric conversions
+
+There is no implicit cast (and no `as` operator) between numeric types.
+Conversion is an explicit method on the sealed builtin:
 
 | Receiver | Method | Returns | Notes |
 | --- | --- | --- | --- |
-| `Float` | `floor()` | `Float` | nearest integer below |
-| `Float` | `sqrt()` | `Float` | |
+| `Int` | `to_float()` | `Float` | exact for values in range |
+| `Float` | `to_int()` | `Int` | truncates toward zero |
 
 ```aegis
-let a = 16.0.sqrt()    // 4.0
-let b = 2.75.floor()   // 2.0
+let f = 3.to_float()     // 3.0
+let n = 3.9.to_int()     // 3
+let m = (-3.9).to_int()  // -3
 ```
+
+## Compiler builtins
+
+These dispatch to `libm` wrappers in `compiler/runtime/runtime.c`, because the
+operation has no source-level expression:
+
+| Receiver | Method | Returns | Notes |
+| --- | --- | --- | --- |
+| `Float` | `floor()` | `Float` | largest integer `<= self` |
+| `Float` | `ceil()` | `Float` | smallest integer `>= self` |
+| `Float` | `trunc()` | `Float` | round toward zero |
+| `Float` | `round()` | `Float` | nearest integer, halves away from zero |
+| `Float` | `sqrt()` | `Float` | |
+| `Float` | `pow(e)` | `Float` | `self` raised to `e`; `e` must be a `Float` |
+| `Float` | `sin()` / `cos()` / `tan()` | `Float` | argument in radians |
+| `Float` | `log()` / `log10()` / `exp()` | `Float` | natural / base-10 / `e^x` |
+
+```aegis
+let a = 16.0.sqrt()     // 4.0
+let b = 2.75.floor()    // 2.0
+let c = 2.5.round()     // 3.0
+let d = 2.0.pow(10.0)   // 1024.0
+let e = (1.0).log()     // 0.0
+```
+
+Argument types are checked like any other method, so `(2.0).pow(3)` (an `Int`
+exponent) is rejected with `pow exponent must be a Float, got Int`. Use
+`3.to_float()` when the exponent is an integer value.
+
+`String.to_float()` (see [string](string.md)) is the parsing counterpart: it
+returns `Result[Float, Str]` and, together with `Float.to_int()`, gives a full
+text -> number -> text path now that no C shim is needed.
 
 ## Aegis seed methods (`stdlib/mathstr.aegis`)
 
@@ -753,13 +832,14 @@ only be implemented in the standard library, and by-value semantics apply
 impl Int {
     fn min(self, o: Int) -> Int { if self < o { return self } return o }
     fn max(self, o: Int) -> Int { if self > o { return self } return o }
-    fn abs(self) -> Int        { if self < 0 { return -self } return self }
+    fn abs(self) -> Int         { if self < 0 { return -self } return self }
+    requires e >= 0
+    fn pow(self, e: Int) -> Int { let mut r = 1; loop k in 0..e { r = r * self }; return r }
 }
 impl Float {
     fn min(self, o: Float) -> Float { if self < o { return self } return o }
     fn max(self, o: Float) -> Float { if self > o { return self } return o }
-    fn abs(self) -> Float    { if self < 0.0 { return -self } return self }
-    fn twice(self) -> Float  { return self * 2.0 }
+    fn abs(self) -> Float           { if self < 0.0 { return -self } return self }
 }
 impl String {
     fn starts_with(self, p: String) -> Bool { ... }
@@ -772,6 +852,12 @@ Because these are ordinary methods on the sealed targets, the compiler
 type-checks each argument the same way it checks any method:
 `5.min("boom")` fails with `arg 0 of min: expected Int, got Str`.
 Calling them on temporaries is supported: `5.min(9)`, `16.0.sqrt()`.
+
+Integer `Int.pow` is a real Aegis method (it needs no runtime helper), unlike
+`Float.pow` which must go through `libm`. The seed module is only in scope when
+`stdlib/mathstr.aegis` is among the compiler inputs — the stdlib is not
+auto-loaded.
+
 
 # stdlib/string
 
@@ -812,6 +898,7 @@ formatter (`--fmt`).
 | `to_upper()` | `Str` | ASCII uppercase mapping (fresh copy) |
 | `to_lower()` | `Str` | ASCII lowercase mapping (fresh copy) |
 | `repeat(n)` | `Str` | the string repeated `n` times; empty when `n <= 0` |
+| `to_float()` | `Result[Float, Str]` | parse a full float literal; `err` on empty/junk/overflow |
 
 ```aegis
 let s = "  a,b,c  "
@@ -840,6 +927,32 @@ elements; the separator must be a `String`.
 `Result[Int, String]`: `"42".to_int()` is `ok(42)`, `"-17".to_int()` is
 `ok(-17)`, and empty input or a non-digit character yields `err(...)`. This
 is the primitive for argv parsing with `argc()` / `arg(i)`.
+
+### Slicing, search and padding (M2)
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `index_of(sub)` | `Int` | first index of `sub`, or `-1` when absent; `""` yields `0` |
+| `substring(start, end)` | `Str` | half-open `[start, end)`; `requires 0 <= start <= end <= length` |
+| `replace(from, to)` | `Str` | every non-overlapping `from`; empty `from` returns self |
+| `is_digit()` | `Bool` | one-char `"0"`..`"9"` |
+| `is_alpha()` | `Bool` | one-char ASCII letter |
+| `is_space()` | `Bool` | space, `\t`, `\n`, or `\r` |
+| `pad_left(width, fill)` | `Str` | left-pad with `fill` toward `width` (no-op once wide enough) |
+| `pad_right(width, fill)` | `Str` | right-pad with `fill` toward `width` |
+
+```aegis
+let w = "hello world"
+w.index_of("world")       // 6
+w.substring(0, 5)         // "hello"
+w.replace("o", "0")       // "hell0 w0rld"
+"7".pad_left(3, "0")      // "007"
+"7".is_digit()            // true
+```
+
+These are ordinary Aegis methods built from char indexing and `+`. There is
+still no source-level substring primitive, so `substring` concatenates one
+character at a time.
 
 ## Map operations
 
@@ -871,6 +984,7 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 | `contains(x)` | - | `Bool` | whether an element equal to `x` is present |
 | `index_of(x)` | - | `Int` | index of first match, `-1` when absent |
 | `reverse()` | - | `List[T]` | fresh reversed copy (original untouched) |
+| `slice(a, b)` | - | `List[T]` | fresh copy of the half-open range `[a, b)`, clamped to `[0, len]` |
 | `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
 | `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
 | `fold(init, f)` | - | `B` | left fold |
@@ -994,6 +1108,32 @@ q.push(6)
 q.pop()            // 5 (FIFO order)
 ```
 
+## Map enumeration (`keys` / `values` / `get_or`)
+
+The native `Map[K, V]` gained (M5) a non-aborting lookup and entry
+enumeration, so maps can be traversed without knowing the keys in advance:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `get_or(k, default)` | `V` | the value, or `default` when `k` is absent (unlike `m[k]`, which aborts) |
+| `keys()` | `List[K]` | fresh list of the live keys (hash order) |
+| `values()` | `List[V]` | fresh list of the live values, matching `keys()` order |
+
+```aegis
+let mut m = {"a": 1, "b": 2, "c": 3}
+let ks = m.keys()
+let vs = m.values()
+let mut total = 0
+loop v in vs {
+    total = total + v
+}
+let hit = m.get_or("a", 0)      // 1
+let miss = m.get_or("z", -1)    // -1
+```
+
+`keys()` / `values()` allocate, so (like other list-valued results) bind the
+result to a name before calling further methods on it.
+
 ## Generic impls
 
 The `impl Stack[T]` blocks above are templates: the compiler expands one
@@ -1009,6 +1149,84 @@ An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 The roadmap calls for additional collections (e.g. `Deque`), `Map` aliases,
 and richer stdlib suites wired into CI. See
 [Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+
+# stdlib/io
+
+# File IO & stdin
+
+These are value-level compiler builtins (like `print` / `argc`), implemented in
+`compiler/runtime/runtime.c`. Failures are values: `read_file` and `read_line`
+return `Result[String, String]`, and `write_file` returns `Result[Int, String]`
+(bytes written). Files are read/written as raw bytes; `read_line` is the only
+operation that strips a newline.
+
+| Function | Returns | Notes |
+| --- | --- | --- |
+| `read_file(path)` | `Result[Str, Str]` | whole file; `err` when it cannot be opened/read |
+| `write_file(path, content)` | `Result[Int, Str]` | bytes written; `err` on failure |
+| `file_exists(path)` | `Bool` | |
+| `read_line()` | `Result[Str, Str]` | one line from stdin, trailing newline stripped; `err` at EOF |
+
+```aegis
+match read_file("notes.txt") {
+    ok(text) => { println(text) }
+    err(why) => { println("read failed: " + why) }
+}
+match write_file("out.txt", "hello\n") {
+    ok(n) => { println(str(n) + " bytes") }
+    err(why) => { println(why) }
+}
+```
+
+Paths are ordinary `String`s; the separator is not abstracted
+(`"C:/tmp/a.txt"` and `"dir/file"` both work). The argument type is checked:
+`read_file(42)` fails with `read_file path must be a String, got Int`.
+
+A `match` on a `Result` binds its payload by reference, so a bound `String`
+supports the full string surface. This needed a codegen fix (a match-bound
+payload was treated as an lvalue slot); it is exercised by
+`tests/e2e/io_suite.aegis`, which round-trips a scratch file passed as
+`arg(1)` and checks the `err` path on a missing file.
+
+The stdlib is not auto-loaded: these IO builtins need no `import`, but
+seed-module methods (for example `String.replace`) require
+`stdlib/mathstr.aegis` among the compiler inputs.
+
+
+# stdlib/time-rand
+
+# Time & randomness
+
+Value-level compiler builtins (like `print` / `argc`) backed by
+`compiler/runtime/runtime.c`.
+
+| Function | Returns | Notes |
+| --- | --- | --- |
+| `now_ms()` | `Int` | monotonic milliseconds since an arbitrary epoch (for elapsed time, not wall-clock dates) |
+| `rand_seed(n)` | `Empty` | seed the PRNG; `0` restores the built-in default seed |
+| `rand_int(lo, hi)` | `Int` | uniform in the half-open range `[lo, hi)`; returns `lo` when `hi <= lo` |
+| `rand_float()` | `Float` | uniform in `[0.0, 1.0)` |
+
+```aegis
+rand_seed(42)
+let die = rand_int(1, 7)          // 1..=6
+let p = rand_float()              // 0.0 <= p < 1.0
+
+let t0 = now_ms()
+// ... work ...
+let elapsed = now_ms() - t0
+```
+
+The generator is a deterministic `xorshift64*`: seeding with the same value
+reproduces the same sequence, which is what makes tests (and save/replay
+scenarios) stable. `now_ms` reuses the same monotonic clock the event-timer
+queue already uses, so it never jumps backwards on a clock adjustment.
+
+Argument types are checked: `rand_int("a", 3)` fails with
+`rand_int bounds must be Ints, got Str`. Verified by
+`tests/e2e/rand_suite.aegis` (reproducibility + range invariants + clock
+monotonicity) and the `randbad.aegis` negative.
+
 
 # internals/pipeline
 

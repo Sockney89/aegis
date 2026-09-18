@@ -253,6 +253,16 @@ run_ok run-coll "$collExe"
 echo "ok: coll suite"
 must_not_compile collbad "$root/tests/e2e/collbad.aegis" --emit-obj "$tmp/collbad.o"
 
+# --- else-if chains: desugared to nested else { if }, formatted back as `else if` ---
+
+elifSuite="$root/tests/e2e/elif_suite.aegis"
+elifExe="$tmp/elif"
+rm -f "$elifExe"
+run_ok compile-elif "$compiler" "$elifSuite" --main Suite::run --emit-exe "$elifExe"
+run_ok run-elif "$elifExe"
+[ "$(out_of run-elif)" = "elif suite OK" ] || die "elif unexpected output: $(out_of run-elif)"
+echo "ok: elif suite"
+
 # --- M6 flagship: text adventure over the spliced stdlib (deterministic) ---
 
 dunCombo="$tmp/dungeon_combined.aegis"

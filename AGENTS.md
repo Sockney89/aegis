@@ -43,7 +43,7 @@ without the flag, keeping `LLVM_SYS_221_PREFIX` set (env or `[env]`).
 cd compiler
 cargo build                     # dev build
 cargo build --release           # release build
-cargo test                      # 162 unit/integration tests (0 warnings)
+cargo test                      # 205 unit/integration tests (0 warnings)
 cd ../tests
 & .\e2e.ps1                     # end-to-end suite
 ```
@@ -57,7 +57,7 @@ On Linux the same steps are:
 ```bash
 cd compiler
 cargo build                     # dev build
-cargo test                      # 162 unit/integration tests (0 warnings)
+cargo test                      # 205 unit/integration tests (0 warnings)
 cd ../tests
 bash e2e.sh                     # end-to-end suite
 ```
@@ -121,7 +121,8 @@ The docs are generated from a single source of truth (`docs/src/`):
   `materialize.rs`).
 - `compiler/runtime/runtime.c` - the C runtime (containers, string helpers,
   env blocks, math).
-- `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`) + suites.
+- `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`, `set.aegis`,
+  `queue.aegis`) + suites.
 - `examples/` - L1/L2 demo programs.
 - `tests/e2e.ps1` - the Windows end-to-end gate. `tests/e2e.sh` - its Linux twin.
 - `LANG_ROADMAP.md` - language surface plan (L-track). `ROADMAP.md` - S-track.

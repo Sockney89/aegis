@@ -201,9 +201,10 @@ The small-language features users hit within minutes of real use.
       argv-driven text adventure compiled over the spliced stdlib
       (`mathstr`/`stack`/`set`) and run in `tests/e2e.ps1` + `e2e.sh`. One run
       covers a state machine, contracts, Map/List builtins, Stack/Set, string
-      parsing, seeded randomness and file IO. It also surfaced (and documented)
-      three surface limits: no `else if`, single-line struct literals, and no
-      nested struct literal in a field initializer.
+      parsing, seeded randomness and file IO. It surfaced two surface limits:
+      no `else if` (since implemented — the parser desugars `else if` to a
+      nested `else { if }` and the formatter prints the canonical chain) and
+      single-line struct literals.
       Still open: more builtin/collection methods
 - [~] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait

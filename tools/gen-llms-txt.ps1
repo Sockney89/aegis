@@ -16,17 +16,19 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $entries = [ordered]@{
     "docs/src/introduction.md"   = "What Aegis is, its design principles, and current status"
     "docs/src/quickstart.md"     = "Prerequisites, building the compiler, hello world, tests"
-    "docs/src/examples.md"       = "Real project: the two-module wordfreq CLI plus measured exe sizes and runtime vs C"
+    "docs/src/examples.md"       = "Real projects: the two-module wordfreq CLI and the dungeon-adventure flagship, with measured sizes"
     "docs/src/language/grammar.md" = "Keyword set, top-level items, generics, receivers, diagnostics"
     "docs/src/language/types.md" = "Value types, the container ABI, memory and aliasing rules"
-    "docs/src/language/control-flow.md" = "if/else, the single loop, match, errors-as-values"
+    "docs/src/language/control-flow.md" = "if/else if, the single loop, match, errors-as-values"
     "docs/src/language/contracts.md" = "requires/ensures/old and runtime contract checking"
     "docs/src/language/events.md" = "Actor-model emit/on and native state machines"
     "docs/src/language/closures.md" = "Lambda syntax, capture rules, higher-order list methods"
     "docs/src/stdlib/math.md"    = "Int/Float math builtins and the mathstr.aegis seed"
     "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join, case/repeat, interpolation"
-    "docs/src/stdlib/list.md"    = "List operations: append/pop/contains/index_of/reverse/map/filter/fold/sort/join"
-    "docs/src/stdlib/collections.md" = "In-Aegis collections: Stack, Set and Queue stdlib modules"
+    "docs/src/stdlib/list.md"    = "List operations: append/pop/contains/index_of/reverse/slice/map/filter/fold/sort/join"
+    "docs/src/stdlib/collections.md" = "In-Aegis collections (Stack, Set, Queue) and Map enumeration"
+    "docs/src/stdlib/io.md"      = "File IO & stdin builtins: read_file/write_file/file_exists/read_line"
+    "docs/src/stdlib/time-rand.md" = "Time & randomness builtins: now_ms and a seeded PRNG"
     "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
     "docs/src/internals/streaming.md" = "Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop"
     "docs/src/internals/mcp.md" = "aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration"
@@ -54,7 +56,7 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 - [docs/src/introduction.md](docs/src/introduction.md): What Aegis is, its design principles, and current status
 - [docs/src/language/grammar.md](docs/src/language/grammar.md): Keyword set, top-level items, generics, receivers, diagnostics
 - [docs/src/language/types.md](docs/src/language/types.md): Value types, the container ABI, memory and aliasing rules
-- [docs/src/language/control-flow.md](docs/src/language/control-flow.md): if/else, the single loop, match, errors-as-values
+- [docs/src/language/control-flow.md](docs/src/language/control-flow.md): if/else if, the single loop, match, errors-as-values
 - [docs/src/language/contracts.md](docs/src/language/contracts.md): requires/ensures/old and runtime contract checking
 - [docs/src/language/events.md](docs/src/language/events.md): Actor-model emit/on and native state machines
 - [docs/src/language/closures.md](docs/src/language/closures.md): Lambda syntax, capture rules, higher-order list methods
@@ -62,12 +64,14 @@ planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 ## Standard library
 - [docs/src/stdlib/math.md](docs/src/stdlib/math.md): Int/Float math builtins and the mathstr.aegis seed
 - [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join, case/repeat, interpolation
-- [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/contains/index_of/reverse/map/filter/fold/sort/join
-- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections: the Stack, Set and Queue stdlib modules
+- [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/contains/index_of/reverse/slice/map/filter/fold/sort/join
+- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections (Stack, Set, Queue) and Map enumeration
+- [docs/src/stdlib/io.md](docs/src/stdlib/io.md): File IO & stdin builtins: read_file/write_file/file_exists/read_line
+- [docs/src/stdlib/time-rand.md](docs/src/stdlib/time-rand.md): Time & randomness builtins: now_ms and a seeded PRNG
 
 ## Using Aegis
 - [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests
-- [docs/src/examples.md](docs/src/examples.md): Real project: the two-module wordfreq CLI plus measured exe sizes and runtime vs C
+- [docs/src/examples.md](docs/src/examples.md): Real projects: the wordfreq CLI and the dungeon-adventure flagship, with measured sizes
 
 ## Compiler internals
 - [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced

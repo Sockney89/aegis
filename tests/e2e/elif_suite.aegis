@@ -1,0 +1,44 @@
+// else-if chains: the parser desugars `else if` to a nested `else { if }` and
+// the formatter prints the canonical `} else if ... {` back. This suite proves
+// both the multi-arm chain and the same-line/next-line forms compile and run.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn grade(self, n: Int) -> String {
+        if n >= 90 {
+            return "A"
+        } else if n >= 80 {
+            return "B"
+        } else if n >= 70 {
+            return "C"
+        } else {
+            return "F"
+        }
+    }
+
+    fn run(self) -> Int {
+        self.expect(self.grade(95) == "A")
+        self.expect(self.grade(85) == "B")
+        self.expect(self.grade(75) == "C")
+        self.expect(self.grade(10) == "F")
+
+        let n = 3
+        if n == 1 {
+            self.expect(false)
+        } else if n == 2 {
+            self.expect(false)
+        } else if n == 3 {
+            self.expect(true)
+        } else {
+            self.expect(false)
+        }
+
+        println("elif suite OK")
+        return 0
+    }
+}

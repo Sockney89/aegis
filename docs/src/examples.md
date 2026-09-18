@@ -117,7 +117,7 @@ back). The transcript ends `gold=100 hp=26 rooms=5 steps=9`.
 
 Writing it pinned three language limits worth knowing:
 
-- there is no `else if`; command dispatch is a `match` on the verb string,
-- struct literals must be single-line (statements are newline-terminated),
-- a nested struct literal is not accepted in a field initializer — build
-  `Set`/`Stack` values in locals first, then pass them into the literal.
+- **`else if` was missing** at the time — command dispatch is a `match` on the
+  verb string (this has since been implemented),
+- struct literals must be single-line (statements are newline-terminated);
+  nested literals are fine as long as the whole literal stays on one line.

@@ -223,6 +223,16 @@ if (($collOut -join ",") -ne "coll suite OK") { throw "coll.exe unexpected outpu
 & $compiler (Join-Path $root "tests\e2e\collbad.aegis") --emit-obj (Join-Path $tmp "collbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "collbad.aegis (slice bound type) must NOT compile" }
 
+# --- else-if chains: parser desugars to nested else { if }, formatter prints it back ---
+$elifSuite = Join-Path $root "tests\e2e\elif_suite.aegis"
+$elifExe = Join-Path $tmp "elif.exe"
+Remove-Item $elifExe -ErrorAction SilentlyContinue
+& $compiler $elifSuite --main Suite::run --emit-exe $elifExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (elif_suite.aegis) failed" }
+$elifOut = & $elifExe
+if ($LASTEXITCODE -ne 0) { throw "elif.exe failed with exit $LASTEXITCODE" }
+if (($elifOut -join ",") -ne "elif suite OK") { throw "elif.exe unexpected output: $elifOut" }
+
 # --- M6 flagship: stdlib-spliced text adventure, deterministic argv script ---
 $dunCombo = Join-Path $tmp "dungeon_combined.aegis"
 $dunNoBom = [System.Text.UTF8Encoding]::new($false)

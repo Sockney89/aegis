@@ -347,10 +347,20 @@ fn range_iterable_parses() {
 
 #[test]
 fn if_condition_is_not_a_struct_literal() {
-    // regression: if flag { must parse as a condition, not lag { init
+    // regression: if flag { must parse as a condition, not lag { init
     let program = parse_source("impl S { fn f(mut self) { if flag { } } }\n");
     let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
     assert!(matches!(&im.methods[0].body[0], crate::ast::Stmt::If(_)));
+}
+
+#[test]
+fn else_if_desugars_to_nested_if() {
+    let program = parse_source("impl S { fn f(self, n: Int) -> Int { if n > 0 { return 1 } else if n == 0 { return 0 } else { return -1 } } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::If(outer) = &im.methods[0].body[0] else { panic!("if") };
+    let eb = outer.else_body.as_ref().expect("else");
+    assert_eq!(eb.len(), 1, "else body is a single nested if");
+    assert!(matches!(eb[0], crate::ast::Stmt::If(_)), "else if desugars to else {{ if }}");
 }
 
 

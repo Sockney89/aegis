@@ -6,6 +6,22 @@
 if cond { ... } else { ... }
 ```
 
+`else if` chains are supported and are printed back canonically:
+
+```aegis
+if n >= 90 {
+    grade = "A"
+} else if n >= 80 {
+    grade = "B"
+} else {
+    grade = "F"
+}
+```
+
+The parser desugars `else if` into a nested `else { if ... }`; the deterministic
+formatter recognises that shape and emits `else if` again, so formatting stays
+idempotent.
+
 Conditions must be `Bool`; a non-`Bool` condition is a type error.
 
 ## The single loop
@@ -31,8 +47,8 @@ loop c in "a b" {
 }
 ```
 
-This is how string character work is done — there is no `String[0]` char
-index primitive, only the loop. It pairs naturally with `match` on the
+Individual characters are also reachable with `s[i]`, which yields a
+single-character `Str`. The loop pairs naturally with `match` on the
 single-char binding (`"0" => ...`, `_ => ...`).
 
 ## match

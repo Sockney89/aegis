@@ -826,23 +826,29 @@ impl Parser {
             self.skip_newlines();
             if self.advance_if(&TokenKind::Else) {
                 self.skip_newlines();
-                self.expect(&TokenKind::LBrace)?;
-                let b = self.parse_stmt_block_until_rbrace()?;
-                self.expect(&TokenKind::RBrace)?;
-                Some(b)
+                Some(self.parse_else_body()?)
             } else {
                 self.pos = save;
                 None
             }
         } else if self.advance_if(&TokenKind::Else) {
-            self.expect(&TokenKind::LBrace)?;
-            let b = self.parse_stmt_block_until_rbrace()?;
-            self.expect(&TokenKind::RBrace)?;
-            Some(b)
+            Some(self.parse_else_body()?)
         } else {
             None
         };
         Ok(Stmt::If(IfStmt { id, condition, then_body, else_body, line: t.line, col: t.col }))
+    }
+
+    /// Parse the tail of an `else`: either `else if ...` (desugared to a single
+    /// nested `Stmt::If`) or an `else { ... }` block.
+    fn parse_else_body(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        if self.check(&TokenKind::If) {
+            return Ok(vec![self.parse_if()?]);
+        }
+        self.expect(&TokenKind::LBrace)?;
+        let b = self.parse_stmt_block_until_rbrace()?;
+        self.expect(&TokenKind::RBrace)?;
+        Ok(b)
     }
 
     fn parse_match(&mut self) -> Result<Stmt, ParseError> {
