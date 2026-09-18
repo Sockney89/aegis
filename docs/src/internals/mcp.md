@@ -79,6 +79,7 @@ the report and whose `isError` is `true`.
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot |
 | `link_object` | `compiler <object> --emit-exe <exe>` |
+| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed) |
 | `close_session` | drop the session |
 
 A session behaves exactly like a daemon connection: streaming a chunk that
@@ -143,4 +144,22 @@ editing the file.
 3. `stream_source` each chunk with live reports; fix the warnings by streaming
    the missing implementations.
 4. `eos` — if it fails, stream the fix and `eos` again in the **same** session.
-5. `link_object` the emitted object and run the executable.
+5. `link_object` the emitted object, then `run_object` the executable — the
+   compile → link → run loop stays inside MCP, so a confined agent never needs
+   a shell.
+
+## Sandboxed / relocatable operation
+
+With a packaged layout (`bin/aegis-mcp.exe` beside `docs/src`, `stdlib`,
+`llms*` and `runtime/runtime.c`) the server resolves its corpus from its own
+path, so an agent can work in a scratch directory with **no Aegis sources
+visible**. The compiler runs in-process inside the server and the produced
+executable is launched by `run_object`, so the only thing the agent needs is
+the MCP server — no shell and no repo checkout.
+
+That path is validated end to end: from an empty workspace, read
+`aegis://llms-full.txt`, `create_session`, stream a `struct` + an `impl` that
+calls a method defined in a later chunk (a live `unresolved method 'App.greet()'`
+warning), `eos` (fails, session stays open), stream the missing `impl`, `eos`
+(clean, emits `app.o`), `link_object` (`app.exe`), and `run_object` printing the
+program's output.

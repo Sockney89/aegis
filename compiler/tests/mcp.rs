@@ -147,7 +147,7 @@ fn mcp_surface_tools_and_resources() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "close_session"] {
+    for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "run_object", "close_session"] {
         assert!(names.contains(&want.to_string()), "tools must expose {}: {:?}", want, names);
     }
 
@@ -255,6 +255,60 @@ fn mcp_repair_loop_sync_and_link() {
         assert!(exe.exists(), "executable must exist after link_object");
         assert!(r.contains("exit 0"), "{}", r);
     }
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// full cycle: stream -> eos -> link -> run, all through MCP tools
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_full_cycle_streams_links_and_runs() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("full");
+    let obj = ws.join("app.o");
+    let exe = ws.join("app.exe");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": obj.to_str().unwrap(),
+            "main": "App::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { println(\"mcp run ok\") } }"
+    }));
+    assert!(!err, "{}", r);
+
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "clean EoS: {}", r);
+    assert!(obj.exists(), "object emitted after EoS");
+
+    let (r, err) = m.tool(6, "link_object", json!({"object": obj.to_str().unwrap(), "exe": exe.to_str().unwrap()}));
+    assert!(!err, "link must succeed: {}", r);
+    assert!(exe.exists(), "executable linked");
+
+    let (r, err) = m.tool(7, "run_object", json!({"exe": exe.to_str().unwrap()}));
+    assert!(!err, "run must exit 0: {}", r);
+    assert!(r.contains("mcp run ok"), "program output is captured: {}", r);
+    assert!(r.contains("exit 0"), "{}", r);
 
     m.shutdown();
     let _ = m.child.wait();

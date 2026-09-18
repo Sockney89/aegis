@@ -262,6 +262,7 @@ impl Tools {
             "rollback" => self.tool_rollback(args),
             "chunk_source" => self.chunk_source(args),
             "link_object" => self.link_object(args),
+            "run_object" => self.run_object(args),
             "sessions" => self.sessions_list(),
             other => (err_text(&format!("unknown tool '{}'", other)), true),
         }
@@ -423,6 +424,39 @@ impl Tools {
         if text.trim().is_empty() {
             text = format!("ok (exit {})", out.status.code().unwrap_or(-1));
         }
+        (text, !out.status.success())
+    }
+
+    /// Run a linked executable and capture stdout+stderr. `args` is an optional
+    /// space-separated string; stdin is closed so a line reader sees EOF instead
+    /// of blocking. This keeps the compile -> link -> run loop inside MCP, so a
+    /// confined agent never needs a shell to execute what it built.
+    fn run_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(exe) = a.get("exe").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'exe' (path to a linked executable)"), true);
+        };
+        if !std::path::Path::new(exe).exists() {
+            return (err_text(&format!("executable not found at {}", exe)), true);
+        }
+        let args: Vec<String> = a
+            .get("args")
+            .and_then(|v| v.as_str())
+            .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
+            .unwrap_or_default();
+        let out = match process::Command::new(exe)
+            .args(&args)
+            .stdin(process::Stdio::null())
+            .output()
+        {
+            Ok(o) => o,
+            Err(e) => return (err_text(&format!("spawn {}: {}", exe, e)), true),
+        };
+        let mut text = String::new();
+        text.push_str(&String::from_utf8_lossy(&out.stdout));
+        if !out.stderr.is_empty() {
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+        }
+        text.push_str(&format!("exit {}", out.status.code().unwrap_or(-1)));
         (text, !out.status.success())
     }
 
@@ -717,6 +751,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "Link a compiled object into an executable: `compiler <object> --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session).",
             &[("object", "string"), ("exe", "string")],
             &["object", "exe"],
+        ),
+        tool(
+            "run_object",
+            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line.",
+            &[("exe", "string"), ("args", "string")],
+            &["exe"],
         ),
         tool(
             "close_session",
