@@ -20,6 +20,30 @@ true  false
 `import` path of the spec). Programs without module tags are simple: parse a
 file, validate it, emit it.
 
+## Identifiers
+
+An identifier is a letter or `_`, followed by letters, digits, or `_`
+(`[A-Za-z_][A-Za-z0-9_]*`). `state` and `transition` are recognized
+contextually rather than lexed as keywords, but avoid reusing them as names.
+
+## Operators
+
+Highest precedence to lowest:
+
+| Level | Operators |
+| --- | --- |
+| unary | `-` (numeric negate), `!` (Bool not) |
+| multiplicative | `*` `/` `%` |
+| additive | `+` `-` |
+| comparison | `<` `<=` `>` `>=` |
+| equality | `==` `!=` |
+| logical and (short-circuit) | `&&` |
+| logical or (short-circuit) | `\|\|` |
+
+`+` also concatenates `Str`, and `==`/`!=` compare strings by content. There is
+**no `^` power operator** — call `Float.pow(e)` (or `Int.pow(e)`) instead — and
+no `++`/`--` (use `+= 1`). Compound assignment `+= -= *= /= %=` is supported.
+
 ## Top-level items
 
 A source file is a sequence of top-level items:

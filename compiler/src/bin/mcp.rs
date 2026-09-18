@@ -487,9 +487,14 @@ impl Tools {
         let Some(exe) = self.resolve_path(a, "exe") else {
             return (err_text("requires 'exe' (path to a linked executable)"), true);
         };
-        if !exe.exists() {
-            return (err_text(&format!("executable not found at {}", exe.display())), true);
-        }
+        // Canonicalize so a relative name resolves against the server's cwd and
+        // the spawn never depends on the OS program search order.
+        let exe = match std::fs::canonicalize(&exe) {
+            Ok(p) => p,
+            Err(_) => {
+                return (err_text(&format!("executable not found at {}", exe.display())), true)
+            }
+        };
         let args: Vec<String> = a
             .get("args")
             .and_then(|v| v.as_str())

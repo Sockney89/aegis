@@ -80,3 +80,8 @@ scrutinees; `?` propagates them.
 Functions signal failure by returning `Result[T, Error]` (or `Option`). A
 `?` propagates the error out of the enclosing function; otherwise a returned
 `Result`/`Option` must be destructured before the program is accepted.
+
+`ok`, `err`, `some`, and `none` are expressions (a payload is optional, so a
+bare `ok` is valid). A method that returns nothing — no return type, or an
+explicit `-> Empty` — must use a bare `return`; `return ok` is only valid when
+the method's return type is a `Result`.

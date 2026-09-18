@@ -796,6 +796,19 @@ fn accepts_str_alias_for_string() {
 }
 
 #[test]
+fn ok_return_in_empty_method_is_explained() {
+    let src = "struct S { }\nimpl S { fn f(self) -> Empty { return ok } }\n";
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("`ok`/`err` produces a Result")),
+        "bare `return ok` in an Empty method should be explained: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn accepts_stdlib_string_builtins() {
     let src = r#"
 struct S { }

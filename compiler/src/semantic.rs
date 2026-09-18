@@ -1080,10 +1080,20 @@ impl Analyzer {
                             types_compatible(ret, &t)
                         };
                         if !compatible {
-                            self.err_at(
-                                "type",
-                                format!("return type mismatch: expected {:?}, got {:?}", ret, t),
-                            );
+                            let message = if ok_err && !matches!(ret, RType::Result(_, _)) {
+                                format!(
+                                    "return type mismatch: expected {:?}, but `ok`/`err` produces a Result",
+                                    ret
+                                )
+                            } else if opt_val && !matches!(ret, RType::Option(_)) {
+                                format!(
+                                    "return type mismatch: expected {:?}, but `some`/`none` produces an Option",
+                                    ret
+                                )
+                            } else {
+                                format!("return type mismatch: expected {:?}, got {:?}", ret, t)
+                            };
+                            self.err_at("type", message);
                         }
                     }
                 }

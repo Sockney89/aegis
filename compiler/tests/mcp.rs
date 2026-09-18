@@ -54,6 +54,7 @@ impl Mcp {
             .arg(workspace.join("llms-full.txt"))
             .arg("--compiler")
             .arg(compiler)
+            .current_dir(workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -322,7 +323,9 @@ fn mcp_full_cycle_streams_links_and_runs() {
     assert!(!err, "link must succeed: {}", r);
     assert!(exe.exists(), "executable linked");
 
-    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    // Relative run with no session_id: resolves against the server's cwd (the
+    // workspace), which is how an agent host spawns the server.
+    let (r, err) = m.tool(7, "run_object", json!({"exe": "app.exe"}));
     assert!(!err, "run must exit 0: {}", r);
     assert!(r.contains("mcp run ok"), "program output is captured: {}", r);
     assert!(r.contains("exit 0"), "{}", r);
