@@ -52,9 +52,9 @@ The authoritative Markdown below is the single source of truth. It renders as
 a human-readable book and as the AI corpus you are reading. Companion
 planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 
-Served over MCP, the same pages are resources: `aegis://docs/<path>` and
-`aegis://stdlib/<path>` (the `docs/src/` prefix above becomes `aegis://docs/`),
-plus `aegis://llms.txt` and `aegis://llms-full.txt`. List resources to see the
+Served over MCP, the same pages are resources: aegis://docs/<path> and
+aegis://stdlib/<path> (the docs/src/ prefix above becomes aegis://docs/),
+plus aegis://llms.txt and aegis://llms-full.txt. List resources to see the
 exact URIs.
 
 ## Language
