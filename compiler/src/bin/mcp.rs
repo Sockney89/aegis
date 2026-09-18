@@ -871,8 +871,13 @@ fn tool_definitions() -> Vec<serde_json::Value> {
     vec![
         tool(
             "create_session",
-            "Open an isolated, live compile session. The agent streams top-level items into it and gets per-item semantic feedback BEFORE full compilation. Returned session_id is used by stream_item/stream_source/eos/sync/rollback.",
-            &[("workspace", "string"), ("emit_obj", "string"), ("main", "string")],
+            "Open an isolated, live compile session. Stream top-level items into it and get per-item semantic feedback BEFORE full compilation. Optional `stdlib` preloads seed modules (a comma-separated list like \"mathstr,stack\", or \"all\"). Returned session_id is used by stream_source/eos/sync/rollback.",
+            &[
+                ("workspace", "string"),
+                ("emit_obj", "string"),
+                ("main", "string"),
+                ("stdlib", "string"),
+            ],
             &[],
         ),
         tool(

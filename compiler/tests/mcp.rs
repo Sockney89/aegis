@@ -150,6 +150,17 @@ fn mcp_surface_tools_and_resources() {
     for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "run_object", "read_corpus", "close_session"] {
         assert!(names.contains(&want.to_string()), "tools must expose {}: {:?}", want, names);
     }
+    let create = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "create_session")
+        .expect("create_session tool");
+    assert!(
+        create["inputSchema"]["properties"].get("stdlib").is_some(),
+        "create_session must advertise the stdlib preload parameter: {}",
+        create
+    );
 
     let res = m.req(4, "resources/list", json!({}));
     let uris: Vec<String> = res["result"]["resources"]
