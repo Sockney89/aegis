@@ -120,6 +120,10 @@ pub struct SymbolTable {
     pub states: HashMap<String, HashSet<String>>,
     pub methods: HashMap<String, HashSet<String>>,
     pub modules: HashSet<String>,
+    /// Generic type-parameter names (`T`, `K`, ...). A `Type::Named` reference
+    /// to one of these resolves — a type parameter is not a struct.
+    #[serde(default)]
+    pub type_params: HashSet<String>,
 }
 
 impl SymbolTable {
@@ -132,7 +136,10 @@ impl SymbolTable {
                 self.modules.insert(m.name.clone());
             }
             Item::Struct(s) => {
-                self.structs.insert(s.name.clone());
+                self.structs.insert(generic_base(&s.name).to_string());
+                for tp in &s.ty_params {
+                    self.type_params.insert(tp.name.clone());
+                }
             }
             Item::State(s) => {
                 self.states
@@ -141,8 +148,17 @@ impl SymbolTable {
                     .extend(s.variants.clone());
             }
             Item::Impl(im) => {
+                let base = generic_base(&im.target).to_string();
+                for a in generic_args(&im.target) {
+                    self.type_params.insert(a);
+                }
+                for m in &im.methods {
+                    for tp in &m.ty_params {
+                        self.type_params.insert(tp.name.clone());
+                    }
+                }
                 self.methods
-                    .entry(im.target.clone())
+                    .entry(base)
                     .or_default()
                     .extend(im.methods.iter().map(|m| m.name.clone()));
             }
@@ -166,8 +182,11 @@ impl SymbolTable {
         match r {
             SymRef::Type(n) => {
                 // Sealed builtin impl targets (impl Int/Float/String) resolve
-                // without a struct definition.
-                self.structs.contains(n) || BUILTIN_TYPES.contains(&n.as_str())
+                // without a struct definition, and a generic type parameter
+                // (`T`, `K`, ...) is not a struct either.
+                self.structs.contains(n)
+                    || BUILTIN_TYPES.contains(&n.as_str())
+                    || self.type_params.contains(n)
             }
             SymRef::State { state, variant } => match self.states.get(state) {
                 Some(vs) => variant.as_ref().map(|v| vs.contains(v)).unwrap_or(true),
@@ -205,7 +224,12 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
         Item::Trait(_) => {}
         Item::ExternFn(_) => {}
         Item::Impl(im) => {
-            out.push(RefSite { reference: SymRef::Type(im.target.clone()), line: im.line, col: im.col, node: None });
+            out.push(RefSite {
+                reference: SymRef::Type(generic_base(&im.target).to_string()),
+                line: im.line,
+                col: im.col,
+                node: None,
+            });
             if let Some(gate) = &im.state {
                 let (state, variant) = match gate.split_once("::") {
                     Some((a, b)) => (a.to_string(), Some(b.to_string())),
@@ -230,7 +254,7 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
                 // self is the impl target; named-struct-typed params are
                 // additional receivers we can resolve method calls on mid-stream.
                 let mut r = HashMap::new();
-                r.insert("self".to_string(), im.target.clone());
+                r.insert("self".to_string(), generic_base(&im.target).to_string());
                 for p in &m.params {
                     if let Some(n) = named_struct_ty(&p.ty) {
                         r.insert(p.name.clone(), n);
@@ -253,8 +277,30 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
 
 fn named_struct_ty(ty: &Type) -> Option<String> {
     match ty {
-        Type::Named(n) if !BUILTIN_TYPES.contains(&n.as_str()) => Some(n.clone()),
+        Type::Named(n) if !BUILTIN_TYPES.contains(&n.as_str()) => Some(generic_base(n).to_string()),
         _ => None,
+    }
+}
+
+/// The base name of a possibly-generic type name: `Stack[Int]` -> `Stack`.
+fn generic_base(name: &str) -> &str {
+    match name.split_once('[') {
+        Some((base, _)) => base,
+        None => name,
+    }
+}
+
+/// The type arguments of a possibly-generic type name: `Stack[Int, Str]` ->
+/// `["Int", "Str"]`.
+fn generic_args(name: &str) -> Vec<String> {
+    match name.split_once('[') {
+        Some((_, rest)) => rest
+            .trim_end_matches(']')
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        None => Vec::new(),
     }
 }
 
@@ -266,7 +312,7 @@ fn walk_type(ty: &Type, pos: (usize, usize), node: Option<NodeId>, out: &mut Vec
     match ty {
         Type::Named(n) => {
             if !BUILTIN_TYPES.contains(&n.as_str()) {
-                out.push(RefSite { reference: SymRef::Type(n.clone()), line: pos.0, col: pos.1, node });
+                out.push(RefSite { reference: SymRef::Type(generic_base(n).to_string()), line: pos.0, col: pos.1, node });
             }
         }
         Type::Option(t) | Type::List(t) => walk_type(t, pos, node, out),
@@ -311,7 +357,7 @@ fn walk_stmt(
                 }
             }
             if let Expr::StructInit(init_name, _) = &l.value {
-                receivers.insert(l.name.clone(), init_name.clone());
+                receivers.insert(l.name.clone(), generic_base(init_name).to_string());
             }
             walk_expr(&l.value, receivers, pos, node, out);
         }

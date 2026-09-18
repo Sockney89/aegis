@@ -94,6 +94,31 @@ fn run_stream_json(jsonl: &str, extra: &[&str]) -> (bool, String) {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn generic_items_resolve_while_streaming() {
+    // A generic struct + impl (the shape of the stdlib collections) must not
+    // emit spurious unresolved refs for the type parameter `T` or the generic
+    // impl target `Stack[T]`.
+    let sc = ingest_all(
+        "struct Stack[T] { mut items: List[T] }\n\
+         impl Stack[T] {\n  fn push(mut self, v: T) -> Empty { self.items.append(v) }\n  fn len(self) -> Int { return self.items.length() }\n}",
+    );
+    assert!(
+        sc.missing_list().is_empty(),
+        "generic items must resolve mid-stream: {:?}",
+        symbols(&sc)
+    );
+}
+
+#[test]
+fn generic_items_reach_eos() {
+    let mut sc = ingest_all(
+        "struct Stack[T] { mut items: List[T] }\n\
+         impl Stack[T] {\n  fn push(mut self, v: T) -> Empty { self.items.append(v) }\n}",
+    );
+    assert!(sc.eos().is_ok(), "generic items must reach EoS cleanly");
+}
+
+#[test]
 fn missing_struct_ref_warns_live_then_clears() {
     let mut sc = stream::StreamCompiler::new();
     for it in parse_items("impl Ghost { fn f(self) {} }") {

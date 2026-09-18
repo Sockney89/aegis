@@ -425,6 +425,11 @@ pub fn finish_analysis(
     input_label: &str,
     on_report: &mut dyn FnMut(&str),
 ) -> bool {
+    // L4: expand generics before semantic analysis. The batch path also does
+    // this in main.rs; doing it here covers the streaming/daemon/MCP path,
+    // where generic impl templates would otherwise reach semantic un-expanded.
+    let program = crate::monomorphize::monomorphize(program);
+    let program = &program;
     let mut analyzer = Analyzer::new();
     analyzer.check_program(program);
 
