@@ -63,6 +63,44 @@ impl Parser {
         }
     }
 
+    /// The spelling of a reserved keyword token, for diagnostics when one is
+    /// found where an identifier (field/variable name) is required.
+    fn reserved_keyword(k: &TokenKind) -> Option<&'static str> {
+        Some(match k {
+            TokenKind::Struct => "struct",
+            TokenKind::Impl => "impl",
+            TokenKind::Fn => "fn",
+            TokenKind::Loop => "loop",
+            TokenKind::While => "while",
+            TokenKind::Break => "break",
+            TokenKind::Continue => "continue",
+            TokenKind::If => "if",
+            TokenKind::Else => "else",
+            TokenKind::Match => "match",
+            TokenKind::Let => "let",
+            TokenKind::Mut => "mut",
+            TokenKind::Const => "const",
+            TokenKind::Requires => "requires",
+            TokenKind::Ensures => "ensures",
+            TokenKind::Old => "old",
+            TokenKind::Emit => "emit",
+            TokenKind::On => "on",
+            TokenKind::Return => "return",
+            TokenKind::Ok => "ok",
+            TokenKind::Err => "err",
+            TokenKind::Some => "some",
+            TokenKind::None => "none",
+            TokenKind::Import => "import",
+            TokenKind::In => "in",
+            TokenKind::Trait => "trait",
+            TokenKind::For => "for",
+            TokenKind::Pub => "pub",
+            TokenKind::Extern => "extern",
+            TokenKind::After => "after",
+            _ => return None,
+        })
+    }
+
     fn expect_ident(&mut self, what: &str) -> Result<String, ParseError> {
         match self.peek_kind().clone() {
             TokenKind::Ident(s) => {
@@ -71,11 +109,11 @@ impl Parser {
             }
             k => {
                 let t = self.peek().clone();
-                Err(ParseError {
-                    message: format!("expected {}, found {:?}", what, k),
-                    line: t.line,
-                    col: t.col,
-                })
+                let message = match Self::reserved_keyword(&k) {
+                    Some(w) => format!("expected {}, found reserved keyword '{}'", what, w),
+                    None => format!("expected {}, found {:?}", what, k),
+                };
+                Err(ParseError { message, line: t.line, col: t.col })
             }
         }
     }

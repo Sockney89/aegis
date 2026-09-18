@@ -39,7 +39,7 @@ impl Mcp {
         std::fs::create_dir_all(&docs).unwrap();
         std::fs::create_dir_all(&stdlib).unwrap();
         std::fs::write(docs.join("spec.md"), "# The Aegis Spec\n\nThis is the draft.\n").unwrap();
-        std::fs::write(stdlib.join("math.aegis"), "state Math\n").unwrap();
+        std::fs::write(stdlib.join("math.aegis"), "struct Math { mut n: Int }\n").unwrap();
         std::fs::write(workspace.join("llms.txt"), "llms index\n").unwrap();
         std::fs::write(workspace.join("llms-full.txt"), "llms full corpus\n").unwrap();
 
@@ -147,7 +147,7 @@ fn mcp_surface_tools_and_resources() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "run_object", "close_session"] {
+    for want in ["create_session", "stream_source", "chunk_source", "eos", "sync", "rollback", "link_object", "run_object", "read_corpus", "close_session"] {
         assert!(names.contains(&want.to_string()), "tools must expose {}: {:?}", want, names);
     }
 
@@ -168,6 +168,11 @@ fn mcp_surface_tools_and_resources() {
 
     let bad = m.req(6, "resources/read", json!({"uri": "aegis://docs/../stdlib/math.aegis"}));
     assert!(bad["error"].is_object(), "path traversal must be rejected: {}", bad);
+
+    let (corpus, is_err) = m.tool(7, "read_corpus", json!({"uri": "aegis://llms-full.txt"}));
+    assert!(!is_err, "{}", corpus);
+    assert!(corpus.contains("aegis://llms-full.txt"), "{}", corpus);
+    assert!(corpus.contains("| end]"), "small corpus reads fully: {}", corpus);
 
     m.shutdown();
     let _ = m.child.wait();
@@ -283,7 +288,7 @@ fn mcp_full_cycle_streams_links_and_runs() {
         "name": "create_session",
         "arguments": {
             "workspace": ws.to_str().unwrap(),
-            "emit_obj": obj.to_str().unwrap(),
+            "emit_obj": "app.o",
             "main": "App::main"
         }
     }));
@@ -301,14 +306,48 @@ fn mcp_full_cycle_streams_links_and_runs() {
     assert!(!err && r.contains("\"ok\": true"), "clean EoS: {}", r);
     assert!(obj.exists(), "object emitted after EoS");
 
-    let (r, err) = m.tool(6, "link_object", json!({"object": obj.to_str().unwrap(), "exe": exe.to_str().unwrap()}));
+    // Relative object/exe names resolve against the session workspace.
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
     assert!(!err, "link must succeed: {}", r);
     assert!(exe.exists(), "executable linked");
 
-    let (r, err) = m.tool(7, "run_object", json!({"exe": exe.to_str().unwrap()}));
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
     assert!(!err, "run must exit 0: {}", r);
     assert!(r.contains("mcp run ok"), "program output is captured: {}", r);
     assert!(r.contains("exit 0"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// corpus paging + stdlib preload
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_pages_corpus_and_preloads_stdlib() {
+    let ws = temp_dir("page");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+    // Enlarge the served corpus so paging is actually exercised.
+    let big: String = (0..2000).map(|i| format!("line {}\n", i)).collect();
+    std::fs::write(ws.join("llms-full.txt"), &big).unwrap();
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (page1, err) = m.tool(2, "read_corpus", json!({"uri": "aegis://llms-full.txt", "length": 8000}));
+    assert!(!err, "{}", page1);
+    assert!(page1.starts_with("[corpus aegis://llms-full.txt bytes 0..8000 of "), "{}", page1);
+    assert!(page1.contains("next_offset=8000"), "{}", page1);
+
+    let (page2, err) = m.tool(3, "read_corpus", json!({"uri": "aegis://llms-full.txt", "offset": 8000, "length": 8000}));
+    assert!(!err && page2.contains("next_offset=16000"), "{}", page2);
+
+    let (created, err) = m.tool(4, "create_session", json!({"workspace": ws.to_str().unwrap(), "stdlib": "all"}));
+    assert!(!err, "{}", created);
+    assert!(created.contains("preloaded stdlib"), "{}", created);
+    assert!(created.contains("math"), "{}", created);
 
     m.shutdown();
     let _ = m.child.wait();

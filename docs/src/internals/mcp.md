@@ -72,14 +72,15 @@ the report and whose `isError` is `true`.
 
 | Tool | Purpose |
 | --- | --- |
-| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`) → `session_id` |
+| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. |
 | `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
 | `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot |
-| `link_object` | `compiler <object> --emit-exe <exe>` |
-| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed) |
+| `link_object` | `compiler <object> --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace |
+| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed); with `session_id`, a relative `exe` resolves against the workspace and runs there |
+| `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
 | `close_session` | drop the session |
 
 A session behaves exactly like a daemon connection: streaming a chunk that
@@ -94,6 +95,25 @@ linking path as the CLI (`compiler app.o --emit-exe app.exe`). Without
 (`struct`, `impl`, `state`, `on`, ...); pass multiple items separately. Raw
 wire chunks (`{"schema":1,"item":...}`) from a `chunk_source` call or a file
 can be streamed too, since the wire schema is shared.
+
+### Stdlib preload
+
+Seed modules are not auto-loaded. Pass `stdlib` to `create_session` to have the
+server stream their items into the session up front: a comma-separated list
+(`"mathstr,stack"`) or `"all"`. The session note reports what was loaded
+(`preloaded stdlib [mathstr, stack]`), so a streaming agent gets
+`String.is_digit`, `Stack`, `Set` and `Queue` without streaming the module by
+hand.
+
+### Corpus paging
+
+`resources/read` caps a body at 12 KB and appends a pointer to `read_corpus`
+when it truncates. The full corpus (`aegis://llms-full.txt`) is ~65 KB and
+should be paged: `read_corpus` takes `offset` and an optional `length` (default
+window 8 KB) and returns a header line
+`[corpus <uri> bytes <a>..<b> of <total> | next_offset=<b>]` (or `| end`),
+followed by the text. Read `aegis://llms.txt` for the table of contents, then
+either per-page docs (`aegis://docs/<path>`) or a paged `llms-full.txt`.
 
 ## Resources
 
@@ -137,10 +157,12 @@ editing the file.
 
 ## Authoring flow through the agent
 
-1. `resources/read aegis://llms-full.txt` (or specific pages) to bootstrap the
-   session.
-2. `create_session` with a workspace and `emit_obj` (`main` if the program has
-   a non-top-level entry).
+1. `resources/read aegis://llms.txt` for the table of contents, then read the
+   parts you need — per-page `aegis://docs/*`, or `read_corpus` to page
+   `llms-full.txt` (it is too large for one read).
+2. `create_session` with a workspace, `emit_obj` (`main` if the program has a
+   non-top-level entry), and `stdlib` when the program uses seed methods. Use
+   relative paths; the server resolves them against the workspace.
 3. `stream_source` each chunk with live reports; fix the warnings by streaming
    the missing implementations.
 4. `eos` — if it fails, stream the fix and `eos` again in the **same** session.

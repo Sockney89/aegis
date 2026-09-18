@@ -59,6 +59,12 @@ use std::process;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "aegis-mcp";
+/// Default byte window for a `read_corpus` call.
+const DEFAULT_CORPUS_CHUNK: usize = 8000;
+/// `resources/read` bodies larger than this are truncated with a pointer to
+/// `read_corpus`, so a big corpus cannot silently blow past a client's
+/// tool-output limit.
+const CORPUS_READ_CAP: usize = 12000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -71,6 +77,7 @@ enum Phase {
 struct Session {
     sc: stream::StreamCompiler,
     phase: Phase,
+    workspace: Option<PathBuf>,
     snapshot_path: Option<PathBuf>,
     emit_obj: Option<String>,
     main_spec: Option<String>,
@@ -85,6 +92,7 @@ impl Session {
         Session {
             sc: stream::StreamCompiler::new(),
             phase: Phase::Live,
+            workspace: workspace.map(|w| w.to_path_buf()),
             snapshot_path: workspace.map(|w| w.join(".aegis").join("snapshot.json")),
             emit_obj,
             main_spec,
@@ -248,6 +256,7 @@ struct Tools {
     sessions: HashMap<String, Session>,
     next_id: u64,
     compiler_exe: PathBuf,
+    stdlib_dir: PathBuf,
 }
 
 impl Tools {
@@ -273,20 +282,65 @@ impl Tools {
         a: &serde_json::Map<String, serde_json::Value>,
     ) -> (String, bool) {
         let workspace = a.get("workspace").and_then(|v| v.as_str()).map(PathBuf::from);
-        let emit_obj = a.get("emit_obj").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let emit_obj = a.get("emit_obj").and_then(|v| v.as_str()).map(|s| {
+            let p = PathBuf::from(s);
+            match (&workspace, p.is_absolute()) {
+                (Some(ws), false) => ws.join(&p).to_string_lossy().to_string(),
+                _ => s.to_string(),
+            }
+        });
         let main = a.get("main").and_then(|v| v.as_str()).map(|s| s.to_string());
         let id = format!("mcp-{}", self.next_id);
         self.next_id += 1;
-        self.sessions.insert(
-            id.clone(),
-            Session::new(workspace.as_deref(), emit_obj, main),
-        );
+        let mut sess = Session::new(workspace.as_deref(), emit_obj, main);
+
+        // Optional: preload seed modules so the agent can use stdlib methods
+        // (String.is_digit, Stack, ...) without streaming the module by hand.
+        let mut loaded: Vec<String> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
+        if let Some(spec) = a.get("stdlib").and_then(|v| v.as_str()) {
+            let trimmed = spec.trim();
+            let names: Vec<String> = if trimmed.eq_ignore_ascii_case("all")
+                || trimmed.eq_ignore_ascii_case("true")
+            {
+                list_stdlib_modules(&self.stdlib_dir)
+            } else {
+                trimmed
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            };
+            for name in names {
+                let path = self.stdlib_dir.join(format!("{}.aegis", name));
+                match std::fs::read_to_string(&path) {
+                    Ok(src) => match parse_items(&src) {
+                        Ok(items) => {
+                            for it in &items {
+                                let _ = sess.ingest(it);
+                            }
+                            loaded.push(name);
+                        }
+                        Err(e) => missing.push(format!("{} (parse: {})", name, e)),
+                    },
+                    Err(_) => missing.push(name),
+                }
+            }
+        }
+
+        self.sessions.insert(id.clone(), sess);
         let mut note = "created in-process compile session (Live)".to_string();
         if let Some(o) = &workspace {
             note.push_str(&format!("; workspace {}", o.display()));
         }
         if let Some(m) = a.get("main").and_then(|v| v.as_str()) {
             note.push_str(&format!("; entry {} (emit aegis_main needed to link)", m));
+        }
+        if !loaded.is_empty() {
+            note.push_str(&format!("; preloaded stdlib [{}]", loaded.join(", ")));
+        }
+        if !missing.is_empty() {
+            note.push_str(&format!("; stdlib not found [{}]", missing.join(", ")));
         }
         (
             serde_json::json!({ "ok": true, "session_id": id, "note": note }).to_string(),
@@ -393,9 +447,7 @@ impl Tools {
     }
 
     fn link_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
-        let obj = a.get("object").and_then(|v| v.as_str());
-        let exe = a.get("exe").and_then(|v| v.as_str());
-        let (Some(obj), Some(exe)) = (obj, exe) else {
+        let (Some(obj), Some(exe)) = (self.resolve_path(a, "object"), self.resolve_path(a, "exe")) else {
             return (err_text("requires 'object' (.o) and 'exe' output path"), true);
         };
         if !self.compiler_exe.exists() {
@@ -405,9 +457,9 @@ impl Tools {
             );
         }
         let out = match process::Command::new(&self.compiler_exe)
-            .arg(obj)
+            .arg(&obj)
             .arg("--emit-exe")
-            .arg(exe)
+            .arg(&exe)
             .output()
         {
             Ok(o) => o,
@@ -432,24 +484,25 @@ impl Tools {
     /// of blocking. This keeps the compile -> link -> run loop inside MCP, so a
     /// confined agent never needs a shell to execute what it built.
     fn run_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
-        let Some(exe) = a.get("exe").and_then(|v| v.as_str()) else {
+        let Some(exe) = self.resolve_path(a, "exe") else {
             return (err_text("requires 'exe' (path to a linked executable)"), true);
         };
-        if !std::path::Path::new(exe).exists() {
-            return (err_text(&format!("executable not found at {}", exe)), true);
+        if !exe.exists() {
+            return (err_text(&format!("executable not found at {}", exe.display())), true);
         }
         let args: Vec<String> = a
             .get("args")
             .and_then(|v| v.as_str())
             .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
             .unwrap_or_default();
-        let out = match process::Command::new(exe)
-            .args(&args)
-            .stdin(process::Stdio::null())
-            .output()
-        {
+        let mut cmd = process::Command::new(&exe);
+        cmd.args(&args).stdin(process::Stdio::null());
+        if let Some(dir) = exe.parent() {
+            cmd.current_dir(dir);
+        }
+        let out = match cmd.output() {
             Ok(o) => o,
-            Err(e) => return (err_text(&format!("spawn {}: {}", exe, e)), true),
+            Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
         };
         let mut text = String::new();
         text.push_str(&String::from_utf8_lossy(&out.stdout));
@@ -464,6 +517,73 @@ impl Tools {
         let list: Vec<String> = self.sessions.keys().cloned().collect();
         (serde_json::json!({ "sessions": list }).to_string(), false)
     }
+
+    /// Resolve a path argument against the session workspace when it is
+    /// relative, so `link_object`/`run_object` accept the same relative names
+    /// the agent used for `create_session`'s `emit_obj`. Pass the `session_id`
+    /// to opt in; otherwise the path is used as-is (server cwd).
+    fn resolve_path(
+        &self,
+        a: &serde_json::Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Option<PathBuf> {
+        let raw = a.get(key)?.as_str()?;
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            return Some(p);
+        }
+        if let Some(sid) = a.get("session_id").and_then(|v| v.as_str()) {
+            if let Some(ws) = self.sessions.get(sid).and_then(|s| s.workspace.as_ref()) {
+                return Some(ws.join(&p));
+            }
+        }
+        Some(p)
+    }
+}
+
+/// Seed-module names available under the stdlib directory (`*.aegis` stems).
+fn list_stdlib_modules(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("aegis") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    out.push(stem.to_string());
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Parse an integer argument that may arrive as a JSON number or a string.
+fn arg_usize(v: Option<&serde_json::Value>) -> Option<usize> {
+    match v? {
+        serde_json::Value::Number(n) => n.as_u64().map(|x| x as usize),
+        serde_json::Value::String(s) => s.trim().parse::<usize>().ok(),
+        _ => None,
+    }
+}
+
+/// Cap a resource body for a single read; when too large, append a pointer to
+/// `read_corpus` so the client can page instead of hitting its output limit.
+fn cap_text(mut s: String, cap: usize) -> String {
+    if s.len() <= cap {
+        return s;
+    }
+    let total = s.len();
+    let mut end = cap;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s.push_str(&format!(
+        "\n\n[truncated at {} of {} bytes; use the read_corpus tool with offset={} to read on]",
+        end, total, end
+    ));
+    s
 }
 
 fn parse_items(src: &str) -> Result<Vec<ast::Item>, String> {
@@ -522,7 +642,7 @@ impl Resources {
                 "uri": "aegis://llms-full.txt",
                 "name": "llms-full.txt",
                 "mimeType": "text/plain",
-                "description": "Entire language corpus concatenated: read this first to bootstrap a virgin session."
+                "description": "Entire language corpus concatenated (~65 KB): too large for one read, page it with the read_corpus tool, or read the per-page docs."
             }));
             let _ = p;
         }
@@ -647,7 +767,11 @@ impl Server {
                     .and_then(|v| v.as_object())
                     .cloned()
                     .unwrap_or_default();
-                let (text, is_error) = self.tools.call(&name, &args);
+                let (text, is_error) = if name == "read_corpus" {
+                    self.read_corpus(&args)
+                } else {
+                    self.tools.call(&name, &args)
+                };
                 Ok(serde_json::json!({
                     "content": [{ "type": "text", "text": text }],
                     "isError": is_error
@@ -661,7 +785,8 @@ impl Server {
                     .get("uri")
                     .and_then(|v| v.as_str())
                     .ok_or((-32602i64, "resources/read needs 'uri'".to_string()))?;
-                let text = self.resources.read(uri).map_err(|e| (-32602, e))?;
+                let full = self.resources.read(uri).map_err(|e| (-32602, e))?;
+                let text = cap_text(full, CORPUS_READ_CAP);
                 Ok(serde_json::json!({
                     "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": text }]
                 }))
@@ -671,6 +796,40 @@ impl Server {
             }
             other => Err((-32601, format!("method not found: {}", other))),
         }
+    }
+
+    /// Return a byte range of a corpus resource so a large document (such as
+    /// `aegis://llms-full.txt`, ~65 KB) can be paged one window at a time.
+    fn read_corpus(&self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(uri) = a.get("uri").and_then(|v| v.as_str()) else {
+            return (err_text("requires 'uri' (e.g. aegis://llms-full.txt)"), true);
+        };
+        let full = match self.resources.read(uri) {
+            Ok(t) => t,
+            Err(e) => return (err_text(&e), true),
+        };
+        let total = full.len();
+        let mut offset = arg_usize(a.get("offset")).unwrap_or(0).min(total);
+        while offset > 0 && !full.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let length = arg_usize(a.get("length"))
+            .unwrap_or(DEFAULT_CORPUS_CHUNK)
+            .max(1);
+        let mut end = (offset + length).min(total);
+        while end < total && !full.is_char_boundary(end) {
+            end += 1;
+        }
+        let chunk = full.get(offset..end).unwrap_or("");
+        let header = if end < total {
+            format!(
+                "[corpus {} bytes {}..{} of {} | next_offset={}]\n",
+                uri, offset, end, total, end
+            )
+        } else {
+            format!("[corpus {} bytes {}..{} of {} | end]\n", uri, offset, end, total)
+        };
+        (format!("{}{}", header, chunk), false)
     }
 }
 
@@ -759,6 +918,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             &["exe"],
         ),
         tool(
+            "read_corpus",
+            "Read a byte window of a corpus resource (`aegis://...`) so large documents can be paged. Returns a header line with the total size and `next_offset`, then the text. Pass `offset` to continue.",
+            &[("uri", "string"), ("offset", "integer"), ("length", "integer")],
+            &["uri"],
+        ),
+        tool(
             "close_session",
             "Drop a session and free its state.",
             &[("session_id", "string")],
@@ -842,6 +1007,7 @@ fn main() {
             sessions: HashMap::new(),
             next_id: 1,
             compiler_exe,
+            stdlib_dir: stdlib.clone(),
         },
         resources: Resources {
             docs,

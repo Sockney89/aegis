@@ -273,6 +273,20 @@ read. Methods are called on values: `account.deposit(100)`. Scalar receivers
 may be temporaries (`5.min(9)`, `16.0.sqrt()`, `"hi".is_hi()`); container
 receivers (`List`, `Map`) must be named bindings.
 
+A method with no return type (or an explicit `-> Empty`) returns `Empty` and
+can be called as a statement: `self.skip_ws()`. To call a `mut self` method the
+receiver must be a **mutable binding** — declare it `let mut c = ...`; calling
+`c.mutating_method()` on a plain `let` binding is a compile error.
+
+## Reserved words
+
+The keyword set above is reserved: those names are always lexed as keywords and
+cannot be used as identifiers (struct names, field names, variable names). For
+example a field named `err` is a parse error —
+`expected field name, found reserved keyword 'err'` — so spell it `error`.
+(This is distinct from `state`/`transition`, which the parser recognizes
+contextually rather than the lexer, but prefer not to reuse them either.)
+
 ## Name resolution & diagnostics
 
 Semantic failures are reported as structured diagnostics with a category,

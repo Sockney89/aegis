@@ -363,6 +363,21 @@ fn else_if_desugars_to_nested_if() {
     assert!(matches!(eb[0], crate::ast::Stmt::If(_)), "else if desugars to else {{ if }}");
 }
 
+#[test]
+fn reserved_keyword_is_not_an_identifier() {
+    let toks = crate::lexer::Lexer::new("struct X { mut err: Int }\n")
+        .tokenize()
+        .expect("lex");
+    let err = crate::parser::Parser::new(toks)
+        .parse_program()
+        .expect_err("err is a reserved keyword");
+    assert!(
+        err.message.contains("reserved keyword 'err'"),
+        "diagnostic should name the keyword: {}",
+        err.message
+    );
+}
+
 
 #[test]
 fn match_alternatives_and_wildcard_parse() {
