@@ -88,6 +88,14 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("compiler/testdata/broken/immutable_assign.aegis", false),
         ("compiler/testdata/broken/unknown_method.aegis", false),
         ("compiler/testdata/broken/emit_arity.aegis", false),
+        ("examples/dungeon.aegis", false),
+        ("tests/e2e/coll_suite.aegis", true),
+        ("tests/e2e/collbad.aegis", false),
+        ("tests/e2e/io_suite.aegis", true),
+        ("tests/e2e/iobad.aegis", false),
+        ("tests/e2e/rand_suite.aegis", true),
+        ("tests/e2e/randbad.aegis", false),
+        ("tests/e2e/mathbad.aegis", false),
     ]
     .into_iter()
     .map(|(rel, clean)| (root.join(rel), clean))

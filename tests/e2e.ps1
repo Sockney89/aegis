@@ -223,6 +223,27 @@ if (($collOut -join ",") -ne "coll suite OK") { throw "coll.exe unexpected outpu
 & $compiler (Join-Path $root "tests\e2e\collbad.aegis") --emit-obj (Join-Path $tmp "collbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "collbad.aegis (slice bound type) must NOT compile" }
 
+# --- M6 flagship: stdlib-spliced text adventure, deterministic argv script ---
+$dunCombo = Join-Path $tmp "dungeon_combined.aegis"
+$dunNoBom = [System.Text.UTF8Encoding]::new($false)
+$dunText = ""
+foreach ($f in @("stdlib\mathstr.aegis", "stdlib\stack.aegis", "stdlib\set.aegis", "examples\dungeon.aegis")) {
+    $dunText += [System.IO.File]::ReadAllText((Join-Path $root $f)) + "`n"
+}
+[System.IO.File]::WriteAllText($dunCombo, $dunText, $dunNoBom)
+$dunExe = Join-Path $tmp "dungeon.exe"
+Remove-Item $dunExe -ErrorAction SilentlyContinue
+& $compiler $dunCombo --main Dungeon::run --emit-exe $dunExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (dungeon.aegis) failed" }
+Push-Location $tmp
+$dunOut = & $dunExe "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look"
+Pop-Location
+if ($LASTEXITCODE -ne 0) { throw "dungeon.exe failed with exit $LASTEXITCODE" }
+$dunAll = $dunOut -join "`n"
+if ($dunAll -notmatch "the gate opens") { throw "dungeon.exe gate did not open: $dunAll" }
+if ($dunAll -notmatch "gold=100 hp=26 rooms=5 steps=9") { throw "dungeon.exe unexpected summary: $dunAll" }
+if ($dunAll -notmatch "dungeon done") { throw "dungeon.exe did not finish: $dunAll" }
+
 # --- L3c stdlib: string split/join/trim builtins + an Aegis Stack collection ---
 
 # (a) string builtins self-test (no external deps): split/join/trim

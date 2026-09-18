@@ -253,6 +253,22 @@ run_ok run-coll "$collExe"
 echo "ok: coll suite"
 must_not_compile collbad "$root/tests/e2e/collbad.aegis" --emit-obj "$tmp/collbad.o"
 
+# --- M6 flagship: text adventure over the spliced stdlib (deterministic) ---
+
+dunCombo="$tmp/dungeon_combined.aegis"
+cat "$root/stdlib/mathstr.aegis" "$root/stdlib/stack.aegis" "$root/stdlib/set.aegis" \
+    "$root/examples/dungeon.aegis" > "$dunCombo"
+dunExe="$tmp/dungeon"
+rm -f "$dunExe" "$tmp/dungeon_save.txt"
+run_ok compile-dungeon "$compiler" "$dunCombo" --main Dungeon::run --emit-exe "$dunExe"
+( cd "$tmp" && "$dunExe" "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look" \
+    > "$tmp/run-dungeon.out" 2>&1 ) || die "dungeon run failed"
+need_output_contains run-dungeon "the gate opens"
+need_output_contains run-dungeon "gold=100 hp=26 rooms=5 steps=9"
+need_output_contains run-dungeon "dungeon done"
+rm -f "$tmp/dungeon_save.txt"
+echo "ok: dungeon flagship"
+
 # --- L3c stdlib: string split/join/trim + Stack ---
 
 strSuite="$root/tests/e2e/strutils_suite.aegis"

@@ -197,6 +197,13 @@ The small-language features users hit within minutes of real use.
       by `tests/e2e/coll_suite.aegis` + `collbad.aegis`. Still open: map
       iteration sugar, element-wise `List` dedupe/`Deque`, string-keyed
       `contains` by content in list helpers.
+      — DONE (M6): flagship. `examples/dungeon.aegis` is a deterministic,
+      argv-driven text adventure compiled over the spliced stdlib
+      (`mathstr`/`stack`/`set`) and run in `tests/e2e.ps1` + `e2e.sh`. One run
+      covers a state machine, contracts, Map/List builtins, Stack/Set, string
+      parsing, seeded randomness and file IO. It also surfaced (and documented)
+      three surface limits: no `else if`, single-line struct literals, and no
+      nested struct literal in a field initializer.
       Still open: more builtin/collection methods
 - [~] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait

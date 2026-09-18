@@ -105,6 +105,24 @@ impl Suite {
         self.expect("7".pad_right(3, ".") == "7..")
         self.expect("abcd".pad_left(2, "0") == "abcd")
 
+        // --- L3c: String.to_float is a compiler builtin -> Result[Float, Str] ---
+        match "3.5".to_float() {
+            ok(v) => { self.expect(v == 3.5) }
+            err(e) => { self.expect(false) }
+        }
+        match "  -12.25 ".to_float() {
+            ok(v) => { self.expect(v == -12.25) }
+            err(e) => { self.expect(false) }
+        }
+        match "nope".to_float() {
+            ok(v) => { self.expect(false) }
+            err(e) => { self.expect(e.length() > 0) }
+        }
+        match "1e999".to_float() {
+            ok(v) => { self.expect(false) }
+            err(e) => { self.expect(true) }
+        }
+
         println("mathstr stdlib suite OK")
         return 0
     }

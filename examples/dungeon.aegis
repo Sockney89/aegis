@@ -1,0 +1,189 @@
+// A deterministic, argv-driven text adventure (the M6 flagship).
+//
+// The e2e harness passes the command sequence as argv[1..], so a run is
+// reproducible. It exercises the M1-M5 stdlib surface end to end: string
+// parsing (trim / to_lower / split), Map and List builtins, the Stack and Set
+// seed collections, seeded randomness, file IO (a save file) and contracts,
+// plus a native state machine for the treasure gate.
+
+state GateState { Locked, Unlocked }
+
+struct Gate {
+    mut looted: Bool
+}
+
+impl Gate @ GateState::Locked {
+    fn unlock(mut self, has_key: Bool) -> Bool {
+        if !has_key {
+            return false
+        }
+        self.transition(GateState::Unlocked)
+        return true
+    }
+}
+
+impl Gate @ GateState::Unlocked {
+    fn loot(mut self) -> Int {
+        self.looted = true
+        return 100
+    }
+}
+
+struct Game {
+    mut hp: Int,
+    mut atk: Int,
+    mut room: Int,
+    mut guard_hp: Int,
+    mut gold: Int,
+    mut inventory: Set[String],
+    mut seen: Set[Int],
+    mut history: Stack[String]
+}
+
+impl Game {
+    fn dir(self, d: String, north: List[Int], south: List[Int], east: List[Int], west: List[Int]) -> Int {
+        if d == "north" {
+            return north[self.room]
+        }
+        if d == "south" {
+            return south[self.room]
+        }
+        if d == "east" {
+            return east[self.room]
+        }
+        if d == "west" {
+            return west[self.room]
+        }
+        return -1
+    }
+
+    fn move_to(mut self, dest: Int) -> Empty {
+        self.room = dest
+        self.seen.add(dest)
+    }
+
+    fn take(mut self, item: String) -> Bool {
+        if self.inventory.contains(item) {
+            return false
+        }
+        self.inventory.add(item)
+        return true
+    }
+
+    fn has(self, item: String) -> Bool {
+        return self.inventory.contains(item)
+    }
+
+    requires self.room == 3
+    fn attack(mut self) -> Bool {
+        let mut rounds = 0
+        while rounds < 20 && self.guard_hp > 0 && self.hp > 0 {
+            self.guard_hp = self.guard_hp - rand_int(1, self.atk + 1)
+            if self.guard_hp > 0 {
+                self.hp = self.hp - rand_int(1, 4)
+            }
+            rounds = rounds + 1
+        }
+        return self.guard_hp <= 0
+    }
+}
+
+struct Dungeon {}
+
+impl Dungeon {
+    fn run(self) -> Int {
+        rand_seed(2026)
+
+        let names = ["Entrance", "Hall", "Armory", "Guard Room", "Treasure Room"]
+        let items = ["", "", "sword", "", "gate"]
+        let north = [1, 2, -1, 4, -1]
+        let south = [-1, 0, 1, -1, 3]
+        let east = [-1, 3, -1, -1, -1]
+        let west = [-1, -1, -1, 1, -1]
+
+        let inv = Set[String] { data: {} }
+        let seen = Set[Int] { data: {} }
+        let hist = Stack[String] { items: [] }
+        let mut g = Game { hp: 30, atk: 4, room: 0, guard_hp: 8, gold: 0, inventory: inv, seen: seen, history: hist }
+        g.move_to(0)
+        let mut gate = Gate { looted: false }
+
+        let mut i = 1
+        while i < argc() {
+            let cmd = arg(i).trim().to_lower()
+            g.history.push(cmd)
+            let parts = cmd.split(" ")
+            let verb = parts[0]
+
+            match verb {
+                "look" => {
+                    println("[" + names[g.room] + "] " + items[g.room])
+                }
+                "go" => {
+                    if parts.length() < 2 {
+                        println("go where?")
+                    } else {
+                        let dest = g.dir(parts[1], north, south, east, west)
+                        if dest < 0 {
+                            println("cannot go " + parts[1])
+                        } else {
+                            g.move_to(dest)
+                            println("enter " + names[dest])
+                        }
+                    }
+                }
+                "take" => {
+                    let it = items[g.room]
+                    if it == "" {
+                        println("nothing here")
+                    } else {
+                        if g.take(it) {
+                            println("took " + it)
+                        } else {
+                            println("already have " + it)
+                        }
+                    }
+                }
+                "attack" => {
+                    if g.room != 3 {
+                        println("nothing to fight")
+                    } else {
+                        if g.attack() {
+                            println("the guard falls")
+                        } else {
+                            println("the guard still stands")
+                        }
+                    }
+                }
+                "open" => {
+                    if g.room != 4 {
+                        println("no gate here")
+                    } else {
+                        if gate.unlock(g.has("sword")) {
+                            g.gold = g.gold + gate.loot()
+                            println("the gate opens")
+                        } else {
+                            println("the gate is locked")
+                        }
+                    }
+                }
+                _ => {
+                    println("unknown: " + cmd)
+                }
+            }
+            i = i + 1
+        }
+
+        let save = "gold=" + str(g.gold) + " hp=" + str(g.hp) + " rooms=" + str(g.seen.len()) + " steps=" + str(g.history.len())
+        match write_file("dungeon_save.txt", save) {
+            ok(n) => { println("saved " + str(n) + " bytes") }
+            err(e) => { println("save failed: " + e) }
+        }
+        match read_file("dungeon_save.txt") {
+            ok(text) => { println(text) }
+            err(e) => { println("read failed: " + e) }
+        }
+        println("dungeon done")
+        return 0
+    }
+}

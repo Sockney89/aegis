@@ -94,3 +94,30 @@ read the counts map, and index assignment targets are not yet supported, so
 `order_by_count` is an explicit selection-sort over first-seen words
 (`taken: Map[String, Bool]` guards extraction). The app reads via
 `self.counts[w]` and appends into fresh lists — no index writes required.
+
+# Flagship: the dungeon adventure
+
+`examples/dungeon.aegis` is the stress test for the standard library added in
+M1–M5: a deterministic, argv-driven text adventure. The e2e gate splices it
+after `stdlib/mathstr.aegis`, `stdlib/stack.aegis` and `stdlib/set.aegis`, then
+runs a fixed command script:
+
+```text
+compiler <stdlib...> examples/dungeon.aegis --main Dungeon::run --emit-exe dungeon.exe
+dungeon.exe "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look"
+```
+
+A single run exercises a native **state machine** (the treasure gate,
+`Gate @ GateState::Locked` → `Unlocked`), **contracts**
+(`requires self.room == 3` on `attack`), `Map`/`List` builtins, the
+`Stack`/`Set` seed collections (the action history is a `Stack[String]`, visited
+rooms a `Set[Int]`), **string parsing** (`trim` / `to_lower` / `split`), seeded
+**randomness** (combat), and **file IO** (the run summary is written and read
+back). The transcript ends `gold=100 hp=26 rooms=5 steps=9`.
+
+Writing it pinned three language limits worth knowing:
+
+- there is no `else if`; command dispatch is a `match` on the verb string,
+- struct literals must be single-line (statements are newline-terminated),
+- a nested struct literal is not accepted in a field initializer — build
+  `Set`/`Stack` values in locals first, then pass them into the literal.
