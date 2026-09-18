@@ -1,6 +1,6 @@
 /compiler/target
 /.aegis/
-/compiler/aegis_failed.ll
+aegis_failed.ll
 /examples/apps/wordfreq/*.exe
 /compiler/src/bin/*.o
 /compiler/.cargo/config.toml

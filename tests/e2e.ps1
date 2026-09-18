@@ -272,6 +272,16 @@ foreach ($case in @(
     if ($out -ne $case[1]) { throw "calc.exe '$($case[0])' -> '$out' (want $($case[1]))" }
 }
 
+# --- struct arguments passed by value (pointee-pointer ABI) ---
+$saSuite = Join-Path $root "tests\e2e\struct_arg_suite.aegis"
+$saExe = Join-Path $tmp "structarg.exe"
+Remove-Item $saExe -ErrorAction SilentlyContinue
+& $compiler $saSuite --main Suite::run --emit-exe $saExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (struct_arg_suite.aegis) failed" }
+$saOut = & $saExe
+if ($LASTEXITCODE -ne 0) { throw "structarg.exe failed with exit $LASTEXITCODE" }
+if (($saOut -join ",") -ne "struct arg suite OK") { throw "structarg.exe unexpected output: $saOut" }
+
 # --- L3c stdlib: string split/join/trim builtins + an Aegis Stack collection ---
 
 # (a) string builtins self-test (no external deps): split/join/trim

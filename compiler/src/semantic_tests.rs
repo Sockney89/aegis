@@ -789,6 +789,13 @@ fn rejects_impl_on_non_struct_non_builtin_target() {
 }
 
 #[test]
+fn accepts_str_alias_for_string() {
+    let src = "struct S { mut s: Str }\nimpl S { fn f(self) -> Int { return self.s.length() } }\n";
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "`Str` must alias `String`: {:?}", diags);
+}
+
+#[test]
 fn accepts_stdlib_string_builtins() {
     let src = r#"
 struct S { }

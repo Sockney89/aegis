@@ -1,0 +1,25 @@
+// Regression: a struct passed by value as a method argument. The callee's
+// parameter is declared as a pointee pointer, so the call site must box the
+// value (previously it passed the struct by value, failing LLVM verification).
+
+struct Point { mut x: Int, mut y: Int }
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn add(self, p: Point, k: Int) -> Int {
+        return p.x + p.y + k
+    }
+
+    fn run(self) -> Int {
+        let p = Point { x: 3, y: 4 }
+        self.expect(self.add(p, 5) == 12)
+        self.expect(self.add(Point { x: 1, y: 2 }, 0) == 3)
+        println("struct arg suite OK")
+        return 0
+    }
+}

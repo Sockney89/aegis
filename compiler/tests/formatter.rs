@@ -90,6 +90,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("compiler/testdata/broken/emit_arity.aegis", false),
         ("examples/dungeon.aegis", false),
         ("examples/calc.aegis", true),
+        ("tests/e2e/struct_arg_suite.aegis", true),
         ("tests/e2e/coll_suite.aegis", true),
         ("tests/e2e/collbad.aegis", false),
         ("tests/e2e/io_suite.aegis", true),

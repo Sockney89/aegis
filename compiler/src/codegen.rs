@@ -376,7 +376,7 @@ block_terminated: false,
                 "Int" => RType::Int,
                 "Float" => RType::Float,
                 "Bool" => RType::Bool,
-                "String" => RType::Str,
+                "String" | "Str" => RType::Str,
                 "Empty" => RType::Empty,
                 "Error" => RType::Error,
                 other => RType::Named(other.to_string()),
@@ -4703,6 +4703,13 @@ block_terminated: false,
                 let slot = self.entry_alloca(trait_ref_ty, "trait.arg")?;
                 self.builder.build_store(slot, v.0).map_err(|e| e.to_string())?;
                 call_args.push(slot.into());
+            } else if let RType::Named(_) = &v.1 {
+                // A struct argument crosses as a pointee pointer (the declared
+                // parameter is `ptr`); box a temporary so literals and other
+                // non-lvalue values match the signature.
+                let slot = self.entry_alloca(self.basic_ty(&v.1)?, "struct.arg")?;
+                self.builder.build_store(slot, v.0).map_err(|e| e.to_string())?;
+                call_args.push(slot.into());
             } else {
                 call_args.push(v.0.into());
             }
@@ -5954,7 +5961,7 @@ fn builtin_impl_rt(name: &str) -> Option<RType> {
     match name {
         "Int" => Some(RType::Int),
         "Float" => Some(RType::Float),
-        "String" => Some(RType::Str),
+        "String" | "Str" => Some(RType::Str),
         _ => None,
     }
 }

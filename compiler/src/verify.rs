@@ -210,7 +210,7 @@ impl<'a> Verifier<'a> {
                 "Int" => AbsValue::Range(i64::MIN, i64::MAX),
                 "Float" => AbsValue::Top,
                 "Bool" => AbsValue::Bool(true), // Unknown bool
-                "String" => AbsValue::Str,
+                "String" | "Str" => AbsValue::Str,
                 _ => AbsValue::Top,
             },
             _ => AbsValue::Top,

@@ -296,6 +296,16 @@ check_calc "-2^2" "-4"
 check_calc "10 / 4" "2.5"
 echo "ok: calc example"
 
+# --- struct arguments passed by value (pointee-pointer ABI) ---
+
+saSuite="$root/tests/e2e/struct_arg_suite.aegis"
+saExe="$tmp/structarg"
+rm -f "$saExe"
+run_ok compile-structarg "$compiler" "$saSuite" --main Suite::run --emit-exe "$saExe"
+run_ok run-structarg "$saExe"
+[ "$(out_of run-structarg)" = "struct arg suite OK" ] || die "structarg unexpected output: $(out_of run-structarg)"
+echo "ok: struct arg suite"
+
 # --- L3c stdlib: string split/join/trim + Stack ---
 
 strSuite="$root/tests/e2e/strutils_suite.aegis"

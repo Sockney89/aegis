@@ -55,7 +55,7 @@ impl RType {
                 "Int" => RType::Int,
                 "Float" => RType::Float,
                 "Bool" => RType::Bool,
-                "String" => RType::Str,
+                "String" | "Str" => RType::Str,
                 "Empty" => RType::Empty,
                 "Error" => RType::Error,
                 "Any" => RType::Any,
@@ -2606,7 +2606,7 @@ fn builtin_impl_rt(name: &str) -> Option<RType> {
     match name {
         "Int" => Some(RType::Int),
         "Float" => Some(RType::Float),
-        "String" => Some(RType::Str),
+        "String" | "Str" => Some(RType::Str),
         _ => None,
     }
 }

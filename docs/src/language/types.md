@@ -9,13 +9,16 @@ Primitives are single-slot machine values on the stack.
 | `Int` | `42` | 64-bit signed |
 | `Float` | `3.5` | f64 |
 | `Bool` | `true` | |
-| `Str` | `"hi"` | ARC-copyable, `+` concatenates |
+| `Str` | `"hi"` | ARC-copyable, `+` concatenates; `String` is a synonym |
 | `Empty` | - | unit type, used for side-effecting methods |
 | `List[T]` | `[1, 2, 3]` | runtime-allocated buffer, ARC reference counted |
 | `Map[K, V]` | `{ "a": 1 }` | keyed buffer |
 | `Func(params -> result)` | `\|x: Int\| x + 1` | closure, capture-by-value |
 | `Option[T]` | `some(5)` / `none` | sum type |
 | `Result[T, E]` | `ok` / `err(e)` | sum type |
+
+`String` and `Str` name the same type; both spellings are accepted in type
+annotations (`List[Str]` and `List[String]` are identical).
 
 ## Container ABI
 
