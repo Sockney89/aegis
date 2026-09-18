@@ -33,12 +33,18 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** `main` returning `Result` directly; `while`/ranges partially done — see above;
-closures/first-class functions; traits; user generics; module visibility/privacy;
-numeric widths beyond i64/f64; concurrency beyond the single event queue.
+**Not yet:** `main` returning `Result` directly (CLIs use `return <int>`); numeric
+widths beyond i64/f64; user-defined sum types / enums (only `Option`/`Result`/`state`
+are variant types) with exhaustive `match`; container-capturing / nested closures
+(scalar captures only); an iteration protocol (`loop (k, v) in map`, user iterables);
+multi-line struct/collection literals; format specifiers (`"{x:.3f}"`). Closures,
+traits, generics and module visibility are **done** (see L3/L4); concurrency beyond
+the single cooperative event queue remains a non-goal for now.
 
-**Ceiling:** observable, contract-checked state-machine/event programs that build and
-run with one command — but still no polymorphism, closures, or a real stdlib.
+**Ceiling:** contract-checked, state-machine/event programs with generics, traits
+(static + object dispatch), closures, modules and a growing Aegis stdlib, built and
+run with one command — the remaining depth is sum types, richer patterns, and
+capture/iteration/formatting ergonomics (see L6-L9).
 
 ---
 
@@ -337,6 +343,67 @@ The small-language features users hit within minutes of real use.
       and reports errors with source locations. Demo in `tests/e2e/verify_suite.aegis`
       and negative in `verifybad.aegis`.
 - Gate: two interleaving pipelines remain deterministic and streamable
+
+## L6 - Ergonomics & Formatting
+
+Polish that compounds across every program and every agent turn. No new runtime
+concepts: parser + stdlib only.
+
+- [ ] Multi-line struct and collection literals: allow newlines inside a literal's
+      `{ ... }` / `[ ... ]` (disambiguated from blocks via `parse_head_expr`). Today
+      every literal must be single-line, which every non-trivial program fights.
+- [ ] Format specifiers: `"{x:.3f}"` (width / precision / alignment) in the existing
+      interpolation node, plus `Float.format(digits)` and `Int.pad(width)`. `str(Float)`
+      is `%g`, so fixed-decimal output currently needs manual scale/round/`pad_left`
+      (see the stats exercise).
+- [ ] `main` returning `Result[Empty, E]` and an explicit non-zero exit-code path.
+- [ ] `**` power sugar (there is no `^`); lowers to `Float.pow` / `Int.pow`.
+- Gate: a formatting-heavy CLI (e.g. a report tool) is written without manual digit
+      padding and without single-line literal contortions.
+
+## L7 - Sum Types & Pattern Depth
+
+The largest missing abstraction: first-class enumerated types with payloads.
+
+- [ ] `enum Shape { Circle(Float), Rect(Float, Float), Empty }` — user sum types with
+      per-variant payloads, values on the same slot-encoded ABI as `Result`/`Option`,
+      stored/monomorphized like structs.
+- [ ] Exhaustive `match` over enum variants with payload bindings, plus a
+      non-exhaustive-match diagnostic (new depth: the compiler proves coverage).
+- [ ] Pattern depth: nested patterns (`Circle(r)` inside another variant), guards
+      (`pat if cond =>`), range patterns (`0..10`), and bindings in `|` alternatives.
+- Gate: a JSON parser / mini interpreter models its AST as enums and evaluates it with
+      an exhaustive `match`.
+
+## L8 - Iteration & Capture
+
+Make data code idiomatic instead of loop-and-index.
+
+- [ ] Container-capturing closures: closures may capture `List`/`Map`/`String`
+      (ARC retain/release on capture) — unlocks `sort` comparators and HOFs that read
+      captured data.
+- [ ] Nested closures.
+- [ ] Iteration protocol: `loop (k, v) in map`, `enumerate()` / `zip`, and a user-type
+      iteration protocol (an `Iterator`/`Next` trait) so any type can be looped.
+- Gate: a filter -> map -> fold pipeline over a captured map with no index
+      bookkeeping.
+
+## L9 - Numeric Widths & Casts
+
+- [ ] Sized integers/floats: `i8/i16/i32/u8/u16/u32/u64/f32` with explicit overflow
+      semantics (wrap or checked) and explicit conversion (`as` or `to_i32()` et al.).
+- [ ] Keep i64/f64 the default; widths are opt-in for systems/FFI/interop.
+- Gate: an FFI binding with a C function taking `uint32_t` is expressed without a
+      widening shim.
+
+## M7 - Data Packages (stdlib continuation)
+
+- [ ] JSON: parse + serialize (pure Aegis over `String`/`Map`/`List`).
+- [ ] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
+      iteration sugar (pairs with L8).
+- [ ] String/format module (pairs with L6), CSV/table, and file/dir listing.
+- [ ] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
+- Gate: a JSON config file is read, queried and rewritten in Aegis end to end.
 
 ## Non-goals (identity guardrails)
 

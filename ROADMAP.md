@@ -154,6 +154,27 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [ ] **Privacy/trust**: source leaves the machine only at the premium boundary (repair snapshot, not per-keystroke deltas); offline degrades to fully-local compile.
 - Gate: only start when Phase 4 (repair loop) proves the differentiated value beyond raw codegen.
 
+### S8 - Session continuity (planned)
+
+- [ ] Keep or reopen sessions across a successful EoS so a one-item fix does not
+      require a full re-stream. Today a successful `eos` closes the stream; the
+      measured cost of a post-build edit was a complete re-stream (~2x build tokens
+      in the run-3 exercise).
+- [ ] Either a `reopen`/`reset` verb that keeps the ingested items and lets a changed
+      item be re-streamed in place, or a mode where `eos` can be repeated idempotently.
+- [ ] Wire it through `aegis-mcp` (`create_session`/`stream_source`/`eos`) and
+      `aegis-daemon`; the S3 wire chunks and S5 symbol table stay the source of truth
+      so streaming never forks.
+- Gate: a post-`eos` one-item edit recompiles without re-streaming the whole program.
+
+### S9 - Link ergonomics (planned)
+
+- [ ] Let `--emit-exe` accept `.aegis` sources together with object/archive inputs, so
+      the extern/FFI path is one command (today mixing sources with objects is a usage
+      error; run-1 needed a manual two-stage link).
+- Gate: a program with an `extern "C"` binding builds and links in a single compiler
+      invocation.
+
 ## Open Decisions
 
 - Q1 Wire format: JSON AST (default) vs canonical source text chunks
@@ -164,7 +185,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (51 unit + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter + 5 wal + 5 wire + 4 materialize = 84)
+- `cargo test` (unit + integration suites; currently 213 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
