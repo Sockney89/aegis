@@ -532,6 +532,19 @@ run_ok run-power "$powerExe"
 [ "$(out_of run-power)" = "power operator OK" ] || die "power unexpected output: $(out_of run-power)"
 echo "ok: power operator"
 
+# --- L6 main returning Result[Empty, E]: ok -> 0, err(n) -> n ---
+
+mrExe="$tmp/main_result"
+rm -f "$mrExe"
+cat "$root/stdlib/mathstr.aegis" "$root/tests/e2e/main_result_suite.aegis" >"$tmp/main_result_combined.aegis"
+run_ok compile-main-result "$compiler" "$tmp/main_result_combined.aegis" --emit-exe "$mrExe"
+run_ok run-main-result-ok "$mrExe" "0"
+[ "$(out_of run-main-result-ok)" = "main result OK" ] || die "main_result ok path unexpected output: $(out_of run-main-result-ok)"
+"$mrExe" "42" >/dev/null 2>&1
+code=$?
+[ "$code" -eq 42 ] || die "main_result err(42) must exit 42, got $code"
+echo "ok: main result exit codes"
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 wfLib="$root/examples/apps/wordfreq/lib.aegis"
@@ -546,4 +559,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L-app wordfreq ok)"

@@ -984,7 +984,7 @@ block_terminated: false,
 
         self.move_to(done_bb);
         let code = if let (Some(slot), true) = (res_slot, returns_result) {
-            // exit = ok ? (payload as Int) : 1
+            // exit = ok ? 0 : (err payload as Int when E is Int, else 1)
             let wty = self.ctx.struct_type(
                 &[self.ctx.bool_type().into(), i64t.into()],
                 false,
@@ -1004,11 +1004,25 @@ block_terminated: false,
                 .build_extract_value(agg, 1, "res.payload")
                 .map_err(|e| e.to_string())?
                 .into_int_value();
-            let ok_code = self
-                .builder
-                .build_int_truncate(payload, i32t, "exit_ok")
-                .map_err(|e| e.to_string())?;
-            let err_code = i32t.const_int(1, false);
+            // ok carries no exit code for Result[Empty, _]: exit 0. When the
+            // error payload is an Int, it IS the exit code (err(42) -> 42);
+            // any other payload (String, ...) falls back to 1.
+            let ok_code = match &ret_rt {
+                Some(RType::Result(ok_ty, _)) if matches!(**ok_ty, RType::Empty) => {
+                    i32t.const_zero()
+                }
+                _ => self
+                    .builder
+                    .build_int_truncate(payload, i32t, "exit_ok")
+                    .map_err(|e| e.to_string())?,
+            };
+            let err_code = match &ret_rt {
+                Some(RType::Result(_, err_ty)) if matches!(**err_ty, RType::Int) => self
+                    .builder
+                    .build_int_truncate(payload, i32t, "exit_err")
+                    .map_err(|e| e.to_string())?,
+                _ => i32t.const_int(1, false),
+            };
             self.builder
                 .build_select(tag, ok_code, err_code, "exit")
                 .map_err(|e| e.to_string())?

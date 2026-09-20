@@ -1,0 +1,26 @@
+// L6: `main` returning `Result[Empty, E]` with an explicit exit code. The
+// generated `aegis_main` seeds the entry method, drains the event queue, then
+// maps the Result: `ok` -> exit 0, `err(n)` with an Int payload -> exit n,
+// any other error payload -> exit 1. The driver passes a code as argv[1]:
+// 0 returns ok (exit 0), any other n returns err(n) (exit n). e2e asserts the
+// observed exit code, proving the explicit non-zero exit-code path.
+
+struct Suite {}
+
+impl Suite {
+    fn main(self) -> Result[Empty, Int] {
+        let code = arg(1).to_int()
+        match code {
+            ok(n) => {
+                if n == 0 {
+                    println("main result OK")
+                    return ok
+                }
+                return err(n)
+            }
+            err(e) => {
+                return err(2)
+            }
+        }
+    }
+}

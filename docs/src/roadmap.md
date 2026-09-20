@@ -49,8 +49,8 @@ verification (`--verify`).
 ## L6-L9 - Surface & depth
 
 - **L6** ergonomics & formatting: **multi-line struct/collection literals (done, L6a)**,
-  **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, `main -> Result`,
-  **`**` power sugar (done, desugars to `.pow()`)**.
+  **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, **`main -> Result[Empty, E]`
+  with explicit exit codes (done)**, **`**` power sugar (done, desugars to `.pow()`)**.
 - **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
   guards/nested patterns.
 - **L8** iteration & capture: container-capturing and nested closures; an iteration

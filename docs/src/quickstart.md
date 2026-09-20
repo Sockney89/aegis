@@ -44,10 +44,14 @@ to control it. `--emit-obj` emits an object file, `--emit-ll` prints the LLVM
 IR, and `--fmt` prints the canonical formatted source.
 
 The entry point defaults to the method named `main` (an `impl X { fn main(self) }`)
-and can be overridden with `--main X::y`. There is no `args: List[String]`
-parameter — programs read `argc()` and `arg(i)`, where `arg(0)` is the program
-path and real arguments start at `arg(1)` (see
-[wordfreq CLI](examples.md) for a full argv-driven program).
+and can be overridden with `--main X::y`. `main` may return `Int` (the exit
+code), nothing (exit 0), or `Result[Empty, E]`: `return ok` exits 0, and
+`return err(n)` exits with `n` when the error payload is an `Int` (any other
+payload exits 1), giving CLIs an explicit non-zero exit-code path with `?`
+propagation. There is no `args: List[String]` parameter — programs read
+`argc()` and `arg(i)`, where `arg(0)` is the program path and real arguments
+start at `arg(1)` (see [wordfreq CLI](examples.md) for a full argv-driven
+program).
 
 ## Tests
 

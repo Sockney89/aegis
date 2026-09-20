@@ -33,13 +33,13 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** `main` returning `Result` directly (CLIs use `return <int>`); numeric
-widths beyond i64/f64; user-defined sum types / enums (only `Option`/`Result`/`state`
-are variant types) with exhaustive `match`; container-capturing / nested closures
-(scalar captures only); an iteration protocol (`loop (k, v) in map`, user iterables).
-Closures, traits, generics, module visibility, multi-line literals and format
-specifiers are **done** (see L3/L4/L6); concurrency beyond
-the single cooperative event queue remains a non-goal for now.
+**Not yet:** numeric widths beyond i64/f64; user-defined sum types / enums (only
+`Option`/`Result`/`state` are variant types) with exhaustive `match`;
+container-capturing / nested closures (scalar captures only); an iteration
+protocol (`loop (k, v) in map`, user iterables).
+Closures, traits, generics, module visibility, multi-line literals, format
+specifiers, `**` and Result-returning `main` are **done** (see L3/L4/L6);
+concurrency beyond the single cooperative event queue remains a non-goal for now.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -386,7 +386,18 @@ concepts: parser + stdlib only.
       (self-checked, prints "format specifiers OK") + negative `fmtbad.aegis`,
       wired into both e2e gates, parser + semantic unit tests, and a clean
       formatter round-trip sample.
-- [ ] `main` returning `Result[Empty, E]` and an explicit non-zero exit-code path.
+- [x] `main` returning `Result[Empty, E]` and an explicit non-zero exit-code path.
+      — DONE (L6): a `main` (explicit `--main` or the default entry) may return
+      `Result[Empty, E]`; the generated `aegis_main` maps `ok` to exit 0 and
+      `err` to the payload when `E` is `Int` (`return err(42)` exits 42) or to
+      `1` for any other error payload (String, ...). `?` propagates through the
+      Result-returning main, so CLI failures can short-circuit with a chosen
+      code. Codegen only (the sret Result entry already existed); semantic and
+      the runtime are untouched. Verified by
+      `tests/e2e/main_result_suite.aegis` (default-entry `fn main(self) ->
+      Result[Empty, Int]`, argv-driven ok/err path) wired into both e2e gates,
+      which assert the observed exit codes (0 and 42), plus a formatter
+      round-trip sample.
 - [x] `**` power sugar (there is no `^`); lowers to `Float.pow` / `Int.pow`.
       — DONE (L6): the lexer emits `**` as a `StarStar` token (still distinct
       from `*` and `*=`); the parser adds a right-associative `parse_power`
