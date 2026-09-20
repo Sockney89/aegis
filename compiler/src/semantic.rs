@@ -392,6 +392,15 @@ impl Analyzer {
         &self.trait_impls
     }
 
+    /// Return type of a method on a named struct type (L8e: iterator protocol
+    /// lookup — a `next` method returning `Option[T]` makes a type loopable).
+    pub fn method_ret(&self, struct_name: &str, method: &str) -> Option<RType> {
+        self.methods
+            .get(struct_name)
+            .and_then(|ms| ms.iter().find(|m| m.name == method))
+            .and_then(|m| m.ret_ty.clone())
+    }
+
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
         self.collect_event_handlers(program);
@@ -1173,6 +1182,38 @@ impl Analyzer {
                             match elem {
                                 RType::List(inner) => *inner,
                                 RType::Str => RType::Str,
+                                // L8e: user iteration protocol — a struct with a
+                                // `next(mut self) -> Option[T]` method can be the
+                                // iterable of `loop item in x`.
+                                RType::Named(s) => {
+                                    let next_m = self
+                                        .methods
+                                        .get(&s)
+                                        .and_then(|ms| ms.iter().find(|m| m.name == "next"));
+                                    match next_m.and_then(|m| m.ret_ty.clone()) {
+                                        Some(RType::Option(t)) => *t,
+                                        Some(other) => {
+                                            self.err_at(
+                                                "type",
+                                                format!(
+                                                    "loop item in requires next() to return Option[T], got {:?}",
+                                                    other
+                                                ),
+                                            );
+                                            RType::Any
+                                        }
+                                        None => {
+                                            self.err_at(
+                                                "type",
+                                                format!(
+                                                    "loop item in requires a List, String, or a type with a next() -> Option[T]; '{}' has no next()",
+                                                    s
+                                                ),
+                                            );
+                                            RType::Any
+                                        }
+                                    }
+                                }
                                 _ => RType::Any,
                             }
                         }

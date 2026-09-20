@@ -1,0 +1,80 @@
+// L8e: user iteration protocol — a struct with `next(mut self) -> Option[T]`
+// (declared directly or via a trait) can be the iterable of `loop item in x`.
+// The loop materializes the iterable into a mutable slot and calls `next()`
+// each iteration, binding the `some` payload to the item and exiting on `none`.
+// Self-checked: "iterator protocol OK".
+
+trait Iterable[T] {
+    fn next(mut self) -> Option[T]
+}
+
+struct Range2 {
+    mut lo: Int,
+    hi: Int,
+}
+
+impl Iterable[Int] for Range2 {
+    fn next(mut self) -> Option[Int] {
+        self.lo = self.lo + 1
+        if self.lo >= self.hi {
+            return none
+        }
+        return some(self.lo)
+    }
+}
+
+struct Words {
+    mut i: Int,
+}
+
+impl Words {
+    fn next(mut self) -> Option[String] {
+        self.i = self.i + 1
+        if self.i > 2 {
+            return none
+        }
+        return some("w" + str(self.i))
+    }
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let mut r = Range2 { lo: 0, hi: 5 }
+        let mut sum = 0
+        loop x in r {
+            sum = sum + x
+        }
+        self.expect(sum == 10)
+
+        let mut w = Words { i: 0 }
+        let mut joined = ""
+        let mut count = 0
+        loop word in w {
+            count = count + 1
+            joined = joined + word
+        }
+        self.expect(count == 2)
+        self.expect(joined == "w1w2")
+
+        let mut short = Range2 { lo: 0, hi: 1 }
+        let mut n = 0
+        loop y in short {
+            n = n + 1
+        }
+        self.expect(n == 0)
+
+        println("iterator protocol OK")
+        return 0
+    }
+}

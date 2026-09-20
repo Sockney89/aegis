@@ -1,0 +1,18 @@
+// L8 negative: looping over a type without a `next() -> Option[T]` method is a
+// type error (the user iteration protocol is opt-in).
+struct NotIter { }
+
+impl NotIter {
+    fn peek(self) -> Int { return 0 }
+}
+
+struct Bad { }
+
+impl Bad {
+    fn run(self) -> Int {
+        let n = NotIter { }
+        loop x in n {
+        }
+        return 0
+    }
+}

@@ -1955,6 +1955,19 @@ block_terminated: false,
         if matches!(iter_rt, RType::Str) {
             return self.compile_str_loop(item, iter_v, body);
         }
+        // L8e: a user type with `next(mut self) -> Option[T]` iterates by
+        // repeatedly calling `next` until it yields `none`.
+        if matches!(iter_rt, RType::Named(_)) {
+            let next_ret = match &iter_rt {
+                RType::Named(s) => self
+                    .analyzer
+                    .method_ret(&s, "next"),
+                _ => None,
+            };
+            if matches!(next_ret, Some(RType::Option(_))) {
+                return self.compile_next_loop(item, iter_v, iter_rt, body);
+            }
+        }
         let RType::List(elem_rt) = &iter_rt else {
             return Err(format!(
                 "codegen: 'loop item in' expects a list, got {}",
@@ -2077,6 +2090,111 @@ block_terminated: false,
         self.loop_stack.pop();
         self.move_to(exit);
         Ok(())
+    }
+
+    /// `loop item in x` where `x: Struct` with `next(mut self) -> Option[T]` —
+    /// the L8e user iteration protocol. The iterable is materialized into a
+    /// mutable slot, then the loop calls `next()` on it each iteration, binds
+    /// the `some` payload to `item`, and exits on `none`.
+    fn compile_next_loop(
+        &mut self,
+        item: &str,
+        iter_v: BasicValueEnum<'ctx>,
+        iter_rt: RType,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let opt_ty = match &iter_rt {
+            RType::Named(_) => {
+                let r = self.analyzer.method_ret(struct_name_of(&iter_rt), "next");
+                match r {
+                    Some(RType::Option(t)) => (*t).clone(),
+                    _ => {
+                        return Err(format!(
+                            "codegen: 'loop item in' requires a next() -> Option[T] method"
+                        ))
+                    }
+                }
+            }
+            _ => return Err(String::from("codegen: next loop needs a Named iterable")),
+        };
+        // Element slot: the Option payload decodes through the universal slot.
+        let elem_ty = self.basic_ty(&opt_ty)?;
+
+        // Materialize the iterable into a mutable local slot.
+        let it_slot = self.entry_alloca(iter_v.get_type(), "_it")?;
+        self.builder.build_store(it_slot, iter_v).map_err(|e| e.to_string())?;
+        self.define_var("_it", it_slot, iter_rt.clone(), false);
+
+        let cond_b = self.append_block("nextloop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("nextloop.body");
+        let inc_b = self.append_block("nextloop.inc");
+        let exit = self.append_block("nextloop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        // cond: opt = _it.next(); some? -> body, none -> exit
+        self.move_to(cond_b);
+        let opt_v = self.call_next("_it")?;
+        let opt_sv = opt_v.into_struct_value();
+        let flag = self
+            .builder
+            .build_extract_value(opt_sv, 0, "next.ok")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let has = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, flag, self.ctx.bool_type().const_int(1, false), "has")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(has, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        // body: item = payload
+        self.move_to(body_b);
+        let raw = self
+            .builder
+            .build_extract_value(opt_sv, 1, "next.val")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let item_v = self.from_slot64(raw.into(), &opt_ty)?;
+        let item_slot = self.entry_alloca(elem_ty, item)?;
+        self.builder.build_store(item_slot, item_v).map_err(|e| e.to_string())?;
+        self.define_var(item, item_slot, opt_ty.clone(), false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        // inc: -> cond
+        self.move_to(inc_b);
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// Emit a `name.next()` method call (L8e iterator protocol) and return the
+    /// resulting `Option[T]` struct value.
+    fn call_next(&mut self, name: &str) -> Result<BasicValueEnum<'ctx>, String> {
+        let base = crate::ast::Expr::Ident(name.to_string());
+        let (v, _rt) = self.lower_method_call(&base, "next", &[])?;
+        Ok(v)
     }
 
     /// `loop (k, v) in xs.enumerate() { body }` — walk a list's elements in
@@ -6784,6 +6902,13 @@ fn builtin_impl_rt(name: &str) -> Option<RType> {
         "Float" => Some(RType::Float),
         "String" | "Str" => Some(RType::Str),
         _ => None,
+    }
+}
+
+fn struct_name_of(rt: &RType) -> &str {
+    match rt {
+        RType::Named(s) => s,
+        _ => "",
     }
 }
 

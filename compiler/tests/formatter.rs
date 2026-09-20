@@ -108,6 +108,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/enumerate_zip_suite.aegis", true),
         ("tests/e2e/capture_suite.aegis", true),
         ("tests/e2e/nested_closure_suite.aegis", true),
+        ("tests/e2e/iterator_suite.aegis", true),
     ]
     .into_iter()
     .map(|(rel, clean)| (root.join(rel), clean))

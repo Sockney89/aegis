@@ -560,7 +560,22 @@ Make data code idiomatic instead of loop-and-index.
       `tests/e2e/enumerate_zip_suite.aegis` (int/float/string lists, zip
       truncation, empty list, self-checked "enumerate/zip OK") wired into both
       e2e gates, 6 parser/semantic unit tests, and a clean formatter round-trip
-      sample. A user-iteration trait remains open.
+      sample.
+      — DONE (L8e): the **user iteration protocol** — `loop item in x` accepts
+      any struct whose `next(mut self) -> Option[T]` method (declared directly
+      or via a trait such as `Iterable[T]`) yields the loop's items. Semantic
+      resolves the element type from `next`'s return (`loop item in requires
+      next() to return Option[T], got Int` / `'X' has no next()`); codegen
+      materializes the iterable into a mutable slot and calls `next()` each
+      iteration, binding the `some` payload to `item` and exiting on `none`
+      (a `{bool, i64}` Option wrapper: flag 1 -> body, flag 0 -> exit).
+      `break`/`continue` map onto the loop's exit/inc blocks. Works whether
+      `next` is a plain `impl S` method or a trait impl — the protocol is the
+      method shape, so any type can be looped. Verified by
+      `tests/e2e/iterator_suite.aegis` (Int range via `Iterable[Int]`, String
+      words via a plain impl, empty iterator, self-checked "iterator protocol
+      OK") + `iteratorbad.aegis` negative (no `next`), wired into both e2e
+      gates, 4 semantic unit tests, and a clean formatter round-trip sample.
 - Gate: a filter -> map -> fold pipeline over a captured map with no index
       bookkeeping.
 

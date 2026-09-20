@@ -729,6 +729,128 @@ impl S {
 }
 
 #[test]
+fn accepts_next_loop_over_user_type() {
+    let src = r#"
+struct Counter { mut n: Int }
+impl Counter {
+    fn next(mut self) -> Option[Int] {
+        self.n = self.n + 1
+        if self.n > 3 {
+            return none
+        }
+        return some(self.n)
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mut c = Counter { n: 0 }
+        let mut sum = 0
+        loop x in c {
+            sum = sum + x
+        }
+        return sum
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.is_empty(),
+        "user-type iterator loop accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_next_loop_over_trait_impl() {
+    let src = r#"
+trait Iterable[T] {
+    fn next(mut self) -> Option[T]
+}
+struct Range2 { mut lo: Int, hi: Int }
+impl Iterable[Int] for Range2 {
+    fn next(mut self) -> Option[Int] {
+        self.lo = self.lo + 1
+        if self.lo >= self.hi {
+            return none
+        }
+        return some(self.lo)
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mut r = Range2 { lo: 0, hi: 4 }
+        let mut sum = 0
+        loop x in r {
+            sum = sum + x
+        }
+        return sum
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.is_empty(),
+        "trait-based iterator loop accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_next_loop_over_type_without_next() {
+    let src = r#"
+struct NotIter { }
+impl NotIter {
+    fn peek(self) -> Int { return 0 }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let n = NotIter { }
+        loop x in n {
+        }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("has no next()")),
+        "looping over a type without next() must fail: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_next_loop_over_non_option_next() {
+    let src = r#"
+struct BadNext { mut n: Int }
+impl BadNext {
+    fn next(mut self) -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let b = BadNext { n: 0 }
+        loop x in b {
+        }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("requires next() to return Option[T]")),
+        "looping over a next() that returns non-Option must fail: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_filter_predicate_returning_non_bool() {
     let src = r#"
 struct S { }

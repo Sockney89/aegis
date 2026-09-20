@@ -97,6 +97,41 @@ unknown methods (`no method 'enumerate' on type List(Int)`). Using them over a
 non-list is a type error (`enumerate() requires a List`, `zip() requires two
 Lists`).
 
+### User iteration protocol (L8e)
+
+Any struct with a `next(mut self) -> Option[T]` method can be the iterable of
+`loop item in x`. The method shape is the protocol, whether `next` is declared
+directly or via a trait:
+
+```aegis
+struct Range2 {
+    mut lo: Int,
+    hi: Int,
+}
+
+impl Range2 {
+    fn next(mut self) -> Option[Int] {
+        self.lo = self.lo + 1
+        if self.lo >= self.hi {
+            return none
+        }
+        return some(self.lo)
+    }
+}
+
+let mut r = Range2 { lo: 0, hi: 4 }
+let mut total = 0
+loop x in r {
+    total = total + x
+}
+```
+
+The loop materializes the iterable into a mutable slot and calls `next()` each
+iteration, binding the `some` payload to the item and exiting on `none`.
+`break`/`continue` work normally. Iterating a type without `next` is a type
+error (`loop item in requires a List, String, or a type with a next() ->
+Option[T]`).
+
 ## match
 
 Sum types destructure with `match`. Every arm is `pattern => { ... }` — the
