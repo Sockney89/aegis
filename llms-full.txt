@@ -1833,7 +1833,7 @@ the report and whose `isError` is `true`.
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot |
-| `link_object` | `compiler <object> --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace |
+| `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
 | `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed); with `session_id`, a relative `exe` resolves against the workspace and runs there |
 | `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
 | `close_session` | drop the session |
@@ -1842,8 +1842,11 @@ A session behaves exactly like a daemon connection: streaming a chunk that
 references a missing symbol returns a live `stream` report with a warning that
 clears the moment the defining chunk arrives; `eos` with unresolved references
 returns `"ok": false` and keeps the session open so the fix can be streamed and
-the stream re-closed. `link_object` emits the executable with the same batch
-linking path as the CLI (`compiler app.o --emit-exe app.exe`). Without
+the stream re-closed. Generic structs/methods are monomorphized at `eos`
+(matching the batch pipeline), so `Box[Int]` streamed over MCP resolves
+correctly. `link_object` emits the executable with the same batch
+linking path as the CLI (`compiler app.o --emit-exe app.exe`); extra `.c` FFI
+sources are passed to the linker and compiled with the runtime. Without
 `create_session`'s `main`, the object has no `aegis_main` and will not link.
 
 `stream_source` accepts raw Aegis for a single top-level item

@@ -538,7 +538,7 @@ fn walk_expr(
         }
         Expr::StructInit(name, fields) => {
             out.push(RefSite {
-                reference: SymRef::Type(name.clone()),
+                reference: SymRef::Type(generic_base(name).to_string()),
                 line: pos.0,
                 col: pos.1,
                 node,

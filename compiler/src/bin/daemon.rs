@@ -186,6 +186,10 @@ impl Session {
             }
             Ok(program) => {
                 self.phase = Phase::Done;
+                // L4: monomorphize generic structs/methods before semantic
+                // analysis (matches the batch pipeline). Without this the
+                // streaming path leaves `Box[Int]` unresolved.
+                let program = monomorphize::monomorphize(&program);
                 let ok = finish_analysis(
                     &program,
                     self.main_spec.as_deref(),

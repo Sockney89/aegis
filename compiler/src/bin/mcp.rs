@@ -167,6 +167,10 @@ impl Session {
             Ok(program) => {
                 self.phase = Phase::Done;
                 let mut reports: Vec<String> = Vec::new();
+                // L4: generic structs/methods are expanded before semantic
+                // analysis (matches the batch pipeline in main.rs). Without
+                // this the streaming/MCP path leaves `Box[Int]` unresolved.
+                let program = monomorphize::monomorphize(&program);
                 let ok = finish_analysis(
                     &program,
                     self.main_spec.as_deref(),
@@ -456,12 +460,29 @@ impl Tools {
                 true,
             );
         }
-        let out = match process::Command::new(&self.compiler_exe)
-            .arg(&obj)
-            .arg("--emit-exe")
-            .arg(&exe)
-            .output()
-        {
+        // Optional extra C sources (e.g. an FFI helper) compiled by clang
+        // alongside the object — the batch `--emit-exe` recipe already accepts
+        // `.c` inputs in `run_link`. Each resolves against the session
+        // workspace when relative, and must exist.
+        let mut extras: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(sources) = a.get("sources").and_then(|v| v.as_array()) {
+            for s in sources {
+                if let Some(s) = s.as_str() {
+                    let p = self.resolve_path_str(a, s);
+                    if !p.exists() {
+                        return (err_text(&format!("source not found: {}", p.display())), true);
+                    }
+                    extras.push(p);
+                }
+            }
+        }
+        let mut cmd = process::Command::new(&self.compiler_exe);
+        cmd.arg(&obj);
+        for e in &extras {
+            cmd.arg(e);
+        }
+        cmd.arg("--emit-exe").arg(&exe);
+        let out = match cmd.output() {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
         };
@@ -543,6 +564,29 @@ impl Tools {
             }
         }
         Some(p)
+    }
+
+    /// Resolve a bare path string (already validated to exist) against the
+    /// session workspace when relative — used for extra C FFI sources passed
+    /// to `link_object`. Prefers the explicit `session_id`, else the first
+    /// session that declares a workspace.
+    fn resolve_path_str(&self, a: &serde_json::Map<String, serde_json::Value>, raw: &str) -> PathBuf {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            return p;
+        }
+        let ws = if let Some(sid) = a.get("session_id").and_then(|v| v.as_str()) {
+            self.sessions.get(sid).and_then(|s| s.workspace.as_ref())
+        } else {
+            self.sessions
+                .values()
+                .find(|s| s.workspace.is_some())
+                .and_then(|s| s.workspace.as_ref())
+        };
+        if let Some(ws) = ws {
+            return ws.join(&p);
+        }
+        p
     }
 }
 
@@ -917,8 +961,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "link_object",
-            "Link a compiled object into an executable: `compiler <object> --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session).",
-            &[("object", "string"), ("exe", "string")],
+            "Link a compiled object into an executable: `compiler <object> [extra C sources] --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session). Optional `sources` is an array of .c file paths (FFI helpers) compiled by clang alongside the object and the runtime; relative paths resolve against the session workspace.",
+            &[("object", "string"), ("exe", "string"), ("sources", "string[]")],
             &["object", "exe"],
         ),
         tool(

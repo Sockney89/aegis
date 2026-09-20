@@ -212,10 +212,10 @@ fn main() {
         process::exit(1);
     }
 
-    // L4: object/archive inputs link directly (no sources to parse).
+    // L4: object/archive/C-source inputs link directly (no sources to parse).
     let obj_count = input_files.iter().filter(|f| is_binary_input(f)).count();
     if obj_count > 0 && obj_count < input_files.len() {
-        let msg = "cannot mix .aegis sources with object/archive inputs".to_string();
+        let msg = "cannot mix .aegis sources with object/archive/C inputs".to_string();
         if json_mode {
             print_report(Report {
                 ok: false,
@@ -594,16 +594,19 @@ fn run_stream(
     }
 }
 
+/// A link-mode input: a prebuilt object/archive, or a C source that clang
+/// compiles at the final link (FFI helpers). Aegis never parses these.
 fn is_binary_input(f: &str) -> bool {
     std::path::Path::new(f)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e, "o" | "obj" | "a" | "lib"))
+        .map(|e| matches!(e, "o" | "obj" | "a" | "lib" | "c"))
         .unwrap_or(false)
 }
 
-/// L4: link prebuilt object/archive inputs into an executable. No sources are
-/// parsed; only `--emit-exe` is meaningful here.
+/// L4: link prebuilt object/archive/C-source inputs into an executable. No
+/// Aegis sources are parsed; only `--emit-exe` is meaningful here. A `.c`
+/// input (an FFI helper) is compiled by clang at the link step.
 fn run_link_mode(
     json_mode: bool,
     emit_exe: &Option<String>,

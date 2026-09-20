@@ -336,6 +336,128 @@ fn mcp_full_cycle_streams_links_and_runs() {
 }
 
 // ---------------------------------------------------------------------------
+// generics resolve through the streaming EoS path (monomorphize parity)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_streaming_eos_monomorphizes_generics() {
+    let ws = temp_dir("gen");
+    let obj = ws.join("gen.o");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "gen.o",
+            "main": "App::run"
+        }
+    }));
+    let _ = &obj;
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "struct Box[T] {\n    value: T,\n}"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl Box[T] {\n    fn get(self) -> T {\n        return self.value\n    }\n}"
+    }));
+    assert!(!err, "{}", r);
+
+    let (r, err) = m.tool(5, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "struct App { }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(6, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App {\n    fn run(self) -> Int {\n        let b = Box[Int] { value: 42 }\n        return b.get()\n    }\n}"
+    }));
+    assert!(!err, "{}", r);
+
+    let (r, err) = m.tool(7, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "generic EoS must pass: {}", r);
+    assert!(obj.exists(), "object emitted after generic EoS");
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// link_object accepts extra C FFI sources
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_link_object_accepts_c_sources() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link");
+        return;
+    }
+    let ws = temp_dir("ffi");
+    let exe = ws.join("app.exe");
+    let c = ws.join("helper.c");
+    std::fs::write(&c, "#include <stdint.h>\nint64_t helper_double(int64_t x) { return x * 2; }\n").unwrap();
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "App::run"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "extern \"C\" fn helper_double(x: Int) -> Int"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "struct App { }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App {\n    fn run(self) -> Int {\n        let v = helper_double(21)\n        println(\"ffi \" + str(v))\n        return 0\n    }\n}"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(6, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "{}", r);
+
+    // Link with the extra C source; without it the symbol is undefined.
+    let (r, err) = m.tool(7, "link_object", json!({
+        "session_id": "mcp-1",
+        "object": "app.o",
+        "exe": "app.exe",
+        "sources": ["helper.c"]
+    }));
+    assert!(!err, "link with C source must succeed: {}\nhelper at {}", r, c.display());
+    assert!(exe.exists(), "executable linked");
+
+    let (r, err) = m.tool(8, "run_object", json!({"exe": "app.exe"}));
+    assert!(!err, "{}", r);
+    assert!(r.contains("ffi 42"), "FFI helper result correct: {}", r);
+    assert!(r.contains("exit 0"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // corpus paging + stdlib preload
 // ---------------------------------------------------------------------------
 
