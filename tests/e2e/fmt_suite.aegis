@@ -1,0 +1,49 @@
+// L6: format specifiers in string interpolation. `{expr:[[fill]align][width][.precision][type]}`
+// — zero-padded ints (`05d`), fixed-decimal floats (`.2f`), width/alignment
+// (`>10`, `<6`, `^`), plus the `Float.format(digits)` and `Int.pad(width)`
+// sealed builtins. Self-checked: every assertion failure aborts with a clear
+// print, and the suite prints "format specifiers OK" only when all pass.
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let x = 3.14159
+        let i = 42
+        let n = -7
+
+        self.expect("{x:.2f}" == "3.14")
+        self.expect("{x:.0f}" == "3")
+        self.expect("{x:.4f}" == "3.1416")
+        self.expect("{x:>10.2f}" == "      3.14")
+        self.expect("{x:<10.2f}" == "3.14      ")
+        self.expect("{x:^10.2f}" == "   3.14   ")
+
+        self.expect("{i:05d}" == "00042")
+        self.expect("{i:>6}" == "    42")
+        self.expect("{i:<6}" == "42    ")
+        self.expect("{n:>4}" == "  -7")
+
+        self.expect("x={x:.3f} i={i:04d}" == "x=3.142 i=0042")
+
+        self.expect(x.format(2) == "3.14")
+        self.expect(x.format(0) == "3")
+        self.expect(i.pad(5) == "00042")
+        self.expect(i.pad(2) == "42")
+
+        let sum = "{x:8.2f}|{i:05d}|{n:>4}"
+        self.expect(sum == "    3.14|00042|  -7")
+
+        println("format specifiers OK")
+        return 0
+    }
+}

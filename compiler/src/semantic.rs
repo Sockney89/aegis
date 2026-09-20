@@ -1493,7 +1493,7 @@ impl Analyzer {
             Expr::Str(_) => RType::Str,
             Expr::Interp(parts) => {
                 for part in parts {
-                    let InterpPart::Expr(hole) = part else { continue };
+                    let InterpPart::Expr(hole, spec) = part else { continue };
                     let t = self.check_expr_inner(hole, scope)?;
                     match &t {
                         RType::Int | RType::Float | RType::Bool | RType::Str => {}
@@ -1506,6 +1506,9 @@ impl Analyzer {
                                 ),
                             );
                         }
+                    }
+                    if let Some(spec) = spec {
+                        self.check_format_spec(spec, &t);
                     }
                 }
                 RType::Str
@@ -2190,6 +2193,31 @@ impl Analyzer {
                 }
                 Some(RType::Float)
             }
+            // L6: fixed-decimal formatting. Inexpressible as pure Aegis (no
+            // %.*f primitive), so a compiler builtin like floor/sqrt.
+            (RType::Float, "format") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("format digits must be an Int, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
+            // L6: Int.pad(width) zero-pads a decimal string to `width`.
+            (RType::Int, "pad") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("pad width must be an Int, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
             (RType::List(_), "length") if args.is_empty() => Some(RType::Int),
             (RType::List(_), "append") if args.len() == 1 => {
                 if let Expr::Ident(n) = base {
@@ -2343,6 +2371,46 @@ impl Analyzer {
             "type",
             format!("{} element must be {:?}, got {:?}", name, elem, at),
         );
+    }
+
+    /// L6: validate a format specifier against the interpolated value's type.
+    /// `f`/`g` need a Float, `d` an Int, `s` a String; precision needs Float.
+    fn check_format_spec(&mut self, spec: &FormatSpec, t: &RType) {
+        let ok_ty = match (spec.ty, t) {
+            (SpecType::F, RType::Float) => true,
+            (SpecType::D, RType::Int) => true,
+            (SpecType::S, RType::Str) => true,
+            // `g` (the implicit default) means `str(...)`, legal for any
+            // str()-able scalar.
+            (SpecType::G, RType::Int | RType::Float | RType::Bool | RType::Str) => true,
+            _ => false,
+        };
+        if !ok_ty {
+            self.err_at(
+                "type",
+                format!(
+                    "format spec type '{}' requires a {}, got {:?}",
+                    match spec.ty {
+                        SpecType::F => "f",
+                        SpecType::D => "d",
+                        SpecType::S => "s",
+                        SpecType::G => "g",
+                    },
+                    match spec.ty {
+                        SpecType::F | SpecType::G => "Float",
+                        SpecType::D => "Int",
+                        SpecType::S => "String",
+                    },
+                    t
+                ),
+            );
+        }
+        if spec.precision.is_some() && !matches!(t, RType::Float) {
+            self.err_at(
+                "type",
+                format!("format precision requires a Float, got {:?}", t),
+            );
+        }
     }
 
     fn check_transition(&mut self, args: &[Expr]) {

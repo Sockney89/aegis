@@ -1,0 +1,11 @@
+// L6 negative: format specifiers must match the interpolated value's type.
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let i = 42
+        let s = "{i:.2f}"
+        println(s)
+        return 0
+    }
+}

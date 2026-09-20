@@ -1039,6 +1039,67 @@ char *aegis_str_cat(const char *a, const char *b) {
     return out;
 }
 
+/* L6 format-spec helpers. `prec >= 0` -> "%.*f", `prec < 0` -> "%g". */
+char *aegis_str_fmt_float(double v, int64_t prec) {
+    char buf[64];
+    if (prec < 0) {
+        snprintf(buf, sizeof(buf), "%g", v);
+    } else {
+        snprintf(buf, sizeof(buf), "%.*f", (int)prec, v);
+    }
+    size_t n = strlen(buf) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, buf, n);
+    }
+    return out;
+}
+
+/* Pad `s` to `width` characters: fill char, align 0=left 1=right 2=center.
+   Returns a fresh buffer (never a shorter string). */
+char *aegis_str_pad(const char *s, int64_t width, int64_t fill, int64_t align) {
+    if (s == NULL) {
+        s = "";
+    }
+    size_t len = strlen(s);
+    if ((int64_t)len >= width || width < 0) {
+        char *out = (char *)malloc(len + 1);
+        if (out) {
+            memcpy(out, s, len + 1);
+        }
+        return out;
+    }
+    size_t pad = (size_t)(width - (int64_t)len);
+    size_t left = 0, right = 0;
+    if (align == 1) {
+        left = pad;
+    } else if (align == 2) {
+        left = pad / 2;
+        right = pad - left;
+    } else {
+        right = pad;
+    }
+    char *out = (char *)malloc((size_t)width + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    char *p = out;
+    memset(p, (int)(char)fill, left);
+    p += left;
+    memcpy(p, s, len);
+    p += len;
+    memset(p, (int)(char)fill, right);
+    out[(size_t)width] = '\0';
+    return out;
+}
+
+/* Pad an Int to `width` with `fill`/`align` (the interp `d`/`g` path). */
+char *aegis_str_fmt_int(int64_t v, int64_t width, int64_t fill, int64_t align) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", (long long)v);
+    return aegis_str_pad(buf, width, fill, align);
+}
+
 /* char at index i as a fresh 1-char string; empty string out of range. */
 char *aegis_str_char(const char *s, int64_t i) {
     char *out = (char *)malloc(2);

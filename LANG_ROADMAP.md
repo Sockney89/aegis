@@ -36,9 +36,9 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 **Not yet:** `main` returning `Result` directly (CLIs use `return <int>`); numeric
 widths beyond i64/f64; user-defined sum types / enums (only `Option`/`Result`/`state`
 are variant types) with exhaustive `match`; container-capturing / nested closures
-(scalar captures only); an iteration protocol (`loop (k, v) in map`, user iterables);
-multi-line struct/collection literals; format specifiers (`"{x:.3f}"`). Closures,
-traits, generics and module visibility are **done** (see L3/L4); concurrency beyond
+(scalar captures only); an iteration protocol (`loop (k, v) in map`, user iterables).
+Closures, traits, generics, module visibility, multi-line literals and format
+specifiers are **done** (see L3/L4/L6); concurrency beyond
 the single cooperative event queue remains a non-goal for now.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
@@ -349,13 +349,43 @@ The small-language features users hit within minutes of real use.
 Polish that compounds across every program and every agent turn. No new runtime
 concepts: parser + stdlib only.
 
-- [ ] Multi-line struct and collection literals: allow newlines inside a literal's
+- [x] Multi-line struct and collection literals: allow newlines inside a literal's
       `{ ... }` / `[ ... ]` (disambiguated from blocks via `parse_head_expr`). Today
       every literal must be single-line, which every non-trivial program fights.
-- [ ] Format specifiers: `"{x:.3f}"` (width / precision / alignment) in the existing
+      — DONE (L6a): the parser's list `[ ... ]`, map `{ ... }`, and struct-init
+      `Name { ... }` element loops now skip newlines (`skip_newlines`) between
+      elements, after commas, and before the closing delimiter, so literals may
+      span lines with a trailing comma. No semantic/codegen/runtime changes (the
+      AST is identical); the formatter still emits the canonical single-line
+      shape, so `format(format(x)) == format(x)` holds. Disambiguation with
+      blocks was already solved by `parse_head_expr`/`suppress_struct_init`
+      (`if flag {` never reads as a struct init). Verified by
+      `tests/e2e/multiline_lit_suite.aegis` (struct/list/map, nested multi-line
+      struct init, empty `[ ]`/`{ }`, self-checked "multi-line literals OK")
+      wired into both `tests/e2e.ps1` and `tests/e2e.sh`, 4 parser unit tests,
+      and a clean formatter round-trip sample.
+- [x] Format specifiers: `"{x:.3f}"` (width / precision / alignment) in the existing
       interpolation node, plus `Float.format(digits)` and `Int.pad(width)`. `str(Float)`
       is `%g`, so fixed-decimal output currently needs manual scale/round/`pad_left`
       (see the stats exercise).
+      — DONE (L6): an interpolation hole may carry a format specifier
+      `{expr:[[fill]align][width][.precision][type]}` — align `<`/`>`/`^`,
+      fill char, width, `.precision`, and type `f` (Float fixed)/`d` (Int
+      decimal)/`s` (String)/`g` (default, `str()`). The lexer captures the
+      spec verbatim after a top-level `:` (`FormatSpec` token; `::` paths
+      unaffected); the AST stores a structured `FormatSpec` on
+      `InterpPart::Expr` so it round-trips the S3 wire schema and formatter;
+      semantic rejects type/spec mismatches (`format spec type 'f' requires a
+      Float, got Int`, `format precision requires a Float`) and codegen lowers
+      via `aegis_str_fmt_float` (fixed `%.*f`/`%g`), `aegis_str_fmt_int`
+      (zero-padded decimals) and `aegis_str_pad` (width/align/fill). Two
+      sealed builtins close the same gap for non-interpolated values:
+      `Float.format(digits)` and `Int.pad(width)` (zero-pad) dispatch through
+      semantic `check_builtin_method` + codegen (registered in
+      `BUILTIN_METHODS`). Verified by `tests/e2e/fmt_suite.aegis`
+      (self-checked, prints "format specifiers OK") + negative `fmtbad.aegis`,
+      wired into both e2e gates, parser + semantic unit tests, and a clean
+      formatter round-trip sample.
 - [ ] `main` returning `Result[Empty, E]` and an explicit non-zero exit-code path.
 - [ ] `**` power sugar (there is no `^`); lowers to `Float.pow` / `Int.pow`.
 - Gate: a formatting-heavy CLI (e.g. a report tool) is written without manual digit

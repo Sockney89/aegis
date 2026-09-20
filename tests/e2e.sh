@@ -502,6 +502,25 @@ echo "ok: actor suite"
 
 must_not_compile bad-actor "$root/tests/e2e/bad_actor_message.aegis" --emit-obj "$tmp/badactor.o"
 
+# --- L6a multi-line literals: newlines inside struct/list/map literals ---
+
+mlExe="$tmp/multiline_lit"
+rm -f "$mlExe"
+run_ok compile-multiline-lits "$compiler" "$root/tests/e2e/multiline_lit_suite.aegis" --main Suite::run --emit-exe "$mlExe"
+run_ok run-multiline-lits "$mlExe"
+[ "$(out_of run-multiline-lits)" = "multi-line literals OK" ] || die "multiline_lit unexpected output: $(out_of run-multiline-lits)"
+echo "ok: multi-line literals"
+
+# --- L6 format specifiers: {expr:spec} in interpolation + Float.format/Int.pad ---
+
+fmtExe="$tmp/fmt"
+rm -f "$fmtExe"
+run_ok compile-fmt "$compiler" "$root/tests/e2e/fmt_suite.aegis" --main Suite::run --emit-exe "$fmtExe"
+run_ok run-fmt "$fmtExe"
+[ "$(out_of run-fmt)" = "format specifiers OK" ] || die "fmt unexpected output: $(out_of run-fmt)"
+must_not_compile fmtbad "$root/tests/e2e/fmtbad.aegis" --emit-obj "$tmp/fmtbad.o"
+echo "ok: format specifiers"
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 wfLib="$root/examples/apps/wordfreq/lib.aegis"
@@ -516,4 +535,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L-app wordfreq ok)"

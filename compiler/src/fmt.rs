@@ -395,6 +395,59 @@ fn wrap_if(cond: bool, s: &str) -> String {
     }
 }
 
+/// L6: canonical spellings for a format specifier, e.g. `.3f` -> `.3f`,
+/// `>8` -> `>8`, `05d` -> `05d`.
+fn fmt_format_spec(spec: &crate::ast::FormatSpec) -> String {
+    use crate::ast::{Align, SpecType};
+    let mut out = String::new();
+    // Zero-padding is spelled `0NN` (fill '0' + right align collapses into the
+    // width's leading zero).
+    let zero_pad = spec.fill == Some('0') && spec.align == Some(Align::Right);
+    if !zero_pad {
+        match spec.align {
+            Some(Align::Left) => {
+                if let Some(f) = spec.fill {
+                    out.push(f);
+                }
+                out.push('<');
+            }
+            Some(Align::Right) => {
+                if let Some(f) = spec.fill {
+                    out.push(f);
+                }
+                out.push('>');
+            }
+            Some(Align::Center) => {
+                if let Some(f) = spec.fill {
+                    out.push(f);
+                }
+                out.push('^');
+            }
+            None => {}
+        }
+    }
+    if let Some(w) = spec.width {
+        if zero_pad {
+            out.push_str(&format!("0{}", w));
+        } else {
+            out.push_str(&w.to_string());
+        }
+    }
+    if let Some(p) = spec.precision {
+        out.push('.');
+        out.push_str(&p.to_string());
+    }
+    // `g` is the implicit default (`str()` for Float); only explicit f/d/s
+    // are printed so the canonical form reads naturally.
+    match spec.ty {
+        SpecType::F => out.push('f'),
+        SpecType::D => out.push('d'),
+        SpecType::S => out.push('s'),
+        SpecType::G => {}
+    }
+    out
+}
+
 fn fmt_expr(e: &Expr, prec: u8) -> String {
     match e {
         Expr::Int(n) => n.to_string(),
@@ -412,9 +465,13 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             for part in parts {
                 match part {
                     InterpPart::Lit(lit) => body.push_str(&escape_string(lit)),
-                    InterpPart::Expr(hole) => {
+                    InterpPart::Expr(hole, spec) => {
                         body.push('{');
                         body.push_str(&fmt_expr(hole, 0));
+                        if let Some(spec) = spec {
+                            body.push(':');
+                            body.push_str(&fmt_format_spec(spec));
+                        }
                         body.push('}');
                     }
                 }

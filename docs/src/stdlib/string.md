@@ -25,6 +25,38 @@ hole). Interpolation is a first-class AST node (`Expr::Interp`), so it
 round-trips through the S3 wire schema (`--ast-json`) and the deterministic
 formatter (`--fmt`).
 
+### Format specifiers (L6)
+
+A hole may carry a format specifier after a `:`:
+
+```
+{expr:[[fill]align][width][.precision][type]}
+```
+
+- `align`: `<` (left), `>` (right), `^` (center). Numbers default right,
+  strings left.
+- `fill`: a single character before the align mark (e.g. `0>8`); a `0`-prefixed
+  width (`05`) is zero-padding shorthand for right-aligned numbers.
+- `width`: minimum field width in characters.
+- `.precision`: decimal places for a Float (`f`), or significant digits for `g`.
+- `type`: `f` fixed-point Float (`%f`), `d` decimal Int, `s` String, `g` the
+  general `str(Float)` form (the default).
+
+```aegis
+let x = 3.14159
+let i = 42
+"{x:.2f}"      // "3.14"
+"{x:>10.2f}"   // "      3.14"
+"{i:05d}"      // "00042"
+"{i:>6}"       // "    42"
+```
+
+The type must match the value: `"{i:.2f}"` on an `Int` is a semantic error
+(`format spec type 'f' requires a Float, got Int`). The spec is stored
+verbatim in the AST (`FormatSpec`), so it round-trips `--ast-json` and `--fmt`.
+For fixed-decimal or padded output outside interpolation, `Float.format(digits)`
+and `Int.pad(width)` are compiler builtins:
+
 ## Compiler builtins
 
 | Method | Returns | Notes |

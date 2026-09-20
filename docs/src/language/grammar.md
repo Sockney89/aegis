@@ -126,6 +126,33 @@ parameters, return type, and `let` annotations. Calling with the wrong number
 of type arguments (or none at all) errors with
 `no method '<name>' on type <Receiver>`.
 
+## Multi-line literals
+
+Struct, list and map literals may span lines. Newlines are allowed between
+elements, after commas (a trailing comma before the closing delimiter is fine),
+and right after the opening delimiter:
+
+```
+let p = Point {
+    x: 3,
+    y: 4,
+}
+let xs = [
+    1,
+    2,
+    3,
+]
+let m = {
+    "a": 1,
+    "b": 2,
+}
+```
+
+The block-vs-literal disambiguation is unaffected: `if flag { ... }` still opens
+a block (never a struct initializer), because control-flow heads are parsed with
+struct-init suppressed. The canonical formatter still prints literals on a
+single line.
+
 ## Visibility
 
 Structs and fields can be marked as `pub` (public) or left private (default):

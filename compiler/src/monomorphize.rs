@@ -218,7 +218,7 @@ impl Monomorphizer {
             Expr::Spawn(inner) => self.walk_expr(inner),
             Expr::Interp(parts) => {
                 for part in parts {
-                    if let InterpPart::Expr(hole) = part {
+                    if let InterpPart::Expr(hole, _) = part {
                         self.walk_expr(hole);
                     }
                 }
@@ -694,7 +694,7 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
         Expr::Interp(parts) => parts
             .iter_mut()
             .filter_map(|p| match p {
-                InterpPart::Expr(e) => Some(&mut *e),
+                InterpPart::Expr(e, _) => Some(&mut *e),
                 InterpPart::Lit(_) => None,
             })
             .collect(),

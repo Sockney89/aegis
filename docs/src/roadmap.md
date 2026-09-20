@@ -46,10 +46,11 @@ verification (`--verify`).
 - **M7 (planned):** data packages — JSON parse/serialize, `Deque`, richer `Map`
   keys/iteration, a string-format module, and hashing.
 
-## L6-L9 - Surface & depth (planned)
+## L6-L9 - Surface & depth
 
-- **L6** ergonomics & formatting: multi-line literals, format specifiers
-  (`"{x:.3f}"`), `main -> Result`, `**` power sugar.
+- **L6** ergonomics & formatting: **multi-line struct/collection literals (done, L6a)**,
+  **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, `main -> Result`,
+  `**` power sugar.
 - **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
   guards/nested patterns.
 - **L8** iteration & capture: container-capturing and nested closures; an iteration

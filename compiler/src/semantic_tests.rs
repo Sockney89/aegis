@@ -1415,3 +1415,43 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn interp_format_spec_type_checked() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let i = 42
+        let bad = "{i:.2f}"
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("format spec type 'f' requires a Float, got Int")),
+        "format f on Int must fail: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn interp_format_spec_accepts_float_precision() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let x = 3.5
+        let fine = "{x:.2f}"
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "float with .2f must type-check: {:?}",
+        diags
+    );
+}

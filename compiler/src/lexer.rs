@@ -414,6 +414,32 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     tokens.push(Token::new(TokenKind::RBrace, line, col, offset));
                 }
+                ':' if depth == 1 && self.peek_next() != Some(':') => {
+                    // L6: a top-level colon separates the expression from a
+                    // format specifier. Everything up to the closing `}` is
+                    // captured verbatim so `.3f`/`>8`/`05d` never tokenize as
+                    // dot+int+ident.
+                    self.advance();
+                    let mut spec = String::new();
+                    loop {
+                        let Some(sc) = self.peek() else {
+                            return Err(LexError {
+                                message: "unterminated interpolation".into(),
+                                line: self.line,
+                                col: self.col,
+                            });
+                        };
+                        if sc == '}' {
+                            break;
+                        }
+                        spec.push(sc);
+                        self.advance();
+                    }
+                    self.advance();
+                    tokens.push(Token::new(TokenKind::FormatSpec(spec), line, col, offset));
+                    tokens.push(Token::new(TokenKind::InterpEnd, line, col, offset));
+                    return Ok(());
+                }
                 '"' => {
                     return Err(LexError {
                         message: "string literals inside interpolation are not supported".into(),

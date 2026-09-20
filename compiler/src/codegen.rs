@@ -1424,6 +1424,106 @@ block_terminated: false,
         }
     }
 
+    /// L6: lower an interpolation hole that carries a format specifier. The
+    /// value is converted with the spec's type conversion, then padded to the
+    /// field width with the alignment/fill. Runtime helpers:
+    /// `aegis_str_fmt_float(double, i64 prec)`, `aegis_str_fmt_int(i64, i64
+    /// width, i64 fill, i64 align)`, `aegis_str_pad(char*, i64 width, i64
+    /// fill, i64 align)`.
+    fn lower_formatted_hole(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+        spec: &crate::ast::FormatSpec,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        use crate::ast::{Align, SpecType};
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let fill = spec.fill.unwrap_or(' ');
+        let align = match spec.align {
+            Some(Align::Left) => 0i64,
+            Some(Align::Right) => 1i64,
+            Some(Align::Center) => 2i64,
+            None => {
+                // numeric defaults to right, strings to left
+                if matches!(rt, RType::Str) {
+                    0i64
+                } else {
+                    1i64
+                }
+            }
+        };
+
+        // 1. type conversion.
+        let base: BasicValueEnum<'ctx> = match (rt, spec.ty) {
+            (RType::Float, SpecType::F | SpecType::G) => {
+                let prec = spec.precision.unwrap_or(if spec.ty == SpecType::F { 6 } else { -1 });
+                let f = self.ensure_function(
+                    "aegis_str_fmt_float",
+                    vec![self.ctx.f64_type().into(), i64t.into()],
+                    Some(ptr.into()),
+                )?;
+                let p = v.into_float_value();
+                self.builder
+                    .build_call(f, &[p.into(), i64t.const_int(prec as u64, false).into()], "fmt")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+            }
+            (RType::Int, SpecType::D | SpecType::G) => {
+                let iv = v.into_int_value();
+                let width = spec.width.unwrap_or(0);
+                let f = self.ensure_function(
+                    "aegis_str_fmt_int",
+                    vec![i64t.into(), i64t.into(), i64t.into(), i64t.into()],
+                    Some(ptr.into()),
+                )?;
+                self.builder
+                    .build_call(
+                        f,
+                        &[
+                            iv.into(),
+                            i64t.const_int(width as u64, false).into(),
+                            i64t.const_int(fill as u64, false).into(),
+                            i64t.const_int(align as u64, false).into(),
+                        ],
+                        "fmt",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+            }
+            _ => self.to_str_value(v, rt)?,
+        };
+
+        // 2. width padding for non-numeric or non-width-handled conversions.
+        if let Some(width) = spec.width {
+            if !matches!((rt, spec.ty), (RType::Int, SpecType::D | SpecType::G)) {
+                let f = self.ensure_function(
+                    "aegis_str_pad",
+                    vec![ptr.into(), i64t.into(), i64t.into(), i64t.into()],
+                    Some(ptr.into()),
+                )?;
+                let w = self.builder
+                    .build_call(
+                        f,
+                        &[
+                            base.into(),
+                            i64t.const_int(width as u64, false).into(),
+                            i64t.const_int(fill as u64, false).into(),
+                            i64t.const_int(align as u64, false).into(),
+                        ],
+                        "pad",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok(w);
+            }
+        }
+        Ok(base)
+    }
+
     fn assert_fail(&mut self, msg: &str) -> Result<(), String> {
         let msg_ptr = self.string_ptr(msg);
         self.builder
@@ -3254,7 +3354,7 @@ block_terminated: false,
                 for part in parts {
                     let piece = match part {
                         InterpPart::Lit(s) => self.string_ptr(s).into(),
-                        InterpPart::Expr(hole) => {
+                        InterpPart::Expr(hole, spec) => {
                             let (v, rt) = self.lower_expr(hole)?;
                             if !matches!(
                                 rt,
@@ -3265,7 +3365,10 @@ block_terminated: false,
                                     rt
                                 ));
                             }
-                            self.to_str_value(v, &rt)?
+                            match spec {
+                                Some(spec) => self.lower_formatted_hole(v, &rt, spec)?,
+                                None => self.to_str_value(v, &rt)?,
+                            }
                         }
                     };
                     cur = Some(match cur {
@@ -4053,6 +4156,68 @@ block_terminated: false,
                     .try_as_basic_value()
                     .unwrap_basic();
                 return Ok((r, RType::Float));
+            }
+            // L6: Float.format(digits) — fixed decimal places via %.*f.
+            (RType::Float, "format") => {
+                let fv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: format needs a digits argument"));
+                };
+                let (dv, dt) = self.lower_expr(arg)?;
+                if dt != RType::Int {
+                    return Err(format!("codegen: format digits must be an Int, got {:?}", dt));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_fmt_float",
+                    vec![self.ctx.f64_type().into(), self.ctx.i64_type().into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[fv.into(), dv.into()], "format")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
+            // L6: Int.pad(width) — zero-pad a decimal string to `width`.
+            (RType::Int, "pad") => {
+                let iv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: pad needs a width argument"));
+                };
+                let (wv, wt) = self.lower_expr(arg)?;
+                if wt != RType::Int {
+                    return Err(format!("codegen: pad width must be an Int, got {:?}", wt));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_fmt_int",
+                    vec![
+                        self.ctx.i64_type().into(),
+                        self.ctx.i64_type().into(),
+                        self.ctx.i64_type().into(),
+                        self.ctx.i64_type().into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(
+                        f,
+                        &[
+                            iv.into(),
+                            wv.into(),
+                            self.ctx.i64_type().const_int('0' as u64, false).into(),
+                            self.ctx.i64_type().const_int(1, false).into(),
+                        ],
+                        "pad",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
             }
             (RType::Str, "to_float") => {
                 let p = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;

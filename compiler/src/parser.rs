@@ -1308,6 +1308,12 @@ impl Parser {
                         TokenKind::InterpStart => {
                             self.advance();
                             let hole = self.parse_expr()?;
+                            let spec = if let TokenKind::FormatSpec(raw) = self.peek().kind.clone() {
+                                self.advance();
+                                Some(self.parse_format_spec(&raw)?)
+                            } else {
+                                None
+                            };
                             let end = self.peek().clone();
                             if end.kind != TokenKind::InterpEnd {
                                 return Err(ParseError {
@@ -1320,7 +1326,7 @@ impl Parser {
                                 });
                             }
                             self.advance();
-                            parts.push(InterpPart::Expr(hole));
+                            parts.push(InterpPart::Expr(hole, spec));
                         }
                         TokenKind::StrPart(seg) => {
                             self.advance();
@@ -1391,7 +1397,11 @@ impl Parser {
             TokenKind::LBracket => {
                 self.advance();
                 let mut items = Vec::new();
-                while !self.check(&TokenKind::RBracket) {
+                loop {
+                    self.skip_newlines();
+                    if self.check(&TokenKind::RBracket) {
+                        break;
+                    }
                     items.push(self.parse_expr()?);
                     self.advance_if(&TokenKind::Comma);
                 }
@@ -1404,7 +1414,11 @@ impl Parser {
                 // bare brace here is unambiguous.
                 self.advance();
                 let mut kvs = Vec::new();
-                while !self.check(&TokenKind::RBrace) {
+                loop {
+                    self.skip_newlines();
+                    if self.check(&TokenKind::RBrace) {
+                        break;
+                    }
                     let k = self.parse_expr()?;
                     self.expect(&TokenKind::Colon)?;
                     let v = self.parse_expr()?;
@@ -1479,7 +1493,11 @@ impl Parser {
     /// initializer (the `{` is already consumed).
     fn parse_struct_init_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut fields = Vec::new();
-        while !self.check(&TokenKind::RBrace) {
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
             let fname = self.expect_ident("field name")?;
             self.expect(&TokenKind::Colon)?;
             let fval = self.parse_expr()?;
@@ -1488,5 +1506,90 @@ impl Parser {
         }
         self.expect(&TokenKind::RBrace)?;
         Ok(fields)
+    }
+
+    /// L6: parse a format specifier `[[fill]align][width][.precision][type]`
+    /// (the raw text after `{expr:`). The lexer already captured it verbatim.
+    fn parse_format_spec(&self, raw: &str) -> Result<FormatSpec, ParseError> {
+        let s: Vec<char> = raw.trim().chars().collect();
+        let mut i = 0usize;
+        let mut fill: Option<char> = None;
+        let mut align: Option<Align> = None;
+
+        let spec_err = |msg: String| ParseError { message: msg, line: 0, col: 0 };
+
+        // Optional alignment char, or fill+align pair.
+        if i < s.len() {
+            match s[i] {
+                '<' => { align = Some(Align::Left); i += 1; }
+                '>' => { align = Some(Align::Right); i += 1; }
+                '^' => { align = Some(Align::Center); i += 1; }
+                _ => {
+                    if i + 1 < s.len() {
+                        match s[i + 1] {
+                            '<' => { fill = Some(s[i]); align = Some(Align::Left); i += 2; }
+                            '>' => { fill = Some(s[i]); align = Some(Align::Right); i += 2; }
+                            '^' => { fill = Some(s[i]); align = Some(Align::Center); i += 2; }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        // width digits (a leading '0' with more digits = zero fill)
+        let wstart = i;
+        while i < s.len() && s[i].is_ascii_digit() {
+            i += 1;
+        }
+        let width_str: String = s[wstart..i].iter().collect();
+        let zero_pad = width_str.starts_with('0') && width_str.len() > 1;
+        let width: Option<i64> = if width_str.is_empty() {
+            None
+        } else {
+            Some(width_str.parse().map_err(|_| spec_err(format!("invalid format specifier '{}'", raw.trim())))?)
+        };
+
+        // precision
+        let mut precision: Option<i64> = None;
+        if i < s.len() && s[i] == '.' {
+            i += 1;
+            let pstart = i;
+            while i < s.len() && s[i].is_ascii_digit() {
+                i += 1;
+            }
+            let prec_str: String = s[pstart..i].iter().collect();
+            precision = Some(prec_str.parse().map_err(|_| spec_err(format!("invalid format specifier '{}'", raw.trim())))?);
+        }
+
+        // type
+        let mut ty = SpecType::G;
+        if i < s.len() {
+            ty = match s[i] {
+                'f' => SpecType::F,
+                'd' => SpecType::D,
+                's' => SpecType::S,
+                'g' => SpecType::G,
+                t => {
+                    return Err(spec_err(format!(
+                        "unsupported format type '{}' in '{:?}'",
+                        t,
+                        raw.trim()
+                    )))
+                }
+            };
+            i += 1;
+        }
+        if i != s.len() {
+            return Err(spec_err(format!("invalid format specifier '{}'", raw.trim())));
+        }
+
+        if zero_pad {
+            fill = Some('0');
+            if align.is_none() {
+                align = Some(Align::Right);
+            }
+        }
+        Ok(FormatSpec { fill, align, width, precision, ty })
     }
 }

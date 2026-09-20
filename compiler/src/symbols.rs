@@ -50,6 +50,8 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "log",
     "log10",
     "exp",
+    "format",
+    "pad",
     "starts_with",
     "ends_with",
     "trim",
@@ -455,7 +457,7 @@ fn walk_expr(
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) => {}
         Expr::Interp(parts) => {
             for part in parts {
-                if let InterpPart::Expr(hole) = part {
+                if let InterpPart::Expr(hole, _) = part {
                     walk_expr(hole, receivers, pos, node, out);
                 }
             }

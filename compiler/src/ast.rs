@@ -326,8 +326,44 @@ impl MatchArm {
 pub enum InterpPart {
     /// Literal text between interpolations.
     Lit(String),
-    /// A `{expr}` interpolation hole.
-    Expr(Expr),
+    /// A `{expr}` interpolation hole, optionally with a format specifier
+    /// (`{expr:.3f}`, `{expr:>8}`, `{expr:05d}`).
+    Expr(Expr, Option<FormatSpec>),
+}
+
+/// L6: a format specifier on an interpolation hole. Grammar:
+/// `[[fill]align][width][.precision][type]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FormatSpec {
+    /// Fill character; `None` means a space (or `0` for zero-padded width).
+    pub fill: Option<char>,
+    /// Horizontal alignment. `None` = type default (left for Str, right else).
+    pub align: Option<Align>,
+    /// Minimum field width (characters).
+    pub width: Option<i64>,
+    /// Decimal places (Float `f`/`e`) or max width (Str).
+    pub precision: Option<i64>,
+    /// Conversion type.
+    pub ty: SpecType,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum SpecType {
+    /// Float fixed-point (`f`): fixed decimal places.
+    F,
+    /// Int decimal (`d`).
+    D,
+    /// String (`s`).
+    S,
+    /// General (`g`): shortest of `%e`/`%f` — the `str(Float)` default.
+    G,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,7 +496,7 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => {}
             Expr::Interp(parts) => {
                 for part in parts {
-                    if let InterpPart::Expr(hole) = part {
+                    if let InterpPart::Expr(hole, _) = part {
                         ref_expr(hole, referenced, bound);
                     }
                 }

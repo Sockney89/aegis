@@ -31,6 +31,8 @@ operation has no source-level expression:
 | `Float` | `pow(e)` | `Float` | `self` raised to `e`; `e` must be a `Float` |
 | `Float` | `sin()` / `cos()` / `tan()` | `Float` | argument in radians |
 | `Float` | `log()` / `log10()` / `exp()` | `Float` | natural / base-10 / `e^x` |
+| `Float` | `format(digits)` | `Str` | fixed-decimal (`%.*f`) with `digits` places |
+| `Int` | `pad(width)` | `Str` | zero-padded decimal, right-aligned to `width` |
 
 ```aegis
 let a = 16.0.sqrt()     // 4.0
@@ -38,7 +40,13 @@ let b = 2.75.floor()    // 2.0
 let c = 2.5.round()     // 3.0
 let d = 2.0.pow(10.0)   // 1024.0
 let e = (1.0).log()     // 0.0
+let g = 3.14159.format(2) // "3.14"
+let h = 42.pad(5)         // "00042"
 ```
+
+`format`/`pad` produce text; use them where a value must be printed with
+fixed decimals or zero-padded width (interpolation format specifiers —
+`"{x:.2f}"`, `"{i:05d}"` — cover the same need inline).
 
 Argument types are checked like any other method, so `(2.0).pow(3)` (an `Int`
 exponent) is rejected with `pow exponent must be a Float, got Int`. Use

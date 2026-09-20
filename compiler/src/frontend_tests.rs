@@ -525,3 +525,144 @@ fn lambda_free_vars_finds_captures() {
     let fv = lam.free_vars();
     assert_eq!(fv, vec!["mul".to_string()]);
 }
+
+#[test]
+fn struct_literal_spans_lines() {
+    let program = parse_source(
+        "struct Point { x: Int, y: Int }\n\
+         impl S {\n\
+             fn f(self) {\n\
+                 let p = Point {\n\
+                     x: 1,\n\
+                     y: 2,\n\
+                 }\n\
+                 let q = Point { x: 3, y: 4 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[1] else { panic!("impl") };
+    let crate::ast::Stmt::Let(a) = &imp.methods[0].body[0] else { panic!("let") };
+    let crate::ast::Expr::StructInit(_, fields) = &a.value else { panic!("struct init") };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].0, "x");
+    assert_eq!(fields[1].0, "y");
+    let crate::ast::Stmt::Let(b) = &imp.methods[0].body[1] else { panic!("let") };
+    assert!(matches!(b.value, crate::ast::Expr::StructInit(_, _)));
+}
+
+#[test]
+fn list_literal_spans_lines() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 let xs = [\n\
+                     1,\n\
+                     2,\n\
+                     3,\n\
+                 ]\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Let(ls) = &imp.methods[0].body[0] else { panic!("let") };
+    let crate::ast::Expr::List(items) = &ls.value else { panic!("list") };
+    assert_eq!(items.len(), 3);
+}
+
+#[test]
+fn map_literal_spans_lines() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 let m = {\n\
+                     \"a\": 1,\n\
+                     \"b\": 2,\n\
+                 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Let(ls) = &imp.methods[0].body[0] else { panic!("let") };
+    let crate::ast::Expr::Map(kvs) = &ls.value else { panic!("map") };
+    assert_eq!(kvs.len(), 2);
+}
+
+#[test]
+fn multiline_literal_keeps_block_disambiguation() {
+    // newlines inside literals must not make `if flag {` read as a struct init
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 let xs = [\n\
+                     1,\n\
+                 ]\n\
+                 if xs.length() > 0 { }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    assert!(matches!(imp.methods[0].body[1], crate::ast::Stmt::If(_)));
+}
+
+#[test]
+fn interp_format_spec_parses() {
+    use crate::ast::{Align, SpecType};
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 let x = 3.5\n\
+                 let s = \"{x:.2f}\"\n\
+                 let t = \"{x:>10.2f}\"\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Let(ls) = &imp.methods[0].body[1] else { panic!("let") };
+    let crate::ast::Expr::Interp(parts) = &ls.value else { panic!("interp") };
+    let crate::ast::InterpPart::Expr(_, spec) = &parts[0] else { panic!("hole") };
+    let spec = spec.as_ref().expect("format spec");
+    assert_eq!(spec.precision, Some(2));
+    assert_eq!(spec.ty, SpecType::F);
+    assert_eq!(spec.align, None);
+
+    let crate::ast::Stmt::Let(ts) = &imp.methods[0].body[2] else { panic!("let") };
+    let crate::ast::Expr::Interp(tparts) = &ts.value else { panic!("interp") };
+    let crate::ast::InterpPart::Expr(_, tspec) = &tparts[0] else { panic!("hole") };
+    let tspec = tspec.as_ref().expect("format spec");
+    assert_eq!(tspec.align, Some(Align::Right));
+    assert_eq!(tspec.width, Some(10));
+    assert_eq!(tspec.precision, Some(2));
+    assert_eq!(tspec.ty, SpecType::F);
+}
+
+#[test]
+fn interp_format_spec_zero_pad_and_type() {
+    use crate::ast::{Align, SpecType};
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 let i = 42\n\
+                 let s = \"{i:05d}\"\n\
+                 let t = \"{i:>6}\"\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Let(ls) = &imp.methods[0].body[1] else { panic!("let") };
+    let crate::ast::Expr::Interp(parts) = &ls.value else { panic!("interp") };
+    let crate::ast::InterpPart::Expr(_, spec) = &parts[0] else { panic!("hole") };
+    let spec = spec.as_ref().expect("format spec");
+    assert_eq!(spec.fill, Some('0'));
+    assert_eq!(spec.align, Some(Align::Right));
+    assert_eq!(spec.width, Some(5));
+    assert_eq!(spec.ty, SpecType::D);
+
+    let crate::ast::Stmt::Let(ts) = &imp.methods[0].body[2] else { panic!("let") };
+    let crate::ast::Expr::Interp(tparts) = &ts.value else { panic!("interp") };
+    let crate::ast::InterpPart::Expr(_, tspec) = &tparts[0] else { panic!("hole") };
+    let tspec = tspec.as_ref().expect("format spec");
+    assert_eq!(tspec.fill, None);
+    assert_eq!(tspec.align, Some(Align::Right));
+    assert_eq!(tspec.width, Some(6));
+    assert_eq!(tspec.ty, SpecType::G);
+}

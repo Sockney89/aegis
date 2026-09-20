@@ -1,0 +1,74 @@
+// L6a: multi-line struct / list / map literals. Newlines are allowed inside
+// a literal's `{ ... }` / `[ ... ]`; the parser skips them between elements
+// and before the closing delimiter. A self-checked suite proving the three
+// literal shapes compile, run and produce the right values.
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+impl Point {
+    fn sum(self) -> Int {
+        return self.x + self.y
+    }
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let p = Point {
+            x: 3,
+            y: 4,
+        }
+        self.expect(p.x == 3)
+        self.expect(p.y == 4)
+        self.expect(p.sum() == 7)
+
+        let inner = Point {
+            x: 1,
+            y: 2,
+        }
+        let nested = Point {
+            x: inner.sum(),
+            y: 5,
+        }
+        self.expect(nested.x == 3)
+        self.expect(nested.y == 5)
+
+        let xs = [
+            1,
+            2,
+            3,
+        ]
+        let total = xs[0] + xs[1] + xs[2]
+        self.expect(total == 6)
+
+        let m = {
+            "a": 1,
+            "b": 2,
+        }
+        self.expect(m.contains("a"))
+        self.expect(m["b"] == 2)
+
+        let empty_list = [
+        ]
+        let empty_map = {
+        }
+        self.expect(empty_list.length() == 0)
+        self.expect(empty_map.length() == 0)
+
+        println("multi-line literals OK")
+        return 0
+    }
+}

@@ -372,6 +372,33 @@ parameters, return type, and `let` annotations. Calling with the wrong number
 of type arguments (or none at all) errors with
 `no method '<name>' on type <Receiver>`.
 
+## Multi-line literals
+
+Struct, list and map literals may span lines. Newlines are allowed between
+elements, after commas (a trailing comma before the closing delimiter is fine),
+and right after the opening delimiter:
+
+```
+let p = Point {
+    x: 3,
+    y: 4,
+}
+let xs = [
+    1,
+    2,
+    3,
+]
+let m = {
+    "a": 1,
+    "b": 2,
+}
+```
+
+The block-vs-literal disambiguation is unaffected: `if flag { ... }` still opens
+a block (never a struct initializer), because control-flow heads are parsed with
+struct-init suppressed. The canonical formatter still prints literals on a
+single line.
+
 ## Visibility
 
 Structs and fields can be marked as `pub` (public) or left private (default):
@@ -851,6 +878,8 @@ operation has no source-level expression:
 | `Float` | `pow(e)` | `Float` | `self` raised to `e`; `e` must be a `Float` |
 | `Float` | `sin()` / `cos()` / `tan()` | `Float` | argument in radians |
 | `Float` | `log()` / `log10()` / `exp()` | `Float` | natural / base-10 / `e^x` |
+| `Float` | `format(digits)` | `Str` | fixed-decimal (`%.*f`) with `digits` places |
+| `Int` | `pad(width)` | `Str` | zero-padded decimal, right-aligned to `width` |
 
 ```aegis
 let a = 16.0.sqrt()     // 4.0
@@ -858,7 +887,13 @@ let b = 2.75.floor()    // 2.0
 let c = 2.5.round()     // 3.0
 let d = 2.0.pow(10.0)   // 1024.0
 let e = (1.0).log()     // 0.0
+let g = 3.14159.format(2) // "3.14"
+let h = 42.pad(5)         // "00042"
 ```
+
+`format`/`pad` produce text; use them where a value must be printed with
+fixed decimals or zero-padded width (interpolation format specifiers —
+`"{x:.2f}"`, `"{i:05d}"` — cover the same need inline).
 
 Argument types are checked like any other method, so `(2.0).pow(3)` (an `Int`
 exponent) is rejected with `pow exponent must be a Float, got Int`. Use
@@ -933,6 +968,38 @@ Literal braces are written `\{` and `\}` (an unescaped `{` always starts a
 hole). Interpolation is a first-class AST node (`Expr::Interp`), so it
 round-trips through the S3 wire schema (`--ast-json`) and the deterministic
 formatter (`--fmt`).
+
+### Format specifiers (L6)
+
+A hole may carry a format specifier after a `:`:
+
+```
+{expr:[[fill]align][width][.precision][type]}
+```
+
+- `align`: `<` (left), `>` (right), `^` (center). Numbers default right,
+  strings left.
+- `fill`: a single character before the align mark (e.g. `0>8`); a `0`-prefixed
+  width (`05`) is zero-padding shorthand for right-aligned numbers.
+- `width`: minimum field width in characters.
+- `.precision`: decimal places for a Float (`f`), or significant digits for `g`.
+- `type`: `f` fixed-point Float (`%f`), `d` decimal Int, `s` String, `g` the
+  general `str(Float)` form (the default).
+
+```aegis
+let x = 3.14159
+let i = 42
+"{x:.2f}"      // "3.14"
+"{x:>10.2f}"   // "      3.14"
+"{i:05d}"      // "00042"
+"{i:>6}"       // "    42"
+```
+
+The type must match the value: `"{i:.2f}"` on an `Int` is a semantic error
+(`format spec type 'f' requires a Float, got Int`). The spec is stored
+verbatim in the AST (`FormatSpec`), so it round-trips `--ast-json` and `--fmt`.
+For fixed-decimal or padded output outside interpolation, `Float.format(digits)`
+and `Int.pad(width)` are compiler builtins:
 
 ## Compiler builtins
 
@@ -1785,10 +1852,11 @@ verification (`--verify`).
 - **M7 (planned):** data packages — JSON parse/serialize, `Deque`, richer `Map`
   keys/iteration, a string-format module, and hashing.
 
-## L6-L9 - Surface & depth (planned)
+## L6-L9 - Surface & depth
 
-- **L6** ergonomics & formatting: multi-line literals, format specifiers
-  (`"{x:.3f}"`), `main -> Result`, `**` power sugar.
+- **L6** ergonomics & formatting: **multi-line struct/collection literals (done, L6a)**,
+  **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, `main -> Result`,
+  `**` power sugar.
 - **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
   guards/nested patterns.
 - **L8** iteration & capture: container-capturing and nested closures; an iteration

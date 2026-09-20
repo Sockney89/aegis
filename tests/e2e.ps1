@@ -656,6 +656,35 @@ if (($actorOut -join ",") -ne "spawned false,counter 0 + 1,counter 1 + 2,counter
 & $compiler (Join-Path $root "tests\e2e\bad_actor_message.aegis") --emit-obj (Join-Path $tmp "badactor.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bad_actor_message.aegis (plain emit of actor message) must NOT compile" }
 
+# --- L6a multi-line literals: newlines inside struct/list/map literals ---
+
+$mlExe = Join-Path $tmp "multiline_lit.exe"
+Remove-Item $mlExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\multiline_lit_suite.aegis") --main Suite::run --emit-exe $mlExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (multiline_lit_suite.aegis) failed" }
+$mlOut = & $mlExe
+if ($LASTEXITCODE -ne 0) { throw "multiline_lit.exe failed with exit $LASTEXITCODE" }
+if (($mlOut -join ",") -ne "multi-line literals OK") {
+    throw "multiline_lit.exe unexpected output: $mlOut"
+}
+
+# --- L6 format specifiers: {expr:spec} in interpolation + Float.format/Int.pad ---
+
+# (a) positive: fixed-decimal, width/alignment, zero-pad, stdlib builtins
+$fmtExe = Join-Path $tmp "fmt.exe"
+Remove-Item $fmtExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\fmt_suite.aegis") --main Suite::run --emit-exe $fmtExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (fmt_suite.aegis) failed" }
+$fmtOut = & $fmtExe
+if ($LASTEXITCODE -ne 0) { throw "fmt.exe failed with exit $LASTEXITCODE" }
+if (($fmtOut -join ",") -ne "format specifiers OK") {
+    throw "fmt.exe unexpected output: $fmtOut"
+}
+
+# (b) negative: format spec type must match the value type
+& $compiler (Join-Path $root "tests\e2e\fmtbad.aegis") --emit-obj (Join-Path $tmp "fmtbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "fmtbad.aegis (format spec on Int) must NOT compile" }
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 $wfLib = Join-Path $root "examples\apps\wordfreq\lib.aegis"
@@ -676,4 +705,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L-app wordfreq ok)"

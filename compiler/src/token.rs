@@ -43,6 +43,9 @@ pub enum TokenKind {
     InterpStart,
     /// `}` closing an interpolation expression inside a string literal.
     InterpEnd,
+    /// Format specifier inside an interpolation hole: the raw text after
+    /// `{expr:` up to the closing `}` (e.g. `.3f`, `>8`, `05d`).
+    FormatSpec(String),
     Bool(bool),
 
     // Symbols
