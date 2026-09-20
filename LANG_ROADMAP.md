@@ -40,11 +40,74 @@ protocol (`loop (k, v) in map`, user iterables).
 Closures, traits, generics, module visibility, multi-line literals, format
 specifiers, `**` and Result-returning `main` are **done** (see L3/L4/L6);
 concurrency beyond the single cooperative event queue remains a non-goal for now.
+**Interop is deliberately shallow today:** L4c extern calls cross with Int/Float/
+Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
+opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
+gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
+see above.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
 run with one command — the remaining depth is sum types, richer patterns, and
-capture/iteration/formatting ergonomics (see L6-L9).
+capture/iteration/formatting ergonomics (see L6-L9), plus first-class C interop for
+ecosystem reach (see the I-track below).
+
+---
+
+## I-track - Interop & Foreign Code (traction priority)
+
+The fastest road to adoption: a language is useful when it can reach the ecosystems
+around it. L4c gave us `extern "C" fn` over scalar/string/list/struct boundaries;
+this track makes C interop genuinely good enough for real libraries (SQLite, zlib,
+libcurl, win32, POSIX). Because Rust, Zig, C++, Go and D all speak C ABI, the same
+machinery reaches those ecosystems too (see the Rust assessment below). Each item is
+exercised by an e2e fixture linked against a real external library.
+
+- [ ] **I1 - Sized integer widths (pulls L9 forward).** `i8/i16/i32/u8/u16/u32/u64/f32`
+      with explicit conversions (`as` or `to_i32()`), so C signatures match exactly —
+      the L9 gate is already "an FFI binding with a C function taking `uint32_t`".
+- [ ] **I2 - Opaque handles.** A `Handle` type that can hold `sqlite3*`, `FILE*`,
+      `HWND` without being dereferenceable from Aegis — created only by an extern
+      return or out-param, passed back into extern calls, compared for equality.
+      Preserves the "no raw pointers / no unsafe" guardrail: the handle is opaque
+      and the C side owns memory (the `Actor[Name]` handle is the proven pattern).
+- [ ] **I3 - Out-params / address-of.** `out` (or `&`) in extern signatures so
+      `sqlite3_open(path, out db)` and `sqlite3_prepare_v2(db, sql, -1, out stmt, 0)`
+      compile: the compiler allocates a slot, passes its address, and binds the
+      callee's write into a fresh Aegis variable. This is the biggest ergonomic
+      unlock for C APIs — every handle-creating function is an out-param.
+- [ ] **I4 - C-string marshaling.** Automatic `Str` ↔ `char*` at the boundary:
+      `aegis_str_cstr` (NUL-terminated copy on the way out) and
+      `aegis_str_from_cstr` (scan + copy on the way in, declared `-> Str`), so
+      `sqlite3_exec(db, sql, 0, 0, out errmsg)` needs no shim and `errmsg` reads
+      back as an Aegis `Str`.
+- [ ] **I5 - Function-pointer params / callbacks.** Extern signatures may accept a C
+      function pointer; an Aegis method or closure marshals to a `(i64 env, ...)`
+      trampoline (reusing the L3 closure ABI). Enables `sqlite3_exec` row callbacks
+      and `sqlite3_create_function` UDFs, with a stable registry so captured env
+      blocks outlive the C call.
+- [ ] **I6 - Struct ABI (`#[repr(C)]` equivalent).** Extern structs with explicit
+      field layout, passed by value or pointer; needed for `struct stat`, win32
+      structs, and system headers generally.
+- [ ] **I7 - Single-command FFI linking (promotes S9).** `--emit-exe` accepts
+      `.aegis` sources *together with* object/archive inputs and library flags
+      (`-l sqlite3`, vendored `sqlite3.c`, `AEGIS_LIBRARY_PATH`); one command from
+      source to a running program linked against a real library.
+- [ ] **I8 - Aegis as a callable C library.** `--emit-lib`/`--emit-dylib` exposing
+      `export fn` entry points so C/Rust/Zig hosts embed Aegis — the reverse
+      direction, and the natural host for the streaming daemon story.
+- Gate: the **SQLite milestone** — open a DB, create a table, insert rows, and read
+      them back, all from Aegis with a single `--emit-exe` command and no
+      hand-written C.
+
+**Rust interop assessment (why Rust is "free" after the I-track):** Rust already
+exports C ABI via `#[no_mangle] pub extern "C" fn` and `#[repr(C)]` structs, so once
+I1-I7 exist, calling a Rust crate uses exactly the same machinery as calling C. The
+incremental effort is per-library and lives entirely on the Rust side: `CString`/
+`CStr` + slice conversions (Rust's `&str`/`Vec` have no stable C ABI), a
+`panic=abort` (or `catch_unwind`) convention at the boundary, and a link recipe that
+adds a `staticlib`'s `native-static-libs` onto the existing clang/lld line. The
+compiler does the work once for C, and every C-ABI language inherits it.
 
 ---
 
@@ -315,6 +378,9 @@ The small-language features users hit within minutes of real use.
       - DONE (L4c): extern function declarations with C calling convention, semantic
       validation of signatures, LLVM external linkage generation, manual linking with
       C object files. E2E test demonstrates calling C functions from Aegis.
+      The boundary is intentionally thin: scalar/string/list/struct crossing only.
+      The path to real libraries (handles, out-params, C strings, callbacks, struct
+      ABI, one-command linking) is the **I-track** above.
 - Gate: multi-module program (library + driver) builds source → exe in one command
 
 ## L5 - Scale
@@ -459,6 +525,8 @@ Make data code idiomatic instead of loop-and-index.
 - [ ] Keep i64/f64 the default; widths are opt-in for systems/FFI/interop.
 - Gate: an FFI binding with a C function taking `uint32_t` is expressed without a
       widening shim.
+      **Note:** this item is pulled forward into the I-track as **I1**; L9 remains the
+      full-width landing, but I1 ships the minimal widths the SQLite/FFI gate needs.
 
 ## M7 - Data Packages (stdlib continuation)
 

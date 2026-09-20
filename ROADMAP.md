@@ -167,13 +167,16 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
       so streaming never forks.
 - Gate: a post-`eos` one-item edit recompiles without re-streaming the whole program.
 
-### S9 - Link ergonomics (planned)
+### S9 - Link ergonomics (planned; promoted to the I-track)
 
-- [ ] Let `--emit-exe` accept `.aegis` sources together with object/archive inputs, so
-      the extern/FFI path is one command (today mixing sources with objects is a usage
+- [ ] Let `--emit-exe` accept `.aegis` sources together with object/archive inputs and
+      library flags (`-l <name>`, vendored C sources, `AEGIS_LIBRARY_PATH`), so the
+      extern/FFI path is one command (today mixing sources with objects is a usage
       error; run-1 needed a manual two-stage link).
+- [ ] Expose `--emit-lib`/`--emit-dylib` so a compiled Aegis unit is linkable from C,
+      Rust, or other hosts (`export fn` entry points).
 - Gate: a program with an `extern "C"` binding builds and links in a single compiler
-      invocation.
+      invocation against a real external library (the I-track SQLite milestone).
 
 ## Open Decisions
 
@@ -185,7 +188,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 213 tests)
+- `cargo test` (unit + integration suites; currently 229 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)

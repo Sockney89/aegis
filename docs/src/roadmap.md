@@ -57,11 +57,34 @@ verification (`--verify`).
   container-capturing and nested closures; an iteration protocol for user types.
 - **L9** numeric widths & casts: `i8`..`u64` / `f32` with explicit conversions.
 
+## I-track - Interop & Foreign Code (traction priority)
+
+First-class C interop so Aegis reaches real libraries (SQLite as the proving
+ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
+`extern "C"` crosses Int/Float/Bool/String only and links via a two-stage recipe.
+
+- **I1** sized integer widths (pulls L9 forward).
+- **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — never dereferenceable.
+- **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`).
+- **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
+- **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
+- **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
+- **I7** single-command FFI linking (`--emit-exe` + objects + `-l <name>`).
+- **I8** Aegis as a callable C library (`--emit-lib`/`--emit-dylib`).
+- Gate: **SQLite milestone** — open a DB, create a table, insert and read rows back
+  from Aegis in one command with no hand-written C.
+
+Rust interop rides the I-track: `#[no_mangle] extern "C"` + `#[repr(C)]` already
+speak C ABI, so the extra work is per-crate shims (`CString`/slice conversion,
+`panic=abort` at the boundary) and a `staticlib` link recipe — no new compiler
+machinery.
+
 ## S-track - toolchain
 
 Phases 0-4 and S1-S6 are done (formatter, C-WAL, wire schema, materialization, live
 symbols, daemon + WS); `aegis-mcp`, `aegis-ws` and packaging sit on top. **S8**
-(session continuity across `eos`) and **S9** (single-command FFI linking) are planned.
-S7 (compiler-as-a-service) remains optional and undecided.
+(session continuity across `eos`) is planned; **S9** (single-command FFI linking,
+promoted to the I-track as **I7** + `--emit-lib`/`--emit-dylib` for hosting) is
+planned. S7 (compiler-as-a-service) remains optional and undecided.
 
 See `LANG_ROADMAP.md` and `ROADMAP.md` for the full catalogues.
