@@ -1,0 +1,32 @@
+// Regression: a struct with a state-gated impl AND a plain (ungated) impl must
+// keep its state machine — the ungated impl must not clear the gate (it used
+// to, because impl_gates was insert-overwrite instead of set-once). Also
+// exercises self.transition + self.state + self.transition through a method.
+state Door { Closed, Open }
+
+struct DoorKeeper {
+    mut opens: Int,
+}
+
+impl DoorKeeper @ Door::Closed {
+    fn open(mut self) {
+        self.transition(Door::Open)
+    }
+}
+
+impl DoorKeeper {
+    fn click(mut self) {
+        self.opens = self.opens + 1
+    }
+
+    fn run(self) -> Int {
+        let mut d = DoorKeeper { opens: 0 }
+        d.click()
+        d.open()
+        match d.state {
+            Door::Closed => { println("FAILED: door closed") }
+            Door::Open => { println("door opened after " + str(d.opens) + " clicks") }
+        }
+        return 0
+    }
+}

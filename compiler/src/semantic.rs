@@ -651,7 +651,9 @@ impl Analyzer {
         if self.confirm_impl_target(im).is_err() {
             return;
         }
-        self.impl_gates.insert(name.clone(), im.state.clone());
+        self.impl_gates
+            .entry(name.clone())
+            .or_insert_with(|| im.state.clone());
         let target_ty = builtin_impl_rt(&name).unwrap_or_else(|| RType::Named(name.clone()));
         let methods: Vec<MethodInfo> = im
             .methods

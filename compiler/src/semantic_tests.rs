@@ -1813,6 +1813,37 @@ impl S {
 }
 
 #[test]
+fn state_gate_survives_ungated_impl() {
+    // A struct with a state-gated impl AND a plain impl must keep its gate:
+    // `impl_gates` is set-once, so the ungated impl cannot clear it.
+    let src = r#"
+state Door { Closed, Open }
+struct Keeper { mut opens: Int }
+impl Keeper @ Door::Closed {
+    fn open(mut self) { self.transition(Door::Open) }
+}
+impl Keeper {
+    fn click(mut self) { self.opens = self.opens + 1 }
+    fn run(self) -> Int {
+        let mut k = Keeper { opens: 0 }
+        k.click()
+        k.open()
+        match k.state {
+            Door::Closed => { return 1 }
+            Door::Open => { return k.opens }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "state"),
+        "state gate must survive an ungated impl: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_enum_variant_arity_mismatch() {
     let src = r#"
 enum Kind { Int(Int) }

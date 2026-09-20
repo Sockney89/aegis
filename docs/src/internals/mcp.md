@@ -91,8 +91,11 @@ the stream re-closed. Generic structs/methods are monomorphized at `eos`
 (matching the batch pipeline), so `Box[Int]` streamed over MCP resolves
 correctly. `link_object` emits the executable with the same batch
 linking path as the CLI (`compiler app.o --emit-exe app.exe`); extra `.c` FFI
-sources are passed to the linker and compiled with the runtime. Without
-`create_session`'s `main`, the object has no `aegis_main` and will not link.
+sources are passed to the linker and compiled with the runtime. The `sources`
+parameter tolerates a JSON array or a JSON-encoded string (some hosts
+serialize array params as strings); each path resolves against the session
+workspace. Without `create_session`'s `main`, the object has no `aegis_main`
+and will not link.
 
 `stream_source` accepts raw Aegis for a single top-level item
 (`struct`, `impl`, `state`, `on`, ...); pass multiple items separately. Raw

@@ -612,6 +612,15 @@ run_ok run-pattern-depth "$pdExe"
 must_not_compile pattern_depthbad "$root/tests/e2e/pattern_depthbad.aegis" --emit-obj "$tmp/pattern_depthbad.o"
 echo "ok: pattern depth (guards/ranges/alternatives)"
 
+# --- L5 regression: state machine with gated + ungated impls on one struct ---
+
+sgExe="$tmp/stategate"
+rm -f "$sgExe"
+run_ok compile-stategate "$compiler" "$root/tests/e2e/stategate_suite.aegis" --main DoorKeeper::run --emit-exe "$sgExe"
+run_ok run-stategate "$sgExe"
+[ "$(out_of run-stategate)" = "door opened after 1 clicks" ] || die "stategate unexpected output: $(out_of run-stategate)"
+echo "ok: stategate (gated+ungated impls)"
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 wfLib="$root/examples/apps/wordfreq/lib.aegis"
@@ -626,4 +635,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

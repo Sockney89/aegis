@@ -462,17 +462,48 @@ impl Tools {
         }
         // Optional extra C sources (e.g. an FFI helper) compiled by clang
         // alongside the object — the batch `--emit-exe` recipe already accepts
-        // `.c` inputs in `run_link`. Each resolves against the session
+        // `.c` inputs in `run_link`. Accept a JSON array, a JSON-encoded
+        // string (some hosts serialize array params as strings), or a
+        // comma-separated list. Each path resolves against the session
         // workspace when relative, and must exist.
         let mut extras: Vec<std::path::PathBuf> = Vec::new();
-        if let Some(sources) = a.get("sources").and_then(|v| v.as_array()) {
-            for s in sources {
-                if let Some(s) = s.as_str() {
-                    let p = self.resolve_path_str(a, s);
-                    if !p.exists() {
-                        return (err_text(&format!("source not found: {}", p.display())), true);
+        let push_source = |s: &str, extras: &mut Vec<std::path::PathBuf>, a: &serde_json::Map<String, serde_json::Value>| {
+            // A host may send the array as a JSON-encoded string (e.g.
+            // `"[\"geom_helpers.c\"]"`); parse it if it looks like JSON, then
+            // split on commas and strip surrounding quotes/brackets.
+            let items: Vec<String> = if s.trim_start().starts_with('[') {
+                match serde_json::from_str::<Vec<String>>(s) {
+                    Ok(v) => v,
+                    Err(_) => s.split(',').map(|p| p.trim().to_string()).collect(),
+                }
+            } else {
+                s.split(',').map(|p| p.trim().to_string()).collect()
+            };
+            for p in items {
+                let p = p.trim().trim_matches('"');
+                if p.is_empty() {
+                    continue;
+                }
+                let resolved = self.resolve_path_str(a, p);
+                if !resolved.exists() {
+                    return Some(resolved);
+                }
+                extras.push(resolved);
+            }
+            None
+        };
+        if let Some(sources) = a.get("sources") {
+            if let Some(arr) = sources.as_array() {
+                for s in arr {
+                    if let Some(s) = s.as_str() {
+                        if let Some(missing) = push_source(s, &mut extras, a) {
+                            return (err_text(&format!("source not found: {}", missing.display())), true);
+                        }
                     }
-                    extras.push(p);
+                }
+            } else if let Some(s) = sources.as_str() {
+                if let Some(missing) = push_source(s, &mut extras, a) {
+                    return (err_text(&format!("source not found: {}", missing.display())), true);
                 }
             }
         }

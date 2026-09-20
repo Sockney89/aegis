@@ -522,7 +522,13 @@ fn walk_expr(
                     // String`). A same-named method on a user struct is a real
                     // reference and must be reported until its impl arrives.
                     let builtin_recv = BUILTIN_TYPES.contains(&on.as_str());
-                    if !(builtin_recv && BUILTIN_METHODS.contains(&name.as_str())) {
+                    // `transition` is a compiler builtin on any state-gated
+                    // struct (it is never a user method), so it never needs a
+                    // definition to resolve.
+                    let state_builtin = name == "transition";
+                    if !((builtin_recv && BUILTIN_METHODS.contains(&name.as_str()))
+                        || state_builtin)
+                    {
                         out.push(RefSite {
                             reference: SymRef::Method { on: on.clone(), name: name.clone() },
                             line: pos.0,
