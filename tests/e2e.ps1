@@ -627,6 +627,32 @@ if (($externOut -join ",") -ne "extern suite OK") {
     throw "extern_suite.exe unexpected output: $externOut"
 }
 
+# --- I1 widths: sized ints/floats + exact FFI boundary (uint32_t) ---
+
+# (a) positive: widths, conversions, and a u32 extern round-trip
+$widthC = Join-Path $tmp "width_test.o"
+$widthObj = Join-Path $tmp "width_suite.o"
+$widthExe = Join-Path $tmp "width_suite.exe"
+Remove-Item $widthC, $widthObj, $widthExe -ErrorAction SilentlyContinue
+
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\width_test.c") -o $widthC
+if ($LASTEXITCODE -ne 0) { throw "clang compile (width_test.c) failed" }
+
+& $compiler (Join-Path $root "tests\e2e\width_suite.aegis") --main WidthSuite::run --emit-obj $widthObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (width_suite.aegis) failed" }
+
+& $compiler $widthObj $widthC --emit-exe $widthExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis link (width_suite) failed" }
+$widthOut = & $widthExe
+if ($LASTEXITCODE -ne 0) { throw "width_suite.exe failed with exit $LASTEXITCODE" }
+if (($widthOut -join ",") -ne "width suite OK") {
+    throw "width_suite.exe unexpected output: $widthOut"
+}
+
+# (b) negative: mixing widths without an explicit conversion must NOT compile
+& $compiler (Join-Path $root "tests\e2e\widthbad.aegis") --emit-obj (Join-Path $tmp "widthbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "widthbad.aegis (i32 + i16) must NOT compile" }
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 $timerExe = Join-Path $tmp "timer.exe"
@@ -842,4 +868,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

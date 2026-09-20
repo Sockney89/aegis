@@ -1,0 +1,43 @@
+extern "C" fn aegis_width_u32(x: u32) -> u32
+
+struct WidthSuite { }
+
+impl WidthSuite {
+    fn run(self) -> Int {
+        let a: i8 = 127
+        let b: i16 = -300
+        let c: u32 = 4000000000
+        let d: f32 = 1.5
+        let sum = c + 1
+        let narrow = b.to_i8()
+        let widen = a.to_i64()
+        let f64 = d.to_f64()
+        let f32 = f64.to_f32()
+        let u = c.to_u64()
+        let neg: i32 = -7
+        let as_f32 = neg.to_f32()
+        let big: u64 = 9223372036854775807
+        let back_to_u64 = big.to_u64()
+
+        let ok1 = a == 127
+        let ok2 = sum == 4000000001
+        let ok3 = narrow == -44
+        let ok4 = widen == 127
+        let ok5 = u == 4000000000
+        let ok6 = as_f32 == -7.0
+        let ok7 = back_to_u64 == big
+        let ok8 = f32 == 1.5
+        let ok9 = d * 2.0 == 3.0
+        let maxed: u32 = 200
+        let ok10 = maxed == 200
+        let ff = aegis_width_u32(4294967295)
+        let ok11 = ff == 4294967295
+
+        if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 {
+            println("width suite OK")
+            return 0
+        }
+        println("width suite FAILED")
+        return 1
+    }
+}

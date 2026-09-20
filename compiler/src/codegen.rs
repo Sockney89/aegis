@@ -203,6 +203,9 @@ struct Backend<'ctx, 'p> {
     event_fns: HashMap<String, FunctionValue<'ctx>>,
     extern_fn_fns: HashMap<String, FunctionValue<'ctx>>,
     extern_fn_returns: HashMap<String, Option<RType>>,
+    // I1: declared extern param types, so call args are coerced to the exact
+    // C-ABI width (e.g. passing a literal to a `u32` parameter).
+    extern_fn_params: HashMap<String, Vec<RType>>,
     // `--main Struct::method` turns `emit` into an enqueue and makes the
     // compiler generate an `aegis_main` entry point that drains the queue.
     main_spec: Option<(String, String)>,
@@ -315,6 +318,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             event_fns: HashMap::new(),
             extern_fn_fns: HashMap::new(),
             extern_fn_returns: HashMap::new(),
+            extern_fn_params: HashMap::new(),
             main_spec: None,
             event_ids: HashMap::new(),
             event_payloads: HashMap::new(),
@@ -375,7 +379,21 @@ block_terminated: false,
     /// references are excluded: they would dangle once the emitting frame
     /// unwinds and the loop dispatches later.
     fn queueable(rt: &RType) -> bool {
-        matches!(rt, RType::Int | RType::Bool | RType::Float | RType::Str)
+        matches!(
+            rt,
+            RType::Int
+                | RType::Bool
+                | RType::Float
+                | RType::Str
+                | RType::I8
+                | RType::I16
+                | RType::I32
+                | RType::U8
+                | RType::U16
+                | RType::U32
+                | RType::U64
+                | RType::F32
+        )
     }
 
     // ----- types ---------------------------------------------------------
@@ -392,6 +410,14 @@ block_terminated: false,
                 "String" | "Str" => RType::Str,
                 "Empty" => RType::Empty,
                 "Error" => RType::Error,
+                "i8" => RType::I8,
+                "i16" => RType::I16,
+                "i32" => RType::I32,
+                "u8" => RType::U8,
+                "u16" => RType::U16,
+                "u32" => RType::U32,
+                "u64" => RType::U64,
+                "f32" => RType::F32,
                 other => RType::Named(other.to_string()),
             },
             Type::Option(i) => RType::Option(Box::new(self.rtype_of(i, self_struct))),
@@ -420,6 +446,13 @@ block_terminated: false,
             RType::Int => self.ctx.i64_type().into(),
             RType::Float => self.ctx.f64_type().into(),
             RType::Bool => self.ctx.bool_type().into(),
+            // I1: sized widths map to their native LLVM types so C signatures
+            // match exactly (i8 -> i8, u32 -> i32, u64 -> i64, f32 -> f32).
+            RType::I8 | RType::U8 => self.ctx.i8_type().into(),
+            RType::I16 | RType::U16 => self.ctx.i16_type().into(),
+            RType::I32 | RType::U32 => self.ctx.i32_type().into(),
+            RType::U64 => self.ctx.i64_type().into(),
+            RType::F32 => self.ctx.f32_type().into(),
             RType::Str | RType::Map(_, _) | RType::Func(_, _) => ptr.into(),
             RType::Empty => self.unit_ty.into(),
             RType::Error => self.ctx.i64_type().into(),
@@ -649,6 +682,8 @@ block_terminated: false,
             let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
             self.extern_fn_fns.insert(name.clone(), fnv);
             self.extern_fn_returns.insert(name.clone(), info.ret_ty.clone());
+            self.extern_fn_params
+                .insert(name.clone(), info.params.iter().map(|p| p.ty.clone()).collect());
         }
         Ok(())
     }
@@ -1500,6 +1535,60 @@ block_terminated: false,
         let ptr = self.ctx.ptr_type(AddressSpace::default());
         match (rt.clone(), v) {
             (RType::Str, BasicValueEnum::PointerValue(pv)) => Ok(pv.into()),
+            // I1: sized ints print through the i64 path after widening to i64
+            // (sign-extend signed widths, zero-extend unsigned so the decimal
+            // is the value). f32 widens to f64 for the float path.
+            (RType::I8 | RType::I16 | RType::I32, BasicValueEnum::IntValue(i)) => {
+                let w = self
+                    .builder
+                    .build_int_s_extend(i, i64t, "sext64")
+                    .map_err(|e| e.to_string())?;
+                let f =
+                    self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[w.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
+            (RType::U8 | RType::U16 | RType::U32 | RType::U64, BasicValueEnum::IntValue(i)) => {
+                let w = if i.get_type() == i64t {
+                    i
+                } else {
+                    self.builder
+                        .build_int_z_extend(i, i64t, "zext64")
+                        .map_err(|e| e.to_string())?
+                };
+                let f =
+                    self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[w.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
+            (RType::F32, BasicValueEnum::FloatValue(fv)) => {
+                let w = self
+                    .builder
+                    .build_float_ext(fv, self.ctx.f64_type(), "fpext64")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_of_float",
+                    vec![self.ctx.f64_type().into()],
+                    Some(ptr.into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[w.into()], "str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok(r)
+            }
             (RType::Int, BasicValueEnum::IntValue(i)) => {
                 let f =
                     self.ensure_function("aegis_str_of_int", vec![i64t.into()], Some(ptr.into()))?;
@@ -1802,6 +1891,33 @@ block_terminated: false,
                     {
                         if let Some(ann) = &ls.ty {
                             rt = self.rtype_of(ann, None);
+                        }
+                    }
+                    // I1: an annotated sized width coerces the (numeric)
+                    // value to its native LLVM type so `let x: i32 = 5`
+                    // allocates an i32 slot and the variable is typed i32.
+                    if let Some(ann) = &ls.ty {
+                        let ann_rt = self.rtype_of(ann, None);
+                        if matches!(
+                            ann_rt,
+                            RType::I8
+                                | RType::I16
+                                | RType::I32
+                                | RType::U8
+                                | RType::U16
+                                | RType::U32
+                                | RType::U64
+                                | RType::F32
+                        ) && is_numeric_codegen(&rt)
+                        {
+                            let coerced = self.coerce_numeric(val, &rt, &ann_rt)?;
+                            rt = ann_rt;
+                            let slot = self.entry_alloca(coerced.get_type(), &ls.name)?;
+                            self.builder
+                                .build_store(slot, coerced)
+                                .map_err(|e| e.to_string())?;
+                            self.define_var(&ls.name, slot, rt, false);
+                            continue;
                         }
                     }
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
@@ -4682,8 +4798,36 @@ block_terminated: false,
                     let rv = self.lower_expr(r)?;
                     return self.lower_binary(op, (lv, lrt), rv);
                 }
-                let lv = self.lower_expr(l)?;
-                let rv = self.lower_expr(r)?;
+                let mut lv = self.lower_expr(l)?;
+                let mut rv = self.lower_expr(r)?;
+                // I1: a literal operand adopts the other side's width (`c + 1`
+                // where c is u32) — mirrors the semantic coercion.
+                if is_numeric_codegen(&lv.1) && is_numeric_codegen(&rv.1) && lv.1 != rv.1 {
+                    let int_width = matches!(
+                        &rv.1,
+                        RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64
+                    ) || matches!(
+                        &lv.1,
+                        RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64
+                    );
+                    let l_int = matches!(l.as_ref(), Expr::Int(_))
+                        || matches!(l.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Int(_)));
+                    let r_int = matches!(r.as_ref(), Expr::Int(_))
+                        || matches!(r.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Int(_)));
+                    let l_float = matches!(l.as_ref(), Expr::Float(_))
+                        || matches!(l.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Float(_)));
+                    let r_float = matches!(r.as_ref(), Expr::Float(_))
+                        || matches!(r.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Float(_)));
+                    if l_int && int_width {
+                        lv = (self.coerce_numeric(lv.0, &lv.1, &rv.1)?, rv.1.clone());
+                    } else if r_int && int_width {
+                        rv = (self.coerce_numeric(rv.0, &rv.1, &lv.1)?, lv.1.clone());
+                    } else if l_float && rv.1 == RType::F32 {
+                        lv = (self.coerce_numeric(lv.0, &lv.1, &rv.1)?, rv.1.clone());
+                    } else if r_float && lv.1 == RType::F32 {
+                        rv = (self.coerce_numeric(rv.0, &rv.1, &lv.1)?, lv.1.clone());
+                    }
+                }
                 self.lower_binary(op, lv, rv)
             }
             Expr::Unary(UnaryOp::Neg, e) => {
@@ -4694,8 +4838,21 @@ block_terminated: false,
                         let r = self.builder.build_int_sub(z, i, "neg").map_err(|e| e.to_string())?;
                         Ok((r.into(), rt))
                     }
+                    (RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32
+                        | RType::U64, BasicValueEnum::IntValue(i)) => {
+                        let ty = self.basic_ty(&rt)?.into_int_type();
+                        let z = ty.const_zero();
+                        let r = self.builder.build_int_sub(z, i, "neg").map_err(|e| e.to_string())?;
+                        Ok((r.into(), rt))
+                    }
                     (RType::Float, BasicValueEnum::FloatValue(f)) => {
                         let z = self.ctx.f64_type().const_zero();
+                        let r = self.builder.build_float_sub(z, f, "neg").map_err(|e| e.to_string())?;
+                        Ok((r.into(), rt))
+                    }
+                    (RType::F32, BasicValueEnum::FloatValue(f)) => {
+                        let ty = self.ctx.f32_type();
+                        let z = ty.const_zero();
                         let r = self.builder.build_float_sub(z, f, "neg").map_err(|e| e.to_string())?;
                         Ok((r.into(), rt))
                     }
@@ -4939,6 +5096,95 @@ block_terminated: false,
         self.builder.build_load(ty, ptr, "self").map_err(|e| e.to_string())
     }
 
+    /// I1: convert a numeric value from one numeric RType to another (width
+    /// conversion used by `to_i8()..to_f32()`/`to_int`/`to_float`).
+    fn coerce_numeric(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        from: &RType,
+        to: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if from == to {
+            return Ok(v);
+        }
+        let int_bits = |rt: &RType| -> Option<u32> {
+            match rt {
+                RType::Int | RType::U64 => Some(64),
+                RType::I32 | RType::U32 => Some(32),
+                RType::I16 | RType::U16 => Some(16),
+                RType::I8 | RType::U8 => Some(8),
+                _ => None,
+            }
+        };
+        let is_signed = |rt: &RType| -> bool {
+            matches!(rt, RType::Int | RType::I8 | RType::I16 | RType::I32)
+        };
+        // int -> int (widen signed/unsigned, truncate when narrowing).
+        if let (Some(sb), Some(db)) = (int_bits(from), int_bits(to)) {
+            let iv = v.into_int_value();
+            let target = self.basic_ty(to)?.into_int_type();
+            let r = if db > sb {
+                if is_signed(from) {
+                    self.builder
+                        .build_int_s_extend(iv, target, "sext")
+                        .map_err(|e| e.to_string())?
+                } else {
+                    self.builder
+                        .build_int_z_extend(iv, target, "zext")
+                        .map_err(|e| e.to_string())?
+                }
+            } else if db < sb {
+                self.builder
+                    .build_int_truncate(iv, target, "trunc")
+                    .map_err(|e| e.to_string())?
+            } else {
+                iv
+            };
+            return Ok(r.into());
+        }
+        // float -> float (extend/truncate).
+        if matches!(from, RType::Float | RType::F32) && matches!(to, RType::Float | RType::F32) {
+            let fv = v.into_float_value();
+            let target = self.basic_ty(to)?.into_float_type();
+            let is_to_f64 = matches!(to, RType::Float);
+            let r = if is_to_f64 {
+                self.builder.build_float_ext(fv, target, "fpext")
+            } else {
+                self.builder.build_float_trunc(fv, target, "fptrunc")
+            }
+            .map_err(|e| e.to_string())?;
+            return Ok(r.into());
+        }
+        // int -> float (signed/unsigned to f32/f64).
+        if let Some(_) = int_bits(from) {
+            let iv = v.into_int_value();
+            let target = self.basic_ty(to)?.into_float_type();
+            let r = if is_signed(from) {
+                self.builder.build_signed_int_to_float(iv, target, "sitofp")
+            } else {
+                self.builder.build_unsigned_int_to_float(iv, target, "uitofp")
+            }
+            .map_err(|e| e.to_string())?;
+            return Ok(r.into());
+        }
+        // float -> int (to signed/unsigned target).
+        if matches!(from, RType::Float | RType::F32) {
+            let fv = v.into_float_value();
+            let target = self.basic_ty(to)?.into_int_type();
+            let r = if is_signed(to) {
+                self.builder.build_float_to_signed_int(fv, target, "fptosi")
+            } else {
+                self.builder.build_float_to_unsigned_int(fv, target, "fptoui")
+            }
+            .map_err(|e| e.to_string())?;
+            return Ok(r.into());
+        }
+        Err(format!(
+            "codegen: cannot convert numeric {:?} to {:?}",
+            from, to
+        ))
+    }
+
     fn lower_extern_call(
         &mut self,
         fnv: FunctionValue<'ctx>,
@@ -4947,9 +5193,19 @@ block_terminated: false,
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
         let mut arg_types: Vec<RType> = Vec::new();
-        
-        for arg in args {
-            let (v, rt) = self.lower_expr(arg)?;
+        let declared_params = self.extern_fn_params.get(name).cloned().unwrap_or_default();
+
+        for (i, arg) in args.iter().enumerate() {
+            let (mut v, mut rt) = self.lower_expr(arg)?;
+            // I1: coerce a numeric arg to the extern's declared C-ABI width
+            // (`f(5)` for a `u32` param passes an i32).
+            if let Some(p) = declared_params.get(i) {
+                if is_numeric_codegen(&rt) && is_numeric_codegen(p) && rt != *p {
+                    let coerced = self.coerce_numeric(v, &rt, p)?;
+                    v = coerced;
+                    rt = p.clone();
+                }
+            }
             match &rt {
                 RType::List(_) => {
                     // List is passed as two scalars: len and ptr
@@ -5228,22 +5484,55 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Float));
             }
-            // M1: numeric conversions + transcendental math (compiler builtins).
-            (RType::Int, "to_float") => {
+            // M1 + I1: numeric conversions (compiler builtins). Any numeric
+            // receiver converts to any numeric target via coerce_numeric:
+            // Int.to_float / Float.to_int (M1) and the sized widths
+            // to_i8()..to_u64()/to_f32() (I1), plus to_int/to_float from a
+            // sized receiver.
+            (recv, conv)
+                if matches!(
+                    conv,
+                    "to_int"
+                        | "to_float"
+                        | "to_i8"
+                        | "to_i16"
+                        | "to_i32"
+                        | "to_i64"
+                        | "to_u8"
+                        | "to_u16"
+                        | "to_u32"
+                        | "to_u64"
+                        | "to_f32"
+                        | "to_f64"
+                ) && matches!(
+                    recv,
+                    RType::Int
+                        | RType::Float
+                        | RType::I8
+                        | RType::I16
+                        | RType::I32
+                        | RType::U8
+                        | RType::U16
+                        | RType::U32
+                        | RType::U64
+                        | RType::F32
+                ) =>
+            {
+                let target = match conv {
+                    "to_int" | "to_i64" => RType::Int,
+                    "to_float" | "to_f64" => RType::Float,
+                    "to_i8" => RType::I8,
+                    "to_i16" => RType::I16,
+                    "to_i32" => RType::I32,
+                    "to_u8" => RType::U8,
+                    "to_u16" => RType::U16,
+                    "to_u32" => RType::U32,
+                    "to_u64" => RType::U64,
+                    _ => RType::F32,
+                };
                 let v = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
-                let r = self
-                    .builder
-                    .build_signed_int_to_float(v.into_int_value(), self.ctx.f64_type(), "itof")
-                    .map_err(|e| e.to_string())?;
-                return Ok((r.into(), RType::Float));
-            }
-            (RType::Float, "to_int") => {
-                let v = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
-                let r = self
-                    .builder
-                    .build_float_to_signed_int(v.into_float_value(), self.ctx.i64_type(), "ftoi")
-                    .map_err(|e| e.to_string())?;
-                return Ok((r.into(), RType::Int));
+                let r = self.coerce_numeric(v, &base_ty, &target)?;
+                return Ok((r, target));
             }
             (RType::Float, "round")
             | (RType::Float, "ceil")
@@ -6503,6 +6792,12 @@ block_terminated: false,
             RType::Int => self.ctx.i64_type().into(),
             RType::Float => self.ctx.f64_type().into(),
             RType::Bool => self.ctx.bool_type().into(),
+            // I1: sized widths are stored widened in list slots (the runtime
+            // keeps i64/f64 element slots), so list iteration reads them via
+            // from_slot64's truncation.
+            RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32
+            | RType::U64 => self.ctx.i64_type().into(),
+            RType::F32 => self.ctx.f64_type().into(),
             RType::Str | RType::List(_) | RType::Map(_, _) => {
                 self.ctx.ptr_type(AddressSpace::default()).into()
             }
@@ -6525,6 +6820,31 @@ block_terminated: false,
         let i64t = self.ctx.i64_type();
         Ok(match (rt, v) {
             (RType::Int, BasicValueEnum::IntValue(i)) => i,
+            // I1: sized signed ints sign-extend into the i64 slot, unsigned
+            // zero-extend, so the stored slot is the value.
+            (RType::I8 | RType::I16 | RType::I32, BasicValueEnum::IntValue(i)) => self
+                .builder
+                .build_int_s_extend(i, i64t, "sext")
+                .map_err(|e| e.to_string())?,
+            (RType::U8 | RType::U16 | RType::U32 | RType::U64, BasicValueEnum::IntValue(i)) => {
+                if v.get_type() == i64t.into() {
+                    i
+                } else {
+                    self.builder
+                        .build_int_z_extend(i, i64t, "zext")
+                        .map_err(|e| e.to_string())?
+                }
+            }
+            (RType::F32, BasicValueEnum::FloatValue(f)) => {
+                let f64 = self
+                    .builder
+                    .build_float_ext(f, self.ctx.f64_type(), "fpext")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_bit_cast(f64, i64t, "bits")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value()
+            }
             (RType::Bool, BasicValueEnum::IntValue(i)) => self
                 .builder
                 .build_int_z_extend(i, i64t, "wid")
@@ -6597,6 +6917,33 @@ block_terminated: false,
         let v = v.into_int_value();
         Ok(match rt {
             RType::Int => v.into(),
+            RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32
+            | RType::U64 => {
+                // Truncate the widened slot back to the native width (U64's
+                // native type is already i64, so it passes through).
+                let target = self.basic_ty(rt)?;
+                if target == v.get_type().into() {
+                    v.into()
+                } else {
+                    let t = target.into_int_type();
+                    let tr = self
+                        .builder
+                        .build_int_truncate(v, t, "trunc")
+                        .map_err(|e| e.to_string())?;
+                    tr.into()
+                }
+            }
+            RType::F32 => {
+                let f64 = self
+                    .builder
+                    .build_bit_cast(v, self.ctx.f64_type(), "f")
+                    .map_err(|e| e.to_string())?;
+                let f32 = self
+                    .builder
+                    .build_float_trunc(f64.into_float_value(), self.ctx.f32_type(), "fptrunc")
+                    .map_err(|e| e.to_string())?;
+                f32.into()
+            }
             RType::Float => {
                 let f = self
                     .builder
@@ -6685,6 +7032,46 @@ fn lower_io_builtin(
                         vec![i64t.into(), i64t.into()],
                         vec![i.into(), nl.into()],
                     )?,
+                    // I1: sized ints print via the i64 helper after widening.
+                    (RType::I8 | RType::I16 | RType::I32, BasicValueEnum::IntValue(i)) => {
+                        let w = self
+                            .builder
+                            .build_int_s_extend(i, i64t, "sext64")
+                            .map_err(|e| e.to_string())?;
+                        call_void(
+                            self,
+                            "aegis_print_int",
+                            vec![i64t.into(), i64t.into()],
+                            vec![w.into(), nl.into()],
+                        )?
+                    }
+                    (RType::U8 | RType::U16 | RType::U32 | RType::U64, BasicValueEnum::IntValue(i)) => {
+                        let w = if i.get_type() == i64t {
+                            i
+                        } else {
+                            self.builder
+                                .build_int_z_extend(i, i64t, "zext64")
+                                .map_err(|e| e.to_string())?
+                        };
+                        call_void(
+                            self,
+                            "aegis_print_int",
+                            vec![i64t.into(), i64t.into()],
+                            vec![w.into(), nl.into()],
+                        )?
+                    }
+                    (RType::F32, BasicValueEnum::FloatValue(fv)) => {
+                        let w = self
+                            .builder
+                            .build_float_ext(fv, self.ctx.f64_type(), "fpext64")
+                            .map_err(|e| e.to_string())?;
+                        call_void(
+                            self,
+                            "aegis_print_float",
+                            vec![self.ctx.f64_type().into(), i64t.into()],
+                            vec![w.into(), nl.into()],
+                        )?
+                    }
                     (RType::Bool, BasicValueEnum::IntValue(i)) => {
                         let w = self
                             .builder
@@ -7096,6 +7483,68 @@ fn lower_io_builtin(
         }
         let _ = rrt;
         match rt {
+            // I1: sized integer widths run their arithmetic/comparisons at the
+            // native width, with signed vs unsigned div/rem/compare chosen by
+            // the type. Int (i64) stays on the signed path below.
+            RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32
+            | RType::U64 => {
+                let (l, r) = (l.into_int_value(), r.into_int_value());
+                let signed = matches!(
+                    rt,
+                    RType::I8 | RType::I16 | RType::I32
+                );
+                let lt_cmp = if signed { IntPredicate::SLT } else { IntPredicate::ULT };
+                let le_cmp = if signed { IntPredicate::SLE } else { IntPredicate::ULE };
+                let gt_cmp = if signed { IntPredicate::SGT } else { IntPredicate::UGT };
+                let ge_cmp = if signed { IntPredicate::SGE } else { IntPredicate::UGE };
+                Ok(match op {
+                    BinaryOp::Add => (self.builder.build_int_add(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Sub => (self.builder.build_int_sub(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Mul => (self.builder.build_int_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Div => {
+                        if signed {
+                            (self.builder.build_int_signed_div(l, r, "").map_err(|e| e.to_string())?.into(), rt)
+                        } else {
+                            (self.builder.build_int_unsigned_div(l, r, "").map_err(|e| e.to_string())?.into(), rt)
+                        }
+                    }
+                    BinaryOp::Mod => {
+                        if signed {
+                            (self.builder.build_int_signed_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt)
+                        } else {
+                            (self.builder.build_int_unsigned_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt)
+                        }
+                    }
+                    BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lt => (self.builder.build_int_compare(lt_cmp, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lte => (self.builder.build_int_compare(le_cmp, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gt => (self.builder.build_int_compare(gt_cmp, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gte => (self.builder.build_int_compare(ge_cmp, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::And | BinaryOp::Or => {
+                        return Err(String::from("codegen: cannot and/or sized ints"))
+                    }
+                })
+            }
+            RType::F32 => {
+                let (l, r) = (l.into_float_value(), r.into_float_value());
+                Ok(match op {
+                    BinaryOp::Add => (self.builder.build_float_add(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Sub => (self.builder.build_float_sub(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Mul => (self.builder.build_float_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Div => (self.builder.build_float_div(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Mod => (self.builder.build_float_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Eq => (self.builder.build_float_compare(FloatPredicate::OEQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Ne => (self.builder.build_float_compare(FloatPredicate::ONE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lt => (self.builder.build_float_compare(FloatPredicate::OLT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Lte => (self.builder.build_float_compare(FloatPredicate::OLE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gt => (self.builder.build_float_compare(FloatPredicate::OGT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Gte => (self.builder.build_float_compare(FloatPredicate::OGE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::And | BinaryOp::Or => {
+                        return Err(String::from("codegen: cannot and/or f32"))
+                    }
+                })
+            }
             RType::Int => {
                 let (l, r) = (l.into_int_value(), r.into_int_value());
                 Ok(match op {
@@ -7271,6 +7720,14 @@ fn builtin_impl_rt(name: &str) -> Option<RType> {
         "Int" => Some(RType::Int),
         "Float" => Some(RType::Float),
         "String" | "Str" => Some(RType::Str),
+        "i8" => Some(RType::I8),
+        "i16" => Some(RType::I16),
+        "i32" => Some(RType::I32),
+        "u8" => Some(RType::U8),
+        "u16" => Some(RType::U16),
+        "u32" => Some(RType::U32),
+        "u64" => Some(RType::U64),
+        "f32" => Some(RType::F32),
         _ => None,
     }
 }
@@ -7282,10 +7739,34 @@ fn struct_name_of(rt: &RType) -> &str {
     }
 }
 
+fn is_numeric_codegen(rt: &RType) -> bool {
+    matches!(
+        rt,
+        RType::Int
+            | RType::Float
+            | RType::I8
+            | RType::I16
+            | RType::I32
+            | RType::U8
+            | RType::U16
+            | RType::U32
+            | RType::U64
+            | RType::F32
+    )
+}
+
 fn describe_rt(rt: &RType) -> String {
     match rt {
         RType::Int => "Int".to_string(),
         RType::Float => "Float".to_string(),
+        RType::I8 => "i8".to_string(),
+        RType::I16 => "i16".to_string(),
+        RType::I32 => "i32".to_string(),
+        RType::U8 => "u8".to_string(),
+        RType::U16 => "u16".to_string(),
+        RType::U32 => "u32".to_string(),
+        RType::U64 => "u64".to_string(),
+        RType::F32 => "f32".to_string(),
         RType::Bool => "Bool".to_string(),
         RType::Str => "String".to_string(),
         RType::Empty => "Empty".to_string(),

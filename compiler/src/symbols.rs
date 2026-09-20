@@ -18,7 +18,24 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// Builtin type names that never need a definition (never emitted as refs).
-pub const BUILTIN_TYPES: &[&str] = &["Int", "Float", "String", "Bool", "Empty", "Error", "Self"];
+pub const BUILTIN_TYPES: &[&str] = &[
+    "Int",
+    "Float",
+    "String",
+    "Bool",
+    "Empty",
+    "Error",
+    "Self",
+    // I1: sized widths are compiler-provided scalar types.
+    "i8",
+    "i16",
+    "i32",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "f32",
+];
 
 /// Builtin / pseudo method names. These are suppressed as unresolved refs only
 /// when the receiver is a sealed builtin type (see `walk_expr`'s MethodCall arm),

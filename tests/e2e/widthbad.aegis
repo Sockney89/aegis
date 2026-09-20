@@ -1,0 +1,10 @@
+struct WidthBad { }
+
+impl WidthBad {
+    fn run(self) -> Int {
+        let a: i32 = 5
+        let b: i16 = 3
+        let c = a + b
+        return c
+    }
+}

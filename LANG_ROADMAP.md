@@ -64,9 +64,32 @@ libcurl, win32, POSIX). Because Rust, Zig, C++, Go and D all speak C ABI, the sa
 machinery reaches those ecosystems too (see the Rust assessment below). Each item is
 exercised by an e2e fixture linked against a real external library.
 
-- [ ] **I1 - Sized integer widths (pulls L9 forward).** `i8/i16/i32/u8/u16/u32/u64/f32`
+- [x] **I1 - Sized integer widths (pulls L9 forward).** `i8/i16/i32/u8/u16/u32/u64/f32`
       with explicit conversions (`as` or `to_i32()`), so C signatures match exactly —
       the L9 gate is already "an FFI binding with a C function taking `uint32_t`".
+      — DONE (I1): the eight sized widths are first-class `RType`s that parse as
+      `Type::Named("i8")`... (no wire change) and map to native LLVM types in
+      `basic_ty` (`u32`→i32, `u64`→i64, `f32`→f32), so struct fields, method
+      params/returns and `extern "C"` signatures cross the boundary at the exact
+      C width. Container/event slots keep the i64/f64 ABI: `to_slot64` sign- or
+      zero-extends into the slot and `from_slot64` truncates back. Arithmetic,
+      comparison (signed vs unsigned div/rem and <,<=,>,>=) and unary neg run at
+      the native width with wrap semantics. Explicit conversions are compiler
+      builtins on any numeric receiver — `to_i8()..to_u64()/to_f32()/to_int()/
+      to_float()` plus the `to_i64`/`to_f64` aliases — lowered through a single
+      `coerce_numeric` (widen/truncate, int↔float with signed/unsigned selects).
+      Literals coerce ergonomically: `let x: u32 = 5` and `c + 1` (a literal
+      operand adopts the other side's width), matching the declared-context rule
+      in `types_compatible`; mixing widths without a conversion is a precise
+      error (`arithmetic op Add needs matching numeric operands, got I32 and
+      I16`). `print`/`str()`/`println` widen sized values before the i64/f64
+      runtime helpers. Verified by `tests/e2e/width_suite.aegis` (widths,
+      conversions, wrapping, f32 round-trip, comparisons — self-checked
+      "width suite OK") + `widthbad.aegis` negative + the I1 FFI gate
+      `width_test.c` (`uint32_t aegis_width_u32(uint32_t)` round-trips
+      `4294967295` with no shim), wired into both e2e gates, 4 semantic unit
+      tests, and a clean formatter round-trip sample. Still open: hex/typed
+      literal suffixes and u64-range literals (the lexer caps at i64).
 - [ ] **I2 - Opaque handles.** A `Handle` type that can hold `sqlite3*`, `FILE*`,
       `HWND` without being dereferenceable from Aegis — created only by an extern
       return or out-param, passed back into extern calls, compared for equality.
@@ -623,11 +646,12 @@ Make data code idiomatic instead of loop-and-index.
 
 ## L9 - Numeric Widths & Casts
 
-- [ ] Sized integers/floats: `i8/i16/i32/u8/u16/u32/u64/f32` with explicit overflow
-      semantics (wrap or checked) and explicit conversion (`as` or `to_i32()` et al.).
+- [x] Sized integers/floats: `i8/i16/i32/u8/u16/u32/u64/f32` with explicit overflow
+      semantics (wrap) and explicit conversion (`to_i8()..to_f32()`/`to_int`/
+      `to_float`, plus the `to_i64`/`to_f64` aliases) — **done as I1** above.
 - [ ] Keep i64/f64 the default; widths are opt-in for systems/FFI/interop.
 - Gate: an FFI binding with a C function taking `uint32_t` is expressed without a
-      widening shim.
+      widening shim. — **met** (`tests/e2e/width_test.c` + `width_suite.aegis`).
       **Note:** this item is pulled forward into the I-track as **I1**; L9 remains the
       full-width landing, but I1 ships the minimal widths the SQLite/FFI gate needs.
 

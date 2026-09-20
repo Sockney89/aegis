@@ -1035,6 +1035,95 @@ impl S {
 }
 
 #[test]
+fn accepts_sized_widths_and_conversions() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a: i8 = 127
+        let b: i16 = -300
+        let c: u32 = 4000000000
+        let d: f32 = 1.5
+        let sum = c + 1
+        let narrow = b.to_i8()
+        let widen = a.to_i64()
+        let f64 = d.to_f64()
+        let u = c.to_u64()
+        let as_int = u.to_int()
+        let as_float = as_int.to_float()
+        let e = as_float == 4000000000.0
+        let neg: i32 = -7
+        let as_f32 = neg.to_f32()
+        let good = narrow == -44 && widen == 127 && u == c.to_u64() && e && as_f32 == -7.0
+        if good {
+            return 0
+        }
+        return 1
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "sized widths + conversions should type-check: {:?}", diags);
+}
+
+#[test]
+fn rejects_width_mismatch_arithmetic() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a: i32 = 5
+        let b: i16 = 3
+        return a + b
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("matching numeric operands")),
+        "i32 + i16 must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_conversion_to_unknown_width() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a: i32 = 5
+        return a.to_bogus()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("no method 'to_bogus'")),
+        "unknown conversion must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_sized_width_struct_fields() {
+    let src = r#"
+struct P { x: u16, y: i32 }
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let p = P { x: 400, y: -5 }
+        return p.x.to_int() + p.y.to_int()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "sized struct fields should type-check: {:?}", diags);
+}
+
+#[test]
 fn accepts_empty_list_for_list_field() {
     let src = r#"
 struct Stack { mut items: List[Int] }

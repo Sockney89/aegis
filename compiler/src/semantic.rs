@@ -45,6 +45,17 @@ pub enum RType {
     /// L3: `&TraitName` — trait reference for dynamic dispatch.
     /// Holds a pointer to an object and its vtable.
     TraitRef(String),
+    /// I1: sized integer/float widths. Int is i64 and Float is f64; these are
+    /// the narrower explicit widths used at FFI/system boundaries so C
+    /// signatures match exactly.
+    I8,
+    I16,
+    I32,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
 }
 
 impl RType {
@@ -59,6 +70,14 @@ impl RType {
                 "Empty" => RType::Empty,
                 "Error" => RType::Error,
                 "Any" => RType::Any,
+                "i8" => RType::I8,
+                "i16" => RType::I16,
+                "i32" => RType::I32,
+                "u8" => RType::U8,
+                "u16" => RType::U16,
+                "u32" => RType::U32,
+                "u64" => RType::U64,
+                "f32" => RType::F32,
                 _ => RType::Named(n.clone()),
             },
             Type::Option(inner) => RType::Option(Box::new(RType::from_ast(inner, self_ty))),
@@ -1837,8 +1856,44 @@ impl Analyzer {
                 }
             }
             Expr::Binary(op, l, r) => {
+                // I1: a bare integer/float literal operand adopts the other
+                // side's width (`c + 1` where c is u32 is u32 + u32), matching
+                // the declared-context coercion in types_compatible.
                 let lt = self.check_expr_inner(l, scope)?;
                 let rt = self.check_expr_inner(r, scope)?;
+                let (lt, rt) = if is_numeric_rt(&lt)
+                    && is_numeric_rt(&rt)
+                    && lt != rt
+                {
+                    let int_width = matches!(
+                        &rt,
+                        RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::I8 | RType::I16 | RType::I32
+                    ) || matches!(
+                        &lt,
+                        RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::I8 | RType::I16 | RType::I32
+                    );
+                    let l_int = matches!(l.as_ref(), Expr::Int(_))
+                        || matches!(l.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Int(_)));
+                    let r_int = matches!(r.as_ref(), Expr::Int(_))
+                        || matches!(r.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Int(_)));
+                    let l_float = matches!(l.as_ref(), Expr::Float(_))
+                        || matches!(l.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Float(_)));
+                    let r_float = matches!(r.as_ref(), Expr::Float(_))
+                        || matches!(r.as_ref(), Expr::Unary(UnaryOp::Neg, e) if matches!(e.as_ref(), Expr::Float(_)));
+                    if l_int && int_width {
+                        (rt.clone(), rt.clone())
+                    } else if r_int && int_width {
+                        (lt.clone(), lt.clone())
+                    } else if l_float && rt == RType::F32 {
+                        (rt.clone(), rt.clone())
+                    } else if r_float && lt == RType::F32 {
+                        (lt.clone(), lt.clone())
+                    } else {
+                        (lt, rt)
+                    }
+                } else {
+                    (lt, rt)
+                };
                 self.check_binary(op, &lt, &rt)
             }
             Expr::Lambda(lam) => self
@@ -2571,6 +2626,42 @@ impl Analyzer {
             // floor/sqrt. Int.pow stays a real `impl Int` method (stdlib).
             (RType::Int, "to_float") if args.is_empty() => Some(RType::Float),
             (RType::Float, "to_int") if args.is_empty() => Some(RType::Int),
+            // I1: explicit width conversions on any numeric receiver
+            // (`to_i8()`, `to_u32()`, `to_f32()`, ...). The receiver may be a
+            // sized type or the i64/f64 defaults; the target is the named
+            // width. `to_int`/`to_float` also work from any numeric receiver.
+            (recv, conv)
+                if args.is_empty()
+                    && is_numeric_rt(recv)
+                    && matches!(
+                        conv,
+                        "to_int"
+                            | "to_float"
+                            | "to_i8"
+                            | "to_i16"
+                            | "to_i32"
+                            | "to_i64"
+                            | "to_u8"
+                            | "to_u16"
+                            | "to_u32"
+                            | "to_u64"
+                            | "to_f32"
+                            | "to_f64"
+                    ) =>
+            {
+                Some(match conv {
+                    "to_int" | "to_i64" => RType::Int,
+                    "to_float" | "to_f64" => RType::Float,
+                    "to_i8" => RType::I8,
+                    "to_i16" => RType::I16,
+                    "to_i32" => RType::I32,
+                    "to_u8" => RType::U8,
+                    "to_u16" => RType::U16,
+                    "to_u32" => RType::U32,
+                    "to_u64" => RType::U64,
+                    _ => RType::F32,
+                })
+            }
             (RType::Float, "round")
             | (RType::Float, "ceil")
             | (RType::Float, "trunc")
@@ -3010,7 +3101,7 @@ impl Analyzer {
         }
         match self.check_expr_inner(&args[0], scope) {
             None | Some(RType::Any) => {}
-            Some(t) if matches!(t, RType::Int | RType::Float | RType::Bool | RType::Str) => {}
+            Some(t) if is_numeric_rt(&t) || t == RType::Bool || t == RType::Str => {}
             Some(t) => self.err_at("type", format!("cannot {} a {:?} value", name, t)),
         }
     }
@@ -3035,9 +3126,9 @@ impl Analyzer {
             if matches!(op, Add) && lt == &RType::Str && rt == &RType::Str {
                 return RType::Str;
             }
-            if (lt == &RType::Int && rt == &RType::Int)
-                || (lt == &RType::Float && rt == &RType::Float)
-            {
+            // I1: any same-width numeric pair (i64 Int, f64 Float, or a sized
+            // i8..u64/f32) performs arithmetic at that width.
+            if lt == rt && is_numeric_rt(lt) {
                 return lt.clone();
             }
             self.err_at(
@@ -3071,12 +3162,35 @@ fn event_expr_name(e: &Expr) -> Option<String> {
     }
 }
 
+fn is_numeric_rt(rt: &RType) -> bool {
+    matches!(
+        rt,
+        RType::Int
+            | RType::Float
+            | RType::I8
+            | RType::I16
+            | RType::I32
+            | RType::U8
+            | RType::U16
+            | RType::U32
+            | RType::U64
+            | RType::F32
+    )
+}
+
 fn types_compatible(declared: &RType, actual: &RType) -> bool {
     if declared == actual {
         return true;
     }
     match (declared, actual) {
         (RType::Any, _) | (_, RType::Any) => true,
+        // I1: the i64/f64 defaults are compatible with any sized width in a
+        // declared context (`let x: i32 = 5`, `let y: f32 = 1.5`). This is
+        // literal ergonomics; explicit widening/narrowing between sized types
+        // still requires `as`/`to_*()`.
+        (RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64,
+            RType::Int) => true,
+        (RType::F32, RType::Float) => true,
         (RType::List(d), RType::List(a)) => types_compatible(d, a),
         (RType::Map(dk, dv), RType::Map(ak, av)) => {
             types_compatible(dk, ak) && types_compatible(dv, av)
@@ -3098,6 +3212,14 @@ fn builtin_impl_rt(name: &str) -> Option<RType> {
         "Int" => Some(RType::Int),
         "Float" => Some(RType::Float),
         "String" | "Str" => Some(RType::Str),
+        "i8" => Some(RType::I8),
+        "i16" => Some(RType::I16),
+        "i32" => Some(RType::I32),
+        "u8" => Some(RType::U8),
+        "u16" => Some(RType::U16),
+        "u32" => Some(RType::U32),
+        "u64" => Some(RType::U64),
+        "f32" => Some(RType::F32),
         _ => None,
     }
 }

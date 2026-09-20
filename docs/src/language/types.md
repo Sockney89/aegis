@@ -20,6 +20,44 @@ Primitives are single-slot machine values on the stack.
 `String` and `Str` name the same type; both spellings are accepted in type
 annotations (`List[Str]` and `List[String]` are identical).
 
+## Sized numeric widths (I1)
+
+Beyond the i64 `Int` / f64 `Float` defaults, the compiler provides the sized
+widths used at FFI and systems boundaries:
+
+| Type | LLVM | Notes |
+| --- | --- | --- |
+| `i8` / `i16` / `i32` | i8 / i16 / i32 | signed, wraps on overflow |
+| `u8` / `u16` / `u32` / `u64` | i8 / i16 / i32 / i64 | unsigned; `<`/`<=`/`>`/`>=` and `/`/`%` use unsigned semantics |
+| `f32` | f32 | single-precision float |
+
+Sized values are native widths at struct fields, method parameters/returns, and
+`extern "C"` signatures — so a C function taking `uint32_t` binds exactly, with
+no widening shim. Inside containers (List/Map) and event payloads they ride the
+i64/f64 slot ABI, sign- or zero-extending on write and truncating on read.
+
+Literals coerce ergonomically: `let x: u32 = 5` and `c + 1` (a bare integer
+literal adopts the other operand's width). Between sized types and the i64/f64
+defaults, conversion is explicit via the numeric conversion methods on any
+numeric receiver:
+
+```aegis
+let a: i8 = 127
+let b: i16 = -300
+let c: u32 = 4000000000
+let d: f32 = 1.5
+let narrow = b.to_i8()      // truncates: -300 -> -44 (wraps)
+let widen   = a.to_i64()    // 127
+let u       = c.to_u64()    // 4000000000
+let f64     = d.to_f64()    // 1.5 as f64
+let f32     = f64.to_f32()  // back to f32
+```
+
+`to_int`/`to_float` (with `to_i64`/`to_f64` aliases) convert to the i64/f64
+defaults; `to_i8()..to_u64()/to_f32()` convert to a sized width. Arithmetic
+between two different widths is an error unless one side is a bare literal —
+convert explicitly otherwise.
+
 ## User sum types (enums, L7)
 
 `enum` declares a first-class sum type with named variants; each variant may
