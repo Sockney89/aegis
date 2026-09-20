@@ -298,7 +298,14 @@ impl Formatter {
             }
             Stmt::Loop(l) => {
                 self.write_indent();
-                if let (Some(item), Some(iterable)) = (&l.item, &l.iterable) {
+                if let (Some((k, v)), Some(iterable)) = (&l.pair, &l.iterable) {
+                    self.out.push_str(&format!(
+                        "loop ({}, {}) in {} {{\n",
+                        k,
+                        v,
+                        fmt_expr(iterable, 0)
+                    ));
+                } else if let (Some(item), Some(iterable)) = (&l.item, &l.iterable) {
                     self.out.push_str(&format!("loop {} in {} {{\n", item, fmt_expr(iterable, 0)));
                 } else {
                     self.out.push_str("loop {\n");

@@ -1170,11 +1170,37 @@ impl Analyzer {
                         self.check_stmt(s, &mut inner, ret_ty, target, gated);
                     }
                 }
-                None => {
-                    for s in &l.body {
-                        self.check_stmt(s, scope, ret_ty, target, gated);
+                None => match (&l.pair, &l.iterable) {
+                    (Some((k, v)), Some(iterable)) => {
+                        let mty = self
+                            .check_expr(iterable, scope, ret_ty, target, gated)
+                            .unwrap_or(RType::Any);
+                        let (kty, vty) = match &mty {
+                            RType::Map(kt, vt) => ((**kt).clone(), (**vt).clone()),
+                            _ => {
+                                self.err_at(
+                                    "type",
+                                    format!(
+                                        "loop (k, v) iterates a Map, got {:?}",
+                                        mty
+                                    ),
+                                );
+                                (RType::Any, RType::Any)
+                            }
+                        };
+                        let mut inner = Scope::new(Some(Box::new(scope.clone())));
+                        inner.push(k.clone(), kty, false);
+                        inner.push(v.clone(), vty, false);
+                        for s in &l.body {
+                            self.check_stmt(s, &mut inner, ret_ty, target, gated);
+                        }
                     }
-                }
+                    _ => {
+                        for s in &l.body {
+                            self.check_stmt(s, scope, ret_ty, target, gated);
+                        }
+                    }
+                },
             },
             Stmt::If(f) => {
                 let cond = self.check_expr(&f.condition, scope, ret_ty, target, gated);

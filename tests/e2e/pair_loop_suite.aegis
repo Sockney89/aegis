@@ -1,0 +1,53 @@
+// L8: `loop (k, v) in map` — iterate a map's entries, binding the key and
+// value per entry. Keys and values are enumerated in lockstep from
+// aegis_map_keys/aegis_map_values; map order is hash-bucket order, so the
+// suite checks aggregate properties (sum, count, key membership) rather than
+// any particular sequence. Self-checked: "pair loop OK".
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let m = {"a": 1, "b": 2, "c": 3}
+        let mut total = 0
+        let mut count = 0
+        let mut saw_b = false
+        loop (k, v) in m {
+            total = total + v
+            count = count + 1
+            if k == "b" {
+                saw_b = true
+                self.expect(v == 2)
+            }
+        }
+        self.expect(total == 6)
+        self.expect(count == 3)
+        self.expect(saw_b)
+
+        let empty = {}
+        let mut empty_count = 0
+        loop (k, v) in empty {
+            empty_count = empty_count + 1
+        }
+        self.expect(empty_count == 0)
+
+        let nums = {1: 10, 2: 20}
+        let mut sum = 0
+        loop (kn, vn) in nums {
+            sum = sum + kn + vn
+        }
+        self.expect(sum == 33)
+
+        println("pair loop OK")
+        return 0
+    }
+}

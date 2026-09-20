@@ -727,3 +727,29 @@ fn lexer_emits_starstar_token() {
     assert!(!kinds2.contains(&TokenKind::StarStar), "{:?}", kinds2);
     assert!(kinds2.contains(&TokenKind::StarAssign), "{:?}", kinds2);
 }
+
+#[test]
+fn pair_loop_parses() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 loop (k, v) in m { }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Loop(l) = &imp.methods[0].body[0] else { panic!("loop") };
+    assert_eq!(l.item, None);
+    assert_eq!(l.pair, Some(("k".to_string(), "v".to_string())));
+    assert!(matches!(&l.iterable, Some(crate::ast::Expr::Ident(_))));
+}
+
+#[test]
+fn pair_loop_requires_in() {
+    let src = "impl S { fn f(self) { loop (k, v) m { } } }\n";
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let err = parser.parse_program().expect_err("loop (k,v) needs 'in'");
+    assert!(err.message.contains("'in'"), "{:?}", err.message);
+}

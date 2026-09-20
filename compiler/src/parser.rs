@@ -754,6 +754,7 @@ impl Parser {
                 Ok(Stmt::Loop(LoopStmt {
                     id,
                     item: None,
+                    pair: None,
                     iterable: None,
                     body,
                     line: t.line,
@@ -807,6 +808,38 @@ impl Parser {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
         self.expect(&TokenKind::Loop)?;
+        // `loop (k, v) in map { }` — bind a map entry's key and value.
+        if self.check(&TokenKind::LParen) {
+            self.advance();
+            let k = self.expect_ident("map key binding")?;
+            self.expect(&TokenKind::Comma)?;
+            let v = self.expect_ident("map value binding")?;
+            self.expect(&TokenKind::RParen)?;
+            if !self.advance_if(&TokenKind::In) {
+                let e = self.peek().clone();
+                return Err(ParseError {
+                    message: format!("expected 'in' after '(k, v)' loop binding, found {:?}", e.kind),
+                    line: e.line,
+                    col: e.col,
+                });
+            }
+            self.suppress_struct_init = true;
+            let iterable = self.parse_expr();
+            self.suppress_struct_init = false;
+            let iterable = iterable?;
+            self.expect(&TokenKind::LBrace)?;
+            let body = self.parse_stmt_block_until_rbrace()?;
+            self.expect(&TokenKind::RBrace)?;
+            return Ok(Stmt::Loop(LoopStmt {
+                id,
+                item: None,
+                pair: Some((k, v)),
+                iterable: Some(iterable),
+                body,
+                line: t.line,
+                col: t.col,
+            }));
+        }
         // loop item in items { }
         if let TokenKind::Ident(item) = self.peek_kind().clone() {
             let save = self.pos;
@@ -836,6 +869,7 @@ impl Parser {
                 return Ok(Stmt::Loop(LoopStmt {
                     id,
                     item: Some(item),
+                    pair: None,
                     iterable: Some(iterable),
                     body,
                     line: t.line,
@@ -848,7 +882,7 @@ impl Parser {
         self.expect(&TokenKind::LBrace)?;
         let body = self.parse_stmt_block_until_rbrace()?;
         self.expect(&TokenKind::RBrace)?;
-        Ok(Stmt::Loop(LoopStmt { id, item: None, iterable: None, body, line: t.line, col: t.col }))
+        Ok(Stmt::Loop(LoopStmt { id, item: None, pair: None, iterable: None, body, line: t.line, col: t.col }))
     }
 
     fn parse_if(&mut self) -> Result<Stmt, ParseError> {

@@ -434,8 +434,21 @@ Make data code idiomatic instead of loop-and-index.
       (ARC retain/release on capture) — unlocks `sort` comparators and HOFs that read
       captured data.
 - [ ] Nested closures.
-- [ ] Iteration protocol: `loop (k, v) in map`, `enumerate()` / `zip`, and a user-type
+- [x] Iteration protocol: `loop (k, v) in map`, `enumerate()` / `zip`, and a user-type
       iteration protocol (an `Iterator`/`Next` trait) so any type can be looped.
+      — DONE (L8a): `loop (k, v) in <map> { ... }` binds a map entry's key and
+      value per iteration. The parser accepts a parenthesized `(k, v)` binding
+      (`LoopStmt.pair`); semantic checks the iterable is a `Map` and types
+      `k`/`v` as the key/value element types (`loop (k, v) iterates a Map, got
+      ...`); codegen materializes the map's keys and values via the M5 runtime
+      helpers (`aegis_map_keys`/`aegis_map_values`) and walks them in lockstep
+      by index (an empty `{}` yields `Any`, safe since the body never runs).
+      The formatter prints the canonical `loop (k, v) in m { ... }`. Verified by
+      `tests/e2e/pair_loop_suite.aegis` (Str->Int and Int->Int maps, empty map,
+      aggregate assertions since hash-bucket order is unspecified) wired into
+      both e2e gates, 4 parser/semantic unit tests, and a clean formatter
+      round-trip sample. `enumerate()`/`zip` and a user-iteration trait remain
+      open.
 - Gate: a filter -> map -> fold pipeline over a captured map with no index
       bookkeeping.
 

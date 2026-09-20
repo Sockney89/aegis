@@ -51,6 +51,24 @@ Individual characters are also reachable with `s[i]`, which yields a
 single-character `Str`. The loop pairs naturally with `match` on the
 single-char binding (`"0" => ...`, `_ => ...`).
 
+### Map iteration (L8)
+
+`loop (k, v) in m` iterates a map's entries, binding the key to `k` and the
+value to `v` each iteration:
+
+```aegis
+let scores = {"alice": 10, "bob": 7}
+let mut total = 0
+loop (name, score) in scores {
+    total = total + score
+}
+```
+
+`k` gets the map's key type and `v` its value type. Iterating something that
+is not a `Map` is a type error (`loop (k, v) iterates a Map, got List(Int)`).
+Entries arrive in hash-bucket order, which is unspecified — check aggregate
+properties or key membership, not any particular sequence.
+
 ## match
 
 Sum types destructure with `match`. Every arm is `pattern => { ... }` — the

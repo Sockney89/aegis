@@ -714,6 +714,18 @@ if (($mrOk -join ",") -ne "main result OK") {
 & $mrExe "42" | Out-Null
 if ($LASTEXITCODE -ne 42) { throw "main_result.exe err(42) must exit 42, got $LASTEXITCODE" }
 
+# --- L8 map iteration: loop (k, v) in map ---
+
+$plExe = Join-Path $tmp "pair_loop.exe"
+Remove-Item $plExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\pair_loop_suite.aegis") --main Suite::run --emit-exe $plExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (pair_loop_suite.aegis) failed" }
+$plOut = & $plExe
+if ($LASTEXITCODE -ne 0) { throw "pair_loop.exe failed with exit $LASTEXITCODE" }
+if (($plOut -join ",") -ne "pair loop OK") {
+    throw "pair_loop.exe unexpected output: $plOut"
+}
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 $wfLib = Join-Path $root "examples\apps\wordfreq\lib.aegis"
@@ -734,4 +746,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L-app wordfreq ok)"

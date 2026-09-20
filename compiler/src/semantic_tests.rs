@@ -1455,3 +1455,48 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn pair_loop_binds_map_key_and_value_types() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let m = {"a": 1, "b": 2}
+        let mut total = 0
+        loop (k, v) in m {
+            let kl = k.length()
+            total = total + v
+        }
+        return total
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "pair loop must type k as Str and v as Int: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn pair_loop_rejects_non_map_iterable() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs = [1, 2, 3]
+        loop (k, v) in xs {
+        }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("loop (k, v) iterates a Map")),
+        "pair loop over a List must fail: {:?}",
+        diags
+    );
+}

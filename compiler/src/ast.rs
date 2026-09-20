@@ -280,6 +280,8 @@ pub struct OnStmt {
 pub struct LoopStmt {
     pub id: NodeId,
     pub item: Option<String>,
+    /// L8: `loop (k, v) in map { ... }` binds a map's key and value per entry.
+    pub pair: Option<(String, String)>,
     pub iterable: Option<Expr>,
     pub body: Vec<Stmt>,
     pub line: usize,
@@ -465,6 +467,10 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                     if let Some(item) = &l.item {
                         bound.insert(item.clone());
                     }
+                    if let Some((k, v)) = &l.pair {
+                        bound.insert(k.clone());
+                        bound.insert(v.clone());
+                    }
                     bind_stmts(&l.body, bound);
                 }
                 Stmt::If(f) => {
@@ -586,6 +592,14 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                     if let Some(item) = &l.item {
                         if !bound.contains(item) {
                             referenced.insert(item.clone());
+                        }
+                    }
+                    if let Some((k, v)) = &l.pair {
+                        if !bound.contains(k) {
+                            referenced.insert(k.clone());
+                        }
+                        if !bound.contains(v) {
+                            referenced.insert(v.clone());
                         }
                     }
                     ref_stmts(&l.body, referenced, bound);

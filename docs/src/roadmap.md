@@ -53,8 +53,8 @@ verification (`--verify`).
   with explicit exit codes (done)**, **`**` power sugar (done, desugars to `.pow()`)**.
 - **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
   guards/nested patterns.
-- **L8** iteration & capture: container-capturing and nested closures; an iteration
-  protocol for maps and user types.
+- **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**,
+  container-capturing and nested closures; an iteration protocol for user types.
 - **L9** numeric widths & casts: `i8`..`u64` / `f32` with explicit conversions.
 
 ## S-track - toolchain

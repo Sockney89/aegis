@@ -1872,6 +1872,9 @@ block_terminated: false,
     }
 
     fn compile_loop(&mut self, ls: &crate::ast::LoopStmt) -> Result<(), String> {
+        if let (Some((k, v)), Some(iterable)) = (&ls.pair, &ls.iterable) {
+            return self.compile_pair_loop(k, v, iterable, &ls.body);
+        }
         match (&ls.item, &ls.iterable) {
             (Some(item), Some(iterable)) => {
                 return self.compile_for_loop(item, iterable, &ls.body)
@@ -2026,6 +2029,185 @@ block_terminated: false,
             .build_store(item_slot, item_v)
             .map_err(|e| e.to_string())?;
         self.define_var(item, item_slot, elem_rt.clone(), false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        // inc: i += 1; -> cond
+        self.move_to(inc_b);
+        let i_c = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let one = i64t.const_int(1, false);
+        let i_n = self.builder.build_int_add(i_c, one, "i+1").map_err(|e| e.to_string())?;
+        self.builder.build_store(idx_ptr, i_n).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// `loop (k, v) in <Map> { body }` — iterate a map's entries. The map's
+    /// keys and values are materialized as two fresh lists (aegis_map_keys /
+    /// aegis_map_values), then walked in lockstep by index, binding `k` to the
+    /// key and `v` to the value each iteration.
+    fn compile_pair_loop(
+        &mut self,
+        k: &str,
+        v: &str,
+        iterable: &crate::ast::Expr,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let (m_v, m_rt) = self.lower_expr(iterable)?;
+        let RType::Map(kty, vty) = &m_rt else {
+            return Err(format!(
+                "codegen: 'loop (k, v) in' expects a Map, got {}",
+                describe_rt(&m_rt)
+            ));
+        };
+        let kty: RType = (**kty).clone();
+        let vty: RType = (**vty).clone();
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+
+        // A Map value is a raw runtime pointer (no {len,ptr} wrapper).
+        let mp = match m_v {
+            BasicValueEnum::PointerValue(p) => p,
+            _ => {
+                return Err(String::from(
+                    "codegen: 'loop (k, v) in' map did not lower to a runtime pointer",
+                ))
+            }
+        };
+
+        // keys = aegis_map_keys(m); values = aegis_map_values(m)
+        let keys_fn = self.ensure_function(
+            "aegis_map_keys",
+            vec![ptr.into()],
+            Some(ptr.into()),
+        )?;
+        let keys_handle = self
+            .builder
+            .build_call(keys_fn, &[mp.into()], "keys")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+        let vals_fn = self.ensure_function(
+            "aegis_map_values",
+            vec![ptr.into()],
+            Some(ptr.into()),
+        )?;
+        let vals_handle = self
+            .builder
+            .build_call(vals_fn, &[mp.into()], "values")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+
+        let idx_ptr = self.entry_alloca(i64t.into(), "_i")?;
+        self.builder
+            .build_store(idx_ptr, i64t.const_zero())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("mploop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("mploop.body");
+        let inc_b = self.append_block("mploop.inc");
+        let exit = self.append_block("mploop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        // cond: i < len(keys)
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let len_fn = self.ensure_function(
+            "aegis_list_len",
+            vec![ptr.into()],
+            Some(i64t.into()),
+        )?;
+        let len = self
+            .builder
+            .build_call(len_fn, &[keys_handle.into()], "len")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, len, "has")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(has_more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        // body: k = from_slot(keys[i]); v = from_slot(values[i])
+        self.move_to(body_b);
+        let i_b = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let get_fn = self.ensure_function(
+            "aegis_list_get",
+            vec![ptr.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let raw_k = self
+            .builder
+            .build_call(get_fn, &[keys_handle.into(), i_b.into()], "k")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let k_v = self.from_slot64(raw_k, &kty)?;
+        let raw_v = self
+            .builder
+            .build_call(get_fn, &[vals_handle.into(), i_b.into()], "v")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let v_v = self.from_slot64(raw_v, &vty)?;
+        // Any (empty map) has no concrete slot type; i64 is the universal
+        // slot representation and the body never runs for an empty map.
+        let k_ty = if matches!(kty, RType::Any) {
+            i64t.into()
+        } else {
+            self.list_elem_ty(&kty)?
+        };
+        let v_ty = if matches!(vty, RType::Any) {
+            i64t.into()
+        } else {
+            self.list_elem_ty(&vty)?
+        };
+        let k_slot = self.entry_alloca(k_ty, k)?;
+        self.builder.build_store(k_slot, k_v).map_err(|e| e.to_string())?;
+        self.define_var(k, k_slot, kty.clone(), false);
+        let v_slot = self.entry_alloca(v_ty, v)?;
+        self.builder.build_store(v_slot, v_v).map_err(|e| e.to_string())?;
+        self.define_var(v, v_slot, vty.clone(), false);
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
