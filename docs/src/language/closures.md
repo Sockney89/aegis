@@ -8,10 +8,22 @@ in a typed binding:
 let inc = |n: Int| n + 1          // Func(Int -> Int)
 ```
 
-Closures **capture by value** from the enclosing scope, and (in this release)
-capture must be scalar (`Int`, `Float`, `Str`, `Bool`). Referencing a
-captured container value is a semantic error, as is nesting closure
-definitions.
+Closures **capture by value** from the enclosing scope: scalars (`Int`, `Float`,
+`Bool`) and, since L8, containers — `List`, `Map`, `String`. A captured
+container is ARC-retained into the closure's environment block and released when
+the closure is freed, so captured data stays alive for the closure's lifetime
+and is cleaned up after. Capturing a `self` or a `Named` struct is a semantic
+error, as is nesting closure definitions.
+
+```aegis
+let rank = {"a": 3, "b": 1, "c": 2}
+let names = ["a", "b", "c"]
+let ordered = names.sort(|x, y| rank.get_or(x, 0) - rank.get_or(y, 0))
+```
+
+A sort comparator (or any `map`/`filter`/`fold` predicate) may read a captured
+map or list — the L8 gate pipeline is a filter -> map -> fold over a captured
+map with no index bookkeeping.
 
 ## Higher-order list methods
 

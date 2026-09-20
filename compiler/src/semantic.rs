@@ -1908,11 +1908,17 @@ impl Analyzer {
         for fv in lam.free_vars() {
             match scope.lookup(&fv) {
                 None => self.err_at("lambda", format!("unknown captured variable '{}'", fv)),
-                Some(v) if matches!(v.ty, RType::Int | RType::Float | RType::Bool) => {}
+                // L8: closures may capture List/Map/String in addition to
+                // scalars (ARC retain/release on the env block).
+                Some(v)
+                    if matches!(
+                        v.ty,
+                        RType::Int | RType::Float | RType::Bool | RType::Str | RType::List(_) | RType::Map(_, _)
+                    ) => {}
                 Some(v) => self.err_at(
                     "lambda",
                     format!(
-                        "closure cannot capture '{}' of type {:?} (v1: scalars only)",
+                        "closure cannot capture '{}' of type {:?}",
                         fv, v.ty
                     ),
                 ),

@@ -54,8 +54,8 @@ verification (`--verify`).
 - **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
   guards/nested patterns.
 - **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**, **`enumerate()` /
-  `zip` pair views over lists (done, L8b)**,
-  container-capturing and nested closures; an iteration protocol for user types.
+  `zip` pair views over lists (done, L8b)**, **container-capturing closures (done,
+  L8c)**; nested closures and a user-type iteration protocol remain open.
 - **L9** numeric widths & casts: `i8`..`u64` / `f32` with explicit conversions.
 
 ## I-track - Interop & Foreign Code (traction priority)

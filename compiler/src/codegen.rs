@@ -3330,27 +3330,94 @@ block_terminated: false,
             cap_tys.push((n.clone(), v.ty.clone()));
         }
         for (n, t) in &cap_tys {
-            if !matches!(t, RType::Int | RType::Float | RType::Bool | RType::Any) {
+            // L8: scalars plus List/Map/String may be captured. A captured
+            // container is retained into the env block and released when the
+            // env is freed (see aegis_env_release kinds).
+            if !matches!(
+                t,
+                RType::Int | RType::Float | RType::Bool | RType::Any
+                    | RType::Str
+                    | RType::List(_)
+                    | RType::Map(_, _)
+            ) {
                 return Err(format!(
-                    "codegen: closure cannot capture '{}' of type {:?} (v1: scalars only)",
+                    "codegen: closure cannot capture '{}' of type {:?} (v1: scalars + List/Map/String only)",
                     n, t
                 ));
             }
         }
-        // 3. Materialize capture values in the enclosing function.
-        let mut cap_vals: Vec<(BasicValueEnum<'ctx>, RType)> = Vec::new();
+        // 3. Materialize capture values in the enclosing function. Each entry
+        // carries its env-slot kind (0 scalar, 1 List, 2 Map, 3 String) so the
+        // runtime can ARC-release captured containers on env free.
+        let mut cap_slots: Vec<(IntValue<'ctx>, i64)> = Vec::new();
         for (n, t) in &cap_tys {
             let v = self
                 .lookup_var(n)
                 .ok_or_else(|| format!("codegen: cannot capture unknown '{}'", n))?;
-            let val = if v.is_ref {
-                (v.ptr.into(), t.clone())
-            } else {
-                let ty = self.basic_ty(t)?;
-                let lv = self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?;
-                (lv, t.clone())
+            let (sv, kind): (IntValue<'ctx>, i64) = match t {
+                RType::List(_) => {
+                    // A List value is {len, ptr}; the env slot holds the
+                    // runtime handle, which is what aegis_list_retain/release
+                    // operate on. `is_ref` (match-bound) vars already hold the
+                    // handle directly.
+                    let handle = if v.is_ref {
+                        v.ptr
+                    } else {
+                        let ty = self.basic_ty(t)?;
+                        let lv = self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?;
+                        self.container_handle(lv, t)?
+                    };
+                    let ret = self.container_retain_fn(t)?;
+                    self.builder
+                        .build_call(ret, &[handle.into()], "cap.retain")
+                        .map_err(|e| e.to_string())?;
+                    let sv = self
+                        .builder
+                        .build_ptr_to_int(handle, i64t, "cap.slot")
+                        .map_err(|e| e.to_string())?;
+                    (sv, 1)
+                }
+                RType::Map(_, _) => {
+                    let val = if v.is_ref {
+                        v.ptr.into()
+                    } else {
+                        let ty = self.basic_ty(t)?;
+                        self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?
+                    };
+                    let handle = val.into_pointer_value();
+                    let ret = self.container_retain_fn(t)?;
+                    self.builder
+                        .build_call(ret, &[handle.into()], "cap.retain")
+                        .map_err(|e| e.to_string())?;
+                    let sv = self
+                        .builder
+                        .build_ptr_to_int(handle, i64t, "cap.slot")
+                        .map_err(|e| e.to_string())?;
+                    (sv, 2)
+                }
+                RType::Str => {
+                    // Strings are heap-allocated and never freed, so a plain
+                    // pointer copy is safe (no retain/release).
+                    let val = if v.is_ref {
+                        v.ptr.into()
+                    } else {
+                        let ty = self.basic_ty(t)?;
+                        self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?
+                    };
+                    (self.to_slot64(val, t)?, 3)
+                }
+                _ => {
+                    let val = if v.is_ref {
+                        v.ptr.into()
+                    } else {
+                        let ty = self.basic_ty(t)?;
+                        let lv = self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?;
+                        lv
+                    };
+                    (self.to_slot64(val, t)?, 0)
+                }
             };
-            cap_vals.push(val);
+            cap_slots.push((sv, kind));
         }
         // 4. Generate the closure function (temporarily switches function).
         let (fnv, body_rt) = self.gen_closure_fn(lam, &param_tys)?;
@@ -3380,12 +3447,21 @@ block_terminated: false,
         self.builder
             .build_call(set, &[envp.into(), i64t.const_zero().into(), fptr_i.into()], "env.setfn")
             .map_err(|e| e.to_string())?;
-        for (i, (v, rt)) in cap_vals.iter().enumerate() {
-            let sv = self.to_slot64(*v, rt)?;
+        for (i, (sv, kind)) in cap_slots.iter().enumerate() {
             let idx = i64t.const_int((i + 1) as u64, false);
             self.builder
-                .build_call(set, &[envp.into(), idx.into(), sv.into()], "env.set")
+                .build_call(set, &[envp.into(), idx.into(), (*sv).into()], "env.set")
                 .map_err(|e| e.to_string())?;
+            if *kind != 0 {
+                let tag = self.ensure_function(
+                    "aegis_env_tag",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into(), i64t.into()],
+                    None,
+                )?;
+                self.builder
+                    .build_call(tag, &[envp.into(), idx.into(), i64t.const_int(*kind as u64, false).into()], "env.tag")
+                    .map_err(|e| e.to_string())?;
+            }
         }
         let fty = RType::Func(param_tys, Box::new(body_rt));
         Ok((envp.into(), fty))
@@ -3447,6 +3523,29 @@ block_terminated: false,
                 .map_err(|e| e.to_string())?
                 .try_as_basic_value()
                 .unwrap_basic();
+            // L8: a captured List's env slot holds the runtime handle; rebuild
+            // the {len, ptr} wrapper so the body sees a normal List value.
+            if let RType::List(elem) = t {
+                let handle = self.from_slot64(slotv, t)?.into_pointer_value();
+                let len_fn = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(i64t.into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(len_fn, &[handle.into()], "cap.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let lv = self.make_list_value(handle, len, elem)?;
+                let ty = self.basic_ty(t)?;
+                let slot = self.entry_alloca(ty, n)?;
+                self.builder.build_store(slot, lv).map_err(|e| e.to_string())?;
+                self.define_var(n, slot, t.clone(), false);
+                continue;
+            }
             let val = self.from_slot64(slotv, t)?;
             let ty = self.basic_ty(t)?;
             let slot = self.entry_alloca(ty, n)?;

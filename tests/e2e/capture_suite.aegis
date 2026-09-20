@@ -1,0 +1,54 @@
+// L8: container-capturing closures — closures may capture List/Map/String
+// (ARC retain/release on the env block). Exercises the L8 gate: a
+// filter -> map -> fold pipeline over a captured map with no index
+// bookkeeping. Self-checked: "capture closures OK".
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let rank = {"a": 3, "b": 1, "c": 2}
+
+        let names = ["a", "b", "c"]
+        let sorted = names.sort(|x, y| rank.get_or(x, 0) - rank.get_or(y, 0))
+        self.expect(sorted[0] == "b")
+        self.expect(sorted[1] == "c")
+        self.expect(sorted[2] == "a")
+
+        let filtered = names.filter(|x| rank.get_or(x, 0) >= 2)
+        self.expect(filtered.length() == 2)
+        self.expect(filtered[0] == "a")
+        self.expect(filtered[1] == "c")
+
+        let mapped = names.map(|x| rank.get_or(x, 0) * 10)
+        self.expect(mapped[0] == 30)
+        self.expect(mapped[1] == 10)
+        self.expect(mapped[2] == 20)
+
+        let xs = [1, 2, 3]
+        let totals = xs.fold(0, |acc, x| acc + x + xs.length())
+        self.expect(totals == 15)
+
+        let xs2 = [10, 20]
+        let g = |x: Int| xs2.length() + x
+        self.expect(g(5) == 7)
+        self.expect(g(6) == 8)
+
+        let prefix = "val="
+        let tagged = names.map(|x| prefix + x)
+        self.expect(tagged[0] == "val=a")
+        self.expect(tagged[2] == "val=c")
+
+        println("capture closures OK")
+        return 0
+    }
+}

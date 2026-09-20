@@ -206,7 +206,10 @@ int64_t *aegis_list_reverse(int64_t *list) {
 /* L3: closure environments and higher-order list methods.            */
 /*                                                                    */
 /* A closure value is a pointer to an aegis_env. Slot 0 holds the     */
-/* function pointer; slot 1+i holds the i-th captured scalar.         */
+/* function pointer; slot 1+i holds the i-th capture. A parallel      */
+/* `kinds` array tags each capture slot (0 scalar, 1 List, 2 Map,     */
+/* 3 String) so env release can ARC-release captured containers       */
+/* (L8: closures may capture List/Map/String).                        */
 /* Generated closure functions use the C-compatible slot ABI          */
 /* `int64_t f(int64_t env, int64_t a, ...)`, so they can be passed    */
 /* directly to the combinators below as callbacks.                    */
@@ -216,6 +219,7 @@ typedef struct {
     int64_t rc;
     int64_t n;
     int64_t *slots;
+    int64_t *kinds;
 } aegis_env;
 
 static aegis_env *env_of(int64_t *env) {
@@ -235,6 +239,11 @@ int64_t *aegis_env_alloc(int64_t captures) {
         fprintf(stderr, "AEGIS OOM\n");
         abort();
     }
+    e->kinds = (int64_t *)calloc((size_t)e->n, sizeof(int64_t));
+    if (e->kinds == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
     e->rc = 1;
     return (int64_t *)e;
 }
@@ -244,14 +253,34 @@ void aegis_env_retain(int64_t *env) {
         env_of(env)->rc++;
 }
 
+void aegis_map_release(int64_t *map);
+
 void aegis_env_release(int64_t *env) {
     if (env == NULL)
         return;
     aegis_env *e = env_of(env);
     if (--e->rc <= 0) {
+        for (int64_t i = 1; i < e->n; i++) {
+            int64_t v = e->slots[i];
+            if (e->kinds[i] == 1)
+                aegis_list_release((int64_t *)(intptr_t)v);
+            else if (e->kinds[i] == 2)
+                aegis_map_release((int64_t *)(intptr_t)v);
+        }
         free(e->slots);
+        free(e->kinds);
         free(e);
     }
+}
+
+/* Tag capture slot `i` (1 List, 2 Map, 3 String; 0 scalar). */
+void aegis_env_tag(int64_t *env, int64_t i, int64_t kind) {
+    aegis_env *e = env_of(env);
+    if (i < 0 || i >= e->n) {
+        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        abort();
+    }
+    e->kinds[i] = kind;
 }
 
 int64_t aegis_env_get(int64_t *env, int64_t i) {

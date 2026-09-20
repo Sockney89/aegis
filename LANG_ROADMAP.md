@@ -496,9 +496,24 @@ The largest missing abstraction: first-class enumerated types with payloads.
 
 Make data code idiomatic instead of loop-and-index.
 
-- [ ] Container-capturing closures: closures may capture `List`/`Map`/`String`
+- [x] Container-capturing closures: closures may capture `List`/`Map`/`String`
       (ARC retain/release on capture) — unlocks `sort` comparators and HOFs that read
       captured data.
+      — DONE (L8c): the L3 closure env block gains a parallel `kinds` array
+      (0 scalar, 1 List, 2 Map, 3 String) and `aegis_env_tag`, so
+      `aegis_env_release` ARC-releases captured containers when the env dies.
+      Semantic accepts `Str`/`List`/`Map` captures (Named structs and `self`
+      still rejected); codegen retains each captured container into the env on
+      capture, stores the List's runtime handle (not its `{len, ptr}` wrapper)
+      and rebuilds the wrapper inside the closure body via `aegis_list_len`.
+      This is the L8 gate: a filter -> map -> fold pipeline over a *captured*
+      map (and sort comparators reading captured data) with no index
+      bookkeeping. Verified by `tests/e2e/capture_suite.aegis` (sort by captured
+      rank map, filter/map over captured map, fold reading captured list, stored
+      closure capturing a list, string capture — self-checked "capture closures
+      OK") wired into both e2e gates, plus semantic unit tests (List capture now
+      accepted, Named struct still rejected) and a clean formatter round-trip
+      sample.
 - [ ] Nested closures.
 - [x] Iteration protocol: `loop (k, v) in map`, `enumerate()` / `zip`, and a user-type
       iteration protocol (an `Iterator`/`Next` trait) so any type can be looped.

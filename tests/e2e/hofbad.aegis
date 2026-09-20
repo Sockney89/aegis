@@ -1,9 +1,16 @@
-// L3 negative: closures cannot capture containers (v1 restriction)
+// L3/L8 negative: closures cannot capture `self` or a Named struct
+// (scalars + List/Map/String are allowed since L8).
+struct Inner { v: Int }
+
+impl Inner {
+    fn get(self) -> Int { return self.v }
+}
+
 struct Bad { }
 
 impl Bad {
-    fn run(self, xs: List[Int]) -> Int {
-        let g = |x: Int| xs.length() + x
+    fn run(self, inner: Inner) -> Int {
+        let g = |x: Int| inner.get() + x
         return g(1)
     }
 }

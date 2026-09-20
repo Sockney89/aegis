@@ -636,8 +636,31 @@ impl S {
 "#;
     let diags = analyze(src);
     assert!(
-        diags.iter().any(|(c, m)| c == "lambda" && m.contains("xs")),
-        "container capture rejected: {:?}",
+        diags.is_empty(),
+        "List capture is now allowed (L8): {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_capturing_named_struct_in_closure() {
+    let src = r#"
+struct T { v: Int }
+impl T {
+    fn g(self) -> Int { return self.v }
+}
+struct S { }
+impl S {
+    fn f(self, t: T) -> Int {
+        let g = |x: Int| t.g() + x
+        return g(1)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "lambda" && m.contains("t")),
+        "Named struct capture must fail: {:?}",
         diags
     );
 }
