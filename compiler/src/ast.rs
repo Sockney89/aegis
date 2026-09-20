@@ -43,6 +43,7 @@ pub enum Item {
     Import(Import),
     Const(ConstDef),
     ExternFn(ExternFnDef),
+    Enum(EnumDef),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +147,24 @@ pub struct StateDef {
     pub variants: Vec<String>,
     pub line: usize,
     pub col: usize,
+}
+
+/// L7: a user-defined sum type. `enum Shape { Circle(Float), Empty }` —
+/// variant construction via `Shape::Circle(2.5)` / `Shape::Empty`, consumed by
+/// an exhaustive `match`. Each variant carries zero or more payload fields;
+/// unit variants carry none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<Type>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

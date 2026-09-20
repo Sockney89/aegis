@@ -92,6 +92,7 @@ impl Parser {
             TokenKind::None => "none",
             TokenKind::Import => "import",
             TokenKind::In => "in",
+            TokenKind::Enum => "enum",
             TokenKind::Trait => "trait",
             TokenKind::For => "for",
             TokenKind::Pub => "pub",
@@ -202,6 +203,7 @@ impl Parser {
                 }
             }
             TokenKind::Struct => self.parse_struct(),
+            TokenKind::Enum => self.parse_enum(),
             TokenKind::Impl => self.parse_impl(),
             TokenKind::Trait => self.parse_trait(),
             TokenKind::Const => {
@@ -352,6 +354,46 @@ impl Parser {
         }
         self.expect(&TokenKind::RBrace)?;
         Ok(Item::State(StateDef { name, variants, line: first.line, col: first.col }))
+    }
+
+    /// L7: `enum Name { V0(T, ...), V1, ... }` — a user sum type. Variants with
+    /// a parenthesized field list carry payloads; others are unit variants.
+    fn parse_enum(&mut self) -> Result<Item, ParseError> {
+        let first = self.peek().clone();
+        self.expect(&TokenKind::Enum)?;
+        let name = self.expect_ident("enum name")?;
+        self.expect(&TokenKind::LBrace)?;
+        let mut variants = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+            let vname = self.expect_ident("variant name")?;
+            let fields = if self.advance_if(&TokenKind::LParen) {
+                let mut fields = Vec::new();
+                if !self.check(&TokenKind::RParen) {
+                    fields.push(self.parse_type()?);
+                    while self.advance_if(&TokenKind::Comma) {
+                        fields.push(self.parse_type()?);
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                fields
+            } else {
+                Vec::new()
+            };
+            variants.push(EnumVariant { name: vname, fields });
+            if self.advance_if(&TokenKind::Comma) {
+                continue;
+            }
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Item::Enum(EnumDef { name, variants, line: first.line, col: first.col }))
     }
 
     fn parse_impl(&mut self) -> Result<Item, ParseError> {

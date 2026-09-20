@@ -795,3 +795,52 @@ fn zip_loop_parses_as_pair() {
     assert_eq!(args.len(), 1);
     assert!(matches!(base.as_ref(), crate::ast::Expr::Ident(_)));
 }
+
+#[test]
+fn enum_declaration_parses() {
+    let program = parse_source(
+        "enum Shape {\n\
+             Circle(Float),\n\
+             Rect(Float, Float),\n\
+             Empty,\n\
+         }\n",
+    );
+    let crate::ast::Item::Enum(e) = &program.items[0] else { panic!("enum") };
+    assert_eq!(e.name, "Shape");
+    assert_eq!(e.variants.len(), 3);
+    assert_eq!(e.variants[0].name, "Circle");
+    assert_eq!(e.variants[0].fields.len(), 1);
+    assert_eq!(e.variants[1].name, "Rect");
+    assert_eq!(e.variants[1].fields.len(), 2);
+    assert_eq!(e.variants[2].name, "Empty");
+    assert!(e.variants[2].fields.is_empty());
+}
+
+#[test]
+fn enum_construction_and_match_parse() {
+    let program = parse_source(
+        "enum Kind { Int(Int), Nil }\n\
+         struct S { }\n\
+         impl S {\n\
+             fn f(self) -> Int {\n\
+                 let k = Kind::Int(42)\n\
+                 let mut n = 0\n\
+                 match k {\n\
+                     Kind::Int(v) => { n = v }\n\
+                     Kind::Nil => { n = 0 }\n\
+                 }\n\
+                 return n\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Enum(e) = &program.items[0] else { panic!("enum") };
+    assert_eq!(e.name, "Kind");
+    let crate::ast::Item::Impl(imp) = &program.items[2] else { panic!("impl") };
+    let crate::ast::Stmt::Let(l) = &imp.methods[0].body[0] else { panic!("let") };
+    let crate::ast::Expr::Call(callee, args) = &l.value else { panic!("call") };
+    let crate::ast::Expr::Ident(path) = callee.as_ref() else { panic!("path") };
+    assert_eq!(path, "Kind::Int");
+    assert_eq!(args.len(), 1);
+    let crate::ast::Stmt::Match(ms) = &imp.methods[0].body[2] else { panic!("match") };
+    assert_eq!(ms.arms.len(), 2);
+}

@@ -120,6 +120,8 @@ pub struct RefSite {
 pub struct SymbolTable {
     pub structs: HashSet<String>,
     pub states: HashMap<String, HashSet<String>>,
+    /// L7: enum name -> variant names (same `Enum::Variant` path shape as states).
+    pub enums: HashMap<String, HashSet<String>>,
     pub methods: HashMap<String, HashSet<String>>,
     pub modules: HashSet<String>,
     /// Generic type-parameter names (`T`, `K`, ...). A `Type::Named` reference
@@ -148,6 +150,12 @@ impl SymbolTable {
                     .entry(s.name.clone())
                     .or_default()
                     .extend(s.variants.clone());
+            }
+            Item::Enum(e) => {
+                self.enums
+                    .entry(e.name.clone())
+                    .or_default()
+                    .extend(e.variants.iter().map(|v| v.name.clone()));
             }
             Item::Impl(im) => {
                 let base = generic_base(&im.target).to_string();
@@ -187,12 +195,16 @@ impl SymbolTable {
                 // without a struct definition, and a generic type parameter
                 // (`T`, `K`, ...) is not a struct either.
                 self.structs.contains(n)
+                    || self.enums.contains_key(n)
                     || BUILTIN_TYPES.contains(&n.as_str())
                     || self.type_params.contains(n)
             }
             SymRef::State { state, variant } => match self.states.get(state) {
                 Some(vs) => variant.as_ref().map(|v| vs.contains(v)).unwrap_or(true),
-                None => false,
+                None => match self.enums.get(state) {
+                    Some(vs) => variant.as_ref().map(|v| vs.contains(v)).unwrap_or(true),
+                    None => false,
+                },
             },
             SymRef::Method { on, name } => self
                 .methods
@@ -222,6 +234,14 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
             }
         }
         Item::State(_) => {}
+        Item::Enum(e) => {
+            let pos = (e.line, e.col);
+            for v in &e.variants {
+                for f in &v.fields {
+                    walk_type(f, pos, None, &mut out);
+                }
+            }
+        }
         Item::Const(_) => {}
         Item::Trait(_) => {}
         Item::ExternFn(_) => {}

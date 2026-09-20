@@ -33,12 +33,11 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** numeric widths beyond i64/f64; user-defined sum types / enums (only
-`Option`/`Result`/`state` are variant types) with exhaustive `match`;
-container-capturing / nested closures (scalar captures only); an iteration
-protocol (`loop (k, v) in map`, user iterables).
+**Not yet:** numeric widths beyond i64/f64; pattern depth (nested patterns, guards,
+range patterns) over the L7 enums; a user iteration protocol is done (L8e).
 Closures, traits, generics, module visibility, multi-line literals, format
-specifiers, `**` and Result-returning `main` are **done** (see L3/L4/L6);
+specifiers, `**`, Result-returning `main`, user sum types (enums) with exhaustive
+`match` are **done** (see L3/L4/L6/L7);
 concurrency beyond the single cooperative event queue remains a non-goal for now.
 **Interop is deliberately shallow today:** L4c extern calls cross with Int/Float/
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
@@ -482,11 +481,33 @@ concepts: parser + stdlib only.
 
 The largest missing abstraction: first-class enumerated types with payloads.
 
-- [ ] `enum Shape { Circle(Float), Rect(Float, Float), Empty }` — user sum types with
+- [x] `enum Shape { Circle(Float), Rect(Float, Float), Empty }` — user sum types with
       per-variant payloads, values on the same slot-encoded ABI as `Result`/`Option`,
       stored/monomorphized like structs.
-- [ ] Exhaustive `match` over enum variants with payload bindings, plus a
+      — DONE (L7): `enum Name { Variant(T, ...), Unit, ... }` declares a sum type.
+      Values are built with `Shape::Circle(2.5)` / `Shape::Empty` — the existing
+      `Enum::Variant` path expression, intercepted as construction in semantic and
+      codegen — and stored as a `{i64 disc, i64 p0..p3}` struct (a discriminant plus
+      up to four slot-encoded payloads; the analyzer rejects arity > 4 or field
+      mismatch). The enum is a first-class type (`RType::Named`), so it flows
+      through struct fields, method params/returns, and slot encoding unchanged.
+      Semantic collects enums, validates variant existence/arity/payload types with
+      precise diagnostics (`enum 'Kind' has no variant 'Float'`, `variant
+      'Shape::Circle' expects 1 payload argument, got 2`, `payload 0: expected
+      Int, got Str`). Verified by `tests/e2e/enum_suite.aegis` (Float/Int/String
+      payloads, unit variants, exhaustive match returning values — self-checked
+      "enum suite OK") wired into both e2e gates, 2 parser + 5 semantic unit
+      tests, and a clean formatter round-trip sample.
+- [x] Exhaustive `match` over enum variants with payload bindings, plus a
       non-exhaustive-match diagnostic (new depth: the compiler proves coverage).
+      — DONE (L7): `match` arms `Shape::Circle(r)` / `Shape::Rect(w, h)` /
+      `Shape::Empty` dispatch on the discriminant (extract disc, compare, branch)
+      and bind payload slots via `bind_pattern_value` in the matching arm. A
+      catch-all `_`/binding arm is the only other way to satisfy coverage.
+      Semantic computes coverage per enum scrutinee and emits
+      `non-exhaustive match on 'Kind': missing Nil` when a variant is uncovered.
+      Verified by `tests/e2e/enumbad.aegis` (non-exhaustive match must NOT
+      compile) in both e2e gates plus the semantic unit test above.
 - [ ] Pattern depth: nested patterns (`Circle(r)` inside another variant), guards
       (`pat if cond =>`), range patterns (`0..10`), and bindings in `|` alternatives.
 - Gate: a JSON parser / mini interpreter models its AST as enums and evaluates it with

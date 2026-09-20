@@ -1760,3 +1760,114 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_enum_construction_and_exhaustive_match() {
+    let src = r#"
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+struct S { }
+impl S {
+    fn area(self, s: Shape) -> Float {
+        match s {
+            Shape::Circle(r) => { return 3.0 * r * r }
+            Shape::Rect(w, h) => { return w * h }
+            Shape::Empty => { return 0.0 }
+        }
+    }
+    fn f(self) -> Float {
+        return self.area(Shape::Rect(2.0, 3.0))
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "enum construction + exhaustive match accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_exhaustive_enum_match() {
+    let src = r#"
+enum Kind { Int(Int), Nil }
+struct S { }
+impl S {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) => { return n }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("non-exhaustive match on 'Kind'")),
+        "non-exhaustive enum match rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_enum_variant_arity_mismatch() {
+    let src = r#"
+enum Kind { Int(Int) }
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let k = Kind::Int(1, 2)
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("expects 1 payload argument, got 2")),
+        "variant arity mismatch rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_enum_variant_payload_type_mismatch() {
+    let src = r#"
+enum Kind { Int(Int) }
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let k = Kind::Int("nope")
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("payload 0: expected Int")),
+        "variant payload type mismatch rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_unknown_enum_variant() {
+    let src = r#"
+enum Kind { Int(Int) }
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let k = Kind::Float(1.0)
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("enum 'Kind' has no variant 'Float'")),
+        "unknown variant rejected: {:?}",
+        diags
+    );
+}

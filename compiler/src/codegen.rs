@@ -215,6 +215,10 @@ struct Backend<'ctx, 'p> {
     event_actors: HashMap<String, String>,
     // L5b: structs declared with `actor`.
     actor_types: HashSet<String>,
+    // L7: enum name -> variant names (in declaration order, disc indices).
+    enums: HashMap<String, Vec<String>>,
+    // L7: enum name -> the {i64 disc, i64 p0..p3} struct type.
+    enum_tys: HashMap<String, StructType<'ctx>>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -317,6 +321,8 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             event_next_id: 1,
             event_actors: HashMap::new(),
             actor_types,
+            enums: HashMap::new(),
+            enum_tys: HashMap::new(),
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -420,6 +426,8 @@ block_terminated: false,
             RType::Named(name) => {
                 if self.states.contains_key(name) {
                     self.ctx.i64_type().into()
+                } else if let Some(ty) = self.enum_tys.get(name) {
+                    (*ty).into()
                 } else {
                     let l = self
                         .layouts
@@ -449,6 +457,48 @@ block_terminated: false,
                 .struct_type(&[ptr.into(), ptr.into()], false)
                 .into(),
         })
+    }
+
+    /// Build a `{i64 disc, i64 p0..p3}` enum value: the discriminant plus
+    /// slot-encoded payloads. A unit variant passes an empty `args` slice.
+    fn build_enum_value(
+        &mut self,
+        enum_name: &str,
+        variant: &str,
+        disc: i64,
+        args: &[Expr],
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let i64t = self.ctx.i64_type();
+        let fields = self.enum_fields(enum_name, variant)?;
+        if args.len() > 4 {
+            return Err(format!(
+                "codegen: enum variant '{}::{}' has {} payloads (max 4)",
+                enum_name,
+                variant,
+                args.len()
+            ));
+        }
+        if args.len() != fields.len() {
+            return Err(format!(
+                "codegen: variant '{}::{}' expects {} payloads, got {}",
+                enum_name,
+                variant,
+                fields.len(),
+                args.len()
+            ));
+        }
+        let mut agg = self.enum_tys.get(enum_name).unwrap().const_zero();
+        agg = self.insert_struct(agg, i64t.const_int(disc as u64, false).into(), 0)?.into_struct_value();
+        for (i, a) in args.iter().enumerate() {
+            let (v, rt) = self.lower_expr(a)?;
+            let slot = self.to_slot64(v, &rt)?;
+            agg = self.insert_struct(agg, slot.into(), (i + 1) as u32)?.into_struct_value();
+        }
+        // Zero the unused payload slots.
+        for slot in args.len() + 1..5 {
+            agg = self.insert_struct(agg, i64t.const_zero().into(), slot as u32)?.into_struct_value();
+        }
+        Ok((agg.into(), RType::Named(enum_name.to_string())))
     }
 
     fn struct_ty(&self, name: &str) -> Result<StructType<'ctx>, String> {
@@ -482,6 +532,33 @@ block_terminated: false,
             .ok_or_else(|| format!("codegen: unknown variant '{}::{}'", state, variant))
     }
 
+    /// L7: variant index for an enum (the discriminant slot value).
+    fn enum_disc(&self, enum_name: &str, variant: &str) -> Result<i64, String> {
+        let vars = self
+            .enums
+            .get(enum_name)
+            .ok_or_else(|| format!("codegen: unknown enum '{}'", enum_name))?;
+        vars.iter()
+            .position(|v| v == variant)
+            .map(|i| i as i64)
+            .ok_or_else(|| format!("codegen: unknown variant '{}::{}'", enum_name, variant))
+    }
+
+    /// L7: payload field types for an enum variant (in declaration order).
+    fn enum_fields(&self, enum_name: &str, variant: &str) -> Result<Vec<RType>, String> {
+        let info = self
+            .analyzer
+            .enums()
+            .get(enum_name)
+            .ok_or_else(|| format!("codegen: unknown enum '{}'", enum_name))?;
+        let v = info
+            .variants
+            .iter()
+            .find(|v| v.name == variant)
+            .ok_or_else(|| format!("codegen: unknown variant '{}::{}'", enum_name, variant))?;
+        Ok(v.fields.clone())
+    }
+
     // ----- program lowering ---------------------------------------------
 
     fn declare_types(&mut self, program: &Program) -> Result<(), String> {
@@ -493,6 +570,29 @@ block_terminated: false,
         for item in &program.items {
             if let Item::State(s) = item {
                 self.states.insert(s.name.clone(), s.variants.clone());
+            }
+        }
+        // L7: enum types are `{i64 disc, i64 p0, i64 p1, i64 p2, i64 p3}` —
+        // a discriminant plus four slot-encoded payload slots (the max payload
+        // arity the compiler supports per variant).
+        for item in &program.items {
+            if let Item::Enum(e) = item {
+                let disc = self.ctx.i64_type();
+                self.enums.insert(
+                    e.name.clone(),
+                    e.variants.iter().map(|v| v.name.clone()).collect(),
+                );
+                let ty = self.ctx.struct_type(
+                    &[
+                        disc.into(),
+                        disc.into(),
+                        disc.into(),
+                        disc.into(),
+                        disc.into(),
+                    ],
+                    false,
+                );
+                self.enum_tys.insert(e.name.clone(), ty);
             }
         }
         for item in &program.items {
@@ -3073,6 +3173,96 @@ block_terminated: false,
                 continue;
             }
 
+            // L7: enum variant patterns — `Shape::Circle(r)` (payload) or
+            // `Shape::Empty` (unit). Dispatch on the discriminant, then bind
+            // the payload slots in the matching arm.
+            if let Some((enum_name, variant, binds)) = Self::enum_pattern(pats[0], &self.enums) {
+                if !self.enums.contains_key(&enum_name) {
+                    return Err(format!("codegen: unknown enum '{}'", enum_name));
+                }
+                let disc = self.enum_disc(&enum_name, &variant)?;
+                let body = self.append_block("match.arm");
+                if !cur_terminated {
+                    self.builder.position_at_end(cur);
+                    let val_sv = match val {
+                        BasicValueEnum::StructValue(s) => s,
+                        // An enum passed by pointer (struct param) arrives as a
+                        // pointee pointer; load the {disc, ...} struct value.
+                        BasicValueEnum::PointerValue(p) => {
+                            let ty = self.basic_ty(&val_rt)?;
+                            self.builder
+                                .build_load(ty, p, "enum.ld")
+                                .map_err(|e| e.to_string())?
+                                .into_struct_value()
+                        }
+                        _ => {
+                            return Err(String::from(
+                                "codegen: enum pattern needs an enum scrutinee",
+                            ))
+                        }
+                    };
+                    let d = self
+                        .builder
+                        .build_extract_value(val_sv, 0, "enum.disc")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let kv = self.ctx.i64_type().const_int(disc as u64, false);
+                    let eq = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, d, kv, "enum.test")
+                        .map_err(|e| e.to_string())?;
+                    let next = self.append_block("match.test");
+                    self.builder
+                        .build_conditional_branch(eq, body, next)
+                        .map_err(|e| e.to_string())?;
+                    cur = next;
+                }
+                self.move_to(body);
+                let fields = self.enum_fields(&enum_name, &variant)?;
+                // Reload the scrutinee in the arm so payload extraction is safe
+                // even when the arm is reached from a branch.
+                let val_sv = match val {
+                    BasicValueEnum::StructValue(s) => s,
+                    BasicValueEnum::PointerValue(p) => {
+                        let ty = self.basic_ty(&val_rt)?;
+                        self.builder
+                            .build_load(ty, p, "enum.ld")
+                            .map_err(|e| e.to_string())?
+                            .into_struct_value()
+                    }
+                    _ => {
+                        return Err(String::from(
+                            "codegen: enum pattern needs an enum scrutinee",
+                        ))
+                    }
+                };
+                for (i, b) in binds.iter().enumerate() {
+                    if let Expr::Ident(name) = b {
+                        if name != "_" {
+                            let raw = self
+                                .builder
+                                .build_extract_value(val_sv, (i + 1) as u32, "enum.pay")
+                                .map_err(|e| e.to_string())?;
+                            let ft = if i < fields.len() {
+                                fields[i].clone()
+                            } else {
+                                RType::Any
+                            };
+                            self.bind_pattern_value(name, raw, &ft)?;
+                        }
+                    }
+                }
+                self.compile_stmts(&arm.body)?;
+                if !self.block_terminated {
+                    self.builder
+                        .build_unconditional_branch(join)
+                        .map_err(|e| e.to_string())?;
+                    self.block_terminated = true;
+                }
+                cur_terminated = false;
+                continue;
+            }
+
             // equality arm: every pattern branches into one shared body
             let body = self.append_block("match.arm");
             if !cur_terminated {
@@ -3137,7 +3327,31 @@ block_terminated: false,
         Ok(())
     }
 
-    /// Emit an i1 "does `pat` match `val`" test for a non-binding pattern.
+/// L7: classify a match pattern as an enum variant reference. Returns
+    /// `(enum name, variant name, payload binding exprs)` for `Shape::Circle(r)`
+    /// and `Shape::Empty` patterns, else None. A free function so the returned
+    /// refs (borrowed from the AST) don't pin `&self`. `enums` gates the
+    /// classification: only paths whose first segment is a declared enum are
+    /// enum patterns (state paths like `OrderState::Pending` stay state paths).
+    fn enum_pattern<'a>(
+        pat: &'a Expr,
+        enums: &HashMap<String, Vec<String>>,
+    ) -> Option<(String, String, Vec<&'a Expr>)> {
+        let (e, v, binds) = match pat {
+            Expr::Call(callee, binds) => match callee.as_ref() {
+                Expr::Ident(n) => n.split_once("::").map(|(e, v)| (e, v, binds.iter().collect())),
+                _ => None,
+            },
+            Expr::Ident(n) => n.split_once("::").map(|(e, v)| (e, v, Vec::new())),
+            _ => None,
+        }?;
+        if !enums.contains_key(e) {
+            return None;
+        }
+        Some((e.to_string(), v.to_string(), binds))
+    }
+
+/// Emit an i1 "does `pat` match `val`" test for a non-binding pattern.
     fn match_eq_cond(
         &mut self,
         pat: &Expr,
@@ -4161,6 +4375,13 @@ block_terminated: false,
             }
             Expr::Ident(name) => {
                 if name.contains("::") {
+                    // L7: `Shape::Empty` — a unit enum variant as a value.
+                    if let Some((enum_name, variant)) = name.split_once("::") {
+                        if self.enums.contains_key(enum_name) {
+                            let disc = self.enum_disc(enum_name, variant)?;
+                            return self.build_enum_value(enum_name, variant, disc, &[]);
+                        }
+                    }
                     let disc = self.lower_state_ref(name)?;
                     let state = name.split("::").next().unwrap_or("").to_string();
                     return Ok((
@@ -4260,6 +4481,15 @@ block_terminated: false,
                 Ok((v, ty))
             }
             Expr::Call(callee, args) => {
+                // L7: `Shape::Circle(2.5)` — enum variant construction.
+                if let Expr::Ident(n) = &**callee {
+                    if let Some((enum_name, variant)) = n.split_once("::") {
+                        if self.enums.contains_key(enum_name) {
+                            let disc = self.enum_disc(enum_name, variant)?;
+                            return self.build_enum_value(enum_name, variant, disc, args);
+                        }
+                    }
+                }
                 if let Expr::Ident(n) = &**callee {
                     if n == "send" {
                         let sent = self.lower_send(args)?;

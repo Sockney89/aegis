@@ -136,6 +136,24 @@ impl Formatter {
                 self.indent -= 1;
                 self.writeln_indent("}");
             }
+            Item::Enum(e) => {
+                self.write_indent();
+                self.out.push_str(&format!("enum {} {{\n", e.name));
+                self.indent += 1;
+                for (i, v) in e.variants.iter().enumerate() {
+                    let mut line = v.name.clone();
+                    if !v.fields.is_empty() {
+                        let fs: Vec<String> = v.fields.iter().map(fmt_type).collect();
+                        line.push_str(&format!("({})", fs.join(", ")));
+                    }
+                    if i + 1 < e.variants.len() {
+                        line.push(',');
+                    }
+                    self.writeln_indent(&line);
+                }
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
             Item::Impl(imp) => {
                 self.write_indent();
                 let head = match (&imp.trait_name, &imp.state) {

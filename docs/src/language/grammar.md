@@ -13,6 +13,7 @@ let  mut  const  import
 requires  ensures  old
 emit  on  transition
 return  ok  err  some  none
+enum
 true  false
 ```
 

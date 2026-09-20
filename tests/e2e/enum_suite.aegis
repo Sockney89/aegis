@@ -1,0 +1,71 @@
+// L7: user sum types — `enum Name { Variant(T, ...), Unit }`. Values are built
+// with `Name::Variant(args)` / `Name::Unit` and consumed by an exhaustive
+// `match` that dispatches on the discriminant and binds payload fields.
+// Self-checked: "enum suite OK".
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+
+enum Kind {
+    Int(Int),
+    Str(String),
+    Nil,
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn area(self, s: Shape) -> Float {
+        match s {
+            Shape::Circle(r) => { return 3.0 * r * r }
+            Shape::Rect(w, h) => { return w * h }
+            Shape::Empty => { return 0.0 }
+        }
+    }
+
+    fn tag(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) => { return n }
+            Kind::Str(s) => { return s.length() }
+            Kind::Nil => { return -1 }
+        }
+    }
+
+    fn run(self) -> Int {
+        let c = Shape::Circle(2.0)
+        self.expect(self.area(c) == 12.0)
+
+        let r = Shape::Rect(3.0, 4.0)
+        self.expect(self.area(r) == 12.0)
+
+        let e = Shape::Empty
+        self.expect(self.area(e) == 0.0)
+
+        self.expect(self.tag(Kind::Int(42)) == 42)
+        self.expect(self.tag(Kind::Str("hi")) == 2)
+        self.expect(self.tag(Kind::Nil) == -1)
+
+        let mut total = 0
+        match Kind::Int(7) {
+            Kind::Int(n) => { total = total + n }
+            Kind::Str(s) => { total = total + s.length() }
+            Kind::Nil => { total = total + 100 }
+        }
+        self.expect(total == 7)
+
+        println("enum suite OK")
+        return 0
+    }
+}

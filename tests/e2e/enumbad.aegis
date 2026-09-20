@@ -1,0 +1,13 @@
+// L7 negative: a match over an enum that does not cover every variant is a
+// type error (exhaustive-match diagnostic).
+enum Kind { Int(Int), Nil }
+
+struct Bad { }
+
+impl Bad {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) => { return n }
+        }
+    }
+}

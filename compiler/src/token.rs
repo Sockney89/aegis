@@ -28,6 +28,7 @@ pub enum TokenKind {
     In,
     Trait,
     For,
+    Enum,
     Pub,
     Extern,
     After,

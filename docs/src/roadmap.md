@@ -51,8 +51,8 @@ verification (`--verify`).
 - **L6** ergonomics & formatting: **multi-line struct/collection literals (done, L6a)**,
   **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, **`main -> Result[Empty, E]`
   with explicit exit codes (done)**, **`**` power sugar (done, desugars to `.pow()`)**.
-- **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
-  guards/nested patterns.
+- **L7** sum types & pattern depth: **user-defined enums with payloads + exhaustive
+  match (done)**; guards/nested/range patterns remain open.
 - **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**, **`enumerate()` /
   `zip` pair views over lists (done, L8b)**, **container-capturing closures (done,
   L8c)**, **nested closures (done, L8d)**, **user iteration protocol (done, L8e)** —

@@ -20,6 +20,43 @@ Primitives are single-slot machine values on the stack.
 `String` and `Str` name the same type; both spellings are accepted in type
 annotations (`List[Str]` and `List[String]` are identical).
 
+## User sum types (enums, L7)
+
+`enum` declares a first-class sum type with named variants; each variant may
+carry up to four payload fields (or none):
+
+```aegis
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+```
+
+Values are built with the variant path, exactly like a `State::Variant`:
+
+```aegis
+let c = Shape::Circle(2.0)
+let r = Shape::Rect(3.0, 4.0)
+let e = Shape::Empty
+```
+
+A `match` dispatches on the discriminant and binds payloads; the compiler
+**proves coverage** — every variant must be handled (or a `_` catch-all arm
+must exist):
+
+```aegis
+match s {
+    Shape::Circle(radius) => { /* radius: Float */ }
+    Shape::Rect(w, h)      => { /* w, h: Float */ }
+    Shape::Empty           => { }
+}
+```
+
+Missing a variant is a compile error: `non-exhaustive match on 'Shape':
+missing Rect`. Variant arity and payload types are checked at construction
+(`variant 'Shape::Circle' expects 1 payload argument, got 2`).
+
 ## Container ABI
 
 A `List[T]` value is a two-field struct `{ i64 len, ptr handle }`; the handle

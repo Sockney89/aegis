@@ -232,6 +232,23 @@ pub struct StateInfo {
     pub col: usize,
 }
 
+/// L7: a user-defined enum declaration. Variants may carry payload fields
+/// (slot-encoded alongside the discriminant in codegen).
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct EnumInfo {
+    pub variants: Vec<EnumVariantInfo>,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct EnumVariantInfo {
+    pub name: String,
+    pub fields: Vec<RType>,
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct MethodInfo {
@@ -279,6 +296,7 @@ pub struct Analyzer {
     pub checks: usize,
     structs: HashMap<String, StructInfo>,
     states: HashMap<String, StateInfo>,
+    enums: HashMap<String, EnumInfo>,
     methods: HashMap<String, Vec<MethodInfo>>,
     traits: HashMap<String, TraitInfo>,
     /// L4a: tracks which types implement which traits (for bound checking).
@@ -348,6 +366,7 @@ impl Analyzer {
             checks: 0,
             structs: HashMap::new(),
             states: HashMap::new(),
+            enums: HashMap::new(),
             methods: HashMap::new(),
             traits: HashMap::new(),
             trait_impls: HashMap::new(),
@@ -374,6 +393,10 @@ impl Analyzer {
 
     pub fn states(&self) -> &HashMap<String, StateInfo> {
         &self.states
+    }
+
+    pub fn enums(&self) -> &HashMap<String, EnumInfo> {
+        &self.enums
     }
 
     pub fn impl_gates(&self) -> &HashMap<String, Option<String>> {
@@ -485,6 +508,7 @@ impl Analyzer {
                 Item::Import(i) => self.imports.push(i.module.clone()),
                 Item::Struct(s) => self.collect_struct(s, cur_module.clone()),
                 Item::State(s) => self.collect_state(s),
+                Item::Enum(e) => self.collect_enum(e),
                 Item::Impl(im) => self.collect_impl(im),
                 Item::Trait(t) => self.collect_trait(t),
                 Item::Const(c) => self.collect_const(c),
@@ -573,6 +597,33 @@ impl Analyzer {
         self.states.insert(
             s.name.clone(),
             StateInfo { variants: s.variants.clone(), line: s.line, col: s.col },
+        );
+    }
+
+    /// L7: record a user enum. Variant field types are resolved against the
+    /// impl target placeholder (Self resolves to the enum's own name).
+    fn collect_enum(&mut self, e: &EnumDef) {
+        if self.enums.contains_key(&e.name) {
+            self.diagnostics.push(Diag::new(
+                "name",
+                format!("enum '{}' is defined twice", e.name),
+                e.line,
+                e.col,
+                None,
+            ));
+        }
+        let self_ty = RType::Named(e.name.clone());
+        let variants = e
+            .variants
+            .iter()
+            .map(|v| EnumVariantInfo {
+                name: v.name.clone(),
+                fields: v.fields.iter().map(|t| RType::from_ast(t, &self_ty)).collect(),
+            })
+            .collect();
+        self.enums.insert(
+            e.name.clone(),
+            EnumInfo { variants, line: e.line, col: e.col },
         );
     }
 
@@ -1267,6 +1318,36 @@ impl Analyzer {
                     let mut inner = Scope::new(Some(Box::new(scope.clone())));
                     for pat in arm.all_patterns() {
                         match pat {
+                            // L7: enum patterns. `Shape::Empty` (unit) and
+                            // `Shape::Circle(r, ...)` (payload) dispatch on the
+                            // enum's discriminant; payload names bind.
+                            Expr::Call(call_callee, binds) => {
+                                if let Expr::Ident(cname) = call_callee.as_ref() {
+                                    if let Some((enum_name, variant)) = cname.split_once("::") {
+                                        if let Some(info) = self.enums.get(enum_name).cloned() {
+                                            self.check_enum_pat_match(
+                                                &vt, enum_name, &info, variant, binds,
+                                                &mut inner, ret_ty, target, gated,
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                }
+                                self.check_expr(pat, &mut inner, ret_ty, target, gated);
+                            }
+                            Expr::Ident(name) if name.contains("::") => {
+                                if let Some((enum_name, variant)) = name.split_once("::") {
+                                    if let Some(info) = self.enums.get(enum_name).cloned() {
+                                        self.check_enum_pat_match(
+                                            &vt, enum_name, &info, variant, &[], &mut inner,
+                                            ret_ty, target, gated,
+                                        );
+                                        continue;
+                                    }
+                                }
+                                // A state path (value pattern, no binding).
+                                let _ = self.check_expr(pat, &mut inner, ret_ty, target, gated);
+                            }
                             Expr::Ident(name) => {
                                 inner.push(name.clone(), RType::Any, false);
                             }
@@ -1330,6 +1411,53 @@ impl Analyzer {
                         self.check_stmt(s, &mut inner, ret_ty, target, gated);
                     }
                 }
+                // L7: exhaustive-match diagnostic — every enum variant must be
+                // covered, or a catch-all (`_` / binding) arm must exist.
+                if let Some(RType::Named(en)) = &vt {
+                    if let Some(info) = self.enums.get(en) {
+                        let covered: Vec<&str> = ms
+                            .arms
+                            .iter()
+                            .filter_map(|arm| {
+                                for pat in arm.all_patterns() {
+                                    let variant = match pat {
+                                        Expr::Call(c, _) => match c.as_ref() {
+                                            Expr::Ident(n) => n.split_once("::").map(|(_, v)| v),
+                                            _ => None,
+                                        },
+                                        Expr::Ident(n) if n.contains("::") => {
+                                            n.split_once("::").map(|(_, v)| v)
+                                        }
+                                        Expr::Ident(_) => return Some("_"), // catch-all binding
+                                        Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => {
+                                            return Some("_")
+                                        }
+                                        _ => None,
+                                    };
+                                    return variant;
+                                }
+                                None
+                            })
+                            .collect();
+                        let has_catchall = covered.contains(&"_");
+                        let missing: Vec<&str> = info
+                            .variants
+                            .iter()
+                            .map(|v| v.name.as_str())
+                            .filter(|v| !covered.contains(v))
+                            .collect();
+                        if !has_catchall && !missing.is_empty() {
+                            self.err_at(
+                                "type",
+                                format!(
+                                    "non-exhaustive match on '{}': missing {}",
+                                    en,
+                                    missing.join(", ")
+                                ),
+                            );
+                        }
+                    }
+                }
             }
             Stmt::Expr(e, _id, _line, _col) => {
                 let t = self.check_expr(e, scope, ret_ty, target, gated);
@@ -1341,6 +1469,67 @@ impl Analyzer {
                 }
             }
             Stmt::Break | Stmt::Continue | Stmt::Transition(_) => {}
+        }
+    }
+
+    /// L7: type-check an enum match arm pattern `Shape::Variant(binds)` (or a
+    /// unit `Shape::Variant` with empty binds). Validates the variant exists,
+    /// the scrutinee is that enum, and binds each payload name to its field
+    /// type.
+    #[allow(clippy::too_many_arguments)]
+    fn check_enum_pat_match(
+        &mut self,
+        vt: &Option<RType>,
+        enum_name: &str,
+        info: &EnumInfo,
+        variant: &str,
+        binds: &[Expr],
+        inner: &mut Scope,
+        ret_ty: Option<&RType>,
+        target: &RType,
+        gated: &Option<String>,
+    ) {
+        let Some(v) = info.variants.iter().find(|v| v.name == variant) else {
+            self.err_at(
+                "type",
+                format!("enum has no variant '{}'", variant),
+            );
+            return;
+        };
+        if let Some(RType::Named(en)) = vt {
+            if en != enum_name {
+                self.err_at(
+                    "type",
+                    format!("match scrutinee is enum '{}', pattern uses '{}'", en, enum_name),
+                );
+            }
+        }
+        if binds.len() != v.fields.len() {
+            self.err_at(
+                "type",
+                format!(
+                    "pattern '{}' expects {} payload binding{}, got {}",
+                    variant,
+                    v.fields.len(),
+                    if v.fields.len() == 1 { "" } else { "s" },
+                    binds.len()
+                ),
+            );
+        }
+        for (i, b) in binds.iter().enumerate() {
+            match b {
+                Expr::Ident(name) if name != "_" => {
+                    let ft = if i < v.fields.len() {
+                        v.fields[i].clone()
+                    } else {
+                        RType::Any
+                    };
+                    inner.push(name.clone(), ft, false);
+                }
+                other => {
+                    let _ = self.check_expr(other, inner, ret_ty, target, gated);
+                }
+            }
         }
     }
 
@@ -1618,6 +1807,56 @@ impl Analyzer {
                 .check_lambda(lam, scope, None)
                 .unwrap_or(RType::Any),
             Expr::Call(callee, args) => {
+                // L7: `Shape::Circle(2.5)` — enum variant construction. The
+                // callee is the `Enum::Variant` path; validate arity + payload
+                // types and return the enum type.
+                if let Expr::Ident(name) = callee.as_ref() {
+                    if let Some((enum_name, variant)) = name.split_once("::") {
+                        if let Some(info) = self.enums.get(enum_name).cloned() {
+                            if let Some(v) = info.variants.iter().find(|v| v.name == variant) {
+                                if args.len() != v.fields.len() {
+                                    self.err_at(
+                                        "type",
+                                        format!(
+                                            "variant '{}::{}' expects {} payload argument{}, got {}",
+                                            enum_name,
+                                            variant,
+                                            v.fields.len(),
+                                            if v.fields.len() == 1 { "" } else { "s" },
+                                            args.len()
+                                        ),
+                                    );
+                                }
+                                for (i, a) in args.iter().enumerate() {
+                                    let at = self.check_expr_inner(a, scope).unwrap_or(RType::Any);
+                                    if i < v.fields.len() {
+                                        let ft = &v.fields[i];
+                                        if !types_compatible(ft, &at) && *ft != RType::Any && at != RType::Any {
+                                            self.err_at(
+                                                "type",
+                                                format!(
+                                                    "variant '{}::{}' payload {}: expected {:?}, got {:?}",
+                                                    enum_name, variant, i, ft, at
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                                return Some(RType::Named(enum_name.to_string()));
+                            }
+                            // A known enum with an unknown variant is a precise
+                            // error, not an unknown-function fallthrough.
+                            self.err_at(
+                                "type",
+                                format!(
+                                    "enum '{}' has no variant '{}'",
+                                    enum_name, variant
+                                ),
+                            );
+                            return Some(RType::Any);
+                        }
+                    }
+                }
                 let mut ty = RType::Any;
                 if let Expr::Lambda(lam) = callee.as_ref() {
                     // Direct call on a lambda literal: `|x| x * 2 (3)`.
@@ -2694,6 +2933,17 @@ impl Analyzer {
                         self.err_at(
                             "state",
                             format!("state '{}' has no variant '{}'", state, variant),
+                        );
+                        return RType::Any;
+                    }
+                    // L7: `Shape::Empty` — a unit enum variant used as a value.
+                    if let Some(info) = self.enums.get(state) {
+                        if info.variants.iter().any(|v| v.name == variant) {
+                            return RType::Named(state.to_string());
+                        }
+                        self.err_at(
+                            "type",
+                            format!("enum '{}' has no variant '{}'", state, variant),
                         );
                         return RType::Any;
                     }

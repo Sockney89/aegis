@@ -263,6 +263,7 @@ let  mut  const  import
 requires  ensures  old
 emit  on  transition
 return  ok  err  some  none
+enum
 true  false
 ```
 
@@ -623,6 +624,43 @@ Primitives are single-slot machine values on the stack.
 
 `String` and `Str` name the same type; both spellings are accepted in type
 annotations (`List[Str]` and `List[String]` are identical).
+
+## User sum types (enums, L7)
+
+`enum` declares a first-class sum type with named variants; each variant may
+carry up to four payload fields (or none):
+
+```aegis
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+```
+
+Values are built with the variant path, exactly like a `State::Variant`:
+
+```aegis
+let c = Shape::Circle(2.0)
+let r = Shape::Rect(3.0, 4.0)
+let e = Shape::Empty
+```
+
+A `match` dispatches on the discriminant and binds payloads; the compiler
+**proves coverage** — every variant must be handled (or a `_` catch-all arm
+must exist):
+
+```aegis
+match s {
+    Shape::Circle(radius) => { /* radius: Float */ }
+    Shape::Rect(w, h)      => { /* w, h: Float */ }
+    Shape::Empty           => { }
+}
+```
+
+Missing a variant is a compile error: `non-exhaustive match on 'Shape':
+missing Rect`. Variant arity and payload types are checked at construction
+(`variant 'Shape::Circle' expects 1 payload argument, got 2`).
 
 ## Container ABI
 
@@ -1984,8 +2022,8 @@ verification (`--verify`).
 - **L6** ergonomics & formatting: **multi-line struct/collection literals (done, L6a)**,
   **format specifiers `"{x:.3f}"` + `Float.format`/`Int.pad` (done)**, **`main -> Result[Empty, E]`
   with explicit exit codes (done)**, **`**` power sugar (done, desugars to `.pow()`)**.
-- **L7** sum types & pattern depth: user-defined enums, exhaustive `match`,
-  guards/nested patterns.
+- **L7** sum types & pattern depth: **user-defined enums with payloads + exhaustive
+  match (done)**; guards/nested/range patterns remain open.
 - **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**, **`enumerate()` /
   `zip` pair views over lists (done, L8b)**, **container-capturing closures (done,
   L8c)**, **nested closures (done, L8d)**, **user iteration protocol (done, L8e)** —
