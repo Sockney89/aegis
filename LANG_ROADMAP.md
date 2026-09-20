@@ -387,7 +387,17 @@ concepts: parser + stdlib only.
       wired into both e2e gates, parser + semantic unit tests, and a clean
       formatter round-trip sample.
 - [ ] `main` returning `Result[Empty, E]` and an explicit non-zero exit-code path.
-- [ ] `**` power sugar (there is no `^`); lowers to `Float.pow` / `Int.pow`.
+- [x] `**` power sugar (there is no `^`); lowers to `Float.pow` / `Int.pow`.
+      — DONE (L6): the lexer emits `**` as a `StarStar` token (still distinct
+      from `*` and `*=`); the parser adds a right-associative `parse_power`
+      level between unary and postfix that desugars `a ** b` to
+      `a.pow(b)` (`2 ** 3 ** 2` is `2 ** (3 ** 2)`; `-2 ** 2` is `-(2 ** 2)`;
+      `2 ** -2` works). No semantic/codegen changes: `Float.pow` is a compiler
+      builtin and `Int.pow` the `impl Int` method in `stdlib/mathstr.aegis`, so
+      Int `**` needs the stdlib spliced (as the other stdlib suites). Verified
+      by `tests/e2e/power_suite.aegis` (self-checked, "power operator OK",
+      int/float, right-assoc, unary interplay) wired into both e2e gates,
+      4 parser/lexer unit tests, and a formatter round-trip sample.
 - Gate: a formatting-heavy CLI (e.g. a report tool) is written without manual digit
       padding and without single-line literal contortions.
 

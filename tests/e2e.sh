@@ -521,6 +521,17 @@ run_ok run-fmt "$fmtExe"
 must_not_compile fmtbad "$root/tests/e2e/fmtbad.aegis" --emit-obj "$tmp/fmtbad.o"
 echo "ok: format specifiers"
 
+# --- L6 power operator: ** desugars to .pow() ---
+# Int ** needs the stdlib's impl Int pow, so mathstr.aegis is spliced first
+
+powerExe="$tmp/power"
+rm -f "$powerExe"
+cat "$root/stdlib/mathstr.aegis" "$root/tests/e2e/power_suite.aegis" >"$tmp/power_combined.aegis"
+run_ok compile-power "$compiler" "$tmp/power_combined.aegis" --main Suite::run --emit-exe "$powerExe"
+run_ok run-power "$powerExe"
+[ "$(out_of run-power)" = "power operator OK" ] || die "power unexpected output: $(out_of run-power)"
+echo "ok: power operator"
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 wfLib="$root/examples/apps/wordfreq/lib.aegis"
@@ -535,4 +546,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L-app wordfreq ok)"

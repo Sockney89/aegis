@@ -50,7 +50,9 @@ fixed decimals or zero-padded width (interpolation format specifiers —
 
 Argument types are checked like any other method, so `(2.0).pow(3)` (an `Int`
 exponent) is rejected with `pow exponent must be a Float, got Int`. Use
-`3.to_float()` when the exponent is an integer value.
+`3.to_float()` when the exponent is an integer value. The `**` operator is
+sugar for these: `a ** b` desugars to `a.pow(b)` (right-associative, so
+`2 ** 3 ** 2` is `2 ** (3 ** 2)`).
 
 `String.to_float()` (see [string](string.md)) is the parsing counterpart: it
 returns `Result[Float, Str]` and, together with `Float.to_int()`, gives a full

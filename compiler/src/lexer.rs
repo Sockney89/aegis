@@ -131,7 +131,10 @@ impl<'a> Lexer<'a> {
             }
             '*' => {
                 self.advance();
-                if self.peek() == Some('=') {
+                if self.peek() == Some('*') {
+                    self.advance();
+                    Ok(TokenKind::StarStar)
+                } else if self.peek() == Some('=') {
                     self.advance();
                     Ok(TokenKind::StarAssign)
                 } else {

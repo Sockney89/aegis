@@ -1,0 +1,38 @@
+// L6: `**` power sugar. `a ** b` desugars to `a.pow(b)`: Float.pow is a
+// compiler builtin, Int.pow is the `impl Int` method in stdlib/mathstr.aegis
+// (spliced ahead of this file in the e2e gates). Right-associative
+// (`2 ** 3 ** 2` = `2 ** (3 ** 2)`), tighter than unary minus on the left
+// (`-2 ** 2` = `-(2 ** 2)`).
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        self.expect(2 ** 10 == 1024)
+        self.expect(5 ** 3 == 125)
+        self.expect(3 ** 2 ** 2 == 81)
+        self.expect(2 ** 0 == 1)
+        self.expect(2.0 ** 3.0 == 8.0)
+        self.expect(2.0 ** -1.0 == 0.5)
+        self.expect(2.5 ** 2.0 == 6.25)
+        self.expect(-2.0 ** 2.0 == -4.0)
+        self.expect(2 ** 3 * 10 == 80)
+        self.expect(1 + 2 ** 2 == 5)
+
+        let base = 4
+        let exp = 3
+        self.expect(base ** exp == 64)
+
+        println("power operator OK")
+        return 0
+    }
+}

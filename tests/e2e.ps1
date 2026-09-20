@@ -685,6 +685,19 @@ if (($fmtOut -join ",") -ne "format specifiers OK") {
 & $compiler (Join-Path $root "tests\e2e\fmtbad.aegis") --emit-obj (Join-Path $tmp "fmtbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "fmtbad.aegis (format spec on Int) must NOT compile" }
 
+# --- L6 power operator: ** desugars to .pow() ---
+
+# Int ** needs the stdlib's impl Int pow, so mathstr.aegis is spliced first
+$powerExe = Join-Path $tmp "power.exe"
+Remove-Item $powerExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "stdlib\mathstr.aegis") (Join-Path $root "tests\e2e\power_suite.aegis") --main Suite::run --emit-exe $powerExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (power_suite.aegis) failed" }
+$powerOut = & $powerExe
+if ($LASTEXITCODE -ne 0) { throw "power.exe failed with exit $LASTEXITCODE" }
+if (($powerOut -join ",") -ne "power operator OK") {
+    throw "power.exe unexpected output: $powerOut"
+}
+
 # --- L-app: wordfreq CLI, two modules, real argv + Map/String code ---
 
 $wfLib = Join-Path $root "examples\apps\wordfreq\lib.aegis"
@@ -705,4 +718,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L6a multi-line literals, L6 format specifiers, L6 power operator, L-app wordfreq ok)"

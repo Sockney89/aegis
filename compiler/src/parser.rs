@@ -1196,7 +1196,21 @@ impl Parser {
                 Ok(Expr::None)
             }
             TokenKind::Pipe => self.parse_lambda(),
-            _ => self.parse_postfix(),
+            _ => self.parse_power(),
+        }
+    }
+
+    /// L6: `a ** b` power sugar, desugared to `a.pow(b)` (right-associative:
+    /// `2 ** 3 ** 2` is `2 ** (3 ** 2)`). Binding tighter than unary minus on
+    /// the left (`-2 ** 2` is `-(2 ** 2)`), looser on the right so `2 ** -2`
+    /// works — `parse_unary` is the right operand.
+    fn parse_power(&mut self) -> Result<Expr, ParseError> {
+        let left = self.parse_postfix()?;
+        if self.advance_if(&TokenKind::StarStar) {
+            let right = self.parse_unary()?;
+            Ok(Expr::MethodCall(Box::new(left), "pow".to_string(), vec![right]))
+        } else {
+            Ok(left)
         }
     }
 

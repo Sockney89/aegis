@@ -40,9 +40,12 @@ Highest precedence to lowest:
 | logical and (short-circuit) | `&&` |
 | logical or (short-circuit) | `\|\|` |
 
-`+` also concatenates `Str`, and `==`/`!=` compare strings by content. There is
-**no `^` power operator** — call `Float.pow(e)` (or `Int.pow(e)`) instead — and
-no `++`/`--` (use `+= 1`). Compound assignment `+= -= *= /= %=` is supported.
+`+` also concatenates `Str`, and `==`/`!=` compare strings by content. `**`
+is the power operator (`a ** b` desugars to `a.pow(b)`; right-associative,
+so `2 ** 3 ** 2` is `2 ** (3 ** 2)`, and `-2 ** 2` is `-(2 ** 2)`). There is
+**no `^` power operator** — use `**`, or call `Float.pow(e)` (or `Int.pow(e)`)
+directly — and no `++`/`--` (use `+= 1`). Compound assignment `+= -= *= /= %=`
+is supported.
 
 ## Top-level items
 

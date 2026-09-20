@@ -666,3 +666,64 @@ fn interp_format_spec_zero_pad_and_type() {
     assert_eq!(tspec.width, Some(6));
     assert_eq!(tspec.ty, SpecType::G);
 }
+
+#[test]
+fn power_operator_desugars_to_pow_method() {
+    let program = parse_source("impl S { fn f(self) -> Float { return 2.0 ** 3.0 } }\n");
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(r), ..) = &imp.methods[0].body[0] else { panic!("return") };
+    let crate::ast::Expr::MethodCall(recv, name, args) = &*r else { panic!("method call") };
+    assert_eq!(name, "pow");
+    assert!(matches!(**recv, crate::ast::Expr::Float(2.0)));
+    assert_eq!(args.len(), 1);
+}
+
+#[test]
+fn power_is_right_associative() {
+    let program = parse_source("impl S { fn f(self) -> Int { return 2 ** 3 ** 2 } }\n");
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(r), ..) = &imp.methods[0].body[0] else { panic!("return") };
+    let crate::ast::Expr::MethodCall(recv, name, args) = &*r else { panic!("method call") };
+    assert_eq!(name, "pow");
+    assert!(matches!(**recv, crate::ast::Expr::Int(2)));
+    // the exponent is itself a pow: 2 ** (3 ** 2)
+    let crate::ast::Expr::MethodCall(inner_recv, inner_name, inner_args) = &args[0] else {
+        panic!("inner pow");
+    };
+    assert_eq!(inner_name, "pow");
+    assert!(matches!(**inner_recv, crate::ast::Expr::Int(3)));
+    assert_eq!(inner_args.len(), 1);
+    assert!(matches!(inner_args[0], crate::ast::Expr::Int(2)));
+}
+
+#[test]
+fn power_binds_tighter_than_mul_and_handles_unary() {
+    let program = parse_source(
+        "impl S { fn f(self) -> Float { return -2.0 ** 2.0 * 3.0 } }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(r), ..) = &imp.methods[0].body[0] else { panic!("return") };
+    // `-2.0 ** 2.0 * 3.0` = `(-(2.0 ** 2.0)) * 3.0`: outer is a Mul whose left
+    // is a Neg whose operand is a pow call.
+    let crate::ast::Expr::Binary(crate::ast::BinaryOp::Mul, l, r) = &*r else {
+        panic!("mul");
+    };
+    assert!(matches!(**r, crate::ast::Expr::Float(3.0)));
+    let crate::ast::Expr::Unary(crate::ast::UnaryOp::Neg, operand) = &**l else {
+        panic!("neg");
+    };
+    let crate::ast::Expr::MethodCall(_, name, args) = &**operand else { panic!("pow") };
+    assert_eq!(name, "pow");
+    assert_eq!(args.len(), 1);
+}
+
+#[test]
+fn lexer_emits_starstar_token() {
+    let kinds = lex_source("a ** b");
+    assert!(kinds.contains(&TokenKind::StarStar), "{:?}", kinds);
+    // a single star still lexes as Star, and **= is not StarStar+Assign
+    let kinds2 = lex_source("a * b *= c");
+    assert!(kinds2.contains(&TokenKind::Star), "{:?}", kinds2);
+    assert!(!kinds2.contains(&TokenKind::StarStar), "{:?}", kinds2);
+    assert!(kinds2.contains(&TokenKind::StarAssign), "{:?}", kinds2);
+}
