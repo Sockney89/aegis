@@ -1,4 +1,4 @@
-//! LLVM IR codegen backend (inkwell 0.10 / LLVM 22.1, opaque pointers).
+﻿//! LLVM IR codegen backend (inkwell 0.10 / LLVM 22.1, opaque pointers).
 //!
 //! Lowering scheme:
 //! - Int -> i64, Float -> f64, Bool -> i1, Str -> opaque i8*, Error -> i64
@@ -22,7 +22,7 @@ use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
     AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, FunctionValue,
-    IntValue, PointerValue,
+    IntValue, PointerValue, StructValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use inkwell::targets::TargetTriple;
@@ -572,7 +572,7 @@ block_terminated: false,
                 self.states.insert(s.name.clone(), s.variants.clone());
             }
         }
-        // L7: enum types are `{i64 disc, i64 p0, i64 p1, i64 p2, i64 p3}` —
+        // L7: enum types are `{i64 disc, i64 p0, i64 p1, i64 p2, i64 p3}` â€”
         // a discriminant plus four slot-encoded payload slots (the max payload
         // arity the compiler supports per variant).
         for item in &program.items {
@@ -2039,7 +2039,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop item in <List> { body }` — iterates the runtime list by index.
+    /// `loop item in <List> { body }` â€” iterates the runtime list by index.
     fn compile_for_loop(
         &mut self,
         item: &str,
@@ -2192,7 +2192,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop item in x` where `x: Struct` with `next(mut self) -> Option[T]` —
+    /// `loop item in x` where `x: Struct` with `next(mut self) -> Option[T]` â€”
     /// the L8e user iteration protocol. The iterable is materialized into a
     /// mutable slot, then the loop calls `next()` on it each iteration, binds
     /// the `some` payload to `item`, and exits on `none`.
@@ -2297,7 +2297,7 @@ block_terminated: false,
         Ok(v)
     }
 
-    /// `loop (k, v) in xs.enumerate() { body }` — walk a list's elements in
+    /// `loop (k, v) in xs.enumerate() { body }` â€” walk a list's elements in
     /// order, binding `k` to the running index (Int) and `v` to the element.
     /// Indexes are the loop counter itself, so no index list is materialized.
     fn compile_enumerate_loop(
@@ -2435,7 +2435,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop (k, v) in xs.zip(ys) { body }` — walk two lists in lockstep,
+    /// `loop (k, v) in xs.zip(ys) { body }` â€” walk two lists in lockstep,
     /// binding `k` to `xs[i]` and `v` to `ys[i]`, stopping at the shorter list.
     fn compile_zip_loop(
         &mut self,
@@ -2621,7 +2621,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop (k, v) in <Map> { body }` — iterate a map's entries. The map's
+    /// `loop (k, v) in <Map> { body }` â€” iterate a map's entries. The map's
     /// keys and values are materialized as two fresh lists (aegis_map_keys /
     /// aegis_map_values), then walked in lockstep by index, binding `k` to the
     /// key and `v` to the value each iteration.
@@ -2800,7 +2800,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop i in lo..hi { body }` — a half-open counter loop: `i` takes every
+    /// `loop i in lo..hi { body }` â€” a half-open counter loop: `i` takes every
     /// Int value `lo <= i < hi`. Bounds are evaluated once before entry.
     fn compile_range_loop(
         &mut self,
@@ -2906,7 +2906,7 @@ block_terminated: false,
         Ok(())
     }
 
-    /// `loop c in s { body }` — walks a String, binding `c` to a fresh 1-char
+    /// `loop c in s { body }` â€” walks a String, binding `c` to a fresh 1-char
     /// String each iteration (empty never occurs; `i < len` guards it).
     fn compile_str_loop(
         &mut self,
@@ -3087,7 +3087,7 @@ block_terminated: false,
                 };
                 let body = self.append_block("match.arm");
                 if !cur_terminated {
-                    self.builder.position_at_end(cur);
+                    self.move_to(cur);
                     let flag = self
                         .builder
                         .build_extract_value(val_sv, 0, "res.ok")
@@ -3133,6 +3133,9 @@ block_terminated: false,
                 cur_terminated = false;
                 continue;
             }
+            // A bare `_`/binding catch-all must be last, but a *guarded*
+            // binding arm (`x if cond =>`) can appear anywhere: its binding
+            // covers the value but the guard may reject it.
             let catchall = matches!(pats[0], Expr::Ident(n) if !n.contains("::"));
             if catchall {
                 if pats.len() > 1 {
@@ -3140,7 +3143,7 @@ block_terminated: false,
                         "codegen: a wildcard/binding arm cannot use `|` alternatives",
                     ));
                 }
-                if i != ms.arms.len() - 1 {
+                if i != ms.arms.len() - 1 && arm.guard.is_none() {
                     return Err(String::from(
                         "codegen: a binding match arm must be the last arm",
                     ));
@@ -3149,9 +3152,45 @@ block_terminated: false,
                     Expr::Ident(n) => n.clone(),
                     _ => String::from("?"),
                 };
+                // L7: a guarded catch-all (`x if cond =>`) is a full arm that
+                // binds the value, tests the guard, and falls through on guard
+                // failure â€” it does not reuse the terminal catch-all path.
+                if arm.guard.is_some() {
+                    if !cur_terminated {
+                        self.move_to(cur);
+                        let slot = self.entry_alloca(val.get_type(), &name)?;
+                        self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
+                        self.define_var(&name, slot, val_rt.clone(), false);
+                        let body = self.append_block("match.arm");
+                        let gb = self.append_block("match.guard");
+                        let next = self.append_block("match.test");
+                        self.builder
+                            .build_unconditional_branch(gb)
+                            .map_err(|e| e.to_string())?;
+                        self.move_to(gb);
+                        let g = self.arm_guard_eq(arm)?.unwrap();
+                        self.builder
+                            .build_conditional_branch(g, body, next)
+                            .map_err(|e| e.to_string())?;
+                        self.move_to(body);
+                        self.compile_stmts(&arm.body)?;
+                        if !self.block_terminated {
+                            self.builder
+                                .build_unconditional_branch(join)
+                                .map_err(|e| e.to_string())?;
+                            self.block_terminated = true;
+                        }
+                        cur = next;
+                        cur_terminated = false;
+                    } else {
+                        self.move_to(cur);
+                        self.compile_stmts(&arm.body)?;
+                    }
+                    continue;
+                }
                 let body = self.append_block("match.arm");
                 if !cur_terminated {
-                    self.builder.position_at_end(cur);
+                    self.move_to(cur);
                     self.builder
                         .build_unconditional_branch(body)
                         .map_err(|e| e.to_string())?;
@@ -3174,69 +3213,83 @@ block_terminated: false,
             }
 
             // L7: enum variant patterns — `Shape::Circle(r)` (payload) or
-            // `Shape::Empty` (unit). Dispatch on the discriminant, then bind
-            // the payload slots in the matching arm.
-            if let Some((enum_name, variant, binds)) = Self::enum_pattern(pats[0], &self.enums) {
-                if !self.enums.contains_key(&enum_name) {
-                    return Err(format!("codegen: unknown enum '{}'", enum_name));
-                }
-                let disc = self.enum_disc(&enum_name, &variant)?;
+            // `Shape::Empty` (unit). `A | B` alternatives each dispatch on the
+            // discriminant into the shared body; payloads bind per pattern.
+            let enum_pats: Vec<(String, String, Vec<&Expr>)> = pats
+                .iter()
+                .filter_map(|p| Self::enum_pattern(p, &self.enums))
+                .collect();
+            if !enum_pats.is_empty() {
                 let body = self.append_block("match.arm");
                 if !cur_terminated {
-                    self.builder.position_at_end(cur);
-                    let val_sv = match val {
-                        BasicValueEnum::StructValue(s) => s,
-                        // An enum passed by pointer (struct param) arrives as a
-                        // pointee pointer; load the {disc, ...} struct value.
-                        BasicValueEnum::PointerValue(p) => {
-                            let ty = self.basic_ty(&val_rt)?;
-                            self.builder
-                                .build_load(ty, p, "enum.ld")
-                                .map_err(|e| e.to_string())?
-                                .into_struct_value()
+                    // One discriminant test per alternative, each branching
+                    // into `body` (through a guard block if one exists); each
+                    // test's failure chains into the next alternative's test.
+                    let mut fallthrough = cur;
+                    for (enum_name, variant, binds) in &enum_pats {
+                        if !self.enums.contains_key(enum_name) {
+                            return Err(format!("codegen: unknown enum '{}'", enum_name));
                         }
-                        _ => {
-                            return Err(String::from(
-                                "codegen: enum pattern needs an enum scrutinee",
-                            ))
-                        }
-                    };
-                    let d = self
-                        .builder
-                        .build_extract_value(val_sv, 0, "enum.disc")
-                        .map_err(|e| e.to_string())?
-                        .into_int_value();
-                    let kv = self.ctx.i64_type().const_int(disc as u64, false);
-                    let eq = self
-                        .builder
-                        .build_int_compare(IntPredicate::EQ, d, kv, "enum.test")
-                        .map_err(|e| e.to_string())?;
-                    let next = self.append_block("match.test");
-                    self.builder
-                        .build_conditional_branch(eq, body, next)
-                        .map_err(|e| e.to_string())?;
-                    cur = next;
-                }
-                self.move_to(body);
-                let fields = self.enum_fields(&enum_name, &variant)?;
-                // Reload the scrutinee in the arm so payload extraction is safe
-                // even when the arm is reached from a branch.
-                let val_sv = match val {
-                    BasicValueEnum::StructValue(s) => s,
-                    BasicValueEnum::PointerValue(p) => {
-                        let ty = self.basic_ty(&val_rt)?;
-                        self.builder
-                            .build_load(ty, p, "enum.ld")
+                        let disc = self.enum_disc(enum_name, variant)?;
+                        let fields = self.enum_fields(enum_name, variant)?;
+                        let cont = self.append_block("match.test");
+                        self.move_to(fallthrough);
+                        let val_sv = self.enum_scrutinee_value(val, &val_rt)?;
+                        let d = self
+                            .builder
+                            .build_extract_value(val_sv, 0, "enum.disc")
                             .map_err(|e| e.to_string())?
-                            .into_struct_value()
+                            .into_int_value();
+                        let kv = self.ctx.i64_type().const_int(disc as u64, false);
+                        let eq = self
+                            .builder
+                            .build_int_compare(IntPredicate::EQ, d, kv, "enum.test")
+                            .map_err(|e| e.to_string())?;
+                        // L7: a guard is tested per alternative after binding
+                        // its payloads (so the guard can reference them).
+                        if arm.guard.is_some() {
+                            let gb = self.append_block("match.guard");
+                            self.builder
+                                .build_conditional_branch(eq, gb, cont)
+                                .map_err(|e| e.to_string())?;
+                            self.move_to(gb);
+                            let gsv = self.enum_scrutinee_value(val, &val_rt)?;
+                            for (i, be) in binds.iter().enumerate() {
+                                if let Expr::Ident(name) = be {
+                                    if name != "_" {
+                                        let raw = self
+                                            .builder
+                                            .build_extract_value(gsv, (i + 1) as u32, "enum.pay")
+                                            .map_err(|e| e.to_string())?;
+                                        let ft = if i < fields.len() {
+                                            fields[i].clone()
+                                        } else {
+                                            RType::Any
+                                        };
+                                        self.bind_pattern_value(name, raw, &ft)?;
+                                    }
+                                }
+                            }
+                            let g = self.arm_guard_eq(arm)?.unwrap();
+                            self.builder
+                                .build_conditional_branch(g, body, cont)
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            self.builder
+                                .build_conditional_branch(eq, body, cont)
+                                .map_err(|e| e.to_string())?;
+                        }
+                        fallthrough = cont;
                     }
-                    _ => {
-                        return Err(String::from(
-                            "codegen: enum pattern needs an enum scrutinee",
-                        ))
-                    }
-                };
-                for (i, b) in binds.iter().enumerate() {
+                    cur = fallthrough;
+                }
+                // Bind the payloads in the shared body from the first enum
+                // alternative (alternatives must bind the same names).
+                self.move_to(body);
+                let (fname, _fv, fbinds) = &enum_pats[0];
+                let fields = self.enum_fields(fname, _fv)?;
+                let val_sv = self.enum_scrutinee_value(val, &val_rt)?;
+                for (i, b) in fbinds.iter().enumerate() {
                     if let Expr::Ident(name) = b {
                         if name != "_" {
                             let raw = self
@@ -3267,13 +3320,32 @@ block_terminated: false,
             let body = self.append_block("match.arm");
             if !cur_terminated {
                 for pat in &pats {
-                    self.builder.position_at_end(cur);
+                    self.move_to(cur);
                     let eq = self.match_eq_cond(pat, val)?;
-                    let next = self.append_block("match.test");
-                    self.builder
-                        .build_conditional_branch(eq, body, next)
-                        .map_err(|e| e.to_string())?;
-                    cur = next;
+                    // L7: a guard adds a test between the pattern match and the
+                    // body: match && guard -> body, else -> next arm.
+                    if arm.guard.is_some() {
+                        let gb = self.append_block("match.guard");
+                        let next = self.append_block("match.test");
+                        self.builder
+                            .build_conditional_branch(eq, gb, next)
+                            .map_err(|e| e.to_string())?;
+                        self.move_to(gb);
+                        let g = self.arm_guard_eq(arm)?.unwrap();
+                        let next2 = self.append_block("match.test");
+                        self.builder
+                            .build_conditional_branch(g, body, next2)
+                            .map_err(|e| e.to_string())?;
+                        cur = next2;
+                        continue;
+                    } else {
+                        let next = self.append_block("match.test");
+                        self.builder
+                            .build_conditional_branch(eq, body, next)
+                            .map_err(|e| e.to_string())?;
+                        cur = next;
+                        continue;
+                    }
                 }
             }
             self.move_to(body);
@@ -3289,7 +3361,7 @@ block_terminated: false,
 
         // terminate any dangling match.test block (no arm matched)
         if !cur_terminated {
-            self.builder.position_at_end(cur);
+            self.move_to(cur);
             self.builder
                 .build_unconditional_branch(join)
                 .map_err(|e| e.to_string())?;
@@ -3327,7 +3399,27 @@ block_terminated: false,
         Ok(())
     }
 
-/// L7: classify a match pattern as an enum variant reference. Returns
+/// L7: the enum scrutinee's struct value — either a direct struct value or a
+    /// pointee pointer to load (struct params arrive as pointers).
+    fn enum_scrutinee_value(
+        &mut self,
+        val: BasicValueEnum<'ctx>,
+        val_rt: &RType,
+    ) -> Result<StructValue<'ctx>, String> {
+        match val {
+            BasicValueEnum::StructValue(s) => Ok(s),
+            BasicValueEnum::PointerValue(p) => {
+                let ty = self.basic_ty(val_rt)?;
+                let loaded = self.builder
+                    .build_load(ty, p, "enum.ld")
+                    .map_err(|e| e.to_string())?;
+                Ok(loaded.into_struct_value())
+            }
+            _ => Err(String::from("codegen: enum pattern needs an enum scrutinee")),
+        }
+    }
+
+    /// L7: classify a match pattern as an enum variant reference. Returns
     /// `(enum name, variant name, payload binding exprs)` for `Shape::Circle(r)`
     /// and `Shape::Empty` patterns, else None. A free function so the returned
     /// refs (borrowed from the AST) don't pin `&self`. `enums` gates the
@@ -3351,7 +3443,23 @@ block_terminated: false,
         Some((e.to_string(), v.to_string(), binds))
     }
 
-/// Emit an i1 "does `pat` match `val`" test for a non-binding pattern.
+/// L7: evaluate an arm's `if <guard>` to an i1 (after its pattern has
+    /// matched). Guard bindings were bound when the pattern test succeeded.
+    fn arm_guard_eq(&mut self, arm: &crate::ast::MatchArm) -> Result<Option<IntValue<'ctx>>, String> {
+        let Some(g) = &arm.guard else {
+            return Ok(None);
+        };
+        let (v, rt) = self.lower_expr(g)?;
+        if !matches!(rt, RType::Bool | RType::Any) {
+            return Err(format!(
+                "codegen: match guard must be Bool, got {}",
+                describe_rt(&rt)
+            ));
+        }
+        Ok(Some(self.to_i1(v)?))
+    }
+
+    /// Emit an i1 "does `pat` match `val`" test for a non-binding pattern.
     fn match_eq_cond(
         &mut self,
         pat: &Expr,
@@ -3397,6 +3505,38 @@ block_terminated: false,
                 let kv = i64t.const_int(d as u64, false);
                 self.builder
                     .build_int_compare(IntPredicate::EQ, val.into_int_value(), kv, "mteq")
+                    .map_err(|e| e.to_string())
+            }
+            // L7: `lo..hi` range pattern â€” `lo <= val && val < hi` (half-open).
+            Expr::Range(lo, hi) => {
+                let (lov, lort) = self.lower_expr(lo)?;
+                let (hiv, hirt) = self.lower_expr(hi)?;
+                if lort != RType::Int || hirt != RType::Int {
+                    return Err(String::from(
+                        "codegen: range pattern bounds must be Int",
+                    ));
+                }
+                let vi = val.into_int_value();
+                let lo_le = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::SLE,
+                        lov.into_int_value(),
+                        vi,
+                        "mt.lo",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let lt_hi = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::SLT,
+                        vi,
+                        hiv.into_int_value(),
+                        "mt.hi",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_and(lo_le, lt_hi, "mt.range")
                     .map_err(|e| e.to_string())
             }
             other => Err(format!(
@@ -4375,7 +4515,7 @@ block_terminated: false,
             }
             Expr::Ident(name) => {
                 if name.contains("::") {
-                    // L7: `Shape::Empty` — a unit enum variant as a value.
+                    // L7: `Shape::Empty` â€” a unit enum variant as a value.
                     if let Some((enum_name, variant)) = name.split_once("::") {
                         if self.enums.contains_key(enum_name) {
                             let disc = self.enum_disc(enum_name, variant)?;
@@ -4481,7 +4621,7 @@ block_terminated: false,
                 Ok((v, ty))
             }
             Expr::Call(callee, args) => {
-                // L7: `Shape::Circle(2.5)` — enum variant construction.
+                // L7: `Shape::Circle(2.5)` â€” enum variant construction.
                 if let Expr::Ident(n) = &**callee {
                     if let Some((enum_name, variant)) = n.split_once("::") {
                         if self.enums.contains_key(enum_name) {
@@ -5161,7 +5301,7 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Float));
             }
-            // L6: Float.format(digits) — fixed decimal places via %.*f.
+            // L6: Float.format(digits) â€” fixed decimal places via %.*f.
             (RType::Float, "format") => {
                 let fv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
                 let Some(arg) = args.first() else {
@@ -5185,7 +5325,7 @@ block_terminated: false,
                     .into_pointer_value();
                 return Ok((r.into(), RType::Str));
             }
-            // L6: Int.pad(width) — zero-pad a decimal string to `width`.
+            // L6: Int.pad(width) â€” zero-pad a decimal string to `width`.
             (RType::Int, "pad") => {
                 let iv = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
                 let Some(arg) = args.first() else {
@@ -6086,7 +6226,7 @@ block_terminated: false,
             .build_store(box_ptr, sv)
             .map_err(|e| e.to_string())?;
         let i64t = self.ctx.i64_type();
-        // sizeof(Name): `&((T*)0)[1]` — a single pointer-array index, valid
+        // sizeof(Name): `&((T*)0)[1]` â€” a single pointer-array index, valid
         // even against an as-yet-opaque struct type.
         let null_base = self.ctx.ptr_type(AddressSpace::default()).const_null();
         let gep = unsafe {
@@ -6120,7 +6260,7 @@ block_terminated: false,
         Ok((handle, RType::Actor(name.to_string())))
     }
 
-    /// L5b: `send(handle, Event(args))` — enqueue an actor-message event
+    /// L5b: `send(handle, Event(args))` â€” enqueue an actor-message event
     /// addressed to the actor instance `handle`. Mirrors `emit` but routes the
     /// target in the queue header instead of dispatching globally.
     fn lower_send(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -7083,7 +7223,7 @@ fn lower_io_builtin(
                     .build_int_compare(pred, res, zero, "bool")
                     .map_err(|e| e.to_string())
             }
-            // `a <= b` is `!(a > b)`, `a >= b` is `!(a < b)` — the runtime
+            // `a <= b` is `!(a > b)`, `a >= b` is `!(a < b)` â€” the runtime
             // comparators return 1/0, so equality-to-zero inverts them.
             BinaryOp::Lte | BinaryOp::Gte => {
                 let res = match op {

@@ -1402,9 +1402,41 @@ impl Analyzer {
                                     }
                                 }
                             }
+                            // L7: `lo..hi` range pattern — the scrutinee must be
+                            // Int and both bounds Int.
+                            Expr::Range(lo, hi) => {
+                                if let Some(vt) = &vt {
+                                    if !matches!(vt, RType::Int | RType::Any) {
+                                        self.err_at(
+                                            "type",
+                                            format!("range pattern requires an Int scrutinee, got {:?}", vt),
+                                        );
+                                    }
+                                }
+                                for b in [lo.as_ref(), hi.as_ref()] {
+                                    match self.check_expr(b, &mut inner, ret_ty, target, gated) {
+                                        None | Some(RType::Any) | Some(RType::Int) => {}
+                                        Some(other) => self.err_at(
+                                            "type",
+                                            format!("range pattern bounds must be Int, got {:?}", other),
+                                        ),
+                                    }
+                                }
+                            }
                             _ => {
                                 self.check_expr(pat, &mut inner, ret_ty, target, gated);
                             }
+                        }
+                    }
+                    // L7: `pat if <expr>` guard — checked in the arm's scope
+                    // (bindings are visible) and must be Bool.
+                    if let Some(g) = &arm.guard {
+                        match self.check_expr(g, &mut inner, ret_ty, target, gated) {
+                            None | Some(RType::Bool) | Some(RType::Any) => {}
+                            Some(other) => self.err_at(
+                                "type",
+                                format!("match guard must be Bool, got {:?}", other),
+                            ),
                         }
                     }
                     for s in &arm.body {
@@ -1418,7 +1450,8 @@ impl Analyzer {
                         let covered: Vec<&str> = ms
                             .arms
                             .iter()
-                            .filter_map(|arm| {
+                            .flat_map(|arm| {
+                                let mut out = Vec::new();
                                 for pat in arm.all_patterns() {
                                     let variant = match pat {
                                         Expr::Call(c, _) => match c.as_ref() {
@@ -1428,15 +1461,18 @@ impl Analyzer {
                                         Expr::Ident(n) if n.contains("::") => {
                                             n.split_once("::").map(|(_, v)| v)
                                         }
-                                        Expr::Ident(_) => return Some("_"), // catch-all binding
+                                        Expr::Ident(_) => Some("_"), // catch-all binding
                                         Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => {
-                                            return Some("_")
+                                            Some("_")
                                         }
+                                        Expr::Range(_, _) => Some("_"),
                                         _ => None,
                                     };
-                                    return variant;
+                                    if let Some(v) = variant {
+                                        out.push(v);
+                                    }
                                 }
-                                None
+                                out
                             })
                             .collect();
                         let has_catchall = covered.contains(&"_");

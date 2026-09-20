@@ -844,3 +844,32 @@ fn enum_construction_and_match_parse() {
     let crate::ast::Stmt::Match(ms) = &imp.methods[0].body[2] else { panic!("match") };
     assert_eq!(ms.arms.len(), 2);
 }
+
+#[test]
+fn match_guard_and_range_parse() {
+    let program = parse_source(
+        "struct S { }\n\
+         impl S {\n\
+             fn f(self, n: Int) -> Int {\n\
+                 match n {\n\
+                     x if x < 0 => { return 1 }\n\
+                     0..5 => { return 2 }\n\
+                     _ => { return 3 }\n\
+                 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[1] else { panic!("impl") };
+    let crate::ast::Stmt::Match(ms) = &imp.methods[0].body[0] else { panic!("match") };
+    assert_eq!(ms.arms.len(), 3);
+    assert!(ms.arms[0].guard.is_some(), "guarded arm keeps its guard");
+    assert!(ms.arms[1].guard.is_none());
+    assert!(matches!(
+        &ms.arms[1].pattern,
+        crate::ast::Expr::Range(_, _)
+    ));
+    assert!(matches!(
+        &ms.arms[2].pattern,
+        crate::ast::Expr::Ident(_)
+    ));
+}

@@ -1,0 +1,11 @@
+// L7 negative: a range pattern (`lo..hi`) requires an Int scrutinee.
+struct Bad { }
+
+impl Bad {
+    fn f(self, s: String) -> Int {
+        match s {
+            0..5 => { return 1 }
+            _ => { return 2 }
+        }
+    }
+}

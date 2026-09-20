@@ -1871,3 +1871,116 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_match_guards() {
+    let src = r#"
+struct S { }
+impl S {
+    fn classify(self, n: Int) -> Int {
+        match n {
+            x if x < 0 => { return 1 }
+            x if x == 0 => { return 2 }
+            _ => { return 3 }
+        }
+    }
+    fn f(self) -> Int {
+        return self.classify(-1) + self.classify(0) + self.classify(5)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "guarded matches accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_range_patterns() {
+    let src = r#"
+struct S { }
+impl S {
+    fn band(self, n: Int) -> Int {
+        match n {
+            0..10 => { return 1 }
+            10..20 => { return 2 }
+            _ => { return 3 }
+        }
+    }
+    fn f(self) -> Int {
+        return self.band(5) + self.band(15) + self.band(99)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "range patterns accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_enum_alternatives_with_bindings() {
+    let src = r#"
+enum Kind { Int(Int), Str(String) }
+struct S { }
+impl S {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) | Kind::Str(s) => { return 7 }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "enum | alternatives accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_bool_match_guard() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, n: Int) -> Int {
+        match n {
+            x if n => { return 1 }
+            _ => { return 2 }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("match guard must be Bool")),
+        "non-Bool guard rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_range_pattern_on_non_int_scrutinee() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, s: String) -> Int {
+        match s {
+            0..5 => { return 1 }
+            _ => { return 2 }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("range pattern requires an Int scrutinee")),
+        "range over String rejected: {:?}",
+        diags
+    );
+}

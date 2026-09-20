@@ -980,11 +980,19 @@ impl Parser {
                 self.skip_newlines();
                 or_patterns.push(self.parse_pattern()?);
             }
+            // L7: `pat if <expr> =>` — an optional guard. The guard is a full
+            // expression (it may reference the arm's bindings).
+            let guard = if self.check(&TokenKind::If) {
+                self.advance();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             self.expect(&TokenKind::Arrow)?;
             self.expect(&TokenKind::LBrace)?;
             let body = self.parse_stmt_block_until_rbrace()?;
             self.expect(&TokenKind::RBrace)?;
-            arms.push(MatchArm { pattern, or_patterns, body });
+            arms.push(MatchArm { pattern, or_patterns, guard, body });
             self.skip_newlines();
         }
         self.expect(&TokenKind::RBrace)?;
@@ -993,12 +1001,18 @@ impl Parser {
 
     /// A single match pattern. `_` (Underscore) is the wildcard catch-all,
     /// represented as the binding-ident "_" (never referenced by name).
+    /// L7: `lo..hi` range patterns are allowed, as is any literal path.
     fn parse_pattern(&mut self) -> Result<Expr, ParseError> {
         if self.check(&TokenKind::Underscore) {
             self.advance();
             return Ok(Expr::Ident("_".to_string()));
         }
-        self.parse_expr()
+        let mut pat = self.parse_expr()?;
+        if self.advance_if(&TokenKind::DotDot) {
+            let upper = self.parse_expr()?;
+            pat = Expr::Range(Box::new(pat), Box::new(upper));
+        }
+        Ok(pat)
     }
 
     fn parse_expr_stmt(&mut self) -> Result<Stmt, ParseError> {

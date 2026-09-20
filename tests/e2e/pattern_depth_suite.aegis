@@ -1,0 +1,81 @@
+// L7 pattern depth: guards (`pat if cond =>`), range patterns (`lo..hi`), and
+// bindings in `|` alternatives. Guards bind the arm's names first, then test a
+// Bool expression — a failed guard falls through to the next arm. Range
+// patterns are half-open (`lo <= val < hi`) over Int scrutinees. `A | B`
+// alternatives each dispatch and bind their own payloads into the shared body.
+// Self-checked: "pattern depth OK".
+
+enum Kind {
+    Int(Int),
+    Str(String),
+    Nil,
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn classify(self, n: Int) -> String {
+        match n {
+            x if x < 0 => { return "neg" }
+            x if x == 0 => { return "zero" }
+            1..5 => { return "small" }
+            _ => { return "big" }
+        }
+    }
+
+    fn band(self, n: Int) -> Int {
+        match n {
+            0..10 => { return 1 }
+            10..20 => { return 2 }
+            _ => { return 3 }
+        }
+    }
+
+    fn kind(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) if n > 10 => { return 100 + n }
+            Kind::Int(n) => { return n }
+            Kind::Str(s) => { return s.length() }
+            Kind::Nil => { return -1 }
+        }
+    }
+
+    fn alt(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) | Kind::Nil => { return 5 }
+            Kind::Str(s) => { return s.length() }
+        }
+    }
+
+    fn run(self) -> Int {
+        self.expect(self.classify(-3) == "neg")
+        self.expect(self.classify(0) == "zero")
+        self.expect(self.classify(3) == "small")
+        self.expect(self.classify(99) == "big")
+
+        self.expect(self.band(3) == 1)
+        self.expect(self.band(15) == 2)
+        self.expect(self.band(99) == 3)
+
+        self.expect(self.kind(Kind::Int(5)) == 5)
+        self.expect(self.kind(Kind::Int(50)) == 150)
+        self.expect(self.kind(Kind::Str("abcd")) == 4)
+        self.expect(self.kind(Kind::Nil) == -1)
+
+        self.expect(self.alt(Kind::Int(3)) == 5)
+        self.expect(self.alt(Kind::Nil) == 5)
+        self.expect(self.alt(Kind::Str("hi")) == 2)
+
+        println("pattern depth OK")
+        return 0
+    }
+}

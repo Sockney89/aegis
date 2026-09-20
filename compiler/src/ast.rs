@@ -333,6 +333,10 @@ pub struct MatchArm {
     /// single-pattern arm; `#[serde(default)]` keeps it wire-compatible.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub or_patterns: Vec<Expr>,
+    /// L7: `pat if <expr> => ...` — a boolean guard evaluated only after the
+    /// pattern matches; the arm body runs only when both hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Expr>,
     pub body: Vec<Stmt>,
 }
 

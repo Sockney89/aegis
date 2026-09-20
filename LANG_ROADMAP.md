@@ -33,11 +33,13 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** numeric widths beyond i64/f64; pattern depth (nested patterns, guards,
-range patterns) over the L7 enums; a user iteration protocol is done (L8e).
+**Not yet:** numeric widths beyond i64/f64; nested patterns (a variant payload
+that is itself an enum) over the L7 enums; a user iteration protocol is done
+(L8e).
 Closures, traits, generics, module visibility, multi-line literals, format
 specifiers, `**`, Result-returning `main`, user sum types (enums) with exhaustive
-`match` are **done** (see L3/L4/L6/L7);
+`match` and pattern depth (guards, ranges, `|` alternatives) are **done** (see
+L3/L4/L6/L7);
 concurrency beyond the single cooperative event queue remains a non-goal for now.
 **Interop is deliberately shallow today:** L4c extern calls cross with Int/Float/
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
@@ -508,8 +510,27 @@ The largest missing abstraction: first-class enumerated types with payloads.
       `non-exhaustive match on 'Kind': missing Nil` when a variant is uncovered.
       Verified by `tests/e2e/enumbad.aegis` (non-exhaustive match must NOT
       compile) in both e2e gates plus the semantic unit test above.
-- [ ] Pattern depth: nested patterns (`Circle(r)` inside another variant), guards
+- [x] Pattern depth: nested patterns (`Circle(r)` inside another variant), guards
       (`pat if cond =>`), range patterns (`0..10`), and bindings in `|` alternatives.
+      — DONE (L7): `match` arms gain optional **guards** (`pat if <expr> =>`),
+      **range patterns** (`lo..hi`, half-open `lo <= val < hi` over Int scrutinees),
+      and **`|` alternatives with per-alternative bindings**. Parser: `MatchArm`
+      gains a `guard` field (serde-defaulted for wire compat), `parse_pattern`
+      accepts `lo..hi`, and guards parse after the `|` chain. Semantic checks the
+      guard is Bool (`match guard must be Bool, got Int`) and ranges require an Int
+      scrutinee with Int bounds; the enum exhaustiveness checker now collects every
+      alternative's variant (so `A | B` covers both). Codegen: the equality arm
+      threads a `match && guard -> body` test block, guarded catch-alls
+      (`x if cond`) bind then test and fall through on failure (only unguarded
+      catch-alls must be last), enum arms dispatch each `|` alternative on its
+      discriminant (per-alternative guard blocks bind payloads so guards can
+      reference them; all failures chain to the next arm). Verified by
+      `tests/e2e/pattern_depth_suite.aegis` (guards on Ints and enum payloads,
+      ranges, `Kind::Int(n) | Kind::Nil` alternatives with bindings — self-checked
+      "pattern depth OK") + `pattern_depthbad.aegis` (range on a String must NOT
+      compile), wired into both e2e gates, 1 parser + 6 semantic unit tests, and a
+      clean formatter round-trip sample. Nested patterns (a variant payload that is
+      itself an enum) remain open.
 - Gate: a JSON parser / mini interpreter models its AST as enums and evaluates it with
       an exhaustive `match`.
 

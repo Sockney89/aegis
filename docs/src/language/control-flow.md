@@ -156,6 +156,41 @@ constructors: `ok(v)` / `err(e)` for `Result[T, E]` and `some(v)` / `none`
 for `Option[T]`. The compiler rejects unhandled `Result`/`Option`
 scrutinees; `?` propagates them.
 
+### Pattern depth (L7)
+
+An arm may carry a **guard** — a Bool expression evaluated after the pattern
+matches, with the arm's bindings in scope; a failed guard falls through to the
+next arm:
+
+```aegis
+match n {
+    x if x < 0 => { return "neg" }
+    x if x == 0 => { return "zero" }
+    _ => { return "other" }
+}
+```
+
+**Range patterns** match a half-open interval over an `Int` scrutinee:
+
+```aegis
+match n {
+    0..10 => { /* 0 <= n < 10 */ }
+    10..20 => { /* 10 <= n < 20 */ }
+    _ => { }
+}
+```
+
+`|` alternatives may each carry their own payload bindings, dispatched into a
+shared body — every alternative's variant counts toward the exhaustiveness
+check:
+
+```aegis
+match k {
+    Kind::Int(n) | Kind::Nil => { return 5 }
+    Kind::Str(s) => { return s.length() }
+}
+```
+
 ## Errors as values
 
 Functions signal failure by returning `Result[T, Error]` (or `Option`). A

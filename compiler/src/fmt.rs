@@ -344,7 +344,12 @@ impl Formatter {
                     self.write_indent();
                     let pats: Vec<String> =
                         arm.all_patterns().map(|p| fmt_expr(p, 0)).collect();
-                    self.out.push_str(&format!("{} => {{\n", pats.join(" | ")));
+                    let guard = arm
+                        .guard
+                        .as_ref()
+                        .map(|g| format!(" if {}", fmt_expr(g, 0)))
+                        .unwrap_or_default();
+                    self.out.push_str(&format!("{}{} => {{\n", pats.join(" | "), guard));
                     self.indent += 1;
                     self.fmt_stmts(&arm.body);
                     self.indent -= 1;
