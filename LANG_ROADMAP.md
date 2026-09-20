@@ -513,8 +513,21 @@ Make data code idiomatic instead of loop-and-index.
       `tests/e2e/pair_loop_suite.aegis` (Str->Int and Int->Int maps, empty map,
       aggregate assertions since hash-bucket order is unspecified) wired into
       both e2e gates, 4 parser/semantic unit tests, and a clean formatter
-      round-trip sample. `enumerate()`/`zip` and a user-iteration trait remain
-      open.
+      round-trip sample.
+      — DONE (L8b): `loop (k, v) in xs.enumerate()` and `loop (k, v) in
+      xs.zip(ys)` — pair *views* over lists, dispatched on the method call in
+      the pair-loop header (they are not first-class values; using
+      `enumerate`/`zip` anywhere else is an unknown-method error). Semantic
+      classifies the iterable (`enumerate() requires a List`,
+      `zip() requires two Lists`), binds `(Int, elem)` for enumerate and
+      `(elemA, elemB)` for zip; codegen walks the list(s) by index —
+      enumerate binds the running counter as the index, zip stops at the
+      shorter list (Any/Empty lists fall back to the universal i64 slot). The
+      formatter prints the canonical pair-loop shape unchanged. Verified by
+      `tests/e2e/enumerate_zip_suite.aegis` (int/float/string lists, zip
+      truncation, empty list, self-checked "enumerate/zip OK") wired into both
+      e2e gates, 6 parser/semantic unit tests, and a clean formatter round-trip
+      sample. A user-iteration trait remains open.
 - Gate: a filter -> map -> fold pipeline over a captured map with no index
       bookkeeping.
 

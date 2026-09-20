@@ -1873,6 +1873,16 @@ block_terminated: false,
 
     fn compile_loop(&mut self, ls: &crate::ast::LoopStmt) -> Result<(), String> {
         if let (Some((k, v)), Some(iterable)) = (&ls.pair, &ls.iterable) {
+            // L8b: `loop (k, v) in xs.enumerate()` and `loop (k, v) in xs.zip(ys)`
+            // are pair-loop views over lists, dispatched on the method call.
+            if let crate::ast::Expr::MethodCall(base, name, args) = iterable {
+                if name == "enumerate" && args.is_empty() {
+                    return self.compile_enumerate_loop(k, v, base, &ls.body);
+                }
+                if name == "zip" && args.len() == 1 {
+                    return self.compile_zip_loop(k, v, base, &args[0], &ls.body);
+                }
+            }
             return self.compile_pair_loop(k, v, iterable, &ls.body);
         }
         match (&ls.item, &ls.iterable) {
@@ -2038,6 +2048,330 @@ block_terminated: false,
         }
 
         // inc: i += 1; -> cond
+        self.move_to(inc_b);
+        let i_c = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let one = i64t.const_int(1, false);
+        let i_n = self.builder.build_int_add(i_c, one, "i+1").map_err(|e| e.to_string())?;
+        self.builder.build_store(idx_ptr, i_n).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// `loop (k, v) in xs.enumerate() { body }` — walk a list's elements in
+    /// order, binding `k` to the running index (Int) and `v` to the element.
+    /// Indexes are the loop counter itself, so no index list is materialized.
+    fn compile_enumerate_loop(
+        &mut self,
+        k: &str,
+        v: &str,
+        base: &crate::ast::Expr,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let (list_v, list_rt) = self.lower_expr(base)?;
+        let RType::List(elem_rt) = &list_rt else {
+            return Err(format!(
+                "codegen: enumerate() requires a list, got {}",
+                describe_rt(&list_rt)
+            ));
+        };
+        let elem_rt: RType = (**elem_rt).clone();
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        // Any/Empty (empty list) has no concrete slot type; i64 is the
+        // universal slot representation and the body never runs for it.
+        let elem_ty = if matches!(elem_rt, RType::Any | RType::Empty) {
+            i64t.into()
+        } else {
+            self.list_elem_ty(&elem_rt)?
+        };
+
+        let list_slot = self.entry_alloca(list_v.get_type(), "_en")?;
+        self.builder.build_store(list_slot, list_v).map_err(|e| e.to_string())?;
+        let it_struct = self
+            .builder
+            .build_load(list_v.get_type(), list_slot, "en")
+            .map_err(|e| e.to_string())?;
+        let runtime_ptr = self
+            .builder
+            .build_extract_value(it_struct.into_struct_value(), 1, "en.rt")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+
+        let idx_ptr = self.entry_alloca(i64t.into(), "_ei")?;
+        self.builder
+            .build_store(idx_ptr, i64t.const_zero())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("enloop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("enloop.body");
+        let inc_b = self.append_block("enloop.inc");
+        let exit = self.append_block("enloop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let len_fn = self.ensure_function(
+            "aegis_list_len",
+            vec![ptr.into()],
+            Some(i64t.into()),
+        )?;
+        let len = self
+            .builder
+            .build_call(len_fn, &[runtime_ptr.into()], "len")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let has_more = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, len, "has")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(has_more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.move_to(body_b);
+        let i_b = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let get_fn = self.ensure_function(
+            "aegis_list_get",
+            vec![ptr.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let raw = self
+            .builder
+            .build_call(get_fn, &[runtime_ptr.into(), i_b.into()], "item")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let item_v = self.from_slot64(raw, &elem_rt)?;
+        let k_slot = self.entry_alloca(i64t.into(), k)?;
+        self.builder.build_store(k_slot, i_b).map_err(|e| e.to_string())?;
+        self.define_var(k, k_slot, RType::Int, false);
+        let v_slot = self.entry_alloca(elem_ty, v)?;
+        self.builder.build_store(v_slot, item_v).map_err(|e| e.to_string())?;
+        self.define_var(v, v_slot, elem_rt.clone(), false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
+        self.move_to(inc_b);
+        let i_c = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let one = i64t.const_int(1, false);
+        let i_n = self.builder.build_int_add(i_c, one, "i+1").map_err(|e| e.to_string())?;
+        self.builder.build_store(idx_ptr, i_n).map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        self.loop_stack.pop();
+        self.move_to(exit);
+        Ok(())
+    }
+
+    /// `loop (k, v) in xs.zip(ys) { body }` — walk two lists in lockstep,
+    /// binding `k` to `xs[i]` and `v` to `ys[i]`, stopping at the shorter list.
+    fn compile_zip_loop(
+        &mut self,
+        k: &str,
+        v: &str,
+        a: &crate::ast::Expr,
+        b: &crate::ast::Expr,
+        body: &[crate::ast::Stmt],
+    ) -> Result<(), String> {
+        let (a_v, a_rt) = self.lower_expr(a)?;
+        let (b_v, b_rt) = self.lower_expr(b)?;
+        let RType::List(a_elem) = &a_rt else {
+            return Err(format!(
+                "codegen: zip() requires a list, got {}",
+                describe_rt(&a_rt)
+            ));
+        };
+        let RType::List(b_elem) = &b_rt else {
+            return Err(format!(
+                "codegen: zip() requires a list, got {}",
+                describe_rt(&b_rt)
+            ));
+        };
+        let a_elem: RType = (**a_elem).clone();
+        let b_elem: RType = (**b_elem).clone();
+        let i64t = self.ctx.i64_type();
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        // Any/Empty (empty list) has no concrete slot type; i64 is the
+        // universal slot representation and the body never runs for it.
+        let a_ty = if matches!(a_elem, RType::Any | RType::Empty) {
+            i64t.into()
+        } else {
+            self.list_elem_ty(&a_elem)?
+        };
+        let b_ty = if matches!(b_elem, RType::Any | RType::Empty) {
+            i64t.into()
+        } else {
+            self.list_elem_ty(&b_elem)?
+        };
+
+        let a_slot = self.entry_alloca(a_v.get_type(), "_za")?;
+        self.builder.build_store(a_slot, a_v).map_err(|e| e.to_string())?;
+        let a_struct = self
+            .builder
+            .build_load(a_v.get_type(), a_slot, "za")
+            .map_err(|e| e.to_string())?;
+        let a_ptr = self
+            .builder
+            .build_extract_value(a_struct.into_struct_value(), 1, "za.rt")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+        let b_slot = self.entry_alloca(b_v.get_type(), "_zb")?;
+        self.builder.build_store(b_slot, b_v).map_err(|e| e.to_string())?;
+        let b_struct = self
+            .builder
+            .build_load(b_v.get_type(), b_slot, "zb")
+            .map_err(|e| e.to_string())?;
+        let b_ptr = self
+            .builder
+            .build_extract_value(b_struct.into_struct_value(), 1, "zb.rt")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+
+        let idx_ptr = self.entry_alloca(i64t.into(), "_zi")?;
+        self.builder
+            .build_store(idx_ptr, i64t.const_zero())
+            .map_err(|e| e.to_string())?;
+
+        let cond_b = self.append_block("ziploop.cond");
+        self.builder
+            .build_unconditional_branch(cond_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let body_b = self.append_block("ziploop.body");
+        let inc_b = self.append_block("ziploop.inc");
+        let exit = self.append_block("ziploop.exit");
+
+        self.loop_stack.push(LoopCtx {
+            continue_block: inc_b,
+            break_block: exit,
+        });
+
+        // cond: i < len(a) && i < len(b)
+        self.move_to(cond_b);
+        let i = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let len_fn = self.ensure_function(
+            "aegis_list_len",
+            vec![ptr.into()],
+            Some(i64t.into()),
+        )?;
+        let la = self
+            .builder
+            .build_call(len_fn, &[a_ptr.into()], "len.a")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let lb = self
+            .builder
+            .build_call(len_fn, &[b_ptr.into()], "len.b")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let in_a = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, la, "in.a")
+            .map_err(|e| e.to_string())?;
+        let in_b = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, i, lb, "in.b")
+            .map_err(|e| e.to_string())?;
+        let has_more = self
+            .builder
+            .build_and(in_a, in_b, "has")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(has_more, body_b, exit)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        // body: k = a[i]; v = b[i]
+        self.move_to(body_b);
+        let i_b = self
+            .builder
+            .build_load(i64t, idx_ptr, "i")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let get_fn = self.ensure_function(
+            "aegis_list_get",
+            vec![ptr.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let ra = self
+            .builder
+            .build_call(get_fn, &[a_ptr.into(), i_b.into()], "ka")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let k_v = self.from_slot64(ra, &a_elem)?;
+        let rb = self
+            .builder
+            .build_call(get_fn, &[b_ptr.into(), i_b.into()], "vb")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
+        let v_v = self.from_slot64(rb, &b_elem)?;
+        let k_slot = self.entry_alloca(a_ty, k)?;
+        self.builder.build_store(k_slot, k_v).map_err(|e| e.to_string())?;
+        self.define_var(k, k_slot, a_elem.clone(), false);
+        let v_slot = self.entry_alloca(b_ty, v)?;
+        self.builder.build_store(v_slot, v_v).map_err(|e| e.to_string())?;
+        self.define_var(v, v_slot, b_elem.clone(), false);
+        self.compile_stmts(body)?;
+        if !self.block_terminated {
+            self.builder
+                .build_unconditional_branch(inc_b)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+
         self.move_to(inc_b);
         let i_c = self
             .builder

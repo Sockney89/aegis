@@ -753,3 +753,45 @@ fn pair_loop_requires_in() {
     let err = parser.parse_program().expect_err("loop (k,v) needs 'in'");
     assert!(err.message.contains("'in'"), "{:?}", err.message);
 }
+
+#[test]
+fn enumerate_loop_parses_as_pair() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 loop (i, x) in xs.enumerate() { }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Loop(l) = &imp.methods[0].body[0] else { panic!("loop") };
+    assert_eq!(l.pair, Some(("i".to_string(), "x".to_string())));
+    let crate::ast::Expr::MethodCall(base, name, args) = l.iterable.as_ref().expect("iterable")
+    else {
+        panic!("method call")
+    };
+    assert_eq!(name, "enumerate");
+    assert!(args.is_empty());
+    assert!(matches!(base.as_ref(), crate::ast::Expr::Ident(_)));
+}
+
+#[test]
+fn zip_loop_parses_as_pair() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) {\n\
+                 loop (a, b) in xs.zip(ys) { }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Loop(l) = &imp.methods[0].body[0] else { panic!("loop") };
+    assert_eq!(l.pair, Some(("a".to_string(), "b".to_string())));
+    let crate::ast::Expr::MethodCall(base, name, args) = l.iterable.as_ref().expect("iterable")
+    else {
+        panic!("method call")
+    };
+    assert_eq!(name, "zip");
+    assert_eq!(args.len(), 1);
+    assert!(matches!(base.as_ref(), crate::ast::Expr::Ident(_)));
+}

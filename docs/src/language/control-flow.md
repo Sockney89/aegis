@@ -69,6 +69,34 @@ is not a `Map` is a type error (`loop (k, v) iterates a Map, got List(Int)`).
 Entries arrive in hash-bucket order, which is unspecified — check aggregate
 properties or key membership, not any particular sequence.
 
+### Pair views over lists (L8b)
+
+`loop (k, v) in xs.enumerate()` walks a list in order, binding `k` to the
+running index (`Int`) and `v` to each element:
+
+```aegis
+let xs = ["a", "b", "c"]
+let mut out = ""
+loop (i, x) in xs.enumerate() {
+    out = out + str(i) + x
+}
+```
+
+`loop (k, v) in xs.zip(ys)` walks two lists in lockstep, binding `k` to `xs[i]`
+and `v` to `ys[i]`, stopping at the shorter list:
+
+```aegis
+loop (a, b) in xs.zip(ys) {
+    // a from xs, b from ys
+}
+```
+
+`enumerate()`/`zip()` are pair *views*, not first-class values — they are only
+valid as the direct iterable of a `loop (k, v) in`; anywhere else they are
+unknown methods (`no method 'enumerate' on type List(Int)`). Using them over a
+non-list is a type error (`enumerate() requires a List`, `zip() requires two
+Lists`).
+
 ## match
 
 Sum types destructure with `match`. Every arm is `pattern => { ... }` — the

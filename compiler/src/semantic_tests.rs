@@ -1500,3 +1500,93 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn enumerate_loop_binds_index_and_element() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs = ["a", "b"]
+        let mut total = 0
+        loop (i, x) in xs.enumerate() {
+            let n = i + x.length()
+            total = total + n
+        }
+        return total
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "enumerate must bind i as Int and x as Str: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn zip_loop_binds_both_element_types() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs = [1, 2]
+        let ys = ["a", "b"]
+        let mut n = 0
+        loop (a, b) in xs.zip(ys) {
+            n = n + a + b.length()
+        }
+        return n
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "zip must bind a as Int and b as Str: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn enumerate_loop_rejects_non_list_base() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let s = "hello"
+        loop (i, x) in s.enumerate() {
+        }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("enumerate() requires a List")),
+        "enumerate() over a String must fail: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn zip_loop_rejects_non_list_second_arg() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let xs = [1, 2]
+        loop (a, b) in xs.zip(5) {
+        }
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("zip() requires two Lists")),
+        "zip() with a non-list second arg must fail: {:?}",
+        diags
+    );
+}

@@ -1172,22 +1172,7 @@ impl Analyzer {
                 }
                 None => match (&l.pair, &l.iterable) {
                     (Some((k, v)), Some(iterable)) => {
-                        let mty = self
-                            .check_expr(iterable, scope, ret_ty, target, gated)
-                            .unwrap_or(RType::Any);
-                        let (kty, vty) = match &mty {
-                            RType::Map(kt, vt) => ((**kt).clone(), (**vt).clone()),
-                            _ => {
-                                self.err_at(
-                                    "type",
-                                    format!(
-                                        "loop (k, v) iterates a Map, got {:?}",
-                                        mty
-                                    ),
-                                );
-                                (RType::Any, RType::Any)
-                            }
-                        };
+                        let (kty, vty) = self.check_pair_iterable(iterable, scope);
                         let mut inner = Scope::new(Some(Box::new(scope.clone())));
                         inner.push(k.clone(), kty, false);
                         inner.push(v.clone(), vty, false);
@@ -2014,6 +1999,52 @@ impl Analyzer {
         match arg {
             Expr::Lambda(lam) => self.check_lambda(lam, scope, Some(expected)),
             other => self.check_expr_inner(other, scope),
+        }
+    }
+
+    /// Classify a `loop (k, v) in <iterable>` iterable. Beyond `Map` (the L8a
+    /// case, binding key/value), a list method call `xs.enumerate()` binds
+    /// `(Int, elem)` and `xs.zip(ys)` binds `(elemA, elemB)`. These are pair
+    /// *views*, not first-class values, so only the pair-loop header accepts
+    /// them — anywhere else `enumerate`/`zip` is an unknown method.
+    fn check_pair_iterable(&mut self, iterable: &Expr, scope: &Scope) -> (RType, RType) {
+        if let Expr::MethodCall(base, name, args) = iterable {
+            if name == "enumerate" && args.is_empty() {
+                let bt = self.check_expr_inner(base, scope).unwrap_or(RType::Any);
+                if let RType::List(elem) = &bt {
+                    return (RType::Int, (**elem).clone());
+                }
+                self.err_at(
+                    "type",
+                    format!("enumerate() requires a List, got {:?}", bt),
+                );
+                return (RType::Any, RType::Any);
+            }
+            if name == "zip" && args.len() == 1 {
+                let bt = self.check_expr_inner(base, scope).unwrap_or(RType::Any);
+                let ot = self.check_expr_inner(&args[0], scope).unwrap_or(RType::Any);
+                if let (RType::List(a), RType::List(b)) = (&bt, &ot) {
+                    return ((**a).clone(), (**b).clone());
+                }
+                self.err_at(
+                    "type",
+                    format!("zip() requires two Lists, got {:?} and {:?}", bt, ot),
+                );
+                return (RType::Any, RType::Any);
+            }
+        }
+        let mty = self
+            .check_expr(iterable, scope, None, &RType::Any, &None)
+            .unwrap_or(RType::Any);
+        match &mty {
+            RType::Map(kt, vt) => ((**kt).clone(), (**vt).clone()),
+            _ => {
+                self.err_at(
+                    "type",
+                    format!("loop (k, v) iterates a Map, got {:?}", mty),
+                );
+                (RType::Any, RType::Any)
+            }
         }
     }
 

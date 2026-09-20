@@ -1,0 +1,63 @@
+// L8b: `loop (k, v) in xs.enumerate()` and `loop (k, v) in xs.zip(ys)` — pair
+// views over lists. enumerate() binds the running index (Int) and each element;
+// zip() walks two lists in lockstep, stopping at the shorter. Self-checked:
+// "enumerate/zip OK".
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let xs = [10, 20, 30]
+        let mut sum = 0
+        let mut count = 0
+        loop (i, x) in xs.enumerate() {
+            sum = sum + i + x
+            count = count + 1
+        }
+        self.expect(sum == 63)
+        self.expect(count == 3)
+
+        let empty = []
+        let mut ec = 0
+        loop (i, x) in empty.enumerate() {
+            ec = ec + 1
+        }
+        self.expect(ec == 0)
+
+        let ys = ["a", "b", "c"]
+        let mut joined = ""
+        let mut pairs = 0
+        loop (a, b) in xs.zip(ys) {
+            joined = joined + str(a) + b
+            pairs = pairs + 1
+        }
+        self.expect(joined == "10a20b30c")
+        self.expect(pairs == 3)
+
+        let short = [1, 2]
+        let mut sc = 0
+        loop (a, b) in xs.zip(short) {
+            sc = sc + a + b
+        }
+        self.expect(sc == 33)
+
+        let fl = [1.5, 2.5]
+        let mut fsum = 0.0
+        loop (i, x) in fl.enumerate() {
+            fsum = fsum + x
+        }
+        self.expect(fsum == 4.0)
+
+        println("enumerate/zip OK")
+        return 0
+    }
+}
