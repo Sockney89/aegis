@@ -13,7 +13,7 @@ Closures **capture by value** from the enclosing scope: scalars (`Int`, `Float`,
 container is ARC-retained into the closure's environment block and released when
 the closure is freed, so captured data stays alive for the closure's lifetime
 and is cleaned up after. Capturing a `self` or a `Named` struct is a semantic
-error, as is nesting closure definitions.
+error.
 
 ```aegis
 let rank = {"a": 3, "b": 1, "c": 2}
@@ -24,6 +24,31 @@ let ordered = names.sort(|x, y| rank.get_or(x, 0) - rank.get_or(y, 0))
 A sort comparator (or any `map`/`filter`/`fold` predicate) may read a captured
 map or list — the L8 gate pipeline is a filter -> map -> fold over a captured
 map with no index bookkeeping.
+
+## Nested closures (L8d)
+
+A lambda may be defined inside another lambda's body. The inner closure reads
+the outer closure's params, locals, and captures out of the enclosing scope at
+definition time; what it needs that neither binder set covers becomes a
+*transitive* capture of the outer closure. Currying works directly:
+
+```aegis
+let add = |a: Int| |b: Int| a + b
+let add5 = add(5)         // a closure
+let r = add5(3)           // 8
+add(5)(3)                 // also 8 — any Func-typed expression is callable
+```
+
+A block-bodied closure with no `-> Ret` annotation infers its return type from
+its `return <expr>`, so a closure that returns a closure types correctly:
+
+```aegis
+let mk = |offset: Int| {
+    let inner = |x: Int| offset + x
+    return inner
+}
+mk(10)(2)                 // 12
+```
 
 ## Higher-order list methods
 

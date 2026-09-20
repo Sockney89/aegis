@@ -514,7 +514,25 @@ Make data code idiomatic instead of loop-and-index.
       OK") wired into both e2e gates, plus semantic unit tests (List capture now
       accepted, Named struct still rejected) and a clean formatter round-trip
       sample.
-- [ ] Nested closures.
+- [x] Nested closures.
+      — DONE (L8d): a lambda may be defined inside another lambda's body. The
+      AST free-variable pass descends into nested lambda bodies, binding the
+      inner lambda's params and block binders so they never leak to the outer
+      closure, while references the inner needs that neither binder set covers
+      become *transitive* captures of the outer (the inner reads them out of the
+      outer's scope at codegen time — this is what makes a captured List/Map
+      flow through a curried closure). Semantic no longer rejects nesting; a
+      block-bodied closure with no `-> Ret` annotation now infers its `Func`
+      return type from its `return <expr>` (both analyzers), so a curried
+      closure returning a closure (`|a: Int| { ... return inner }`) types
+      correctly. `Expr::Call` accepts any Func-typed callee (e.g. `add(5)(3)`),
+      not just an Ident. Verified by
+      `tests/e2e/nested_closure_suite.aegis` (currying, block-bodied closure
+      returning a closure, captured List read through a nested closure, closure
+      defined inside a map predicate, captured Map through a curried string
+      key — self-checked "nested closures OK") + `nestedbad.aegis` negative
+      (inner-arg mismatch), wired into both e2e gates, 2 semantic unit tests,
+      and a clean formatter round-trip sample.
 - [x] Iteration protocol: `loop (k, v) in map`, `enumerate()` / `zip`, and a user-type
       iteration protocol (an `Iterator`/`Next` trait) so any type can be looped.
       — DONE (L8a): `loop (k, v) in <map> { ... }` binds a map entry's key and

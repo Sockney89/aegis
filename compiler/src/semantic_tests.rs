@@ -685,20 +685,45 @@ impl S {
 }
 
 #[test]
-fn rejects_nested_closures() {
+fn accepts_nested_closures() {
     let src = r#"
 struct S { }
 impl S {
     fn f(self) -> Int {
         let outer = |a: Int| |b: Int| a + b
-        return 0
+        let add5 = outer(5)
+        let r = add5(3)
+        return r
     }
 }
 "#;
     let diags = analyze(src);
     assert!(
-        diags.iter().any(|(c, m)| c == "lambda" && m.contains("nested")),
-        "nested closures rejected: {:?}",
+        diags.is_empty(),
+        "nested closures accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_nested_block_closure_returning_closure() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mk = |offset: Int| {
+            let inner = |x: Int| offset + x
+            return inner
+        }
+        let g = mk(10)
+        return g(2)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.is_empty(),
+        "block-bodied nested closure with inferred return type: {:?}",
         diags
     );
 }

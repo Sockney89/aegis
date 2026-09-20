@@ -556,14 +556,24 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             Expr::Spawn(inner) => {
                 ref_expr(inner, referenced, bound);
             }
-            Expr::Lambda(lam) => match &lam.body {
-                LambdaBody::Expr(be) => ref_expr(be, referenced, bound),
-                LambdaBody::Block(stmts) => {
-                    for s in stmts {
-                        let _ = s;
+            Expr::Lambda(lam) => {
+                // L8: nested closures. The inner lambda's params bind within
+                // its own body (so they never leak to the outer closure), but
+                // refs it uses that neither binder set covers become transitive
+                // captures of the outer closure (the inner reads them out of
+                // the outer's scope at codegen time).
+                let mut inner_bound = bound.clone();
+                for p in &lam.params {
+                    inner_bound.insert(p.name.clone());
+                }
+                match &lam.body {
+                    LambdaBody::Expr(be) => ref_expr(be, referenced, &inner_bound),
+                    LambdaBody::Block(stmts) => {
+                        bind_stmts(stmts, &mut inner_bound);
+                        ref_stmts(stmts, referenced, &inner_bound);
                     }
                 }
-            },
+            }
             Expr::TraitRef(inner, _) => {
                 ref_expr(inner, referenced, bound);
             }

@@ -55,7 +55,8 @@ verification (`--verify`).
   guards/nested patterns.
 - **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**, **`enumerate()` /
   `zip` pair views over lists (done, L8b)**, **container-capturing closures (done,
-  L8c)**; nested closures and a user-type iteration protocol remain open.
+  L8c)**, **nested closures (done, L8d)**; a user-type iteration protocol remains
+  open.
 - **L9** numeric widths & casts: `i8`..`u64` / `f32` with explicit conversions.
 
 ## I-track - Interop & Foreign Code (traction priority)

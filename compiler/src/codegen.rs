@@ -180,6 +180,9 @@ struct FnState<'ctx, 'p> {
     cur_ret_rt: Option<RType>,
     cur_ensures: Option<(&'p Expr, String)>,
     closure_mode: bool,
+    /// L8: inferred return type of the innermost block-bodied closure being
+    /// compiled (None when not inferring). Mirrors the semantic analyzer.
+    inferred_closure_ret: Option<RType>,
 }
 
 struct Backend<'ctx, 'p> {
@@ -239,6 +242,9 @@ struct Backend<'ctx, 'p> {
     /// L3: true while lowering the body of a generated closure function, so
     /// `return` slots its value instead of using the method ABI.
     closure_mode: bool,
+    /// L8: inferred return type of the innermost block-bodied closure being
+    /// compiled (None when not inferring). Mirrors the semantic analyzer.
+    inferred_closure_ret: Option<RType>,
     /// L3: vtable information for trait objects. Maps trait name to vtable struct type.
     vtable_types: HashMap<String, StructType<'ctx>>,
     /// L3: Maps "TraitName::StructName" to the vtable global variable.
@@ -326,6 +332,7 @@ block_terminated: false,
             cur_ret_rt: None,
             closure_seq: 0,
             closure_mode: false,
+            inferred_closure_ret: None,
             vtable_types: HashMap::new(),
             vtable_globals: HashMap::new(),
         }
@@ -1292,6 +1299,7 @@ block_terminated: false,
             cur_ret_rt: self.cur_ret_rt.clone(),
             cur_ensures: self.cur_ensures.clone(),
             closure_mode: self.closure_mode,
+            inferred_closure_ret: self.inferred_closure_ret.clone(),
         }
     }
 
@@ -1308,6 +1316,7 @@ block_terminated: false,
         self.cur_ret_rt = s.cur_ret_rt;
         self.cur_ensures = s.cur_ensures;
         self.closure_mode = s.closure_mode;
+        self.inferred_closure_ret = s.inferred_closure_ret;
         if let Some(b) = self.cur_block {
             self.builder.position_at_end(b);
         }
@@ -1751,6 +1760,9 @@ block_terminated: false,
                 Stmt::Return(Some(e), ..) => {
                 if self.closure_mode {
                     let v = self.lower_expr(e)?;
+                    if self.inferred_closure_ret.is_some() {
+                        self.inferred_closure_ret = Some(v.1.clone());
+                    }
                     let slot = self.to_slot64(v.0, &v.1)?;
                     let bv: BasicValueEnum<'ctx> = slot.into();
                     self.builder
@@ -3578,6 +3590,13 @@ block_terminated: false,
                 rt
             }
             LambdaBody::Block(stmts) => {
+                // Infer the closure's return type from its `return` exprs when
+                // no `-> Ret` annotation is present (e.g. curried closures).
+                let inferring = lam.ret_ty.is_none();
+                let prev_infer = self.inferred_closure_ret.take();
+                if inferring {
+                    self.inferred_closure_ret = Some(RType::Any);
+                }
                 self.compile_stmts(stmts)?;
                 if !self.block_terminated {
                     let bv: BasicValueEnum<'ctx> = i64t.const_zero().into();
@@ -3586,10 +3605,12 @@ block_terminated: false,
                         .map_err(|e| e.to_string())?;
                     self.block_terminated = true;
                 }
-                lam.ret_ty
-                    .as_ref()
-                    .map(|t| self.rtype_of(t, None))
-                    .unwrap_or(RType::Any)
+                let body_ret = match &lam.ret_ty {
+                    Some(t) => self.rtype_of(t, None),
+                    None => self.inferred_closure_ret.take().unwrap_or(RType::Any),
+                };
+                self.inferred_closure_ret = prev_infer;
+                body_ret
             }
         };
 
@@ -4147,6 +4168,12 @@ block_terminated: false,
                 }
                 if matches!(&**callee, Expr::Lambda(_)) {
                     let (cv, crt) = self.lower_expr(callee)?;
+                    return self.lower_closure_call(cv, &crt, args);
+                }
+                // L8: a call's callee may be any Func-typed expression (e.g. a
+                // curried call result: `add(5)(3)`), not just an Ident.
+                let (cv, crt) = self.lower_expr(callee)?;
+                if matches!(crt, RType::Func(_, _)) {
                     return self.lower_closure_call(cv, &crt, args);
                 }
                 let Expr::Ident(n) = &**callee else {

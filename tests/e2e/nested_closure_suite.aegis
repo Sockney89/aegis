@@ -1,0 +1,54 @@
+// L8d: nested closures — a lambda inside a lambda, with captures resolved from
+// the enclosing closure's own scope (params, locals, and container captures).
+// A block-bodied closure with no `-> Ret` annotation infers its return type
+// from `return <expr>` (so a curried closure returning a closure works).
+// Self-checked: "nested closures OK".
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let add = |a: Int| |b: Int| a + b
+        let add5 = add(5)
+        self.expect(add5(3) == 8)
+        self.expect(add5(7) == 12)
+
+        let scale = |s: Int| |x: Int| x * s
+        self.expect(scale(2)(10) == 20)
+        self.expect(scale(3)(10) == 30)
+
+        let xs = [1, 2, 3]
+        let mk = |offset: Int| {
+            let inner = |x: Int| xs.length() + offset + x
+            return inner
+        }
+        let f = mk(10)
+        self.expect(f(1) == 14)
+        self.expect(f(2) == 15)
+
+        let ys = [10, 20, 30]
+        let via_hof = ys.map(|y| {
+            let g = |z: Int| y + z
+            return g(1)
+        })
+        self.expect(via_hof[0] == 11)
+        self.expect(via_hof[1] == 21)
+
+        let rank = {"a": 3, "b": 1}
+        let curried = |k: String| |d: Int| rank.get_or(k, d)
+        self.expect(curried("a")(0) == 3)
+        self.expect(curried("z")(9) == 9)
+
+        println("nested closures OK")
+        return 0
+    }
+}

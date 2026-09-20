@@ -1,0 +1,12 @@
+// L8 negative: nested closures are supported, but the inner closure's
+// arguments must match its inferred params (here a String is passed where an
+// Int is expected).
+struct Bad { }
+
+impl Bad {
+    fn run(self) -> Int {
+        let add = |a: Int| |b: Int| a + b
+        let r = add(5)("x")
+        return r
+    }
+}

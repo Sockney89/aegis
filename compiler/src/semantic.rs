@@ -304,8 +304,11 @@ pub struct Analyzer {
     /// The impl target type, used to resolve `Self` in closure annotations
     /// and to type closure bodies checked from `check_expr_inner`.
     cur_target: RType,
-    /// Depth of nested lambda bodies currently being checked (v1 restriction).
-    lambda_depth: usize,
+    /// L8: while checking a block-bodied lambda with no `-> Ret` annotation,
+    /// this accumulates the type of the first `return <expr>` so the closure's
+    /// `Func` return type can be inferred (e.g. a curried closure returning a
+    /// closure). None when not inferring.
+    inferred_lambda_ret: Option<RType>,
 }
 
 #[derive(Debug, Clone)]
@@ -361,7 +364,7 @@ impl Analyzer {
             current_gate: None,
             cur_node: None,
             cur_target: RType::Any,
-            lambda_depth: 0,
+            inferred_lambda_ret: None,
         }
     }
 
@@ -1068,6 +1071,15 @@ impl Analyzer {
                     let ok_err = matches!(expr, Expr::Ok(_) | Expr::Err(_));
                     let opt_val = matches!(expr, Expr::Some(_) | Expr::None);
                     let t = self.check_expr(expr, scope, ret_ty, target, gated);
+                    if self.inferred_lambda_ret.is_some() {
+                        // A block-bodied lambda with no `-> Ret` annotation
+                        // infers its return type from `return` expressions.
+                        if let Some(t) = &t {
+                            if !ok_err && !opt_val {
+                                self.inferred_lambda_ret = Some(t.clone());
+                            }
+                        }
+                    }
                     if let Some(t) = t {
                         let compatible = if ok_err {
                             matches!(
@@ -1728,9 +1740,18 @@ impl Analyzer {
                             }
                         }
                     } else {
-                        for a in args {
-                            if !matches!(a, Expr::Lambda(_)) {
-                                self.check_expr_inner(a, scope);
+                        // L8: a non-Ident callee (e.g. a curried call result
+                        // `add(5)(3)`) may still be a Func; resolve its type and
+                        // check the arguments against its params.
+                        let callee_ty = self.check_expr_inner(callee, scope);
+                        if let Some(RType::Func(params, ret)) = &callee_ty {
+                            self.check_args(args, params, scope);
+                            ty = (**ret).clone();
+                        } else {
+                            for a in args {
+                                if !matches!(a, Expr::Lambda(_)) {
+                                    self.check_expr_inner(a, scope);
+                                }
                             }
                         }
                     }
@@ -1879,20 +1900,15 @@ impl Analyzer {
     }
 
     /// Check a closure literal: resolve param types (annotation > expected),
-    /// verify captures are scalar v1 values, and check the body in a child
-    /// scope. Returns the inferred `Func` type (with the observed body type).
+    /// verify captures are capturable values (scalars plus List/Map/String
+    /// since L8c), and check the body in a child scope. Returns the inferred
+    /// `Func` type (with the observed body type).
     fn check_lambda(
         &mut self,
         lam: &LambdaDef,
         scope: &Scope,
         expected: Option<&[RType]>,
     ) -> Option<RType> {
-        if self.lambda_depth > 0 {
-            self.err_at("lambda", "nested closures are not supported (v1)");
-            return None;
-        }
-        self.lambda_depth += 1;
-
         let mut param_tys: Vec<RType> = Vec::new();
         for (i, p) in lam.params.iter().enumerate() {
             let t = match &p.ty {
@@ -1939,26 +1955,31 @@ impl Analyzer {
                 let closure_ret = lam
                     .ret_ty
                     .as_ref()
-                    .map(|t| RType::from_ast(t, &self.cur_target))
-                    .or(Some(RType::Any));
+                    .map(|t| RType::from_ast(t, &self.cur_target));
+                let inferring = closure_ret.is_none();
+                let prev_infer = self.inferred_lambda_ret.take();
+                if inferring {
+                    self.inferred_lambda_ret = Some(RType::Any);
+                }
                 for s in stmts {
                     self.check_stmt(
                         s,
                         &mut sub,
-                        closure_ret.as_ref(),
+                        closure_ret.as_ref().or(Some(&RType::Any)),
                         &target,
                         &None,
                     );
                 }
                 self.cur_ret = prev_ret;
-                lam.ret_ty
-                    .as_ref()
-                    .map(|t| RType::from_ast(t, &self.cur_target))
-                    .unwrap_or(RType::Any)
+                let body_ret = match &closure_ret {
+                    Some(t) => t.clone(),
+                    None => self.inferred_lambda_ret.take().unwrap_or(RType::Any),
+                };
+                self.inferred_lambda_ret = prev_infer;
+                body_ret
             }
         };
 
-        self.lambda_depth -= 1;
         Some(RType::Func(param_tys, Box::new(body_ty)))
     }
 
