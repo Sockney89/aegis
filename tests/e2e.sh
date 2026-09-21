@@ -286,7 +286,7 @@ rm -f "$calcExe"
 run_ok compile-calc "$compiler" "$root/examples/calc.aegis" --main Calc::main --emit-exe "$calcExe"
 check_calc() {
     local expr=$1 want=$2 got
-    got=$("$calcExe" $expr | tr -d '\r')
+    got=$("$calcExe" "$expr" | tr -d '\r')
     [ "$got" = "$want" ] || die "calc '$expr' -> '$got' (want '$want')"
 }
 check_calc "1 + 2 * 3" "7"

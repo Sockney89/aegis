@@ -1,0 +1,4 @@
+# Shell scripts must use LF: they are run under bash (Linux/macOS/WSL) where a
+# stray CR breaks parsing. The rest of the tree keeps the host default, so
+# Windows checkouts still get CRLF for e.g. PowerShell scripts.
+*.sh text eol=lf

@@ -40,9 +40,8 @@ fn spawn_daemon_with(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let errlog = PathBuf::from(format!(
-        r"{}\aegis-daemon-err-{}-{}.txt",
-        std::env::temp_dir().display(),
+    let errlog = std::env::temp_dir().join(format!(
+        "aegis-daemon-err-{}-{}.txt",
         std::process::id(),
         nanos
     ));

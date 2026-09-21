@@ -26,9 +26,8 @@ fn spawn_daemon(workspace: &std::path::Path, emit_obj: &str) -> (Child, String, 
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let errlog = PathBuf::from(format!(
-        r"{}\aegis-ws-daemon-err-{}-{}.txt",
-        std::env::temp_dir().display(),
+    let errlog = std::env::temp_dir().join(format!(
+        "aegis-ws-daemon-err-{}-{}.txt",
         std::process::id(),
         nanos
     ));
