@@ -154,15 +154,14 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [ ] **Privacy/trust**: source leaves the machine only at the premium boundary (repair snapshot, not per-keystroke deltas); offline degrades to fully-local compile.
 - Gate: only start when Phase 4 (repair loop) proves the differentiated value beyond raw codegen.
 
-### S8 - Session continuity (planned)
+### S8 - Session continuity (done)
 
-- [ ] Keep or reopen sessions across a successful EoS so a one-item fix does not
-      require a full re-stream. Today a successful `eos` closes the stream; the
-      measured cost of a post-build edit was a complete re-stream (~2x build tokens
-      in the run-3 exercise).
-- [ ] Either a `reopen`/`reset` verb that keeps the ingested items and lets a changed
-      item be re-streamed in place, or a mode where `eos` can be repeated idempotently.
-- [ ] Wire it through `aegis-mcp` (`create_session`/`stream_source`/`eos`) and
+- [x] Keep or reopen sessions across a successful EoS so a one-item fix does not
+      require a full re-stream. After a successful `eos`, the session stays live
+      so the agent can stream more chunks and re-eos idempotently.
+- [x] `eos` is now repeatable: it clones items instead of taking them, and resets
+      the `eos` flag on re-entry so the gate runs again on the accumulated source.
+- [x] Wired through `aegis-mcp` (`create_session`/`stream_source`/`eos`) and
       `aegis-daemon`; the S3 wire chunks and S5 symbol table stay the source of truth
       so streaming never forks.
 - Gate: a post-`eos` one-item edit recompiles without re-streaming the whole program.

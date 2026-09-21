@@ -458,6 +458,74 @@ fn mcp_link_object_accepts_c_sources() {
 }
 
 // ---------------------------------------------------------------------------
+// S8: session continuity — eos is non-terminal, agent can stream more after
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_eos_is_non_terminal_session_stays_live() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("s8");
+    let obj = ws.join("app.o");
+    let exe = ws.join("app.exe");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "App::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    // Stream initial chunks (A + B).
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn greet(self) { println(\"hello\") } }"
+    }));
+    assert!(!err, "{}", r);
+
+    // First eos: succeeds, session stays live.
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "first EoS must succeed: {}", r);
+    assert!(obj.exists(), "object emitted after first EoS");
+
+    // Stream a new chunk (C) that adds a main method.
+    let (r, err) = m.tool(6, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { self.greet() } }"
+    }));
+    assert!(!err, "session stays live after EoS: {}", r);
+
+    // Second eos: succeeds, object includes all three chunks.
+    let (r, err) = m.tool(7, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "second EoS must succeed: {}", r);
+
+    // Link and run: verify the program prints "hello" from the first chunk.
+    let (r, err) = m.tool(8, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link must succeed: {}", r);
+    assert!(exe.exists(), "executable linked");
+
+    let (r, err) = m.tool(9, "run_object", json!({"exe": "app.exe"}));
+    assert!(!err, "run must exit 0: {}", r);
+    assert!(r.contains("hello"), "program output includes first chunk's method: {}", r);
+    assert!(r.contains("exit 0"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // corpus paging + stdlib preload
 // ---------------------------------------------------------------------------
 

@@ -91,9 +91,6 @@ impl StreamCompiler {
     /// previously-unresolved references against the grown table before adding
     /// the fresh item's own references. Returns the number of items seen.
     pub fn ingest(&mut self, item: &Item) -> usize {
-        if self.eos {
-            return self.items.len();
-        }
         self.items.push(item.clone());
         self.symbols.register_item(item);
 
@@ -189,16 +186,13 @@ impl StreamCompiler {
     /// on success returns the complete accumulated program for full analysis.
     pub fn eos(&mut self) -> Result<Program, Vec<MissingImpl>> {
         if self.eos {
-            let items = self.items.clone();
-            return Ok(Program { items });
+            self.eos = false;
         }
         self.eos = true;
         let remaining: Vec<MissingImpl> = self.missing.values().cloned().collect();
         if remaining.is_empty() {
-            Ok(Program { items: std::mem::take(&mut self.items) })
+            Ok(Program { items: self.items.clone() })
         } else {
-            // The EoS gate failed: stay live so the client can stream a fix
-            // and re-EoS (the S6 repair loop).
             self.eos = false;
             Err(remaining)
         }

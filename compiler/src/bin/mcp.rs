@@ -132,10 +132,9 @@ impl Session {
 
     /// End of stream. Returns (report text, session closed). A failed gate
     /// keeps the session Live so the fix can be streamed and re-eosed.
+    /// A successful gate also keeps the session Live (S8: session continuity)
+    /// so the agent can stream more chunks and re-eos.
     fn eos(&mut self) -> (String, bool) {
-        if self.phase == Phase::Done {
-            return (simple_json(false, "eos", "session closed after EoS"), true);
-        }
         match self.sc.eos() {
             Err(missing) => {
                 let diags: Vec<JsonDiag> = missing
@@ -165,7 +164,6 @@ impl Session {
                 )
             }
             Ok(program) => {
-                self.phase = Phase::Done;
                 let mut reports: Vec<String> = Vec::new();
                 // L4: generic structs/methods are expanded before semantic
                 // analysis (matches the batch pipeline in main.rs). Without
@@ -184,9 +182,9 @@ impl Session {
                 );
                 let text = reports.join("\n");
                 if text.trim().is_empty() {
-                    (simple_json(ok, "eos", if ok { "done" } else { "failed" }), true)
+                    (simple_json(ok, "eos", if ok { "done" } else { "failed" }), false)
                 } else {
-                    (text, true)
+                    (text, false)
                 }
             }
         }
