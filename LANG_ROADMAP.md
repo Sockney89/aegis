@@ -243,8 +243,9 @@ The small-language features users hit within minutes of real use.
       string elements too), substituting the struct's type parameters in the
       method signatures and bodies. Concrete-arg impls (`impl Container[Int]`)
       stay hand-written; arity-mismatched templates fail (`generic_implbad`).
-      Self-checked stdlib suites are also wired into CI as a formal step:
-      `.github/workflows/ci.yml` runs the whole `tests/e2e.ps1` gate.
+      Self-checked stdlib suites are also wired into both end-to-end gates:
+      `tests/e2e.ps1` (Windows) and `tests/e2e.sh` (Linux/WSL); there is no
+      hosted CI — `tools/linux-verify.sh` runs the Linux gate locally.
       — PARTIAL (L3f): more sealed-builtin stdlib methods land: list
       membership/shape `contains(x)` (Bool), `index_of(x)` (Int, -1 when
       absent) and `reverse()` (fresh reversed List) via runtime

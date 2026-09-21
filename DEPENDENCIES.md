@@ -162,6 +162,50 @@ cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir  # compil
 - The `compiler/target/` dir is gitignored by cargo's generated `.gitignore`.
 - The daemon's WAL file locking (open question Q3) is assumed Windows-native for now.
 
-## 6. Git state
+## 6. Linux / WSL
+
+The compiler, runtime, and emitted programs are cross-platform; the only
+host-specific piece is the default target triple (`codegen::target_triple`)
+and the C link driver. Verified on Ubuntu 26.04 (WSL 2, x86_64) with LLVM
+22.1.2 and Rust 1.97.1 — 261 tests + the full `tests/e2e.sh` gate pass.
+
+### 6.1 Packages
+
+```bash
+sudo apt-get update
+sudo apt-get install -y clang-22 lld-22 llvm-22-dev libclang-22-dev liblld-22-dev
+sudo apt-get install -y libpolly-22-dev
+```
+
+`libpolly-22-dev` is required and easy to miss: `llvm-sys` links LLVM
+**statically**, and Ubuntu splits `libPolly.a` out of `llvm-22-dev`, so the
+build otherwise fails with `could not find native static library Polly`.
+
+### 6.2 Environment
+
+```bash
+export LLVM_SYS_221_PREFIX=/usr/lib/llvm-22   # must match the llvm22-1 feature
+export AEGIS_CC=/usr/bin/clang-22             # or /usr/lib/llvm-22/bin/clang
+export CLANG=/usr/bin/clang-22                # tests/e2e.sh hand-wired scenarios
+```
+
+Do **not** reuse the Windows `compiler/.cargo/config.toml`: its
+`-C target-feature=+crt-static` is Windows-CRT-specific (see `AGENTS.md`).
+
+### 6.3 Build & verify
+
+```bash
+bash tools/linux-verify.sh        # cargo test + tests/e2e.sh (the Linux gate)
+```
+
+From Windows, `tools/wsl-verify.ps1` copies a clean tree into WSL (omitting
+`compiler/target` and the Windows-only `compiler/.cargo` config) and runs the
+same gate there:
+
+```powershell
+.\tools\wsl-verify.ps1
+```
+
+## 7. Git state
 
 - Single unified git repository at the project root. The nested `compiler/.git` created by `cargo init` was removed; `compiler/target/` is ignored via the root `.gitignore`.

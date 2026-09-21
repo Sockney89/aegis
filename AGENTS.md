@@ -36,6 +36,10 @@ without the flag, keeping `LLVM_SYS_221_PREFIX` set (env or `[env]`).
 - `tests/e2e.sh` is the Linux gate; it needs bash, clang, and lld.
   Tunables: `LLVM_PREFIX`, `CLANG`, `TRIPLE` (default derived from
   `uname -m`, e.g. `x86_64-unknown-linux-gnu`).
+- `tools/linux-verify.sh` runs `cargo test` + `tests/e2e.sh` in one shot;
+  from Windows, `tools/wsl-verify.ps1` syncs a clean copy into WSL and runs
+  it. Ubuntu needs `libpolly-22-dev` (llvm-sys links LLVM statically). See
+  `DEPENDENCIES.md` "Linux / WSL".
 
 ## Build & test commands
 
