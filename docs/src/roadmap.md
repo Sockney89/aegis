@@ -72,7 +72,8 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 - **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
 - **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
-- **I7** single-command FFI linking (`--emit-exe` + objects + `-l <name>`).
+- **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
+  object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).
 - **I8** Aegis as a callable C library (`--emit-lib`/`--emit-dylib`).
 - Gate: **SQLite milestone** — open a DB, create a table, insert and read rows back
   from Aegis in one command with no hand-written C.
@@ -86,8 +87,9 @@ machinery.
 
 Phases 0-4 and S1-S6 are done (formatter, C-WAL, wire schema, materialization, live
 symbols, daemon + WS); `aegis-mcp`, `aegis-ws` and packaging sit on top. **S8**
-(session continuity across `eos`) is planned; **S9** (single-command FFI linking,
-promoted to the I-track as **I7** + `--emit-lib`/`--emit-dylib` for hosting) is
-planned. S7 (compiler-as-a-service) remains optional and undecided.
+(session continuity across `eos`) and **S10** (project reopen from the C-WAL) are
+done. **S9** (single-command FFI linking) shipped under the I-track as **I7**, with
+**I8** (`--emit-lib`/`--emit-dylib` for hosting) still planned. S7
+(compiler-as-a-service) remains optional and undecided.
 
 See `LANG_ROADMAP.md` and `ROADMAP.md` for the full catalogues.

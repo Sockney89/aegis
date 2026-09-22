@@ -607,12 +607,12 @@ fn mcp_eos_is_non_terminal_session_stays_live() {
     }));
     assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
 
-    // Stream initial chunks (A + B).
+    // Stream initial chunks (A + B): the session's entry (App::main) is in.
     let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
     assert!(!err, "{}", r);
     let (r, err) = m.tool(4, "stream_source", json!({
         "session_id": "mcp-1",
-        "source": "impl App { fn greet(self) { println(\"hello\") } }"
+        "source": "impl App { fn greet(self) { println(\"hello\") } fn main(self) { self.greet() } }"
     }));
     assert!(!err, "{}", r);
 
@@ -621,10 +621,10 @@ fn mcp_eos_is_non_terminal_session_stays_live() {
     assert!(!err && r.contains("\"ok\": true"), "first EoS must succeed: {}", r);
     assert!(obj.exists(), "object emitted after first EoS");
 
-    // Stream a new chunk (C) that adds a main method.
+    // Stream a new chunk (C) after a successful compile: session stays live.
     let (r, err) = m.tool(6, "stream_source", json!({
         "session_id": "mcp-1",
-        "source": "impl App { fn main(self) { self.greet() } }"
+        "source": "impl App { fn farewell(self) { println(\"bye\") } }"
     }));
     assert!(!err, "session stays live after EoS: {}", r);
 

@@ -266,9 +266,23 @@ int main(int argc, char **argv) {
 }
 ";
 
+/// AEGIS_LIBRARY_PATH: extra `-L` search dirs (PATH-style, like LD_LIBRARY_PATH).
+fn library_path_dirs() -> Vec<std::path::PathBuf> {
+    match std::env::var_os("AEGIS_LIBRARY_PATH") {
+        Some(v) => std::env::split_paths(&v).collect(),
+        None => Vec::new(),
+    }
+}
+
 /// Common link tail: generate the main shim, then link `inputs` plus the
-/// shim + runtime.c with clang/lld. Returns the executable size.
-fn run_link(exe_path: &str, inputs: &[std::path::PathBuf]) -> Result<usize, String> {
+/// shim + runtime.c with clang/lld. `link_flags` carry `-L`/`-l` entries;
+/// AEGIS_LIBRARY_PATH dirs are appended as `-L` after them. Returns the
+/// executable size.
+fn run_link(
+    exe_path: &str,
+    inputs: &[std::path::PathBuf],
+    link_flags: &[String],
+) -> Result<usize, String> {
     use std::io::Write;
     let cc = find_clang().ok_or_else(|| {
         "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
@@ -300,6 +314,12 @@ fn run_link(exe_path: &str, inputs: &[std::path::PathBuf]) -> Result<usize, Stri
     for i in inputs {
         cmd.arg(i);
     }
+    for f in link_flags {
+        cmd.arg(f);
+    }
+    for dir in library_path_dirs() {
+        cmd.arg("-L").arg(dir);
+    }
     cmd.arg("-o").arg(exe_path);
     let out = cmd.output().map_err(|e| format!("link: spawn {}: {}", cc.display(), e))?;
     if !out.status.success() {
@@ -319,7 +339,12 @@ fn run_link(exe_path: &str, inputs: &[std::path::PathBuf]) -> Result<usize, Stri
 
 /// Links object bytes + the generated main-shim + runtime.c via clang/lld.
 /// Returns the executable size. The exact recipe proven by `tests/e2e.ps1`.
-pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
+pub fn link_exe(
+    exe_path: &str,
+    obj: &[u8],
+    link_inputs: &[String],
+    link_flags: &[String],
+) -> Result<usize, String> {
     use std::io::Write;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -333,16 +358,22 @@ pub fn link_exe(exe_path: &str, obj: &[u8]) -> Result<usize, String> {
     if let Err(e) = write {
         return Err(format!("link: obj write: {}", e));
     }
-    let r = run_link(exe_path, &[obj_path]);
+    let mut inputs: Vec<std::path::PathBuf> = vec![obj_path];
+    inputs.extend(link_inputs.iter().map(std::path::PathBuf::from));
+    let r = run_link(exe_path, &inputs, link_flags);
     let _ = fs::remove_dir_all(&dir);
     r
 }
 
 /// L4: links prebuilt object/archive files (no sources) into an executable,
 /// passing them to clang/lld alongside the generated shim and runtime.c.
-pub fn link_objects(exe_path: &str, inputs: &[String]) -> Result<usize, String> {
+pub fn link_objects(
+    exe_path: &str,
+    inputs: &[String],
+    link_flags: &[String],
+) -> Result<usize, String> {
     let paths: Vec<std::path::PathBuf> = inputs.iter().map(std::path::PathBuf::from).collect();
-    run_link(exe_path, &paths)
+    run_link(exe_path, &paths, link_flags)
 }
 
 /// Locate llvm-ar, the static archive tool used by `--emit-archive`.
@@ -423,6 +454,8 @@ pub fn finish_analysis(
     dump_ir: bool,
     json_mode: bool,
     input_label: &str,
+    link_inputs: &[String],
+    link_flags: &[String],
     on_report: &mut dyn FnMut(&str),
 ) -> bool {
     // L4: expand generics before semantic analysis. The batch path also does
@@ -600,7 +633,7 @@ pub fn finish_analysis(
 
     // L1: --emit-exe links the object with runtime.c + a generated main shim.
     let exe_artifact: Option<(String, usize)> = match &exe_path {
-        Some(ep) => match link_exe(ep, &obj) {
+        Some(ep) => match link_exe(ep, &obj, link_inputs, link_flags) {
             Ok(len) => Some((ep.clone(), len)),
             Err(e) => {
                 if json_mode {

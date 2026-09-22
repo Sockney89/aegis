@@ -25,6 +25,12 @@ and lowers to LLVM IR. Flags:
 | `--emit-exe FILE` | emit a linked executable (`--main X::y` sets the entry) |
 | `--emit-ll` / `--emit-ir` | print LLVM IR |
 | `--main  Struct::method` | choose the entry point |
+| `-l <name>` / `-l<name>` | pass `-l<name>` to the final clang/lld link |
+| `-L <dir>` / `-L<dir>` | add a library search dir for the final link |
+
+The link accepts object/archive/C inputs either alone or mixed with `.aegis`
+sources (mixing needs `--emit-exe`); `AEGIS_LIBRARY_PATH` dirs are appended as
+extra `-L` search dirs. See [Single-command FFI linking](../../language/grammar.md#single-command-ffi-linking).
 
 The `aegis-daemon` / `aegis-ws` pair expose the same front-end over the
 streaming WebSocket protocol (live unresolved-reference reports, EoS gating,

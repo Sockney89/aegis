@@ -34,6 +34,8 @@ if ! command -v "$CLANG" >/dev/null 2>&1; then
     echo "e2e: fatal: C driver not found (\$CLANG=$CLANG); set CLANG or LLVM_PREFIX" >&2
     exit 1
 fi
+AR="${AR:-${LLVM_PREFIX:+$LLVM_PREFIX/bin/llvm-ar}}"
+AR="${AR:-llvm-ar}"
 
 compiler="$compilerDir/target/debug/compiler"
 if [ ! -x "$compiler" ]; then
@@ -464,8 +466,8 @@ run_ok run-archive-obj "$archiveObjExe"
 [ "$(out_of run-archive-obj)" = "archive suite OK" ] || die "archive-obj unexpected output: $(out_of run-archive-obj)"
 echo "ok: object link"
 
-if "$compiler" "$root/tests/e2e/archive_suite.aegis" "$archiveObj" --emit-exe "$tmp/mixed" >/dev/null 2>&1; then
-    die "mixing .aegis with object inputs must be rejected"
+if "$compiler" "$root/tests/e2e/archive_suite.aegis" "$archiveObj" --emit-obj "$tmp/mixed.o" >/dev/null 2>&1; then
+    die "mixing .aegis with object inputs without --emit-exe must be rejected"
 fi
 echo "ok: mixed-input rejected"
 
@@ -479,6 +481,36 @@ run_ok compile-extern "$compiler" "$root/tests/e2e/extern_suite.aegis" --emit-ob
 run_ok run-extern "$tmp/extern_suite"
 [ "$(out_of run-extern)" = "extern suite OK" ] || die "extern unexpected output: $(out_of run-extern)"
 echo "ok: extern suite"
+
+# I7: one command links aegis sources + C sources into an executable
+run_ok compile-extern-single "$compiler" "$root/tests/e2e/extern_suite.aegis" \
+    "$root/tests/e2e/extern_test.c" --main Suite::run --emit-exe "$tmp/extern_single"
+run_ok run-extern-single "$tmp/extern_single"
+[ "$(out_of run-extern-single)" = "extern suite OK" ] || die "extern-single unexpected output: $(out_of run-extern-single)"
+echo "ok: single-command extern link"
+
+# I7: one command links aegis sources + an object file
+run_ok compile-extern-mixobj "$compiler" "$root/tests/e2e/extern_suite.aegis" \
+    "$tmp/extern_test.o" --main Suite::run --emit-exe "$tmp/extern_mixobj"
+run_ok run-extern-mixobj "$tmp/extern_mixobj"
+[ "$(out_of run-extern-mixobj)" = "extern suite OK" ] || die "extern-mixobj unexpected output: $(out_of run-extern-mixobj)"
+echo "ok: mixed source + object link"
+
+# I7: -L/-l resolve a static archive at the final link
+libhelper="$tmp/libhelper.a"
+"$AR" rcs "$libhelper" "$tmp/extern_test.o"
+run_ok compile-extern-arch "$compiler" "$root/tests/e2e/extern_suite.aegis" \
+    --main Suite::run -L "$tmp" -l helper --emit-exe "$tmp/extern_arch"
+run_ok run-extern-arch "$tmp/extern_arch"
+[ "$(out_of run-extern-arch)" = "extern suite OK" ] || die "extern-arch unexpected output: $(out_of run-extern-arch)"
+echo "ok: -L/-l archive link"
+
+# I7: AEGIS_LIBRARY_PATH supplies -L dirs for -l at the final link
+run_ok compile-extern-env env AEGIS_LIBRARY_PATH="$tmp" "$compiler" "$root/tests/e2e/extern_suite.aegis" \
+    --main Suite::run -l helper --emit-exe "$tmp/extern_env"
+run_ok run-extern-env "$tmp/extern_env"
+[ "$(out_of run-extern-env)" = "extern suite OK" ] || die "extern-env unexpected output: $(out_of run-extern-env)"
+echo "ok: AEGIS_LIBRARY_PATH link"
 
 # --- I1 widths: sized ints/floats + exact FFI boundary (uint32_t) ---
 

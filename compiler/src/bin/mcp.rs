@@ -218,6 +218,8 @@ impl Session {
                     false,
                     true,
                     "<mcp>",
+                    &[],
+                    &[],
                     &mut |s| reports.push(s.to_string()),
                 );
                 let text = reports.join("\n");

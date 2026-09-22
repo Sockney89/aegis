@@ -592,9 +592,9 @@ if (($archiveObjOut -join ",") -ne "archive suite OK") {
     throw "archive_suite_obj.exe unexpected output: $archiveObjOut"
 }
 
-# (d) negative: mixing sources with objects is a usage error
-& $compiler (Join-Path $root "tests\e2e\archive_suite.aegis") $archiveObj --emit-exe (Join-Path $tmp "mixed.exe") | Out-Null
-if ($LASTEXITCODE -eq 0) { throw "mixing .aegis with object inputs must be rejected" }
+# (d) negative: mixing sources with objects without --emit-exe is a usage error
+& $compiler (Join-Path $root "tests\e2e\archive_suite.aegis") $archiveObj --emit-obj (Join-Path $tmp "mixed.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "mixing .aegis with object inputs without --emit-exe must be rejected" }
 
 # --- L4c FFI: extern "C" function declarations ---
 
@@ -625,6 +625,52 @@ $externOut = & $externExe
 if ($LASTEXITCODE -ne 0) { throw "extern_suite.exe failed with exit $LASTEXITCODE" }
 if (($externOut -join ",") -ne "extern suite OK") {
     throw "extern_suite.exe unexpected output: $externOut"
+}
+
+# (b) I7: one command links aegis sources + C sources into an executable
+$singleExe = Join-Path $tmp "extern_single.exe"
+& $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") (Join-Path $root "tests\e2e\extern_test.c") --main Suite::run --emit-exe $singleExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis single-command extern link failed" }
+$singleOut = & $singleExe
+if ($LASTEXITCODE -ne 0) { throw "extern_single.exe failed with exit $LASTEXITCODE" }
+if (($singleOut -join ",") -ne "extern suite OK") {
+    throw "extern_single.exe unexpected output: $singleOut"
+}
+
+# (c) I7: one command links aegis sources + an object file
+$mixObjExe = Join-Path $tmp "extern_mixobj.exe"
+& $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") $externC --main Suite::run --emit-exe $mixObjExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis mixed (source + object) link failed" }
+$mixObjOut = & $mixObjExe
+if ($LASTEXITCODE -ne 0) { throw "extern_mixobj.exe failed with exit $LASTEXITCODE" }
+if (($mixObjOut -join ",") -ne "extern suite OK") {
+    throw "extern_mixobj.exe unexpected output: $mixObjOut"
+}
+
+# (d) I7: -L/-l resolve a static archive at the final link
+$helperLib = Join-Path $tmp "helper.lib"
+& "C:\LLVM\bin\llvm-ar.exe" rcs $helperLib $externC
+if ($LASTEXITCODE -ne 0) { throw "llvm-ar rcs (helper.lib) failed" }
+$archExe = Join-Path $tmp "extern_arch.exe"
+& $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") --main Suite::run -L $tmp -l helper --emit-exe $archExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis -L/-l link failed" }
+$archOut = & $archExe
+if ($LASTEXITCODE -ne 0) { throw "extern_arch.exe failed with exit $LASTEXITCODE" }
+if (($archOut -join ",") -ne "extern suite OK") {
+    throw "extern_arch.exe unexpected output: $archOut"
+}
+
+# (e) I7: AEGIS_LIBRARY_PATH supplies -L dirs for -l at the final link
+$envExe = Join-Path $tmp "extern_env.exe"
+$env:AEGIS_LIBRARY_PATH = $tmp
+& $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") --main Suite::run -l helper --emit-exe $envExe | Out-Null
+$envAegisExit = $LASTEXITCODE
+Remove-Item Env:\AEGIS_LIBRARY_PATH
+if ($envAegisExit -ne 0) { throw "aegis AEGIS_LIBRARY_PATH link failed" }
+$envOut = & $envExe
+if ($LASTEXITCODE -ne 0) { throw "extern_env.exe failed with exit $LASTEXITCODE" }
+if (($envOut -join ",") -ne "extern suite OK") {
+    throw "extern_env.exe unexpected output: $envOut"
 }
 
 # --- I1 widths: sized ints/floats + exact FFI boundary (uint32_t) ---

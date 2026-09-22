@@ -199,6 +199,8 @@ impl Session {
                     false,
                     true,
                     "<daemon>",
+                    &[],
+                    &[],
                     &mut |s| {
                         let _ = conn.send_text(s);
                     },

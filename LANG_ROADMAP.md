@@ -113,10 +113,17 @@ exercised by an e2e fixture linked against a real external library.
 - [ ] **I6 - Struct ABI (`#[repr(C)]` equivalent).** Extern structs with explicit
       field layout, passed by value or pointer; needed for `struct stat`, win32
       structs, and system headers generally.
-- [ ] **I7 - Single-command FFI linking (promotes S9).** `--emit-exe` accepts
-      `.aegis` sources *together with* object/archive inputs and library flags
-      (`-l sqlite3`, vendored `sqlite3.c`, `AEGIS_LIBRARY_PATH`); one command from
-      source to a running program linked against a real library.
+- [x] **I7 - Single-command FFI linking (promotes S9).** `--emit-exe` accepts
+      `.aegis` sources *together with* object/archive/C inputs and library flags
+      (`-l sqlite3`, `-L <dir>`, vendored `sqlite3.c`, `AEGIS_LIBRARY_PATH`); one
+      command from source to a running program linked against a real library.
+      — DONE: mixing is allowed with `--emit-exe` (a usage error otherwise),
+      `-l`/`-L` pass through to the final clang/lld link, `AEGIS_LIBRARY_PATH`
+      dirs are appended as `-L` search dirs, and a `.c` input is compiled at the
+      link step. Gates: `tests/link_cli.rs` (6 tests: mixing/-l usage errors,
+      single-invocation C source, object, `-L`+`-l` archive, `AEGIS_LIBRARY_PATH`,
+      pure link mode) + e2e single-command/`-l`/env fixtures in both gates
+      (`extern_single`, `extern_mixobj`, `extern_arch`, `extern_env`).
 - [ ] **I8 - Aegis as a callable C library.** `--emit-lib`/`--emit-dylib` exposing
       `export fn` entry points so C/Rust/Zig hosts embed Aegis — the reverse
       direction, and the natural host for the streaming daemon story.

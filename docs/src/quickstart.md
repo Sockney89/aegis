@@ -57,7 +57,7 @@ program).
 
 ```sh
 cd compiler
-cargo test            # 213 unit/integration tests
+cargo test            # 271 unit/integration tests
 cd ../tests
 powershell -File e2e.ps1   # Windows end-to-end: positive, negative, features, events
 bash e2e.sh            # Linux end-to-end (needs clang + lld)

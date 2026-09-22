@@ -215,10 +215,35 @@ aegis app.a --emit-exe app
 `AEGIS_AR` env, else beside clang). Object and archive files (`*.o`, `*.obj`,
 `*.a`, `*.lib`) can be passed directly to `--emit-exe`: when every input is a
 compiled artifact the compiler skips parsing and links them with the shim and
-`runtime.c` via clang/lld. Mixing `.aegis` sources with object inputs is a
-usage error. Like `--emit-exe`, `--emit-archive` resolves the entry point from
-`--main` or the default `impl X { fn main(self) }` method, so an archive
-produced this way links into a running executable.
+`runtime.c` via clang/lld. Like `--emit-exe`, `--emit-archive` resolves the
+entry point from `--main` or the default `impl X { fn main(self) }` method, so
+an archive produced this way links into a running executable.
+
+## Single-command FFI linking
+
+Sources and compiled artifacts can be mixed in one invocation, so FFI builds
+never need a manual clang step:
+
+```bash
+aegis app.aegis helper.c --main App::run --emit-exe app
+aegis app.aegis helper.o libapp.a --emit-exe app
+```
+
+The compiler parses the `.aegis` files and passes the object/archive/C inputs
+straight to the final clang/lld link, where a `.c` input is compiled at the link
+step. Mixing is only allowed with `--emit-exe`; compiling objects alone (or on
+their own with `--emit-obj`) is a usage error. `-l <name>`/`-l<name>` and
+`-L <dir>`/`-L<dir>` pass through to the link (as clang `-l`/`-L`), and any
+`AEGIS_LIBRARY_PATH` directories (PATH-style) are appended as `-L` search dirs:
+
+```bash
+aegis app.aegis --main App::run -L lib/generated -l helpers --emit-exe app
+AEGIS_LIBRARY_PATH=lib/generated aegis app.aegis -l helpers --emit-exe app
+```
+
+Archives are found by name (`-l helpers` locates `helpers.lib` on COFF or
+`libhelpers.a` on ELF). A search dir alone does not link anything — archives
+are only pulled in when named by a `-l`, exactly like gcc/clang.
 
 ## Foreign Function Interface (FFI)
 

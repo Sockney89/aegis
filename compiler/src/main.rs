@@ -45,6 +45,7 @@ fn main() {
     let mut ast_json_mode = false;
     let mut stream_mode = false;
     let mut verify_mode = false;
+    let mut link_flags: Vec<String> = Vec::new();
 
     let mut i = 1;
     while i < args.len() {
@@ -67,8 +68,11 @@ fn main() {
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
                 println!("  --verify          Run static contract verification on requires/ensures clauses");
+                println!("  -l <name>         Pass `-l<name>` to the final link (searched in -L dirs and AEGIS_LIBRARY_PATH)");
+                println!("  -L <dir>          Add a library search directory for the final link");
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
-                println!("(L4: multi-file compilation, modules, generics, archive linking; object/archive inputs link directly)");
+                println!("(L4: multi-file compilation, modules, generics, archive linking; object/archive/C inputs link directly)");
+                println!("(I7: mixing .aegis sources with object/archive/C inputs links everything in one command)");
                 return;
             }
             "--backend-check" => {
@@ -146,8 +150,70 @@ fn main() {
                     process::exit(1);
                 }
             }
+            "-l" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    link_flags.push(format!("-l{}", args[i]));
+                } else {
+                    let msg = "-l requires a library name".to_string();
+                    if json_mode {
+                        print_report(Report {
+                            ok: false,
+                            phase: "cli",
+                            input: "",
+                            diagnostics: vec![JsonDiag::error(
+                                "cli-error".into(),
+                                msg,
+                                None,
+                                None,
+                                None,
+                            )],
+                            items: None,
+                            checks: None,
+                            artifact: None,
+                            ir: None,
+                        });
+                    } else {
+                        eprintln!("{}", msg);
+                    }
+                    process::exit(1);
+                }
+            }
+            "-L" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    link_flags.push(format!("-L{}", args[i]));
+                } else {
+                    let msg = "-L requires a directory".to_string();
+                    if json_mode {
+                        print_report(Report {
+                            ok: false,
+                            phase: "cli",
+                            input: "",
+                            diagnostics: vec![JsonDiag::error(
+                                "cli-error".into(),
+                                msg,
+                                None,
+                                None,
+                                None,
+                            )],
+                            items: None,
+                            checks: None,
+                            artifact: None,
+                            ir: None,
+                        });
+                    } else {
+                        eprintln!("{}", msg);
+                    }
+                    process::exit(1);
+                }
+            }
             _ => {
-                if args[i].starts_with('-') {
+                if args[i].starts_with("-l") && args[i].len() > 2 {
+                    link_flags.push(args[i].clone());
+                } else if args[i].starts_with("-L") && args[i].len() > 2 {
+                    link_flags.push(args[i].clone());
+                } else if args[i].starts_with('-') {
                     if json_mode {
                         print_report(Report {
                             ok: false,
@@ -212,10 +278,21 @@ fn main() {
         process::exit(1);
     }
 
-    // L4: object/archive/C-source inputs link directly (no sources to parse).
-    let obj_count = input_files.iter().filter(|f| is_binary_input(f)).count();
-    if obj_count > 0 && obj_count < input_files.len() {
-        let msg = "cannot mix .aegis sources with object/archive/C inputs".to_string();
+    // L4: object/archive/C-source inputs link directly, never parsed.
+    // I7: sources and link inputs mix only when linking an executable.
+    let sources: Vec<String> = input_files
+        .iter()
+        .filter(|f| !is_binary_input(f))
+        .cloned()
+        .collect();
+    let link_inputs: Vec<String> = input_files
+        .iter()
+        .filter(|f| is_binary_input(f))
+        .cloned()
+        .collect();
+    if !link_inputs.is_empty() && !sources.is_empty() && emit_exe.is_none() {
+        let msg = "cannot mix .aegis sources with object/archive/C inputs without --emit-exe"
+            .to_string();
         if json_mode {
             print_report(Report {
                 ok: false,
@@ -238,11 +315,36 @@ fn main() {
         }
         process::exit(1);
     }
-    if obj_count > 0 && obj_count == input_files.len() {
+    if !link_flags.is_empty() && emit_exe.is_none() {
+        let msg = "link flags (-l/-L) require --emit-exe".to_string();
+        if json_mode {
+            print_report(Report {
+                ok: false,
+                phase: "cli",
+                input: "",
+                diagnostics: vec![JsonDiag::error(
+                    "cli-error".into(),
+                    msg,
+                    None,
+                    None,
+                    None,
+                )],
+                items: None,
+                checks: None,
+                artifact: None,
+                ir: None,
+            });
+        } else {
+            eprintln!("error: {}", msg);
+        }
+        process::exit(1);
+    }
+    if !link_inputs.is_empty() && sources.is_empty() {
         run_link_mode(
             json_mode,
             &emit_exe,
-            input_files.as_slice(),
+            &link_inputs,
+            &link_flags,
             main_spec.is_some() || emit_obj.is_some() || emit_archive.is_some()
                 || dump_ir || fmt_mode || ast_json_mode,
         );
@@ -250,9 +352,9 @@ fn main() {
 
     // L4: Parse all input files and combine into a single program
     let mut all_items = Vec::new();
-    let primary_file = input_files[0].clone();
+    let primary_file = sources[0].clone();
     
-    for file in &input_files {
+    for file in &sources {
         let source = match fs::read_to_string(file) {
             Ok(s) => s,
             Err(e) => {
@@ -418,6 +520,8 @@ fn main() {
         dump_ir,
         json_mode,
         &primary_file,
+        &link_inputs,
+        &link_flags,
         &mut |s| print!("{}", s),
     );
     if !ok {
@@ -587,6 +691,8 @@ fn run_stream(
         dump_ir,
         json_mode,
         "<stream>",
+        &[],
+        &[],
         &mut |s| print!("{}", s),
     );
     if !ok {
@@ -606,11 +712,13 @@ fn is_binary_input(f: &str) -> bool {
 
 /// L4: link prebuilt object/archive/C-source inputs into an executable. No
 /// Aegis sources are parsed; only `--emit-exe` is meaningful here. A `.c`
-/// input (an FFI helper) is compiled by clang at the link step.
+/// input (an FFI helper) is compiled by clang at the link step. `-l`/`-L`
+/// flags pass through to that link.
 fn run_link_mode(
     json_mode: bool,
     emit_exe: &Option<String>,
     inputs: &[String],
+    link_flags: &[String],
     has_compile_flags: bool,
 ) -> ! {
     if has_compile_flags {
@@ -671,7 +779,7 @@ fn run_link_mode(
             process::exit(1);
         }
     };
-    match report::link_objects(&exe_path, inputs) {
+    match report::link_objects(&exe_path, inputs, link_flags) {
         Ok(len) => {
             if json_mode {
                 print_report(Report {
