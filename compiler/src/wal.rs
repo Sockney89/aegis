@@ -117,6 +117,44 @@ impl Wal {
             None => Err(format!("wal: rollback target tx {} not found", tx)),
         }
     }
+
+    /// Atomically replaces the whole log with `records` (write tmp + fsync +
+    /// rename), assigning fresh monotonic tx ids starting after the current
+    /// head. Used to compact the log to a restored item set without leaving a
+    /// window where a crash could observe a half-rewritten file.
+    pub fn rewrite(root: &Path, records: &[(&str, &str)]) -> Result<(), String> {
+        let dir = root.join(".aegis");
+        fs::create_dir_all(&dir).map_err(|e| format!("wal: cannot create {}: {}", dir.display(), e))?;
+        let path = log_path(root);
+        let head = if path.exists() {
+            let mut f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .map_err(|e| format!("wal: cannot open {}: {}", path.display(), e))?;
+            read_records(&mut f)?.iter().map(|r| r.tx).max().unwrap_or(0)
+        } else {
+            0
+        };
+
+        let mut buf = Vec::new();
+        let mut tx = head + 1;
+        for (op, payload) in records {
+            let json = format!("{{\"tx\":{},\"op\":\"{}\",\"payload\":\"{}\"}}", tx, escape_json(op), escape_json(payload));
+            buf.extend_from_slice(&(json.len() as u32).to_le_bytes());
+            buf.extend_from_slice(json.as_bytes());
+            tx += 1;
+        }
+
+        let tmp = dir.join("wal.log.tmp");
+        {
+            let mut f = File::create(&tmp).map_err(|e| format!("wal: cannot create {}: {}", tmp.display(), e))?;
+            f.write_all(&buf).map_err(|e| format!("wal: rewrite write failed: {}", e))?;
+            f.sync_all().map_err(|e| format!("wal: rewrite fsync failed: {}", e))?;
+        }
+        fs::rename(&tmp, &path).map_err(|e| format!("wal: rewrite rename failed: {}", e))?;
+        Ok(())
+    }
 }
 
 fn record_size(r: &WalRecord) -> usize {

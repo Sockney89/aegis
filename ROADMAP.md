@@ -166,6 +166,27 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
       so streaming never forks.
 - Gate: a post-`eos` one-item edit recompiles without re-streaming the whole program.
 
+### S10 - Project reopen from C-WAL (done)
+
+- [x] `create_session` on a workspace now replays the project C-WAL
+      (`<workspace>/.aegis/wal.log`, S2 format) into the fresh session, so an
+      existing program is live immediately (`items` + symbol table) and only new
+      changes need streaming — the "quick load" path. Note reports
+      `reopened from wal (N items)`.
+- [x] Every `stream_source`/`stream_item` chunks logs a `chunk` record (S3 wire
+      encoding) via the S2 append+fsync path, so a closed session is durable
+      without a full re-stream.
+- [x] `rollback` is the WAL compaction point: it rewrites the log atomically to
+      the restored item set (`Wal::rewrite`, tmp+rename, fresh monotonic tx ids),
+      so a rolled-back chunk never resurrects on the next reopen.
+- [x] Stdlib preloads bypass the WAL (re-applied per session from disk), keeping
+      crash-mid-preload from duplicating items.
+- Gate: close a session, reopen the same workspace, `eos` clean with zero
+      re-streaming; a rolled-back chunk stays gone after reopen.
+- Tests: `tests/mcp.rs` `mcp_wal_reopen_replays_prior_session_chunks_and_takes_deltas`
+  + `mcp_wal_rollback_compacts_the_log`; `tests/wal.rs`
+  `rewrite_atomically_replaces_log_and_keeps_tx_monotonic` (265 total).
+
 ### S9 - Link ergonomics (planned; promoted to the I-track)
 
 - [ ] Let `--emit-exe` accept `.aegis` sources together with object/archive inputs and
@@ -187,7 +208,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 229 tests)
+- `cargo test` (unit + integration suites; currently 265 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)

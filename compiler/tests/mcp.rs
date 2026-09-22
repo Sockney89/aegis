@@ -336,6 +336,128 @@ fn mcp_full_cycle_streams_links_and_runs() {
 }
 
 // ---------------------------------------------------------------------------
+// S10: project WAL — a fresh session on the same workspace replays the previous
+// session's chunks, so an existing program is live immediately (quick load).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_wal_reopen_replays_prior_session_chunks_and_takes_deltas() {
+    let ws = temp_dir("wal");
+    let obj = ws.join("app.o");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    // Session 1 streams an existing program, then is closed without eos.
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "SumArgs::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_STRUCT}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_IMPL}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "stream_source", json!({"session_id": "mcp-1", "source": FIX_IMPL}));
+    assert!(!err, "{}", r);
+    assert!(ws.join(".aegis").join("wal.log").exists(), "project WAL written on stream");
+
+    // Close session 1; the WAL should have the 3 chunks.
+    let (r, err) = m.tool(6, "close_session", json!({"session_id": "mcp-1"}));
+    assert!(!err, "{}", r);
+
+    // Session 2 on the same workspace: quick-load replays the 3 prior chunks,
+    // so the program is complete without re-streaming it.
+    let created = m.req(7, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "SumArgs::main"
+        }
+    }));
+    let text = created["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.contains("mcp-2"), "second session is mcp-2: {}", text);
+    assert!(text.contains("reopened from wal (3 items)"), "WAL replay reported: {}", text);
+
+    // The replay seeded real state: eos passes with no fresh streaming.
+    let (r, err) = m.tool(8, "eos", json!({"session_id": "mcp-2"}));
+    assert!(!err, "clean EoS on a reopened session: {}", r);
+    assert!(r.contains("\"ok\": true"), "{}", r);
+    assert!(obj.exists(), "object emitted from the replayed program");
+
+    // And a delta still lands with the WAL appending the new chunk.
+    let (r, err) = m.tool(9, "stream_source", json!({"session_id": "mcp-2", "source": "struct Trash { }"}));
+    assert!(!err && r.contains("\"items\": 4"), "delta lands: {}", r);
+    let (r, err) = m.tool(10, "sync", json!({"session_id": "mcp-2"}));
+    assert!(!err, "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mcp_wal_rollback_compacts_the_log() {
+    let ws = temp_dir("walrb");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "SumArgs::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    // A complete program is streamed, then a snapshot is taken at 2 items.
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_STRUCT}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": DRAFT_IMPL}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "sync", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"verb\":\"sync\""), "{}", r);
+
+    // A third chunk lands and is rolled back.
+    let (r, err) = m.tool(6, "stream_source", json!({"session_id": "mcp-1", "source": "struct Trash { }"}));
+    assert!(!err && r.contains("\"items\": 3"), "{}", r);
+    let (r, err) = m.tool(7, "rollback", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"items\":\"2\""), "{}", r);
+    assert!(r.contains("\"wal\":\"wal compacted\""), "rollback compacts the WAL: {}", r);
+
+    let (r, err) = m.tool(8, "close_session", json!({"session_id": "mcp-1"}));
+    assert!(!err, "{}", r);
+
+    // Reopen: the rolled-back chunk must NOT come back.
+    let created = m.req(9, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "SumArgs::main"
+        }
+    }));
+    let text = created["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.contains("reopened from wal (2 items)"), "compacted WAL replays 2 items: {}", text);
+    assert!(!text.contains("Trash"), "rolled-back chunk absent: {}", text);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // generics resolve through the streaming EoS path (monomorphize parity)
 // ---------------------------------------------------------------------------
 

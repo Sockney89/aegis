@@ -136,3 +136,40 @@ fn append_then_open_only_assigns_monotonic_ids() {
     assert_eq!(ids, (1..=10).collect::<Vec<u64>>());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn rewrite_atomically_replaces_log_and_keeps_tx_monotonic() {
+    let root = temp_root("rewrite");
+    let mut w = wal::Wal::open(&root).expect("open");
+    let mut ids: Vec<u64> = Vec::new();
+    for i in 1..=4 {
+        ids.push(w.append("chunk", &format!("item {}", i)).expect("append"));
+    }
+    drop(w);
+
+    // Compaction: replace the log with a subset, fresh tx ids after the old head.
+    wal::Wal::rewrite(&root, &[("chunk", "item 1"), ("chunk", "item 3")]).expect("rewrite");
+
+    let w = wal::Wal::open(&root).expect("reopen");
+    let records = w.replay().expect("replay");
+    assert_eq!(records.len(), 2, "only the rewritten records survive");
+    assert_eq!(records[0].payload, "item 1");
+    assert_eq!(records[1].payload, "item 3");
+    assert!(
+        records[0].tx > ids[3] && records[1].tx > records[0].tx,
+        "rewrite assigns fresh monotonic tx ids after {}",
+        ids[3]
+    );
+
+    // Transaction ids continue monotonic after the rewrite, never reused.
+    let mut w = wal::Wal::open(&root).expect("reopen for append");
+    let t = w.append("chunk", "post-rewrite").expect("append after rewrite");
+    assert!(t > records[1].tx, "append after rewrite continues past the rewritten head");
+
+    // Rewriting to the empty set also works (a rollback to nothing).
+    drop(w);
+    wal::Wal::rewrite(&root, &[]).expect("rewrite empty");
+    let w = wal::Wal::open(&root).expect("reopen empty");
+    assert_eq!(w.replay().expect("replay").len(), 0, "empty rewrite clears the log");
+    let _ = std::fs::remove_dir_all(&root);
+}

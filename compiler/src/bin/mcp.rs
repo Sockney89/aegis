@@ -48,6 +48,9 @@ mod stream;
 #[path = "../symbols.rs"]
 mod symbols;
 
+#[path = "../wal.rs"]
+mod wal;
+
 #[path = "../wire.rs"]
 mod wire;
 
@@ -79,6 +82,7 @@ struct Session {
     phase: Phase,
     workspace: Option<PathBuf>,
     snapshot_path: Option<PathBuf>,
+    wal_root: Option<PathBuf>,
     emit_obj: Option<String>,
     main_spec: Option<String>,
 }
@@ -94,8 +98,33 @@ impl Session {
             phase: Phase::Live,
             workspace: workspace.map(|w| w.to_path_buf()),
             snapshot_path: workspace.map(|w| w.join(".aegis").join("snapshot.json")),
+            wal_root: workspace.map(|w| w.to_path_buf()),
             emit_obj,
             main_spec,
+        }
+    }
+
+    /// Appends one top-level item to the project C-WAL (`<workspace>/.aegis/wal.log`)
+    /// as a `chunk` record carrying its S3 wire encoding, so a future
+    /// `create_session` on the same workspace can replay it (S10 reopen).
+    fn wal_append(&self, item: &ast::Item) -> Result<(), String> {
+        let Some(root) = &self.wal_root else {
+            return Ok(());
+        };
+        let payload = wire::encode(item)?;
+        let mut wal = wal::Wal::open(root)?;
+        wal.append("chunk", &payload)?;
+        Ok(())
+    }
+
+    /// Reads the whole project WAL back as `(op, payload)` records in order.
+    fn wal_replay(&self) -> Result<Vec<wal::WalRecord>, String> {
+        match &self.wal_root {
+            Some(root) => {
+                let wal = wal::Wal::open(root)?;
+                wal.replay()
+            }
+            None => Ok(Vec::new()),
         }
     }
 
@@ -126,8 +155,19 @@ impl Session {
     }
 
     fn ingest(&mut self, item: &ast::Item) -> String {
+        match self.wal_append(item) {
+            Ok(()) => {}
+            Err(e) => return format!("{}\nwal: {}", self.stream_report(), e),
+        }
         self.sc.ingest(item);
         self.stream_report()
+    }
+
+    /// Ingests an item without touching the WAL. Used when replaying a project
+    /// WAL into a fresh session on `create_session` — those chunks are already
+    /// logged, appending again would duplicate them.
+    fn ingest_replay(&mut self, item: &ast::Item) {
+        self.sc.ingest(item);
     }
 
     /// End of stream. Returns (report text, session closed). A failed gate
@@ -222,6 +262,15 @@ impl Session {
             Ok(s) => s,
             Err(e) => return simple_json(false, "rollback", &e),
         };
+
+        // Compaction point: the rollback removed items, so rewrite the project
+        // WAL to exactly the restored item set. Otherwise the next reopen
+        // would replay items the rollback just discarded.
+        let wal_note = match self.compact_wal(&sc) {
+            Ok(()) => "wal compacted".to_string(),
+            Err(e) => format!("wal error: {}", e),
+        };
+
         self.sc = sc;
         self.phase = Phase::Live;
         let items = self.sc.item_count();
@@ -231,8 +280,28 @@ impl Session {
             "verb": "rollback",
             "items": items.to_string(),
             "checks": checks.to_string(),
+            "wal": wal_note,
         })
         .to_string()
+    }
+
+    /// Rewrites the project WAL so it contains exactly `sc`'s accumulated
+    /// items (one `chunk` record per item, atomic replace). Used at rollback
+    /// so a reopened session matches the restored state.
+    fn compact_wal(&self, sc: &stream::StreamCompiler) -> Result<(), String> {
+        let Some(root) = &self.wal_root else {
+            return Ok(());
+        };
+        let snapshot = sc.freeze();
+        let mut owned: Vec<(String, String)> = Vec::with_capacity(snapshot.items.len());
+        for it in &snapshot.items {
+            owned.push(("chunk".to_string(), wire::encode(it)?));
+        }
+        let records: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(op, payload)| (op.as_str(), payload.as_str()))
+            .collect();
+        wal::Wal::rewrite(root, &records)
     }
 }
 
@@ -296,8 +365,36 @@ impl Tools {
         self.next_id += 1;
         let mut sess = Session::new(workspace.as_deref(), emit_obj, main);
 
+        // Reopen: if the workspace has a project C-WAL from a previous session,
+        // replay its `chunk` records so an existing program is live immediately
+        // (items + symbol table) and only new changes need streaming.
+        let mut replayed = 0usize;
+        let mut wal_note = String::new();
+        match sess.wal_replay() {
+            Ok(records) => {
+                for r in records {
+                    if r.op != "chunk" {
+                        continue;
+                    }
+                    match wire::decode(&r.payload) {
+                        Ok((_schema, Some(item))) => {
+                            sess.ingest_replay(&item);
+                            replayed += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Err(e) => wal_note.push_str(&format!("; wal: {}", e)),
+        }
+        if replayed > 0 {
+            wal_note.push_str(&format!("; reopened from wal ({} items)", replayed));
+        }
+
         // Optional: preload seed modules so the agent can use stdlib methods
         // (String.is_digit, Stack, ...) without streaming the module by hand.
+        // Preloads deliberately bypass the WAL (re-applied from disk per
+        // session), so a crash mid-preload can never duplicate items.
         let mut loaded: Vec<String> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         if let Some(spec) = a.get("stdlib").and_then(|v| v.as_str()) {
@@ -319,7 +416,7 @@ impl Tools {
                     Ok(src) => match parse_items(&src) {
                         Ok(items) => {
                             for it in &items {
-                                let _ = sess.ingest(it);
+                                sess.ingest_replay(it);
                             }
                             loaded.push(name);
                         }
@@ -335,6 +432,7 @@ impl Tools {
         if let Some(o) = &workspace {
             note.push_str(&format!("; workspace {}", o.display()));
         }
+        note.push_str(&wal_note);
         if let Some(m) = a.get("main").and_then(|v| v.as_str()) {
             note.push_str(&format!("; entry {} (emit aegis_main needed to link)", m));
         }

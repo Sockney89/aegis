@@ -1865,12 +1865,12 @@ the report and whose `isError` is `true`.
 
 | Tool | Purpose |
 | --- | --- |
-| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. |
+| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |
 | `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
 | `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
-| `rollback` | restore from the last snapshot |
+| `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |
 | `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
 | `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed); with `session_id`, a relative `exe` resolves against the workspace and runs there |
 | `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
@@ -1903,6 +1903,24 @@ server stream their items into the session up front: a comma-separated list
 (`preloaded stdlib [mathstr, stack]`), so a streaming agent gets
 `String.is_digit`, `Stack`, `Set` and `Queue` without streaming the module by
 hand.
+
+### Project reopen (C-WAL quick load)
+
+Every top-level item streamed through `stream_source`/`stream_item` is written
+to the project C-WAL (`<workspace>/.aegis/wal.log`, the S2 write-ahead log) as a
+`chunk` record carrying its S3 wire encoding, fsync'd before the item is taken
+in. Opening a session on a workspace that already has a WAL replays those
+records first, so an existing program is live immediately — its items are in the
+session, its symbol table is populated, and only *new* changes need streaming.
+The session note reports `reopened from wal (N items)`.
+
+- **Stdlib is not part of the WAL.** Preloads are re-applied from disk per
+  session, so a crash mid-preload can never duplicate items in the log.
+- **`rollback` compacts the WAL.** Restoring a snapshot rewrites the log
+  atomically (`Wal::rewrite`, tmp+rename, fresh monotonic tx ids) to exactly the
+  restored item set, so a rolled-back chunk never resurrects on the next reopen.
+- A session closed without `eos` still leaves its chunks durable in the WAL;
+  nothing needs re-streaming to reopen it.
 
 ### Corpus paging
 
