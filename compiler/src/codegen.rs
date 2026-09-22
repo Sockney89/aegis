@@ -13,7 +13,7 @@
 //! (compiler-generated default no-op). Contracts lower to calls of the
 //! external `@aegis_assert_fail(i8*)` supplied by the Aegis runtime.
 
-use crate::ast::{BinaryOp, Expr, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
+use crate::ast::{BinaryOp, Expr, ExportFnDef, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
 use crate::semantic::{Analyzer, FieldInfo, RType};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
@@ -21,8 +21,8 @@ use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
-    AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, FunctionValue,
-    IntValue, PointerValue, StructValue,
+    AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, DLLStorageClass,
+    FunctionValue, IntValue, PointerValue, StructValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use inkwell::targets::TargetTriple;
@@ -109,14 +109,17 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
 }
 
 /// Compile an analyzed program to a native object (COFF/ELF per host triple).
-/// Returns the pretty-printed IR and the object bytes.
+/// Returns the pretty-printed IR and the object bytes. `dll_mode` marks the
+/// object as destined for a shared library, so `export fn` symbols are tagged
+/// dllexport on Windows (see `declare_export_fns`).
 pub fn compile<'p>(
     program: &'p Program,
     analyzer: &'p Analyzer,
     main: Option<&str>,
+    dll_mode: bool,
 ) -> Result<(String, Vec<u8>), String> {
     let context = Context::create();
-    let mut backend = Backend::new(&context, analyzer);
+    let mut backend = Backend::new(&context, analyzer, dll_mode);
     if let Some(spec) = main {
         backend.set_main(spec)?;
     }
@@ -206,6 +209,12 @@ struct Backend<'ctx, 'p> {
     // I1: declared extern param types, so call args are coerced to the exact
     // C-ABI width (e.g. passing a literal to a `u32` parameter).
     extern_fn_params: HashMap<String, Vec<RType>>,
+    // I8: `export fn` name -> function (exact C symbol name, scalar ABI).
+    export_fn_fns: HashMap<String, FunctionValue<'ctx>>,
+    export_fn_params: HashMap<String, Vec<RType>>,
+    // I8: true when the emitted object is destined for a shared library, so
+    // `export fn` symbols are tagged dllexport on Windows.
+    dll_mode: bool,
     // `--main Struct::method` turns `emit` into an enqueue and makes the
     // compiler generate an `aegis_main` entry point that drains the queue.
     main_spec: Option<(String, String)>,
@@ -259,7 +268,7 @@ struct Backend<'ctx, 'p> {
 }
 
 impl<'ctx, 'p> Backend<'ctx, 'p> {
-    fn new(ctx: &'ctx Context, analyzer: &'p Analyzer) -> Self {
+    fn new(ctx: &'ctx Context, analyzer: &'p Analyzer, dll_mode: bool) -> Self {
         let module = ctx.create_module("aegis_module");
         module.set_triple(&TargetTriple::create(target_triple()));
         let builder = ctx.create_builder();
@@ -301,7 +310,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             }
             gates.insert(name.clone(), gate.clone());
         }
-        Backend {
+        let mut backend = Backend {
             ctx,
             analyzer,
             module,
@@ -319,6 +328,9 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             extern_fn_fns: HashMap::new(),
             extern_fn_returns: HashMap::new(),
             extern_fn_params: HashMap::new(),
+            export_fn_fns: HashMap::new(),
+            export_fn_params: HashMap::new(),
+            dll_mode,
             main_spec: None,
             event_ids: HashMap::new(),
             event_payloads: HashMap::new(),
@@ -345,7 +357,8 @@ block_terminated: false,
             inferred_closure_ret: None,
             vtable_types: HashMap::new(),
             vtable_globals: HashMap::new(),
-        }
+        };
+        backend
     }
 
     // ----- entry point / event queue -------------------------------------
@@ -688,6 +701,82 @@ block_terminated: false,
         Ok(())
     }
 
+    /// I8: declare each `export fn` as an exact-symbol external function with
+    /// scalar C-ABI params (validated in semantic collect). On Windows shared
+    /// libraries the symbols are also tagged dllexport so the linker exports
+    /// precisely these names from the emitted DLL.
+    fn declare_export_fns(&mut self) -> Result<(), String> {
+        for (name, info) in self.analyzer.export_fns() {
+            let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+            for p in &info.params {
+                match &p.ty {
+                    RType::Empty => {}
+                    other => param_tys.push(self.basic_ty(other)?.into()),
+                }
+            }
+            let fn_ty = match &info.ret_ty {
+                None | Some(RType::Empty) => {
+                    self.ctx.void_type().fn_type(&param_tys, false)
+                }
+                Some(rt) => self.basic_ty(rt)?.fn_type(&param_tys, false),
+            };
+            let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
+            if self.dll_mode && cfg!(windows) {
+                fnv.as_global_value().set_dll_storage_class(DLLStorageClass::Export);
+            }
+            self.export_fn_fns.insert(name.clone(), fnv);
+            self.export_fn_params
+                .insert(name.clone(), info.params.iter().map(|p| p.ty.clone()).collect());
+        }
+        Ok(())
+    }
+
+    /// I8: lower an `export fn` body. v1 restricts params and returns to C
+    /// scalars, so each param slot is one machine word and the value is
+    /// returned directly (no sret, no result struct).
+    fn fill_export_fn(&mut self, e: &'p ExportFnDef) -> Result<(), String> {
+        let fnv = self
+            .export_fn_fns
+            .get(&e.name)
+            .copied()
+            .ok_or_else(|| format!("codegen: export fn '{}' was never declared", e.name))?;
+        let ret_rt = self
+            .analyzer
+            .export_fns()
+            .get(&e.name)
+            .and_then(|i| i.ret_ty.clone());
+
+        self.begin_function(fnv);
+        self.cur_ret_rt = ret_rt.clone();
+        let mut abi_idx: u32 = 0;
+        for p in &e.params {
+            let rt = self.rtype_of(&p.ty, None);
+            match &rt {
+                RType::Empty => {}
+                other => {
+                    let pty = self.basic_ty(other)?;
+                    let slot = self.entry_alloca(pty, &p.name)?;
+                    let param = fnv
+                        .get_nth_param(abi_idx)
+                        .ok_or_else(|| format!("codegen: param {} missing", p.name))?;
+                    self.builder
+                        .build_store(slot, param)
+                        .map_err(|e| e.to_string())?;
+                    self.define_var(&p.name, slot, rt, false);
+                    abi_idx += 1;
+                }
+            }
+        }
+
+        self.compile_stmts(&e.body)?;
+
+        if !self.block_terminated {
+            self.arc_release_all(None)?;
+            self.emit_ret_implied(&ret_rt)?;
+        }
+        Ok(())
+    }
+
     fn compile_items(&mut self, program: &'p Program) -> Result<(), String> {
         // Declare every event handler and every method before any body is
         // lowered: methods emit events, call other methods (possibly defined
@@ -706,6 +795,7 @@ block_terminated: false,
                 }
             }
         }
+        self.declare_export_fns()?;
         // L3: Generate vtables for trait implementations before filling method bodies
         // so that trait reference creation and method calls can find the vtables.
         self.generate_vtables(program)?;
@@ -714,6 +804,13 @@ block_terminated: false,
                 for m in &im.methods {
                     self.fill_method(im, m)?;
                 }
+            }
+        }
+        // I8: export bodies are filled after method bodies so they can call
+        // methods (and extern fns) that are already fully lowered.
+        for item in &program.items {
+            if let Item::ExportFn(e) = item {
+                self.fill_export_fn(e)?;
             }
         }
         for (fnv, on) in &pending {

@@ -198,6 +198,20 @@ impl Formatter {
                     .unwrap_or_default();
                 self.out.push_str(&format!("extern \"C\" fn {}({}){}\n", e.name, params, ret));
             }
+            Item::ExportFn(e) => {
+                self.write_indent();
+                self.out.push_str(&format!("export fn {}(", e.name));
+                self.fmt_params(&e.params);
+                self.out.push(')');
+                if let Some(ret) = &e.ret_ty {
+                    self.out.push_str(&format!(" -> {}", fmt_type(ret)));
+                }
+                self.out.push_str(" {\n");
+                self.indent += 1;
+                self.fmt_stmts(&e.body);
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
         }
     }
 

@@ -44,6 +44,11 @@ pub enum Item {
     Const(ConstDef),
     ExternFn(ExternFnDef),
     Enum(EnumDef),
+    /// I8: `export fn name(params) -> Ret { body }` — a top-level function
+    /// compiled to an exact-symbol external C function (callable from a host
+    /// program that embeds the emitted Aegis library). Params and returns are
+    /// restricted to C-marshalable scalars in v1.
+    ExportFn(ExportFnDef),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +66,19 @@ pub struct ExternFnDef {
     pub name: String,
     pub params: Vec<Param>,
     pub ret_ty: Option<Type>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// I8: a top-level exported function with an exact C symbol name. Bodies are
+/// checked like methods (params in scope, `return` against `ret_ty`) but have
+/// no `self`, no state gate, and no contracts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportFnDef {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret_ty: Option<Type>,
+    pub body: Vec<Stmt>,
     pub line: usize,
     pub col: usize,
 }

@@ -140,6 +140,11 @@ impl Monomorphizer {
     fn walk_item(&mut self, item: &Item) {
         match item {
             Item::Struct(_) | Item::State(_) | Item::Enum(_) | Item::ModuleTag(_) | Item::Import(_) | Item::Const(_) | Item::ExternFn(_) => {}
+            Item::ExportFn(e) => {
+                for stmt in &e.body {
+                    self.walk_stmt(stmt);
+                }
+            }
             Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
                     self.walk_method(method);

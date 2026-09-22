@@ -101,6 +101,26 @@ impl RType {
     }
 }
 
+/// I8: the subset of types that cross the C ABI as a single machine word.
+/// An `export fn` is limited to these in v1 so the host-facing signature is
+/// unambiguous on both COFF and ELF.
+fn is_abi_scalar(rt: &RType) -> bool {
+    matches!(
+        rt,
+        RType::Int
+            | RType::Float
+            | RType::Bool
+            | RType::I8
+            | RType::I16
+            | RType::I32
+            | RType::U8
+            | RType::U16
+            | RType::U32
+            | RType::U64
+            | RType::F32
+    )
+}
+
 /// L3: Check if one contract expression subsumes another.
 /// For `requires`: impl's requires should be weaker or equal (accepts at least as many inputs)
 /// For `ensures`: impl's ensures should be stronger or equal (guarantees at least as much)
@@ -310,6 +330,18 @@ pub struct ExternFnInfo {
     pub col: usize,
 }
 
+/// I8: a registered `export fn`. Params/ret are validated to be C-marshalable
+/// scalars at collect time.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ExportFnInfo {
+    pub name: String,
+    pub params: Vec<ParamInfo>,
+    pub ret_ty: Option<RType>,
+    pub line: usize,
+    pub col: usize,
+}
+
 pub struct Analyzer {
     pub diagnostics: Vec<Diag>,
     pub checks: usize,
@@ -331,6 +363,7 @@ pub struct Analyzer {
     imports: Vec<String>,
     consts: HashMap<String, RType>,
     extern_fns: HashMap<String, ExternFnInfo>,
+    export_fns: HashMap<String, ExportFnInfo>,
     /// L4b: the module whose items are being checked (set while collecting and
     /// while checking bodies; `None` = the root module). Drives visibility.
     cur_module: Option<String>,
@@ -396,6 +429,7 @@ impl Analyzer {
             imports: Vec::new(),
             consts: HashMap::new(),
             extern_fns: HashMap::new(),
+            export_fns: HashMap::new(),
             cur_module: None,
             cur_ret: None,
             cur_pos: (0, 0),
@@ -424,6 +458,10 @@ impl Analyzer {
 
     pub fn extern_fns(&self) -> &HashMap<String, ExternFnInfo> {
         &self.extern_fns
+    }
+
+    pub fn export_fns(&self) -> &HashMap<String, ExportFnInfo> {
+        &self.export_fns
     }
 
     pub fn traits(&self) -> &HashMap<String, TraitInfo> {
@@ -532,6 +570,7 @@ impl Analyzer {
                 Item::Trait(t) => self.collect_trait(t),
                 Item::Const(c) => self.collect_const(c),
                 Item::ExternFn(e) => self.collect_extern_fn(e),
+                Item::ExportFn(e) => self.collect_export_fn(e),
             }
         }
     }
@@ -579,6 +618,66 @@ impl Analyzer {
             self.err("name", format!("extern fn '{}' is defined twice", e.name), e.line, e.col);
         }
         self.extern_fns.insert(e.name.clone(), ExternFnInfo {
+            name: e.name.clone(),
+            params,
+            ret_ty,
+            line: e.line,
+            col: e.col,
+        });
+    }
+
+    /// I8: register an `export fn` — an exact-symbol C function the embedding
+    /// host links against. Params and returns are restricted to scalar types
+    /// with a defined C ABI; strings, aggregates and results are deferred.
+    fn collect_export_fn(&mut self, e: &ExportFnDef) {
+        let params: Vec<ParamInfo> = e
+            .params
+            .iter()
+            .map(|p| ParamInfo {
+                name: p.name.clone(),
+                ty: RType::from_ast(&p.ty, &RType::Any),
+                is_mut: p.is_mut,
+            })
+            .collect();
+        let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
+        for p in &params {
+            if !is_abi_scalar(&p.ty) {
+                self.err(
+                    "type",
+                    format!(
+                        "export fn '{}' param '{}' must be a C-marshalable scalar (Int, Float, Bool, i8..u64, f32), got {:?}",
+                        e.name, p.name, p.ty
+                    ),
+                    e.line,
+                    e.col,
+                );
+            }
+        }
+        if let Some(rt) = &ret_ty {
+            if rt != &RType::Empty && !is_abi_scalar(rt) {
+                self.err(
+                    "type",
+                    format!(
+                        "export fn '{}' must return a C-marshalable scalar (Int, Float, Bool, i8..u64, f32), got {:?}",
+                        e.name, rt
+                    ),
+                    e.line,
+                    e.col,
+                );
+            }
+        }
+        if self.export_fns.contains_key(&e.name) {
+            self.err("name", format!("export fn '{}' is defined twice", e.name), e.line, e.col);
+        }
+        if self.extern_fns.contains_key(&e.name) {
+            self.err(
+                "name",
+                format!("export fn '{}' collides with extern fn '{}'", e.name, e.name),
+                e.line,
+                e.col,
+            );
+        }
+        self.export_fns.insert(e.name.clone(), ExportFnInfo {
             name: e.name.clone(),
             params,
             ret_ty,
@@ -992,6 +1091,10 @@ impl Analyzer {
                         self.check_method(m, &target_ty, &im.state);
                     }
                 }
+                Item::ExportFn(e) => {
+                    self.cur_module = cur_module.clone();
+                    self.check_export_fn(e);
+                }
                 _ => {}
             }
         }
@@ -1092,6 +1195,28 @@ impl Analyzer {
         self.cur_ret = prev_ret;
         self.current_gate = prev_gate;
         self.cur_node = prev_node;
+        self.cur_target = prev_target;
+    }
+
+    /// I8: type-check an `export fn` body. There is no `self` and no gate;
+    /// params resolve in a fresh scope and the declared return type drives
+    /// `return` checking, exactly like a method body.
+    fn check_export_fn(&mut self, e: &ExportFnDef) {
+        let prev_gate = self.current_gate.take();
+        let prev_target = std::mem::replace(&mut self.cur_target, RType::Any);
+        self.current_gate = None;
+        let mut scope = Scope::new(None);
+        for p in &e.params {
+            scope.push(p.name.clone(), RType::from_ast(&p.ty, &RType::Any), p.is_mut);
+        }
+        let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
+        let prev_ret = self.cur_ret.clone();
+        self.cur_ret = ret_ty.clone();
+        for stmt in &e.body {
+            self.check_stmt(stmt, &mut scope, ret_ty.as_ref(), &RType::Any, &None);
+        }
+        self.cur_ret = prev_ret;
+        self.current_gate = prev_gate;
         self.cur_target = prev_target;
     }
 

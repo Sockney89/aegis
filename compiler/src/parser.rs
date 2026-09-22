@@ -224,6 +224,9 @@ impl Parser {
             // can be spawned into independent instances).
             TokenKind::Ident(s) if s == "actor" => self.parse_actor(),
             TokenKind::Extern => self.parse_extern_fn(),
+            // I8: `export fn name(...) -> Ret { body }` — a top-level function
+            // with an exact C symbol name, callable from an embedding host.
+            TokenKind::Ident(s) if s == "export" => self.parse_export_fn(),
             k => {
                 let t = self.peek().clone();
                 Err(ParseError {
@@ -322,6 +325,38 @@ impl Parser {
             None
         };
         Ok(Item::ExternFn(ExternFnDef { name, params, ret_ty, line: t.line, col: t.col }))
+    }
+
+    /// I8: `export fn name(params) -> Ret { body }`. Params/returns reuse the
+    /// same grammar as methods; v1 restricts them to C-marshalable scalars at
+    /// the semantic stage.
+    fn parse_export_fn(&mut self) -> Result<Item, ParseError> {
+        let first = self.peek().clone();
+        self.advance(); // 'export'
+        self.expect(&TokenKind::Fn)?;
+        let name = self.expect_ident("function name")?;
+        self.expect(&TokenKind::LParen)?;
+        let mut params = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RParen) {
+                break;
+            }
+            params.push(self.parse_param()?);
+            if !self.advance_if(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+        let ret_ty = if self.advance_if(&TokenKind::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(&TokenKind::LBrace)?;
+        let body = self.parse_stmt_block_until_rbrace()?;
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Item::ExportFn(ExportFnDef { name, params, ret_ty, body, line: first.line, col: first.col }))
     }
 
     fn parse_state(&mut self) -> Result<Item, ParseError> {

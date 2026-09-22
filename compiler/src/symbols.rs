@@ -201,6 +201,10 @@ impl SymbolTable {
             // Extern function declarations are resolved at link time; they
             // don't introduce symbols into the Aegis symbol table.
             Item::ExternFn(_) => {}
+            // Export fns are value symbols resolved by the semantic layer (as
+            // with consts, bare value identifiers never enter the reference
+            // graph), so nothing to register for the unresolved stream.
+            Item::ExportFn(_) => {}
         }
     }
 
@@ -262,6 +266,28 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
         Item::Const(_) => {}
         Item::Trait(_) => {}
         Item::ExternFn(_) => {}
+        Item::ExportFn(e) => {
+            // The function's own name never becomes a body reference; params
+            // and return type are walked like a method signature, and the body
+            // resolves receivers from named-struct params (none, in v1, since
+            // export params are scalars) — struct types still get collected.
+            let pos = (e.line, e.col);
+            for p in &e.params {
+                walk_type(&p.ty, pos, None, &mut out);
+            }
+            if let Some(t) = &e.ret_ty {
+                walk_type(t, pos, None, &mut out);
+            }
+            let mut r = HashMap::new();
+            for p in &e.params {
+                if let Some(n) = named_struct_ty(&p.ty) {
+                    r.insert(p.name.clone(), n);
+                }
+            }
+            for s in &e.body {
+                walk_stmt(s, &mut r, pos, None, &mut out);
+            }
+        }
         Item::Impl(im) => {
             out.push(RefSite {
                 reference: SymRef::Type(generic_base(&im.target).to_string()),

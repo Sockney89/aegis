@@ -38,6 +38,8 @@ fn main() {
     let mut emit_obj: Option<String> = None;
     let mut emit_exe: Option<String> = None;
     let mut emit_archive: Option<String> = None;
+    let mut emit_lib: Option<String> = None;
+    let mut emit_dylib: Option<String> = None;
     let mut dump_ir = false;
     let mut json_mode = false;
     let mut main_spec: Option<String> = None;
@@ -59,6 +61,10 @@ fn main() {
                 println!("  --emit-exe [path] Link a native executable via clang+lld (default: <input>, .exe on Windows)");
                 println!("  --emit-archive [path]");
                 println!("                    Wrap the emitted object in a static archive via llvm-ar (default: <input>.a)");
+                println!("  --emit-lib [path]");
+                println!("                    Emit a static library (.lib on Windows, .a on Linux; default: <input>.[lib|a])");
+                println!("  --emit-dylib [path]");
+                println!("                    Emit a shared library (.dll on Windows, .so on Linux; default: <input>.[dll|so])");
                 println!("  --ir              Print the generated LLVM IR");
                 println!("  --json            Emit one JSON report (diagnostics, node ids, fixes)");
                 println!("  --fmt             Print the canonical (formatted) source after parsing");
@@ -101,6 +107,22 @@ fn main() {
                     emit_archive = Some(args[i].clone());
                 } else {
                     emit_archive = Some(String::new());
+                }
+            }
+            "--emit-lib" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    emit_lib = Some(args[i].clone());
+                } else {
+                    emit_lib = Some(String::new());
+                }
+            }
+            "--emit-dylib" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    emit_dylib = Some(args[i].clone());
+                } else {
+                    emit_dylib = Some(String::new());
                 }
             }
             "--ir" => {
@@ -517,6 +539,8 @@ fn main() {
         &emit_obj,
         &emit_exe,
         &emit_archive,
+        &emit_lib,
+        &emit_dylib,
         dump_ir,
         json_mode,
         &primary_file,
@@ -686,6 +710,8 @@ fn run_stream(
         &program,
         main_spec.as_deref(),
         &emit_obj,
+        &None,
+        &None,
         &None,
         &None,
         dump_ir,

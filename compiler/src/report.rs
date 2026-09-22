@@ -10,6 +10,7 @@ use crate::ast::Program;
 use crate::codegen;
 use crate::semantic::Analyzer;
 use std::fs;
+use std::path::Path;
 
 pub struct JsonDiag {
     pub code: String,
@@ -441,6 +442,162 @@ pub fn write_archive(archive_path: &str, obj: &[u8]) -> Result<usize, String> {
     Ok(len as usize)
 }
 
+/// Locate llvm-dlltool, the Windows import-library generator used by
+/// `--emit-dylib` (lld-link cannot link a raw .dll; hosts link the import
+/// lib instead).
+pub fn find_dlltool() -> Option<std::path::PathBuf> {
+    let exe = if cfg!(windows) { "llvm-dlltool.exe" } else { "llvm-dlltool" };
+    for var in ["LLVM_SYS_221_PREFIX", "LLVM_DIR"] {
+        if let Ok(prefix) = std::env::var(var) {
+            let p = std::path::PathBuf::from(prefix).join("bin").join(exe);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    if std::process::Command::new("llvm-dlltool")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        return Some(std::path::PathBuf::from("llvm-dlltool"));
+    }
+    None
+}
+
+/// I8: generate a Windows import library for a DLL from its exported symbol
+/// names (`llvm-dlltool -d exports.def -l out.lib`). The machine flag follows
+/// the target triple so x64/arm64/32-bit hosts each get the right archive.
+fn write_import_lib(
+    import_lib_path: &str,
+    dll_name: &str,
+    exports: &[String],
+) -> Result<(), String> {
+    use std::io::Write;
+    let dlltool = find_dlltool().ok_or_else(|| {
+        "dylib: no llvm-dlltool found (set LLVM_SYS_221_PREFIX/LLVM_DIR, or add llvm-dlltool to PATH)".to_string()
+    })?;
+    let triple = crate::codegen::target_triple();
+    let machine = if triple.contains("aarch64") || triple.contains("arm64") {
+        "arm64"
+    } else if triple.contains("x86_64") {
+        "i386:x86-64"
+    } else {
+        "i386"
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("aegis-dlltool-{}-{}", std::process::id(), nanos));
+    fs::create_dir_all(&dir).map_err(|e| format!("dylib: temp dir: {}", e))?;
+    let def_path = dir.join("exports.def");
+    let write = fs::File::create(&def_path).and_then(|mut f| {
+        writeln!(f, "LIBRARY {}", dll_name)?;
+        writeln!(f, "EXPORTS")?;
+        for name in exports {
+            writeln!(f, "    {}", name)?;
+        }
+        Ok(())
+    });
+    if let Err(e) = write {
+        return Err(format!("dylib: def write: {}", e));
+    }
+    let out = std::process::Command::new(&dlltool)
+        .arg("-m")
+        .arg(machine)
+        .arg("-d")
+        .arg(&def_path)
+        .arg("-l")
+        .arg(import_lib_path)
+        .arg("-D")
+        .arg(dll_name)
+        .output()
+        .map_err(|e| format!("dylib: spawn {}: {}", dlltool.display(), e))?;
+    let _ = fs::remove_dir_all(&dir);
+    if !out.status.success() {
+        return Err(format!(
+            "dylib: import lib failed ({}):\n{}",
+            dlltool.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// I8: links object bytes + runtime.c into a shared library via clang/lld
+/// (`-shared`). On Windows a matching import library (`<dll base>.lib`) is
+/// written next to the DLL so host programs can link against it. Returns the
+/// shared library size.
+pub fn link_dylib(
+    dylib_path: &str,
+    obj: &[u8],
+    link_inputs: &[String],
+    link_flags: &[String],
+    exports: &[String],
+    import_lib_path: &str,
+) -> Result<usize, String> {
+    use std::io::Write;
+    let cc = find_clang().ok_or_else(|| {
+        "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
+    })?;
+    let runtime = runtime_source().ok_or_else(|| {
+        "link: runtime/runtime.c not found (set AEGIS_RUNTIME to its path)".to_string()
+    })?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("aegis-dylib-{}-{}", std::process::id(), nanos));
+    fs::create_dir_all(&dir).map_err(|e| format!("dylib: temp dir: {}", e))?;
+    let obj_path = dir.join("aegis_obj.obj");
+    let write = fs::File::create(&obj_path).and_then(|mut f| f.write_all(obj));
+    if let Err(e) = write {
+        return Err(format!("dylib: obj write: {}", e));
+    }
+    let mut cmd = std::process::Command::new(&cc);
+    cmd.arg(format!("--target={}", crate::codegen::target_triple()))
+        .arg("-fuse-ld=lld")
+        .arg("-shared");
+    if !cfg!(windows) {
+        // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
+        cmd.arg("-lm");
+    }
+    cmd.arg(&runtime).arg(&obj_path);
+    for i in link_inputs {
+        cmd.arg(i);
+    }
+    for f in link_flags {
+        cmd.arg(f);
+    }
+    for d in library_path_dirs() {
+        cmd.arg("-L").arg(d);
+    }
+    cmd.arg("-o").arg(dylib_path);
+    let out = cmd.output().map_err(|e| format!("dylib: spawn {}: {}", cc.display(), e))?;
+    if !out.status.success() {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(format!(
+            "dylib link failed ({} -shared):\n{}",
+            cc.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let _ = fs::remove_dir_all(&dir);
+    if cfg!(windows) {
+        let dll_name = Path::new(dylib_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("aegis.dll")
+            .to_string();
+        write_import_lib(import_lib_path, &dll_name, exports)?;
+    }
+    let len = fs::metadata(dylib_path)
+        .map_err(|e| format!("dylib: stat {}: {}", dylib_path, e))?
+        .len();
+    Ok(len as usize)
+}
+
 /// Runs semantic analysis + codegen on a completed program, emitting JSON
 /// reports through `on_report` at each phase (semantic / codegen / emit / done)
 /// in JSON mode. Returns `true` on success. Shared by the batch path, the
@@ -451,6 +608,8 @@ pub fn finish_analysis(
     emit_obj: &Option<String>,
     emit_exe: &Option<String>,
     emit_archive: &Option<String>,
+    emit_lib: &Option<String>,
+    emit_dylib: &Option<String>,
     dump_ir: bool,
     json_mode: bool,
     input_label: &str,
@@ -527,6 +686,30 @@ pub fn finish_analysis(
         _ => None,
     };
 
+    // I8: resolve --emit-lib (default <input>.a / <input>.lib) — the emitted
+    // object wrapped in a static archive for the host's final link.
+    let lib_path: Option<String> = match emit_lib {
+        Some(p) if p.is_empty() && !input_label.starts_with('<') => {
+            let mut pb = std::path::PathBuf::from(input_label);
+            pb.set_extension(if cfg!(windows) { "lib" } else { "a" });
+            Some(pb.display().to_string())
+        }
+        Some(p) if !p.is_empty() => Some(p.clone()),
+        _ => None,
+    };
+
+    // I8: resolve --emit-dylib (default <input>.dll / <input>.so) — a shared
+    // library bundling runtime.c and the exact-symbol export fns.
+    let dylib_path: Option<String> = match emit_dylib {
+        Some(p) if p.is_empty() && !input_label.starts_with('<') => {
+            let mut pb = std::path::PathBuf::from(input_label);
+            pb.set_extension(if cfg!(windows) { "dll" } else { "so" });
+            Some(pb.display().to_string())
+        }
+        Some(p) if !p.is_empty() => Some(p.clone()),
+        _ => None,
+    };
+
     // `--emit-exe`/`--emit-archive` without an explicit --main falls back to
     // the default entry.
     let main_owned: Option<String> = match main_spec {
@@ -540,7 +723,12 @@ pub fn finish_analysis(
         }
     };
 
-    let (ir, obj) = match codegen::compile(program, &analyzer, main_owned.as_deref()) {
+    let (ir, obj) = match codegen::compile(
+        program,
+        &analyzer,
+        main_owned.as_deref(),
+        dylib_path.is_some(),
+    ) {
         Ok(v) => v,
         Err(e) => {
             if json_mode {
@@ -631,6 +819,82 @@ pub fn finish_analysis(
         None => None,
     };
 
+    // I8: --emit-lib wraps the emitted object into a static archive (the host
+    // links it together with its own main + runtime.c, as in tests/e2e).
+    // --emit-archive wraps it for the entry-point default; --emit-lib reuses
+    // the same archive writer — the file itself is identical, only the CLI
+    // contract differs (a library is host-linked, not entry-point linked).
+    let lib_artifact: Option<(String, usize)> = match &lib_path {
+        Some(lp) => match write_archive(lp, &obj) {
+            Ok(len) => Some((lp.clone(), len)),
+            Err(e) => {
+                if json_mode {
+                    on_report(&report_to_string(&Report {
+                        ok: false,
+                        phase: "lib",
+                        input: input_label,
+                        diagnostics: vec![JsonDiag::error(
+                            "io-error".into(),
+                            e,
+                            None,
+                            None,
+                            None,
+                        )],
+                        items: Some(program.items.len()),
+                        checks: Some(analyzer.checks),
+                        artifact: None,
+                        ir: None,
+                    }));
+                } else {
+                    eprintln!("{}", e);
+                }
+                return false;
+            }
+        },
+        None => None,
+    };
+
+    // I8: --emit-dylib links runtime.c + the object into a shared library.
+    // On Windows a matching import library (`<dll base>.lib`) is written next
+    // to the DLL so host programs can link against it.
+    let dylib_artifact: Option<(String, usize)> = match &dylib_path {
+        Some(dp) => {
+            let import_lib = if cfg!(windows) {
+                Path::new(dp).with_extension("lib").display().to_string()
+            } else {
+                String::new()
+            };
+            let exports: Vec<String> = analyzer.export_fns().keys().cloned().collect();
+            match link_dylib(dp, &obj, link_inputs, link_flags, &exports, &import_lib) {
+                Ok(len) => Some((dp.clone(), len)),
+                Err(e) => {
+                    if json_mode {
+                        on_report(&report_to_string(&Report {
+                            ok: false,
+                            phase: "dylib",
+                            input: input_label,
+                            diagnostics: vec![JsonDiag::error(
+                                "link-error".into(),
+                                e,
+                                None,
+                                None,
+                                None,
+                            )],
+                            items: Some(program.items.len()),
+                            checks: Some(analyzer.checks),
+                            artifact: None,
+                            ir: None,
+                        }));
+                    } else {
+                        eprintln!("{}", e);
+                    }
+                    return false;
+                }
+            }
+        }
+        None => None,
+    };
+
     // L1: --emit-exe links the object with runtime.c + a generated main shim.
     let exe_artifact: Option<(String, usize)> = match &exe_path {
         Some(ep) => match link_exe(ep, &obj, link_inputs, link_flags) {
@@ -665,13 +929,29 @@ pub fn finish_analysis(
             items: Some(program.items.len()),
             checks: Some(analyzer.checks),
             artifact: exe_artifact
+                .or(dylib_artifact)
                 .or(archive_artifact)
+                .or(lib_artifact)
                 .or_else(|| out_path.map(|p| (p, obj.len()))),
             ir: if dump_ir { Some(&ir) } else { None },
         }));
     } else {
+        if let Some((p, len)) = &lib_artifact {
+            eprintln!("Lib OK: {} ({} bytes)", p, len);
+        }
         if let Some((p, len)) = &archive_artifact {
             eprintln!("Archive OK: {} ({} bytes)", p, len);
+        }
+        if let Some((p, len)) = &dylib_artifact {
+            eprintln!("Dylib OK: {} ({} bytes)", p, len);
+        }
+        if cfg!(windows) && dylib_artifact.is_some() {
+            if let Some(dp) = &dylib_path {
+                let imp = Path::new(dp).with_extension("lib");
+                if imp.exists() {
+                    eprintln!("Import lib OK: {} ({} bytes)", imp.display(), imp.metadata().map(|m| m.len()).unwrap_or(0));
+                }
+            }
         }
         match &exe_artifact {
             Some((p, len)) => eprintln!("Exe OK: {} ({} bytes)", p, len),
