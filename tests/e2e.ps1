@@ -673,6 +673,56 @@ if (($envOut -join ",") -ne "extern suite OK") {
     throw "extern_env.exe unexpected output: $envOut"
 }
 
+# --- I8 export fn + C library emission: --emit-lib / --emit-dylib ---
+
+$expHelper = Join-Path $tmp "export_helper.o"
+$expHost = Join-Path $tmp "export_host.o"
+$staticLib = Join-Path $tmp "export_static.lib"
+$expStaticExe = Join-Path $tmp "export_static.exe"
+$expDylib = Join-Path $tmp "export_lib.dll"
+$expImportLib = Join-Path $tmp "export_lib.lib"
+$expHostExe = Join-Path $tmp "export_dylib.exe"
+Remove-Item $expHelper, $expHost, $staticLib, $expStaticExe, $expDylib, $expImportLib, $expHostExe -ErrorAction SilentlyContinue
+
+# (a) --emit-lib writes a static archive holding the Aegis object
+& $compiler (Join-Path $root "tests\e2e\export_lib.aegis") --emit-lib $staticLib | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-lib (export_lib.aegis) failed" }
+if (-not (Test-Path $staticLib)) { throw "static lib not produced: $staticLib" }
+
+# (b) a C host links the static lib (it supplies main + runtime) and calls the exports
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $expHelper
+if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_test.c) failed" }
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\export_lib_host.c") -o $expHost
+if ($LASTEXITCODE -ne 0) { throw "clang compile (export_lib_host.c) failed" }
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $staticLib $expHelper (Join-Path $tmp "runtime.obj") -o $expStaticExe
+if ($LASTEXITCODE -ne 0) { throw "link (static export lib host) failed" }
+$expStaticOut = & $expStaticExe
+if ($LASTEXITCODE -ne 0) { throw "export_static.exe failed with exit $LASTEXITCODE" }
+if (($expStaticOut -join ",") -ne "export lib OK") {
+    throw "export_static.exe unexpected output: $expStaticOut"
+}
+
+# (c) --emit-dylib links runtime.c in and writes a DLL plus an import library
+# named after the DLL base (<base>.lib)
+& $compiler (Join-Path $root "tests\e2e\export_lib.aegis") (Join-Path $root "tests\e2e\extern_test.c") --emit-dylib $expDylib | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-dylib (export_lib.aegis) failed" }
+if (-not (Test-Path $expDylib)) { throw "dylib not produced: $expDylib" }
+if (-not (Test-Path $expImportLib)) { throw "import lib not produced next to $expDylib" }
+
+# (d) a C host links the import library and calls through the DLL at load time
+$env:PATH = "$tmp;$env:PATH"
+& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $expImportLib -o $expHostExe
+if ($LASTEXITCODE -ne 0) { throw "link (dylib import lib host) failed" }
+$expDylibOut = & $expHostExe
+if ($LASTEXITCODE -ne 0) { throw "export_dylib.exe failed with exit $LASTEXITCODE" }
+if (($expDylibOut -join ",") -ne "export lib OK") {
+    throw "export_dylib.exe unexpected output: $expDylibOut"
+}
+
+# (e) negative: a non-scalar export param must NOT compile
+& $compiler (Join-Path $root "tests\e2e\exportbad.aegis") --emit-lib (Join-Path $tmp "exportbad.lib") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "exportbad.aegis (String export param) must NOT compile" }
+
 # --- I1 widths: sized ints/floats + exact FFI boundary (uint32_t) ---
 
 # (a) positive: widths, conversions, and a u32 extern round-trip
@@ -914,4 +964,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

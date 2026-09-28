@@ -215,6 +215,8 @@ impl Session {
                     &self.emit_obj,
                     &None, // exe is a batch-only artifact; use tool `link_object`
                     &None,
+                    &None,
+                    &None,
                     false,
                     true,
                     "<mcp>",
@@ -464,7 +466,7 @@ impl Tools {
         let id = a.get("session_id").and_then(|v| v.as_str());
         let chunk = a.get("chunk").and_then(|v| v.as_str());
         let (Some(id), Some(chunk)) = (id, chunk) else {
-            return (err_text("requires 'session_id' and 'chunk' (a wire chunk line like {\"schema\":1,\"item\":...})"), true);
+            return (err_text("requires 'session_id' and 'chunk' (a wire chunk line like {\"schema\":2,\"item\":...})"), true);
         };
         let Some(sess) = self.sessions.get_mut(id) else {
             return (err_text(&format!("no such session '{}'", id)), true);

@@ -2104,3 +2104,88 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_scalar_export_fns() {
+    let src = r#"
+extern "C" fn simple_multiply(a: Int, b: Int) -> Int
+struct Calc { factor: Int }
+impl Calc {
+    fn apply(self, x: Int) -> Int {
+        return x * self.factor
+    }
+}
+export fn aegis_add(a: Int, b: Int) -> Int {
+    return a + b
+}
+export fn aegis_scale(x: Int) -> Int {
+    let c = Calc { factor: simple_multiply(2, 3) }
+    return c.apply(x)
+}
+export fn aegis_touch(x: u32) {
+    let y = x
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn rejects_non_scalar_export_param() {
+    let src = "export fn aegis_greet(name: String) -> Int {\n  return 1\n}\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("export fn 'aegis_greet' param 'name' must be a C-marshalable scalar")
+            && m.contains("Str")),
+        "String param rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_scalar_export_return() {
+    let src = "struct Box { v: Int }\nexport fn aegis_make(x: Int) -> Box {\n  return Box { v: x }\n}\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("export fn 'aegis_make' must return a C-marshalable scalar")),
+        "struct return rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_duplicate_export_fn() {
+    let src = "export fn aegis_add(a: Int) -> Int {\n  return a\n}\n\
+               export fn aegis_add(a: Int) -> Int {\n  return a\n}\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("export fn 'aegis_add' is defined twice")),
+        "duplicate export rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_export_fn_colliding_with_extern_fn() {
+    let src = "extern \"C\" fn aegis_add(a: Int) -> Int\n\
+               export fn aegis_add(a: Int) -> Int {\n  return a\n}\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("collides with extern fn 'aegis_add'")),
+        "extern collision rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn export_fn_return_is_type_checked() {
+    let src = "export fn aegis_add(a: Int) -> Int {\n  return \"nope\"\n}\n";
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("return type mismatch")),
+        "bad return type rejected: {:?}",
+        diags
+    );
+}

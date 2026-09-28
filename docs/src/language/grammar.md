@@ -267,6 +267,57 @@ impl Suite {
 The extern function must be implemented in C and linked at compile time.
 Parameters and return types must be primitive types (Int, Float, Bool, String).
 
+## Calling Aegis from C (`export fn`)
+
+The other direction is `export fn`: a top-level function whose name becomes a
+C-callable symbol with no mangling.
+
+```
+extern "C" fn simple_multiply(a: Int, b: Int) -> Int
+
+export fn aegis_add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+export fn aegis_scale(x: Int) -> Int {
+    return simple_multiply(x, 2)
+}
+```
+
+Exports are restricted to C-marshalable scalars: `Int`, `Float`, `Bool`, the
+sized widths `i8`..`u64` and `f32`, and `void` (a body with no `-> T` arrow).
+A `String`, list, or struct parameter is a compile error — structs cross the
+boundary as opaque handles only once I6 lands.
+
+Export bodies are ordinary Aegis: they may call methods and `extern "C"`
+functions. Export functions are host-callable in v1, not Aegis-callable, so an
+export cannot recurse into Aegis code that calls it back.
+
+Emit a library with `--emit-lib` (static) or `--emit-dylib` (shared):
+
+```
+aegis exports.aegis --emit-lib libaegis.lib      # or libaegis.a on Linux
+aegis exports.aegis --emit-dylib aegis.dll       # or libaegis.so on Linux
+```
+
+`--emit-lib` writes the Aegis object alone, so the host supplies `main` and
+links `runtime.c`:
+
+```
+clang -c host.c -o host.o
+clang -c runtime.c -o runtime.o
+clang host.o aegis.lib runtime.o -o app
+```
+
+`--emit-dylib` links `runtime.c` into the shared library itself and, on
+Windows, writes the matching import library next to it (`aegis.dll` →
+`aegis.lib`), so a host links against the `.lib` and loads the DLL. Neither
+mode invents a default `aegis_main`; pass `--main App::run` explicitly if the
+host wants a library entry point.
+
+Both flags accept object/C inputs alongside `.aegis` sources (`-l`/`-L` apply
+to `--emit-dylib`, not to a static archive, which has no link step).
+
 ## Timers and Scheduled Events
 
 Events can be scheduled to fire after a delay using the `after` keyword:

@@ -2,8 +2,8 @@
 //! WebSocket server.
 //!
 //! One WS connection = one isolated compile session. Each text frame is either:
-//!   - a wire chunk `{"schema":1,"item":...}` -> stream it (live reports),
-//!   - the EoS marker `{"schema":1,"item":null}` or `{"verb":"eos"}` -> run the
+//!   - a wire chunk `{"schema":2,"item":...}` -> stream it (live reports),
+//!   - the EoS marker `{"schema":2,"item":null}` or `{"verb":"eos"}` -> run the
 //!     full analysis; unresolved references fail loudly but the session stays
 //!     open so the client can stream a fix and re-eos (live repair loop),
 //!   - `{"verb":"sync"}` -> freeze the session to `<workspace>/.aegis/snapshot.json`,
@@ -195,6 +195,8 @@ impl Session {
                     self.main_spec.as_deref(),
                     &self.emit_obj,
                     &None, // exe is a batch-only artifact; the daemon has no source filename
+                    &None,
+                    &None,
                     &None,
                     false,
                     true,

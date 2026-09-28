@@ -193,8 +193,9 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
       library flags (`-l <name>`, `-L <dir>`, vendored C sources, `AEGIS_LIBRARY_PATH`),
       so the extern/FFI path is one command (mixing without `--emit-exe` is still a
       usage error).
-- [ ] Expose `--emit-lib`/`--emit-dylib` so a compiled Aegis unit is linkable from C,
-      Rust, or other hosts (`export fn` entry points) — see I8.
+- [x] Expose `--emit-lib`/`--emit-dylib` so a compiled Aegis unit is linkable from C,
+      Rust, or other hosts (`export fn` entry points) — shipped as I8
+      (`tests/emit_lib.rs` + the `export_lib` e2e gates).
 - Gate: a program with an `extern "C"` binding builds and links in a single compiler
       invocation against a real external library (`tests/e2e` extern single-command +
       `-L`/`-l` + `AEGIS_LIBRARY_PATH` gates; `tests/link_cli.rs`).

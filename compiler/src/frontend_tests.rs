@@ -873,3 +873,42 @@ fn match_guard_and_range_parse() {
         crate::ast::Expr::Ident(_)
     ));
 }
+
+#[test]
+fn parses_export_fn_item() {
+    let program = parse_source(
+        "export fn aegis_add(a: Int, b: Int) -> Int {\n\
+             return a + b\n\
+         }\n\
+         export fn aegis_touch() {\n\
+             let x = 1\n\
+         }\n",
+    );
+    assert_eq!(program.items.len(), 2);
+    let crate::ast::Item::ExportFn(first) = &program.items[0] else {
+        panic!("export fn");
+    };
+    assert_eq!(first.name, "aegis_add");
+    assert_eq!(first.params.len(), 2);
+    assert_eq!(first.params[0].name, "a");
+    assert!(matches!(&first.params[1].ty, crate::ast::Type::Named(n) if n == "Int"));
+    assert!(matches!(&first.ret_ty, Some(crate::ast::Type::Named(n)) if n == "Int"));
+    assert_eq!(first.body.len(), 1);
+    let crate::ast::Item::ExportFn(second) = &program.items[1] else {
+        panic!("export fn");
+    };
+    assert_eq!(second.name, "aegis_touch");
+    assert!(second.params.is_empty());
+    assert!(second.ret_ty.is_none(), "a bodiless arrow means a void export");
+}
+
+#[test]
+fn export_fn_accepts_sized_widths_and_no_return() {
+    let program = parse_source("export fn aegis_width(x: u32, y: f32) { }\n");
+    let crate::ast::Item::ExportFn(e) = &program.items[0] else {
+        panic!("export fn");
+    };
+    assert!(matches!(&e.params[0].ty, crate::ast::Type::Named(n) if n == "u32"));
+    assert!(matches!(&e.params[1].ty, crate::ast::Type::Named(n) if n == "f32"));
+    assert!(e.ret_ty.is_none());
+}

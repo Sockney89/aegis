@@ -23,14 +23,26 @@ and lowers to LLVM IR. Flags:
 | `--fmt` | print canonical formatted source, exit |
 | `--emit-obj FILE` | emit an object file |
 | `--emit-exe FILE` | emit a linked executable (`--main X::y` sets the entry) |
+| `--emit-archive FILE` | wrap the object in a static archive via `llvm-ar rcs` |
+| `--emit-lib FILE` | emit a static library (`.lib`/`.a`) of the `export fn` surface |
+| `--emit-dylib FILE` | link the object + `runtime.c` into a shared library (`.dll`/`.so`) |
 | `--emit-ll` / `--emit-ir` | print LLVM IR |
 | `--main  Struct::method` | choose the entry point |
 | `-l <name>` / `-l<name>` | pass `-l<name>` to the final clang/lld link |
 | `-L <dir>` / `-L<dir>` | add a library search dir for the final link |
 
 The link accepts object/archive/C inputs either alone or mixed with `.aegis`
-sources (mixing needs `--emit-exe`); `AEGIS_LIBRARY_PATH` dirs are appended as
-extra `-L` search dirs. See [Single-command FFI linking](../../language/grammar.md#single-command-ffi-linking).
+sources (mixing needs `--emit-exe`, `--emit-lib`, or `--emit-dylib`);
+`AEGIS_LIBRARY_PATH` dirs are appended as extra `-L` search dirs, and `-l`/`-L`
+apply to `--emit-exe`/`--emit-dylib` only. See
+[Single-command FFI linking](../../language/grammar.md#single-command-ffi-linking)
+and [Calling Aegis from C](../../language/grammar.md#calling-aegis-from-c-export-fn).
+
+`--emit-dylib` on Windows also writes an import library next to the DLL
+(`aegis.dll` → `aegis.lib`) with `llvm-dlltool -m <machine> -d exports.def`,
+because lld cannot link a raw DLL; `LLVM_SYS_221_PREFIX`/`LLVM_DIR` or
+`PATH` locate the tool. `export fn` symbols are emitted verbatim (no `aegis_`
+prefix) with the C calling convention, and carry `dllexport` in dylib mode.
 
 The `aegis-daemon` / `aegis-ws` pair expose the same front-end over the
 streaming WebSocket protocol (live unresolved-reference reports, EoS gating,

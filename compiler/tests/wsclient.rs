@@ -81,7 +81,7 @@ fn chunks_of(workspace: &std::path::Path, src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-const EOS_CHUNK: &str = "{\"schema\":1,\"item\":null}";
+const EOS_CHUNK: &str = "{\"schema\":2,\"item\":null}";
 
 fn run_client(addr: &str, chunks_file: &std::path::Path) -> (bool, String) {
     let child = Command::new(env!("CARGO_BIN_EXE_aegis-ws"))

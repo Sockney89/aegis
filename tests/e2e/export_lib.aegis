@@ -1,0 +1,22 @@
+extern "C" fn simple_multiply(a: Int, b: Int) -> Int
+
+struct Calc { factor: Int }
+
+impl Calc {
+    fn apply(self, x: Int) -> Int {
+        return x * self.factor
+    }
+}
+
+export fn aegis_add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+export fn aegis_scale(x: Int) -> Int {
+    let c = Calc { factor: simple_multiply(2, 3) }
+    return c.apply(x)
+}
+
+export fn aegis_count() -> Int {
+    return 3
+}

@@ -86,40 +86,40 @@ fn main() {
                 return;
             }
             "--emit-obj" => {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
                     emit_obj = Some(args[i].clone());
                 } else {
                     emit_obj = Some(String::new());
                 }
             }
             "--emit-exe" => {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
                     emit_exe = Some(args[i].clone());
                 } else {
                     emit_exe = Some(String::new());
                 }
             }
             "--emit-archive" => {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
                     emit_archive = Some(args[i].clone());
                 } else {
                     emit_archive = Some(String::new());
                 }
             }
             "--emit-lib" => {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
                     emit_lib = Some(args[i].clone());
                 } else {
                     emit_lib = Some(String::new());
                 }
             }
             "--emit-dylib" => {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
                     emit_dylib = Some(args[i].clone());
                 } else {
                     emit_dylib = Some(String::new());
@@ -312,8 +312,13 @@ fn main() {
         .filter(|f| is_binary_input(f))
         .cloned()
         .collect();
-    if !link_inputs.is_empty() && !sources.is_empty() && emit_exe.is_none() {
-        let msg = "cannot mix .aegis sources with object/archive/C inputs without --emit-exe"
+    if !link_inputs.is_empty()
+        && !sources.is_empty()
+        && emit_exe.is_none()
+        && emit_lib.is_none()
+        && emit_dylib.is_none()
+    {
+        let msg = "cannot mix .aegis sources with object/archive/C inputs without --emit-exe, --emit-lib, or --emit-dylib"
             .to_string();
         if json_mode {
             print_report(Report {
@@ -337,8 +342,8 @@ fn main() {
         }
         process::exit(1);
     }
-    if !link_flags.is_empty() && emit_exe.is_none() {
-        let msg = "link flags (-l/-L) require --emit-exe".to_string();
+    if !link_flags.is_empty() && emit_exe.is_none() && emit_dylib.is_none() {
+        let msg = "link flags (-l/-L) require --emit-exe or --emit-dylib".to_string();
         if json_mode {
             print_report(Report {
                 ok: false,
@@ -367,8 +372,14 @@ fn main() {
             &emit_exe,
             &link_inputs,
             &link_flags,
-            main_spec.is_some() || emit_obj.is_some() || emit_archive.is_some()
-                || dump_ir || fmt_mode || ast_json_mode,
+            main_spec.is_some()
+                || emit_obj.is_some()
+                || emit_archive.is_some()
+                || emit_lib.is_some()
+                || emit_dylib.is_some()
+                || dump_ir
+                || fmt_mode
+                || ast_json_mode,
         );
     }
 
@@ -748,7 +759,9 @@ fn run_link_mode(
     has_compile_flags: bool,
 ) -> ! {
     if has_compile_flags {
-        let msg = "link mode (object/archive inputs) takes only --emit-exe".to_string();
+        let msg = "link mode (object/archive inputs) cannot combine with source flags \
+                   (--main, --emit-obj, --emit-archive, --emit-lib, --emit-dylib, --fmt, --ir, --ast-json)"
+            .to_string();
         if json_mode {
             print_report(Report {
                 ok: false,

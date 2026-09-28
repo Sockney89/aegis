@@ -21,9 +21,10 @@ use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
-    AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, DLLStorageClass,
-    FunctionValue, IntValue, PointerValue, StructValue,
+    AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, FunctionValue,
+    IntValue, PointerValue, StructValue,
 };
+use inkwell::DLLStorageClass;
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 use inkwell::targets::TargetTriple;
 use std::collections::{HashMap, HashSet};
@@ -310,7 +311,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             }
             gates.insert(name.clone(), gate.clone());
         }
-        let mut backend = Backend {
+        Backend {
             ctx,
             analyzer,
             module,
@@ -357,8 +358,7 @@ block_terminated: false,
             inferred_closure_ret: None,
             vtable_types: HashMap::new(),
             vtable_globals: HashMap::new(),
-        };
-        backend
+        }
     }
 
     // ----- entry point / event queue -------------------------------------

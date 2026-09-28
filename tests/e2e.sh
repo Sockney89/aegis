@@ -512,6 +512,38 @@ run_ok run-extern-env "$tmp/extern_env"
 [ "$(out_of run-extern-env)" = "extern suite OK" ] || die "extern-env unexpected output: $(out_of run-extern-env)"
 echo "ok: AEGIS_LIBRARY_PATH link"
 
+# --- I8 export fn + C library emission: --emit-lib / --emit-dylib ---
+
+"$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/export_lib_host.c" -o "$tmp/export_host.o"
+
+# (a) --emit-lib writes a static archive holding the Aegis object
+run_ok compile-export-lib "$compiler" "$root/tests/e2e/export_lib.aegis" \
+    --emit-lib "$tmp/libexport.a"
+[ -f "$tmp/libexport.a" ] || die "--emit-lib did not write $tmp/libexport.a"
+
+# (b) a C host links the static lib (it supplies main + runtime) and calls the exports
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/export_host.o" "$tmp/libexport.a" \
+    "$tmp/extern_test.o" "$tmp/runtime.o" -o "$tmp/export_static"
+run_ok run-export-static "$tmp/export_static"
+[ "$(out_of run-export-static)" = "export lib OK" ] || die "export-static unexpected output: $(out_of run-export-static)"
+echo "ok: --emit-lib host call-through"
+
+# (c) --emit-dylib links runtime.c in and writes a shared library
+run_ok compile-export-dylib "$compiler" "$root/tests/e2e/export_lib.aegis" \
+    "$root/tests/e2e/extern_test.c" --emit-dylib "$tmp/libexport.so"
+[ -f "$tmp/libexport.so" ] || die "--emit-dylib did not write $tmp/libexport.so"
+
+# (d) a C host links the shared library and calls through it at load time
+"$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/export_host.o" -L"$tmp" -lexport \
+    -Wl,-rpath,"$tmp" -o "$tmp/export_dylib"
+run_ok run-export-dylib "$tmp/export_dylib"
+[ "$(out_of run-export-dylib)" = "export lib OK" ] || die "export-dylib unexpected output: $(out_of run-export-dylib)"
+echo "ok: --emit-dylib host call-through"
+
+# (e) negative: a non-scalar export param must NOT compile
+must_not_compile exportbad "$compiler" "$root/tests/e2e/exportbad.aegis" \
+    --emit-lib "$tmp/exportbad.a"
+
 # --- I1 widths: sized ints/floats + exact FFI boundary (uint32_t) ---
 
 "$CLANG" --target="$TRIPLE" -c "$root/tests/e2e/width_test.c" -o "$tmp/width_test.o"
@@ -679,4 +711,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

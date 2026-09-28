@@ -154,7 +154,7 @@ fn chunks_of(workspace: &std::path::Path, src: &str) -> Vec<String> {
         .collect()
 }
 
-const EOS_CHUNK: &str = "{\"schema\":1,\"item\":null}";
+const EOS_CHUNK: &str = "{\"schema\":2,\"item\":null}";
 
 // ---------------------------------------------------------------------------
 // live reports, clean EoS, session close

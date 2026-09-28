@@ -124,9 +124,28 @@ exercised by an e2e fixture linked against a real external library.
       single-invocation C source, object, `-L`+`-l` archive, `AEGIS_LIBRARY_PATH`,
       pure link mode) + e2e single-command/`-l`/env fixtures in both gates
       (`extern_single`, `extern_mixobj`, `extern_arch`, `extern_env`).
-- [ ] **I8 - Aegis as a callable C library.** `--emit-lib`/`--emit-dylib` exposing
+- [x] **I8 - Aegis as a callable C library.** `--emit-lib`/`--emit-dylib` exposing
       `export fn` entry points so C/Rust/Zig hosts embed Aegis — the reverse
       direction, and the natural host for the streaming daemon story.
+      — DONE: `export fn name(params) -> Ret { ... }` declares a host-callable
+      entry point whose external symbol is the Aegis name verbatim (no
+      `aegis_` mangling), restricted in v1 to the C-marshalable scalars
+      (`Int`, `Float`, `Bool`, `i8..u64`, `f32`, plus void); bodies may call
+      methods and `extern "C"` functions, but export fns are not yet callable
+      from Aegis code (no recursion across the boundary). `--emit-lib` writes a
+      static archive (`.lib`/`.a`) holding the Aegis object alone, so the host
+      supplies `main` and links `runtime.c`; `--emit-dylib` links the object with
+      `runtime.c` into a shared library (`.dll`/`.so`) and, on Windows, emits the
+      matching import library (`.dll` -> `<base>.lib` via `llvm-dlltool`, since lld
+      cannot link a raw DLL). Neither mode synthesizes a default `aegis_main`;
+      pass `--main` explicitly if the host wants a library entry point. Sources
+      may mix with object/C inputs for either mode, while `-l`/`-L` apply to
+      `--emit-exe`/`--emit-dylib` only (a static archive has no link step).
+      Gates: `tests/emit_lib.rs` (8 tests: usage errors, non-scalar/duplicate
+      rejection, archive contents + default name, static host call-through,
+      dylib + import-lib host call-through) + e2e `export_lib` (static and
+      dylib hosts printing `export lib OK`) and `exportbad` fixtures in both
+      gates. Wire schema bumped to 2 for the new `ExportFn` item variant.
 - Gate: the **SQLite milestone** — open a DB, create a table, insert rows, and read
       them back, all from Aegis with a single `--emit-exe` command and no
       hand-written C.
