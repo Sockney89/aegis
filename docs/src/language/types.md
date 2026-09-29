@@ -97,6 +97,39 @@ is rejected on non-out params and on method/export-fn params, a stray `out x`
 outside an extern call is rejected, out params cannot be aggregates
 (`out xs: List[Int]`), and an out variable cannot be read before its call.
 
+## C-string marshaling (I4)
+
+A `-> Str` extern return is a C `char*` that is at best transient — valid only
+until the callee's *next* call (`sqlite3_column_text` is invalidated by the next
+`step`/`column_*`; `sqlite3_errmsg` by the next sqlite3 call). The compiler
+copies it into an owned Aegis String the moment the call returns, and an
+`out msg: Str` readback is copied the same way:
+
+```aegis
+extern "C" fn sqlite3_column_text(stmt: Handle[Stmt], i: Int) -> Str
+extern "C" fn sqlite3_errmsg(db: Handle[Db]) -> Str
+
+let title = sqlite3_column_text(stmt, 0)   // snapshot, safe after the next call
+let err = sqlite3_errmsg(db)               // NULL from C reads back as ""
+```
+
+A NULL C string reads back as the empty string, so a getter that returns NULL
+when there is nothing to say composes (`if err == "" { ... }`) instead of
+crashing the string machinery. On the way out nothing changes: `Str` params
+still cross zero-copy, because Aegis strings are already NUL-terminated heap
+buffers. When a callee may *retain* the pointer past the call or scribble on
+the buffer, hand it a copy with the declared intrinsic:
+
+```aegis
+extern "C" fn aegis_str_cstr(s: Str) -> Str   // owned NUL-terminated copy
+```
+
+The two intrinsics `aegis_str_cstr` / `aegis_str_from_cstr` are the marshaling
+primitives; their own returns are already owned, so they are exempt from the
+automatic copy. Strings are heap buffers never freed individually, so each
+marshaled snapshot is one leak per crossing — identical to every other runtime
+string, and the price of making C's transient buffers durable.
+
 ## Sized numeric widths (I1)
 
 Beyond the i64 `Int` / f64 `Float` defaults, the compiler provides the sized

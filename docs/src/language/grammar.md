@@ -271,6 +271,11 @@ declared `out name: T` — `T*` on the C side: the callee writes a result into a
 slot Aegis allocates, and a call passes `out name` to claim it (see
 [Out params](../language/types.md#out-params-i3)).
 
+A `-> Str` return is a C `char*` that is at best transient - valid only until
+the callee's next call. Aegis copies it into an owned String the moment the
+call returns, and a NULL C string reads back as `""`; an `out msg: Str`
+readback is copied the same way (see [C-string marshaling](../language/types.md#c-string-marshaling-i4)).
+
 ### Opaque handles
 
 A C library that hands back a pointer it owns - a `FILE*`, a `sqlite3*`, a

@@ -1068,6 +1068,37 @@ char *aegis_str_cat(const char *a, const char *b) {
     return out;
 }
 
+/* I4 boundary marshaling, inbound: every `-> Str` extern result and every
+   out-Str slot readback is copied out of the C string (NULL -> ""). C can
+   hand back a transient buffer (sqlite3_column_text is only valid until the
+   next call on the statement), so the snapshot becomes a durable Aegis Str. */
+char *aegis_str_from_cstr(const char *c) {
+    if (c == NULL) {
+        c = "";
+    }
+    size_t n = strlen(c) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, c, n);
+    }
+    return out;
+}
+
+/* I4 outbound: a fresh NUL-terminated copy to pass a C callee that may keep
+   the pointer past the call or scribble on the buffer. Normal Str params are
+   otherwise passed zero-copy. */
+char *aegis_str_cstr(const char *s) {
+    if (s == NULL) {
+        s = "";
+    }
+    size_t n = strlen(s) + 1;
+    char *out = (char *)malloc(n);
+    if (out) {
+        memcpy(out, s, n);
+    }
+    return out;
+}
+
 /* L6 format-spec helpers. `prec >= 0` -> "%.*f", `prec < 0` -> "%g". */
 char *aegis_str_fmt_float(double v, int64_t prec) {
     char buf[64];

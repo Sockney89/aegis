@@ -161,6 +161,57 @@ fn codegen_rejects_unknown_struct_type() {
 }
 
 #[test]
+fn codegen_snapshots_extern_str_returns() {
+    // I4: a `-> Str` extern result is a C `char*` that is at best transient
+    // (only valid until the next call), so the compiler must route it through
+    // aegis_str_from_cstr and the out-Str readback through the same copy.
+    let src = "extern \"C\" fn c_make_msg(n: Int) -> Str\n\
+               extern \"C\" fn c_get_err(out msg: Str) -> Int\n\
+               extern \"C\" fn aegis_str_cstr(s: Str) -> Str\n\
+               struct Suite { }\n\
+               impl Suite {\n\
+                 fn run(self, n: Int) -> Int {\n\
+                   let a = c_make_msg(n)\n\
+                   let rc = c_get_err(out msg)\n\
+                   let owned = aegis_str_cstr(a)\n\
+                   if a == owned && rc == 0 && msg.length() > 0 { return 1 }\n\
+                   return 0\n\
+                 }\n\
+               }\n";
+    let dir = temp_dir();
+    let file = dir.join("cstr.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("cstr.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+    // the return snapshot and the out-Str readback both call the marshaler
+    let fn_text = &text[text.find("aegis_Suite_run").unwrap()..];
+    assert!(
+        fn_text.contains("call ptr @aegis_str_from_cstr"),
+        "extern Str returns/readbacks must be copied:\n{}",
+        fn_text
+    );
+    assert!(
+        fn_text.contains("call ptr @aegis_str_cstr"),
+        "declared aegis_str_cstr call missing:\n{}",
+        fn_text
+    );
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
+}
+
+#[test]
 fn codegen_compiles_map_operations() {
     let src = "struct M { scores: Map[String, Int] }\nimpl M {\n  fn probe(mut self) -> Int {\n    let mut m = {\"a\": 10, \"b\": 20}\n    m.insert(\"c\", 30)\n    let hit = m.contains(\"b\")\n    if hit && m.length() == 3 {\n      return m[\"c\"] + m[\"a\"]\n    }\n    return 99\n  }\n}\n";
     let dir = temp_dir();

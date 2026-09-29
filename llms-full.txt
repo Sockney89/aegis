@@ -521,6 +521,11 @@ declared `out name: T` — `T*` on the C side: the callee writes a result into a
 slot Aegis allocates, and a call passes `out name` to claim it (see
 [Out params](../language/types.md#out-params-i3)).
 
+A `-> Str` return is a C `char*` that is at best transient - valid only until
+the callee's next call. Aegis copies it into an owned String the moment the
+call returns, and a NULL C string reads back as `""`; an `out msg: Str`
+readback is copied the same way (see [C-string marshaling](../language/types.md#c-string-marshaling-i4)).
+
 ### Opaque handles
 
 A C library that hands back a pointer it owns - a `FILE*`, a `sqlite3*`, a
@@ -838,6 +843,39 @@ Rules enforced by the checker: a plain value cannot fill an out param, `out x`
 is rejected on non-out params and on method/export-fn params, a stray `out x`
 outside an extern call is rejected, out params cannot be aggregates
 (`out xs: List[Int]`), and an out variable cannot be read before its call.
+
+## C-string marshaling (I4)
+
+A `-> Str` extern return is a C `char*` that is at best transient — valid only
+until the callee's *next* call (`sqlite3_column_text` is invalidated by the next
+`step`/`column_*`; `sqlite3_errmsg` by the next sqlite3 call). The compiler
+copies it into an owned Aegis String the moment the call returns, and an
+`out msg: Str` readback is copied the same way:
+
+```aegis
+extern "C" fn sqlite3_column_text(stmt: Handle[Stmt], i: Int) -> Str
+extern "C" fn sqlite3_errmsg(db: Handle[Db]) -> Str
+
+let title = sqlite3_column_text(stmt, 0)   // snapshot, safe after the next call
+let err = sqlite3_errmsg(db)               // NULL from C reads back as ""
+```
+
+A NULL C string reads back as the empty string, so a getter that returns NULL
+when there is nothing to say composes (`if err == "" { ... }`) instead of
+crashing the string machinery. On the way out nothing changes: `Str` params
+still cross zero-copy, because Aegis strings are already NUL-terminated heap
+buffers. When a callee may *retain* the pointer past the call or scribble on
+the buffer, hand it a copy with the declared intrinsic:
+
+```aegis
+extern "C" fn aegis_str_cstr(s: Str) -> Str   // owned NUL-terminated copy
+```
+
+The two intrinsics `aegis_str_cstr` / `aegis_str_from_cstr` are the marshaling
+primitives; their own returns are already owned, so they are exempt from the
+automatic copy. Strings are heap buffers never freed individually, so each
+marshaled snapshot is one leak per crossing — identical to every other runtime
+string, and the price of making C's transient buffers durable.
 
 ## Sized numeric widths (I1)
 
@@ -2320,6 +2358,20 @@ ordinary store (out locals are mutable). The `is_ref: false` slot means the i64
 container path (`to_slot64`/`from_slot64`) applies if an out value is stored in
 a `List`, with no widening shim needed.
 
+## C-string marshaling (I4)
+
+The runtime already models a string as a NUL-terminated heap buffer (`i8*`),
+so the outbound half of the boundary is zero-copy: `Str` params hand C the
+pointer directly. Inbound, codegen wraps every `-> Str` extern result and every
+`out name: Str` readback: `load the raw char*`, `call aegis_str_from_cstr`
+(`strlen` + `malloc` + copy, NULL maps to the empty string), and use the copy
+as the Str value — storing it back into the out slot so the bound local reads
+the snapshot. The intrinsic declarations `aegis_str_cstr`/`aegis_str_from_cstr`
+are exempt from the wrap (`is_str_marshal_intrinsic`), so calling them never
+double-copies. Because strings are never freed (there is no string `free`
+path in the runtime), the snapshot is as durable as any other string produced
+by `aegis_str_cat` / `aegis_str_of_int`.
+
 # roadmap
 
 # Roadmap
@@ -2397,7 +2449,10 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 - **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`)
   — done: `out name: T` is `T*`, the call passes an address the callee writes and
   binds as a fresh local.
-- **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
+- **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`)
+  — done: `-> Str` extern results and out-Str readbacks are copied into owned
+  Aegis Strings (NULL C strings read back as `""`), so transient C buffers stay
+  valid as locals.
 - **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with

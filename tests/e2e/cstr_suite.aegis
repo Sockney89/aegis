@@ -1,0 +1,58 @@
+// I4: C-string marshaling. A `-> Str` extern return and an out-Str readback
+// are copied out of the C string into an owned Aegis String, so a transient
+// C buffer (sqlite3_column_text is only valid until the next call) becomes a
+// durable snapshot and a NULL C string reads back as "". aegis_str_cstr is
+// the outbound copy for a callee that may retain the buffer past the call.
+extern "C" fn c_make_msg(n: Int) -> Str
+extern "C" fn c_mutate_buf() -> Empty
+extern "C" fn c_maybe_null(flag: Int) -> Str
+extern "C" fn c_banner() -> Str
+extern "C" fn c_get_err(out msg: Str) -> Int
+extern "C" fn c_wipe_err() -> Empty
+extern "C" fn aegis_str_cstr(s: Str) -> Str
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let a = c_make_msg(7)
+        c_mutate_buf()
+        let b = c_make_msg(9)
+        if a != "msg-7" {
+            println("cstr failed: return snapshot was not copied ('" + a + "')")
+            return 1
+        }
+        if b != "msg-9" {
+            println("cstr failed: second return read '" + b + "'")
+            return 1
+        }
+
+        if c_maybe_null(0) != "" {
+            println("cstr failed: NULL C string did not read back as empty")
+            return 1
+        }
+        if c_maybe_null(1) != "present" {
+            println("cstr failed: non-null C string was misread")
+            return 1
+        }
+
+        let rc = c_get_err(out msg)
+        if rc != 0 {
+            println("cstr failed: err rc")
+            return 1
+        }
+        c_wipe_err()
+        if msg != "first error" {
+            println("cstr failed: out-Str slot was not copied ('" + msg + "')")
+            return 1
+        }
+
+        let owned = aegis_str_cstr(c_banner())
+        if owned != "static banner" {
+            println("cstr failed: aegis_str_cstr misread ('" + owned + "')")
+            return 1
+        }
+        println("cstr suite OK")
+        return 0
+    }
+}

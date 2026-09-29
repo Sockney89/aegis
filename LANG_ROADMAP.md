@@ -45,7 +45,8 @@ concurrency beyond the single cooperative event queue remains a non-goal for now
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
 opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
 gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
-see above. Opaque handles (I2) and out-params (I3) have landed; the rest is open.
+see above. Opaque handles (I2), out-params (I3), and C-string marshaling (I4)
+have landed; the rest is open.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -132,11 +133,33 @@ exercised by an e2e fixture linked against a real external library.
       formatter samples. Still open: `&` address-of of an *existing* local, and
       READing an out-bound variable inside the same statement as its call (the
       binding lands after the enclosing statement).
-- [ ] **I4 - C-string marshaling.** Automatic `Str` ↔ `char*` at the boundary:
+- [x] **I4 - C-string marshaling.** Automatic `Str` ↔ `char*` at the boundary:
       `aegis_str_cstr` (NUL-terminated copy on the way out) and
       `aegis_str_from_cstr` (scan + copy on the way in, declared `-> Str`), so
       `sqlite3_exec(db, sql, 0, 0, out errmsg)` needs no shim and `errmsg` reads
       back as an Aegis `Str`.
+      ✓ DONE (I4): every `-> Str` extern result and every out-Str readback is
+      snapped through `aegis_str_from_cstr` (vector `call` inserted by codegen
+      around the raw `char*`) into an owned Aegis String. This is the missing
+      ownership half of the boundary: a C `char*` is at best transient
+      (`sqlite3_column_text` is only valid until the next call on the
+      statement; `sqlite3_errmsg` is only valid until the next sqlite3 call),
+      and a copy is what makes it a durable local. A NULL C string reads back
+      as `""`, so `c_maybe_null(0) == ""` composes instead of crashing the
+      string len. On the way out nothing changes: normal `Str` params still
+      cross zero-copy (runtime strings are already NUL-terminated heap
+      buffers); `aegis_str_cstr` is the declared `-> Str` intrinsic for a
+      callee that may retain or scribble on the buffer past the call. The two
+      intrinsic symbols are excluded from the automatic return copy so calls
+      to them never double-marshal. Runtime strings are heap buffers that are
+      never individually freed, so the marshaled snapshots cost one leak per
+      crossing exactly like every other runtime string. 1 codegen unit test
+      (IR shows the `aegis_str_from_cstr` calls on return + out readback),
+      `cstr_suite.aegis` + `cstr_host.c` (snapshot survives buffer mutation,
+      NULL -> "", out-Str readback survives a buffer wipe, `aegis_str_cstr`
+      round trip), both e2e gates, and a clean formatter sample. With I2+I3
+      the sqlite surface is now reachable: `sqlite3_open(path, out db)`,
+      `sqlite3_prepare`/`step`/`bind`, and text columns via `-> Str`.
 - [ ] **I5 - Function-pointer params / callbacks.** Extern signatures may accept a C
       function pointer; an Aegis method or closure marshals to a `(i64 env, ...)`
       trampoline (reusing the L3 closure ABI). Enables `sqlite3_exec` row callbacks

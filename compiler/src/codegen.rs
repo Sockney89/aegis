@@ -5398,9 +5398,33 @@ block_terminated: false,
         let call = self.builder.build_call(fnv, &call_args, "extern_call")
             .map_err(|e| e.to_string())?;
 
-        // I3: bind each out local to its slot now that the callee has written
-        // through it. `is_ref: false` so a later `db = x` stores into the slot.
+        // I3+I4: bind each out local to its slot now that the callee has
+        // written through it, marshaling an out-Str readback into an owned
+        // copy (a C callee may leave a transient buffer address in the slot).
+        // `is_ref: false` so a later `db = x` stores into the slot.
         for (name, slot, rt) in out_slots {
+            if rt == RType::Str {
+                let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+                let raw = self
+                    .builder
+                    .build_load(ptr_ty, slot, "out.raw")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let from_cstr = self.ensure_function(
+                    "aegis_str_from_cstr",
+                    vec![ptr_ty.into()],
+                    Some(ptr_ty.into()),
+                )?;
+                let copied = self
+                    .builder
+                    .build_call(from_cstr, &[raw.into()], "out.str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                self.builder
+                    .build_store(slot, copied)
+                    .map_err(|e| e.to_string())?;
+            }
             self.define_var(&name, slot, rt, false);
         }
 
@@ -5415,6 +5439,24 @@ block_terminated: false,
             Some(rt) => {
                 // Get the return value
                 let v = call.try_as_basic_value().unwrap_basic();
+                // I4: a C `char*` return is at best transient - snapshot it
+                // into an owned Str. The marshal intrinsics already return
+                // owned copies, so they pass through untouched.
+                let v = if rt == RType::Str && !is_str_marshal_intrinsic(name) {
+                    let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+                    let from_cstr = self.ensure_function(
+                        "aegis_str_from_cstr",
+                        vec![ptr_ty.into()],
+                        Some(ptr_ty.into()),
+                    )?;
+                    self.builder
+                        .build_call(from_cstr, &[v.into()], "ret.str")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .unwrap_basic()
+                } else {
+                    v
+                };
                 Ok((v, rt))
             }
         }
@@ -7890,6 +7932,13 @@ fn event_name(e: &Expr) -> Option<String> {
         Expr::Ident(n) => Some(n.clone()),
         _ => None,
     }
+}
+
+/// I4: the runtime string-marshal intrinsics already return owned copies of
+/// the C string, so the automatic `-> Str` boundary copy must not re-wrap
+/// them (that would be a double copy).
+fn is_str_marshal_intrinsic(name: &str) -> bool {
+    name == "aegis_str_cstr" || name == "aegis_str_from_cstr"
 }
 
 fn builtin_impl_rt(name: &str) -> Option<RType> {
