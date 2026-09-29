@@ -583,6 +583,26 @@ The compiler allocates the slot, passes its address, and binds the callee's
 write as a fresh local for the following statements. Only scalar, `Str`, and
 `Handle[Tag]` out types are allowed, so the slot width is always known.
 
+An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
+argument must be a closure literal whose signature matches exactly:
+
+```
+extern "C" fn watch_path(interval_ms: Int, on_change: fn(Str) -> Int) -> Int
+
+let watcher = watch_path(250, |s: Str| 0)          // no capture
+let off = 1
+let board = drive_board(8, 8, |x: Int, y: Int, s: Int| off + s, 3)  // captures offset
+```
+
+Callback payloads are limited to C scalars and `Str`, and `Empty` return maps
+to `void`; containers, `Handle[Tag]`, and structs in callback signatures are
+rejected (the sqlite row-callback shape `fn(Handle[Void], Int, Str, Str)` needs
+`Handle`/`char**` payloads, slated with the struct-ABI work). Each closure
+argument is compiled to a real C-ABI thunk with the declared signature; the
+compiler registers the closure's captured env against the thunk, so the C side
+can invoke it later and the captures stay live (see
+[Callbacks](../internals/abi.md#callbacks-i5)).
+
 ## Calling Aegis from C (`export fn`)
 
 The other direction is `export fn`: a top-level function whose name becomes a
@@ -876,6 +896,60 @@ primitives; their own returns are already owned, so they are exempt from the
 automatic copy. Strings are heap buffers never freed individually, so each
 marshaled snapshot is one leak per crossing — identical to every other runtime
 string, and the price of making C's transient buffers durable.
+
+## Function-pointer callbacks (I5)
+
+An extern signature may declare a parameter of type `fn(...) -> R`, which is a
+C function pointer. Aegis closures marshal to a real `cdecl` thunk with the
+declared signature, so callback-holding C APIs are reachable directly:
+
+```aegis
+extern "C" fn watch_path(interval_ms: Int, on_change: fn(Str) -> Int) -> Int
+extern "C" fn drive_board(
+    cols: Int, rows: Int, cell: fn(Int, Int, Int) -> Int, ticks: Int) -> Int
+```
+
+Callback parameter and return types must be C-scalars (`Int`, `Float`, `Bool`,
+the I1 widths, `f32`; `Empty` return maps to `void`), or `Str`. `Str` callback
+params are C `char*` values the thunk snapshots into owned Aegis Strings
+(runtime `aegis_str_from_cstr`), so the closure sees a durable owned copy.
+Containers and `Handle[Tag]` are not yet allowed as callback payloads.
+
+A callback argument must be a closure literal, and its signature must match the
+declared `fn(...) -> R` exactly:
+
+```aegis
+// 0-finger closure: close over nothing
+let watcher = watch_path(250, |s: Str| 0)
+// captures a local; the env block rides in the registry, so later ticks see it
+let ticks = 0
+let done = drive_board(8, 8, |x: Int, y: Int, state: Int| ticks + state, 3)
+```
+
+(The motivating sqlite shape — `sqlite3_exec(db, sql, row_cb, arg, out err)`
+with `row_cb: fn(Handle[Void], Int, Str, Str) -> Int` — needs `Handle[` and
+`char**` callback payloads, which land with the struct-ABI work (I6); scalar
+and `Str` payloads already work.)
+
+Each call site that passes a closure generates a pair of functions: the closure
+`aegis.lambda.N` (its env block, slot 0 = fn pointer) and the C-facing thunk
+`aegis.cb.N` with the exact declared C signature. Before the extern call the
+codegen stores the env block in the callback registry keyed by the thunk's own
+code address (`aegis_registry_set`); the thunk looks it up again on entry
+(`aegis_registry_get`), pulls the closure fn pointer from env slot 0, converts
+the C arguments into i64 slots, calls the closure through the slot ABI, and
+converts the slot result back (a `void` thunk returns nothing). A thunk whose
+env is never unregistered keeps the captures alive for the whole program, so a
+callback may fire *after* its calling statement returns — `sqlite3_exec` row
+callbacks and UDFs invoked later are safe.
+
+At the callsite the compiled extern call passes the thunk's address where the
+signature declares the function pointer; the C side just sees a plain callback.
+Signatures are checked precisely — mismatches produce
+`callback param N of '...': closure signature ... does not match declared ...`,
+non-closure arguments are rejected (`needs a closure literal, got a value`),
+and non-scalar/Str callback signatures are rejected at the declaration
+(`C callback parameter types must be scalars ... or Str, got ...`).
 
 ## Sized numeric widths (I1)
 
@@ -2372,6 +2446,43 @@ double-copies. Because strings are never freed (there is no string `free`
 path in the runtime), the snapshot is as durable as any other string produced
 by `aegis_str_cat` / `aegis_str_of_int`.
 
+## Callbacks (I5)
+
+An extern signature declaring a param of type `fn(A, B) -> R` describes a C
+function pointer with that exact C signature (`void` when `R` is `Empty`; the
+cb signature only admits C-scalar and `Str` params — no containers, no
+`Handle[Tag]`). Codegen lowers each closure argument at an extern call site in
+two pieces:
+
+1. **The closure itself** (`aegis.lambda.N`) — the normal L3 slot-function
+   `i64 @aegis.lambda.N(i64 %env, i64 %a, ...)`, plus its env block whose slot 0
+   stores the fn pointer.
+2. **The thunk** (`aegis.cb.N`) — a real C-ABI function
+   `{ret_ty} @aegis.cb.N({c_param_ty} %0, ...)` whose body:
+   - looks its *own code address* up in the callback registry
+     (`call ptr @aegis_registry_get(ptr @aegis.cb.N)`) to recover the env;
+   - loads the closure fn pointer from env slot 0
+     (`call i64 @aegis_env_get(ptr %cb.env, i64 0)`);
+   - converts each C argument into an i64 slot (`cb_arg_to_slot` — bitcast for
+     Float/Bool/sized widths, no-op for Int, `aegis_str_from_cstr` + slot for
+     Str) and, when the slot fn returns a value, converts the slot result back
+     (`cb_slot_to_ret` — bitcast to the C return type);
+
+   then `inttoptr`s the slot fn to `i64(i64, i64, ...)` and calls it
+   indirectly, returning the marshaled result (a `void` thunk calls and `ret`s
+   nothing).
+
+The callsite that owns the closure records the pairing
+(`call void @aegis_registry_set(ptr @aegis.cb.N, ptr %cb.env)`) right before
+the extern call and passes the thunk address where C expects the callback. The
+registry is a fixed 256-slot runtime table (runtime.c, next to `aegis_env_set`),
+keyed by thunk address, and entries are never removed: an env block stays
+retrievable for the whole program, so the C side may invoke the callback after
+the calling statement has returned (e.g. a UDF or a callback that only fires
+during a later call), and the captures it closes over are still live. Per-call
+sites create fresh thunk+closure pairs, so a callback registered in a loop
+captures per-iteration state correctly.
+
 # roadmap
 
 # Roadmap
@@ -2453,7 +2564,10 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
   — done: `-> Str` extern results and out-Str readbacks are copied into owned
   Aegis Strings (NULL C strings read back as `""`), so transient C buffers stay
   valid as locals.
-- **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
+- **I5** function-pointer params: Aegis closures as C callbacks and UDFs — done:
+  a cb-signature param `fn(...) -> R` marshals each closure literal to a real
+  C-ABI thunk (`aegis.cb.N`) whose captured env is looked up in a program-lifetime
+  registry, so captures outlive the C call. Signatures are C-scalar/Str-only.
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).

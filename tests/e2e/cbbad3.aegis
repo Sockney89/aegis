@@ -1,0 +1,11 @@
+// I5 negative: callback signatures are C-scalar/Str-only (the trampoline has
+// no way to marshal a container across the C boundary).
+extern "C" fn cbad(f: fn(List[Int]) -> Int) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        return 0
+    }
+}

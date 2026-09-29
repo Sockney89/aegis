@@ -646,6 +646,37 @@ impl Analyzer {
                 );
             }
         }
+        // I5: a `fn(...) -> R` param is a C callback pointer. Only C-ABI
+        // scalar / Str shapes are marshaled by the generated trampoline.
+        for p in e.params.iter().filter(|p| !p.is_out) {
+            if let RType::Func(dp, dr) = RType::from_ast(&p.ty, &RType::Any) {
+                for it in &dp {
+                    if !is_abi_scalar(it) && *it != RType::Str {
+                        self.err(
+                            "type",
+                            format!(
+                                "callback param '{}': C callback parameter types must be scalars (Int, Float, Bool, i8..u64, f32) or Str, got {:?}",
+                                p.name, it
+                            ),
+                            e.line,
+                            e.col,
+                        );
+                    }
+                }
+                let dret = dr.as_ref();
+                if !is_abi_scalar(dret) && *dret != RType::Str && *dret != RType::Empty {
+                    self.err(
+                        "type",
+                        format!(
+                            "callback param '{}': C callback return must be a scalar, Str, or Empty, got {:?}",
+                            p.name, dret
+                        ),
+                        e.line,
+                        e.col,
+                    );
+                }
+            }
+        }
         let params: Vec<ParamInfo> = e
             .params
             .iter()
@@ -2680,6 +2711,39 @@ impl Analyzer {
                             i, fname
                         ),
                     ),
+                }
+            } else if let RType::Func(dp, dr) = &p.ty {
+                let _ = dr;
+                // I5: a C-callback param takes a closure literal whose
+                // signature must match the declared `fn(...) -> R`.
+                match a {
+                    Expr::Lambda(lam) => {
+                        if let Some(actual) = self.check_lambda(lam, scope, Some(dp)) {
+                            if !types_compatible(&p.ty, &actual) {
+                                self.err_at(
+                                    "type",
+                                    format!(
+                                        "callback param {} of '{}': closure signature {:?} does not match declared {:?}",
+                                        i, fname, actual, p.ty
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    other => {
+                        // A callback param only ever materializes from a
+                        // lambda literal — a first-class closure value has no
+                        // static thunk to hand to C (curried/method callbacks
+                        // are a later step).
+                        let _ = other;
+                        self.err_at(
+                            "type",
+                            format!(
+                                "callback param {} of '{}' needs a closure literal, got a value",
+                                i, fname
+                            ),
+                        );
+                    }
                 }
             } else {
                 if let Expr::Out(n) = a {

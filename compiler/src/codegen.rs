@@ -4378,6 +4378,270 @@ block_terminated: false,
         Ok((out, ret))
     }
 
+    /// I5: lower a closure literal bound to a C-callback parameter. The
+    /// closure's env block is registered against its generated C-ABI thunk
+    /// (`aegis.cb.N`), and the thunk's address is what C receives and calls.
+    fn lower_cb_arg(
+        &mut self,
+        name: &str,
+        idx: usize,
+        arg: &Expr,
+        cb_params: &[RType],
+        cb_ret: &RType,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let Expr::Lambda(lam) = arg else {
+            return Err(format!(
+                "codegen: '{}' callback param {} needs a closure literal",
+                name, idx
+            ));
+        };
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        let (cval, crt) = self.lower_lambda(lam, Some(cb_params))?;
+        if !matches!(&crt, RType::Func(_, _)) {
+            return Err("codegen: callback literal did not resolve to a closure".to_string());
+        }
+        let envp = cval.into_pointer_value();
+        let thunk = self.gen_cb_thunk(cb_params, cb_ret)?;
+        let reg_set = self.ensure_function(
+            "aegis_registry_set",
+            vec![ptr_ty.into(), ptr_ty.into()],
+            None,
+        )?;
+        self.builder
+            .build_call(
+                reg_set,
+                &[
+                    thunk.as_global_value().as_pointer_value().into(),
+                    envp.into(),
+                ],
+                "cb.reg",
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(thunk.as_global_value().as_pointer_value())
+    }
+
+    /// Generate the C-ABI trampoline for a callback. Its LLVM type is
+    /// `cb_ret(cb_params...)`; the body recovers the registered env block,
+    /// converts the C arguments into i64 slots, calls the slot-ABI closure
+    /// function (loaded from env slot 0), and marshals the slot result back
+    /// to the C return type.
+    fn gen_cb_thunk(
+        &mut self,
+        cb_params: &[RType],
+        cb_ret: &RType,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let state = self.save_fn_state();
+        let i64t = self.ctx.i64_type();
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+
+        self.closure_seq += 1;
+        let name = format!("aegis.cb.{}", self.closure_seq);
+        let mut sig: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+        for p in cb_params {
+            sig.push(self.basic_ty(p)?.into());
+        }
+        let ret_ty: BasicTypeEnum = match cb_ret {
+            RType::Empty => self.unit_ty.into(),
+            other => self.basic_ty(other)?,
+        };
+        let fn_ty = ret_ty.fn_type(&sig, false);
+        let fnv = self.module.add_function(&name, fn_ty, Some(Linkage::External));
+        self.begin_function(fnv);
+        self.closure_mode = true;
+        self.cur_ensures = None;
+
+        let reg_get = self.ensure_function(
+            "aegis_registry_get",
+            vec![ptr_ty.into()],
+            Some(ptr_ty.into()),
+        )?;
+        let envp = self
+            .builder
+            .build_call(
+                reg_get,
+                &[fnv.as_global_value().as_pointer_value().into()],
+                "cb.env",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_pointer_value();
+
+        let get = self.ensure_function(
+            "aegis_env_get",
+            vec![ptr_ty.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let fslot = self
+            .builder
+            .build_call(get, &[envp.into(), i64t.const_zero().into()], "cb.fn")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+        let env_i = self
+            .builder
+            .build_ptr_to_int(envp, i64t, "cb.envi")
+            .map_err(|e| e.to_string())?;
+        call_args.push(env_i.into());
+        for (j, t) in cb_params.iter().enumerate() {
+            let carg = fnv
+                .get_nth_param(j as u32)
+                .ok_or("codegen: callback param missing")?;
+            let slot = self.cb_arg_to_slot(carg, t)?;
+            call_args.push(slot.into());
+        }
+        let slot_sig = vec![i64t.into(); call_args.len()];
+        let slot_ty = i64t.fn_type(&slot_sig, false);
+        let fptr = self
+            .builder
+            .build_int_to_ptr(fslot, ptr_ty, "cb.fnp")
+            .map_err(|e| e.to_string())?;
+        let call = self
+            .builder
+            .build_indirect_call(slot_ty, fptr, &call_args, "cb.call")
+            .map_err(|e| e.to_string())?;
+
+        match cb_ret {
+            RType::Empty => {
+                self.builder.build_return(None).map_err(|e| e.to_string())?;
+            }
+            other => {
+                let slotv = call.try_as_basic_value().unwrap_basic();
+                let rv = self.cb_slot_to_ret(slotv, other)?;
+                self.builder
+                    .build_return(Some(&rv))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        self.block_terminated = true;
+        self.restore_fn_state(state);
+        Ok(fnv)
+    }
+
+/// Convert a C-ABI callback argument to its i64 slot encoding.
+    fn cb_arg_to_slot(
+        &mut self,
+        carg: BasicValueEnum<'ctx>,
+        t: &RType,
+    ) -> Result<IntValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        Ok(match t {
+            RType::Int | RType::U64 => carg.into_int_value(),
+            RType::I8 | RType::I16 | RType::I32 => self
+                .builder
+                .build_int_s_extend(carg.into_int_value(), i64t, "cb.sext")
+                .map_err(|e| e.to_string())?,
+            RType::U8 | RType::U16 | RType::U32 => self
+                .builder
+                .build_int_z_extend(carg.into_int_value(), i64t, "cb.zext")
+                .map_err(|e| e.to_string())?,
+            RType::Bool => self
+                .builder
+                .build_int_z_extend(carg.into_int_value(), i64t, "cb.bool")
+                .map_err(|e| e.to_string())?,
+            RType::F32 => {
+                let f64 = self
+                    .builder
+                    .build_float_ext(carg.into_float_value(), self.ctx.f64_type(), "cb.fpext")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_bit_cast(f64, i64t, "cb.bits")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value()
+            }
+            RType::Float => self
+                .builder
+                .build_bit_cast(carg.into_float_value(), i64t, "cb.bits")
+                .map_err(|e| e.to_string())?
+                .into_int_value(),
+            RType::Str => {
+                // Snapshot the transient C string into an owned Str so the
+                // closure may keep it after the callback returns.
+                let from_cstr = self.ensure_function(
+                    "aegis_str_from_cstr",
+                    vec![ptr_ty.clone().into()],
+                    Some(ptr_ty.clone().into()),
+                )?;
+                let owned = self
+                    .builder
+                    .build_call(from_cstr, &[carg.into()], "cb.str")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                self.builder
+                    .build_ptr_to_int(owned, i64t, "cb.strslot")
+                    .map_err(|e| e.to_string())?
+            }
+            other => {
+                return Err(format!(
+                    "codegen: unsupported C callback parameter type {:?}",
+                    other
+                ))
+            }
+        })
+    }
+
+    /// Convert the closure's i64 slot result to the C-ABI return type.
+    fn cb_slot_to_ret(
+        &mut self,
+        slotv: BasicValueEnum<'ctx>,
+        t: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        Ok(match t {
+            RType::Int | RType::U64 => slotv.into_int_value().into(),
+            RType::I8 | RType::U8 | RType::I16 | RType::U16 | RType::I32 | RType::U32 => {
+                let target = self.basic_ty(t)?.into_int_type();
+                let tr = self
+                    .builder
+                    .build_int_truncate(slotv.into_int_value(), target, "cb.trunc")
+                    .map_err(|e| e.to_string())?;
+                tr.into()
+            }
+            RType::Bool => {
+                let b = self
+                    .builder
+                    .build_int_truncate(slotv.into_int_value(), self.ctx.bool_type(), "cb.bool")
+                    .map_err(|e| e.to_string())?;
+                b.into()
+            }
+            RType::F32 => {
+                let f64 = self
+                    .builder
+                    .build_bit_cast(slotv.into_int_value(), self.ctx.f64_type(), "cb.f")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_float_trunc(f64.into_float_value(), self.ctx.f32_type(), "cb.fptrunc")
+                    .map_err(|e| e.to_string())?
+                    .into()
+            }
+            RType::Float => self
+                .builder
+                .build_bit_cast(slotv.into_int_value(), self.ctx.f64_type(), "cb.f")
+                .map_err(|e| e.to_string())?
+                .into(),
+            RType::Str => self
+                .builder
+                .build_int_to_ptr(
+                    slotv.into_int_value(),
+                    self.ctx.ptr_type(AddressSpace::default()),
+                    "cb.ptr",
+                )
+                .map_err(|e| e.to_string())?
+                .into(),
+            other => {
+                return Err(format!(
+                    "codegen: unsupported C callback return type {:?}",
+                    other
+                ))
+            }
+        })
+    }
+
     /// Lower a closure operand to its (env, fn ptr, Func type). Lambda
     /// literals get their untyped params inferred from `expected`.
     fn lower_closure_operand(
@@ -5349,6 +5613,16 @@ block_terminated: false,
                     "codegen: '{}' has no out param {} for 'out {}'",
                     name, i, name
                 ));
+            }
+            if let Some(p) = declared_params.get(i) {
+                if let RType::Func(dp, dr) = &p.ty {
+                    // I5: a C-callback param — marshal the closure literal to
+                    // a generated thunk and pass the thunk's function pointer.
+                    let thunk_ptr = self.lower_cb_arg(name, i, arg, dp, dr)?;
+                    call_args.push(thunk_ptr.into());
+                    arg_types.push(p.ty.clone());
+                    continue;
+                }
             }
             let (mut v, mut rt) = self.lower_expr(arg)?;
             // I1: coerce a numeric arg to the extern's declared C-ABI width

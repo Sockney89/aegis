@@ -2131,6 +2131,91 @@ export fn aegis_touch(x: u32) {
 }
 
 #[test]
+fn accepts_c_callback_params() {
+    // I5: an extern fn may declare a C function pointer (`fn(...) -> R`)
+    // param. A closure literal is checked against the declared signature.
+    let src = r#"
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+extern "C" fn cb_store(f: fn(Int) -> Int)
+extern "C" fn cb_f64(f: fn(Float, Float) -> Float, a: Float, b: Float) -> Float
+extern "C" fn cb_str(f: fn(Str) -> Int, s: Str) -> Int
+struct Suite { }
+impl Suite {
+    fn run(self) -> Int {
+        let k = 100
+        let a = cb_apply(|a, b: Int| a * k + b, 3, 4)
+        cb_store(|x: Int| x * 2)
+        let f = cb_f64(|x, y: Float| x * 10.0 + y, 3.0, 4.0)
+        let n = cb_str(|s: Str| s.length(), "hey")
+        return a + n
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn rejects_c_callback_signature_mismatch() {
+    let src = r#"
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+struct Suite { }
+impl Suite {
+    fn run(self) -> Int {
+        let a = cb_apply(|a: Int, b: Float| 1, 3, 4)
+        return a
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("does not match declared")),
+        "signature mismatch rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_lambda_c_callback_argument() {
+    let src = r#"
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+struct Suite { }
+impl Suite {
+    fn run(self) -> Int {
+        let g = |a: Int, b: Int| a + b
+        let r = cb_apply(g, 3, 4)
+        return r
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("needs a closure literal")),
+        "closure-value argument rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_scalar_c_callback_signature() {
+    let src = r#"
+extern "C" fn cbad(f: fn(List[Int]) -> Int) -> Int
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("C callback parameter types must be scalars")),
+        "container callback param rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_non_scalar_export_param() {
     let src = "export fn aegis_greet(name: String) -> Int {\n  return 1\n}\n";
     let diags = analyze(src);

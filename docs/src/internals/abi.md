@@ -94,3 +94,40 @@ are exempt from the wrap (`is_str_marshal_intrinsic`), so calling them never
 double-copies. Because strings are never freed (there is no string `free`
 path in the runtime), the snapshot is as durable as any other string produced
 by `aegis_str_cat` / `aegis_str_of_int`.
+
+## Callbacks (I5)
+
+An extern signature declaring a param of type `fn(A, B) -> R` describes a C
+function pointer with that exact C signature (`void` when `R` is `Empty`; the
+cb signature only admits C-scalar and `Str` params — no containers, no
+`Handle[Tag]`). Codegen lowers each closure argument at an extern call site in
+two pieces:
+
+1. **The closure itself** (`aegis.lambda.N`) — the normal L3 slot-function
+   `i64 @aegis.lambda.N(i64 %env, i64 %a, ...)`, plus its env block whose slot 0
+   stores the fn pointer.
+2. **The thunk** (`aegis.cb.N`) — a real C-ABI function
+   `{ret_ty} @aegis.cb.N({c_param_ty} %0, ...)` whose body:
+   - looks its *own code address* up in the callback registry
+     (`call ptr @aegis_registry_get(ptr @aegis.cb.N)`) to recover the env;
+   - loads the closure fn pointer from env slot 0
+     (`call i64 @aegis_env_get(ptr %cb.env, i64 0)`);
+   - converts each C argument into an i64 slot (`cb_arg_to_slot` — bitcast for
+     Float/Bool/sized widths, no-op for Int, `aegis_str_from_cstr` + slot for
+     Str) and, when the slot fn returns a value, converts the slot result back
+     (`cb_slot_to_ret` — bitcast to the C return type);
+
+   then `inttoptr`s the slot fn to `i64(i64, i64, ...)` and calls it
+   indirectly, returning the marshaled result (a `void` thunk calls and `ret`s
+   nothing).
+
+The callsite that owns the closure records the pairing
+(`call void @aegis_registry_set(ptr @aegis.cb.N, ptr %cb.env)`) right before
+the extern call and passes the thunk address where C expects the callback. The
+registry is a fixed 256-slot runtime table (runtime.c, next to `aegis_env_set`),
+keyed by thunk address, and entries are never removed: an env block stays
+retrievable for the whole program, so the C side may invoke the callback after
+the calling statement has returned (e.g. a UDF or a callback that only fires
+during a later call), and the captures it closes over are still live. Per-call
+sites create fresh thunk+closure pairs, so a callback registered in a loop
+captures per-iteration state correctly.

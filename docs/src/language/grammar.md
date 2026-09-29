@@ -333,6 +333,26 @@ The compiler allocates the slot, passes its address, and binds the callee's
 write as a fresh local for the following statements. Only scalar, `Str`, and
 `Handle[Tag]` out types are allowed, so the slot width is always known.
 
+An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
+argument must be a closure literal whose signature matches exactly:
+
+```
+extern "C" fn watch_path(interval_ms: Int, on_change: fn(Str) -> Int) -> Int
+
+let watcher = watch_path(250, |s: Str| 0)          // no capture
+let off = 1
+let board = drive_board(8, 8, |x: Int, y: Int, s: Int| off + s, 3)  // captures offset
+```
+
+Callback payloads are limited to C scalars and `Str`, and `Empty` return maps
+to `void`; containers, `Handle[Tag]`, and structs in callback signatures are
+rejected (the sqlite row-callback shape `fn(Handle[Void], Int, Str, Str)` needs
+`Handle`/`char**` payloads, slated with the struct-ABI work). Each closure
+argument is compiled to a real C-ABI thunk with the declared signature; the
+compiler registers the closure's captured env against the thunk, so the C side
+can invoke it later and the captures stay live (see
+[Callbacks](../internals/abi.md#callbacks-i5)).
+
 ## Calling Aegis from C (`export fn`)
 
 The other direction is `export fn`: a top-level function whose name becomes a

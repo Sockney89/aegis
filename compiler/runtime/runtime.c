@@ -301,6 +301,46 @@ void aegis_env_set(int64_t *env, int64_t i, int64_t v) {
     e->slots[i] = v;
 }
 
+/* ------------------------------------------------------------------ */
+/* I5: stable callback registry.                                       */
+/*                                                                    */
+/* An extern "C" fn may take a C function pointer. Aegis closures are  */
+/* marshaled to a generated C-ABI thunk (aegis.cb.N) which recovers    */
+/* its closure env from this table, keyed by the thunk's own address.  */
+/* Registered envs are never released, so captures safely outlive the  */
+/* C call (sqlite3 stores the callback and fires it later).            */
+/* ------------------------------------------------------------------ */
+
+#define AEGIS_REGISTRY_MAX 256
+
+static void *aegis_registry_keys[AEGIS_REGISTRY_MAX];
+static int64_t *aegis_registry_envs[AEGIS_REGISTRY_MAX];
+static int aegis_registry_count = 0;
+
+void aegis_registry_set(void *thunk, int64_t *env) {
+    for (int i = 0; i < aegis_registry_count; i++) {
+        if (aegis_registry_keys[i] == thunk) {
+            aegis_registry_envs[i] = env;
+            return;
+        }
+    }
+    if (aegis_registry_count >= AEGIS_REGISTRY_MAX) {
+        fprintf(stderr, "AEGIS CALLBACK REGISTRY FULL\n");
+        abort();
+    }
+    aegis_registry_keys[aegis_registry_count] = thunk;
+    aegis_registry_envs[aegis_registry_count] = env;
+    aegis_registry_count++;
+}
+
+int64_t *aegis_registry_get(void *thunk) {
+    for (int i = 0; i < aegis_registry_count; i++) {
+        if (aegis_registry_keys[i] == thunk)
+            return aegis_registry_envs[i];
+    }
+    return NULL;
+}
+
 typedef int64_t (*aegis_call1_fn)(int64_t env, int64_t a);
 typedef int64_t (*aegis_call2_fn)(int64_t env, int64_t a, int64_t b);
 

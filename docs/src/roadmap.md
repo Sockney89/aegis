@@ -77,7 +77,10 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
   — done: `-> Str` extern results and out-Str readbacks are copied into owned
   Aegis Strings (NULL C strings read back as `""`), so transient C buffers stay
   valid as locals.
-- **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
+- **I5** function-pointer params: Aegis closures as C callbacks and UDFs — done:
+  a cb-signature param `fn(...) -> R` marshals each closure literal to a real
+  C-ABI thunk (`aegis.cb.N`) whose captured env is looked up in a program-lifetime
+  registry, so captures outlive the C call. Signatures are C-scalar/Str-only.
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).

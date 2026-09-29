@@ -1,0 +1,12 @@
+// I5 negative: a closure arg whose signature does not match the declared
+// callback type is rejected.
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let r = cb_apply(|a: Int, b: Float| 1, 3, 4)
+        return r
+    }
+}

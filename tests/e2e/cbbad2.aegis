@@ -1,0 +1,13 @@
+// I5 negative: a callback param takes a lambda literal. A first-class closure
+// value has no static thunk to hand to C (curried/method callbacks later).
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let g = |a: Int, b: Int| a + b
+        let r = cb_apply(g, 3, 4)
+        return r
+    }
+}

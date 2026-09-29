@@ -1,0 +1,71 @@
+// I5: an extern "C" fn may take a C function pointer. Aegis closures marshal
+// to a generated C-ABI thunk (aegis.cb.N). A stable registry keys each thunk
+// to its closure env, so captured blocks safely outlive the C call.
+extern "C" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+extern "C" fn cb_sum3(f: fn(Int) -> Int) -> Int
+extern "C" fn cb_store(f: fn(Int) -> Int)
+extern "C" fn cb_fire(x: Int) -> Int
+extern "C" fn cb_f64(f: fn(Float, Float) -> Float, a: Float, b: Float) -> Float
+extern "C" fn cb_str_cb(f: fn(Str) -> Int, s: Str) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        // zero-capture closure against the declared fn(Int, Int) -> Int
+        let a = cb_apply(|a, b: Int| a * 10 + b, 3, 4)
+        if a != 34 {
+            println("cb failed: zero-capture apply got " + str(a))
+            return 1
+        }
+
+        // capturing closure: k rides along in the closure env
+        let k = 100
+        let b = cb_apply(|a, b: Int| a * k + b, 3, 4)
+        if b != 304 {
+            println("cb failed: capturing apply got " + str(b))
+            return 1
+        }
+
+        // the same env is reused across several C invocations
+        let m = 10
+        let total = cb_sum3(|x: Int| x * m)
+        if total != 60 {
+            println("cb failed: cb_sum3 got " + str(total))
+            return 1
+        }
+
+        // C keeps the callback registered and fires it later; the captured
+        // env must still hold k2 at cb_fire time
+        let k2 = 3
+        cb_store(|x: Int| x * k2)
+        let c = cb_fire(14)
+        if c != 42 {
+            println("cb failed: cb_fire got " + str(c))
+            return 1
+        }
+        let d = cb_fire(7)
+        if d != 21 {
+            println("cb failed: cb_fire again got " + str(d))
+            return 1
+        }
+
+        // unannotated lambda params are inferred from the declared callback
+        let e = cb_f64(|x, y: Float| x * 10.0 + y, 3.0, 4.0)
+        if e != 34.0 {
+            println("cb failed: f64 apply got " + str(e))
+            return 1
+        }
+
+        // a Str callback param is snapped into an owned string the closure
+        // may read (the C string is only valid for the duration of the call)
+        let n = cb_str_cb(|s: Str| s.length(), "hello")
+        if n != 5 {
+            println("cb failed: str cb got " + str(n))
+            return 1
+        }
+
+        println("cb suite OK")
+        return 0
+    }
+}

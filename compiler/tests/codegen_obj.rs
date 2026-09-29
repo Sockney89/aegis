@@ -212,6 +212,92 @@ fn codegen_snapshots_extern_str_returns() {
 }
 
 #[test]
+fn codegen_snapshots_extern_c_callback_thunks() {
+    // I5: an extern C callback param marshals each closure literal to a
+    // generated C-ABI thunk (`aegis.cb.N`), registers its env against the
+    // thunk, and the thunk recovers the env + fn from the registry on call.
+    let src = "extern \"C\" fn cb_apply(f: fn(Int, Int) -> Int, a: Int, b: Int) -> Int\n\
+               extern \"C\" fn cb_f64(f: fn(Float) -> Float, x: Float) -> Float\n\
+               extern \"C\" fn cb_str_cb(f: fn(Str) -> Int, s: Str) -> Int\n\
+               struct Suite { }\n\
+               impl Suite {\n\
+                 fn run(self) -> Int {\n\
+                   let k = 100\n\
+                   let a = cb_apply(|a, b: Int| a * k + b, 3, 4)\n\
+                   let f = cb_f64(|x: Float| x * 2.0, 3.0)\n\
+                   let n = cb_str_cb(|s: Str| s.length(), \"hey\")\n\
+                   return a + n\n\
+                 }\n\
+               }\n";
+    let dir = temp_dir();
+    let file = dir.join("cbcall.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("cbcall.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--main")
+        .arg("Suite::run")
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+    // closure slots + thunks generated per callback site (definitions only)
+    assert_eq!(
+        text.matches("define i64 @aegis.lambda.").count(),
+        3,
+        "three closures:\n{}",
+        text
+    );
+    assert_eq!(
+        text.matches("call ptr @aegis_registry_get(ptr @aegis.cb.").count(),
+        3,
+        "three thunks, each self-identifying in the registry:\n{}",
+        text
+    );
+    // each callback registers its env and passes the thunk address to C
+    let fn_text = &text[text.find("aegis_Suite_run").unwrap()..];
+    assert_eq!(
+        fn_text.matches("call void @aegis_registry_set(").count(),
+        3,
+        "one registry_set per callback:\n{}",
+        fn_text
+    );
+    // the thunk body recovers env + fn ptr via the registry
+    let cb_text = &text[text.find("define i64 @aegis.cb.").unwrap()..];
+    assert!(
+        cb_text.contains("call ptr @aegis_registry_get(ptr @aegis.cb."),
+        "thunk looks up its env in the registry:\n{}",
+        cb_text
+    );
+    assert!(
+        cb_text.contains("call i64 @aegis_env_get(ptr %cb.env, i64 0)"),
+        "thunk loads the closure fn ptr from env slot 0:\n{}",
+        cb_text
+    );
+    // float slot bitcast + Str snapshot (owned copy for the closure)
+    let fcb_text = &text[text.find("define double @aegis.cb.").unwrap()..];
+    assert!(
+        fcb_text.contains("bitcast double %0 to i64"),
+        "float slot marshaling:\n{}",
+        fcb_text
+    );
+    assert!(
+        text.contains("call ptr @aegis_str_from_cstr(ptr %0)"),
+        "Str callback param snapshotted:\n{}",
+        text
+    );
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
+}
+
+#[test]
 fn codegen_compiles_map_operations() {
     let src = "struct M { scores: Map[String, Int] }\nimpl M {\n  fn probe(mut self) -> Int {\n    let mut m = {\"a\": 10, \"b\": 20}\n    m.insert(\"c\", 30)\n    let hit = m.contains(\"b\")\n    if hit && m.length() == 3 {\n      return m[\"c\"] + m[\"a\"]\n    }\n    return 99\n  }\n}\n";
     let dir = temp_dir();

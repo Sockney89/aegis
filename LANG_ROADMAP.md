@@ -45,8 +45,8 @@ concurrency beyond the single cooperative event queue remains a non-goal for now
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
 opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
 gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
-see above. Opaque handles (I2), out-params (I3), and C-string marshaling (I4)
-have landed; the rest is open.
+see above. Opaque handles (I2), out-params (I3), C-string marshaling (I4),
+and function-pointer callbacks (I5) have landed; the rest is open.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -160,11 +160,30 @@ exercised by an e2e fixture linked against a real external library.
       round trip), both e2e gates, and a clean formatter sample. With I2+I3
       the sqlite surface is now reachable: `sqlite3_open(path, out db)`,
       `sqlite3_prepare`/`step`/`bind`, and text columns via `-> Str`.
-- [ ] **I5 - Function-pointer params / callbacks.** Extern signatures may accept a C
+- [x] **I5 - Function-pointer params / callbacks.** Extern signatures may accept a C
       function pointer; an Aegis method or closure marshals to a `(i64 env, ...)`
       trampoline (reusing the L3 closure ABI). Enables `sqlite3_exec` row callbacks
       and `sqlite3_create_function` UDFs, with a stable registry so captured env
       blocks outlive the C call.
+      ✓ DONE (I5): cb-signature params/ret must be C-scalars (Int/Float/Bool/
+      i8..u64/f32, ret also Empty -> void) or Str (snapshotted via
+      `aegis_str_from_cstr` inside the thunk); callback args are closure literals
+      only, type-checked against the declared `fn(...) -> R`. Each call site
+      generates `@aegis.lambda.N` (the closure) + `@aegis.cb.N` (a real C-ABI
+      thunk with the declared signature), does `aegis_registry_set(thunk, env)`,
+      and passes the thunk address. The thunk recovers the env from the registry
+      by its own address (static table, 256 slots), reads the closure fn from env
+      slot 0, converts C args to i64 slots, indirect-calls the closure, and
+      converts the slot result back (Empty -> void). Captured env blocks stay
+      registered for the whole program, so a callback may fire after its call
+      returns (`cb_store`/`cb_fire` in the suite). Signatures must match exactly
+      (precise diagnostic), non-lambda cb args and non-scalar signatures are
+      rejected. 4 semantic unit tests + 1 codegen IR snapshot test,
+      `cb_suite.aegis` + `cb_host.c` (zero-capture, capturing, env reuse,
+      fire-after-store, Float, Str param), `cbbad/-2/-3.aegis` negatives, both e2e
+      gates, and a clean formatter sample. Still open: methods/curried closures as
+      callbacks, Handle/container cb params, and `char**` row-callback data
+      (slated with I6).
 - [ ] **I6 - Struct ABI (`#[repr(C)]` equivalent).** Extern structs with explicit
       field layout, passed by value or pointer; needed for `struct stat`, win32
       structs, and system headers generally.
