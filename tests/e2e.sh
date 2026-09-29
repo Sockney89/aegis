@@ -509,6 +509,18 @@ echo "ok: opaque handle round trip"
 # a handle is opaque: no field read through it
 must_not_compile handlebad "$root/tests/e2e/handlebad.aegis" --emit-obj "$tmp/handlebad.o"
 
+# I3: out params - `out name: T` is `T*`; the compiler allocates a slot,
+# passes its address, and binds the callee's write as a fresh local
+run_ok compile-out "$compiler" "$root/tests/e2e/out_suite.aegis" \
+    "$root/tests/e2e/out_host.c" --main Suite::run --emit-exe "$tmp/out_suite"
+run_ok run-out "$tmp/out_suite"
+[ "$(out_of run-out)" = "ok: out Str write-back is boom
+out suite OK" ] || die "out-suite unexpected output: $(out_of run-out)"
+echo "ok: out params round trip"
+
+# an out param cannot be filled by an ordinary value
+must_not_compile outbad "$root/tests/e2e/outbad.aegis" --emit-obj "$tmp/outbad.o"
+
 # I7: -L/-l resolve a static archive at the final link
 libhelper="$tmp/libhelper.a"
 "$AR" rcs "$libhelper" "$tmp/extern_test.o"
@@ -724,4 +736,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

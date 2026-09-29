@@ -654,15 +654,26 @@ impl Parser {
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
         let is_mut = self.advance_if(&TokenKind::Mut);
+        // I3: `out name: T` — only meaningful on extern params, validated in
+        // semantic. Context-sensitive: `out` followed by an ident is the
+        // marker, so a param *named* `out` (`out: Int`) still parses.
+        let is_out = matches!(self.peek_kind(), TokenKind::Ident(w) if w == "out")
+            && matches!(
+                self.tokens[(self.pos + 1).min(self.tokens.len() - 1)].kind,
+                TokenKind::Ident(_)
+            );
+        if is_out {
+            self.advance();
+        }
         let _t = self.peek().clone();
         let name = self.expect_ident("parameter name")?;
         if name == "self" && !self.check(&TokenKind::Colon) {
             // implicit self receiver, type is the impl target
-            return Ok(Param { name, ty: Type::Named("Self".to_string()), is_mut });
+            return Ok(Param { name, ty: Type::Named("Self".to_string()), is_mut, is_out });
         }
         self.expect(&TokenKind::Colon)?;
         let ty = self.parse_type()?;
-        Ok(Param { name, ty, is_mut })
+        Ok(Param { name, ty, is_mut, is_out })
     }
 
     fn parse_type(&mut self) -> Result<Type, ParseError> {
@@ -1265,6 +1276,7 @@ impl Parser {
                     name: pname,
                     ty: pty.unwrap_or(Type::Named("Any".to_string())),
                     is_mut: false,
+                    is_out: false,
                 });
                 if !self.advance_if(&TokenKind::Comma) {
                     break;
@@ -1512,6 +1524,18 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                // I3: `out name` — a call-site out argument. Context-sensitive:
+                // an ident `out` directly followed by an ident is the marker
+                // (`return out`, `out = x`, `out.method()` all stay idents).
+                if name == "out"
+                    && matches!(
+                        self.tokens[(self.pos).min(self.tokens.len() - 1)].kind,
+                        TokenKind::Ident(_)
+                    )
+                {
+                    let n = self.expect_ident("variable name after 'out'")?;
+                    return Ok(Expr::Out(n));
+                }
                 // L5b: `spawn Name { ... }` creates an independent actor
                 // instance and evaluates to its actor handle.
                 if name == "spawn" && !self.suppress_struct_init {

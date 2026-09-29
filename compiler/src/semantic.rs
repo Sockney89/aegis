@@ -323,6 +323,8 @@ pub struct ParamInfo {
     pub name: String,
     pub ty: RType,
     pub is_mut: bool,
+    /// I3: `out` parameter — the C callee writes through it (`T*`).
+    pub is_out: bool,
 }
 
 /// L4a: a declared trait. Methods keep their raw signature AST so a generic
@@ -395,6 +397,11 @@ pub struct Analyzer {
     /// `Func` return type can be inferred (e.g. a curried closure returning a
     /// closure). None when not inferring.
     inferred_lambda_ret: Option<RType>,
+    /// I3: out-arg bindings collected while checking a statement's
+    /// expressions; drained into the statement's scope at the end of
+    /// `check_stmt` so `sqlite3_open(path, out db)` makes `db` visible to the
+    /// following statements.
+    out_bindings: Vec<(String, RType)>,
 }
 
 #[derive(Debug, Clone)]
@@ -453,6 +460,7 @@ impl Analyzer {
             cur_node: None,
             cur_target: RType::Any,
             inferred_lambda_ret: None,
+            out_bindings: Vec::new(),
         }
     }
 
@@ -619,6 +627,25 @@ impl Analyzer {
     }
 
     fn collect_extern_fn(&mut self, e: &ExternFnDef) {
+        // I3: `out` params must be written by a C callee through a slot of a
+        // width-matched scalar, a Str, or a handle — the types whose codegen
+        // slot has a known size.
+        for p in e.params.iter().filter(|p| p.is_out) {
+            let rt = RType::from_ast(&p.ty, &RType::Any);
+            let ok = matches!(rt, RType::Handle(_) | RType::Str)
+                || (is_abi_scalar(&rt) && rt != RType::Empty);
+            if !ok {
+                self.err(
+                    "type",
+                    format!(
+                        "out param '{}' must be a scalar, Str, or a Handle tag, got {:?}",
+                        p.name, rt
+                    ),
+                    e.line,
+                    e.col,
+                );
+            }
+        }
         let params: Vec<ParamInfo> = e
             .params
             .iter()
@@ -626,6 +653,7 @@ impl Analyzer {
                 name: p.name.clone(),
                 ty: RType::from_ast(&p.ty, &RType::Any),
                 is_mut: p.is_mut,
+                is_out: p.is_out,
             })
             .collect();
         let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
@@ -646,6 +674,19 @@ impl Analyzer {
     /// host links against. Params and returns are restricted to scalar types
     /// with a defined C ABI; strings, aggregates and results are deferred.
     fn collect_export_fn(&mut self, e: &ExportFnDef) {
+        for p in &e.params {
+            if p.is_out {
+                self.err(
+                    "type",
+                    format!(
+                        "export fn '{}' param '{}' cannot be an out param (export ABI is scalar-only)",
+                        e.name, p.name
+                    ),
+                    e.line,
+                    e.col,
+                );
+            }
+        }
         let params: Vec<ParamInfo> = e
             .params
             .iter()
@@ -653,6 +694,7 @@ impl Analyzer {
                 name: p.name.clone(),
                 ty: RType::from_ast(&p.ty, &RType::Any),
                 is_mut: p.is_mut,
+                is_out: p.is_out,
             })
             .collect();
         let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
@@ -796,10 +838,24 @@ impl Analyzer {
                 let params: Vec<ParamInfo> = m
                     .params
                     .iter()
-                    .map(|p| ParamInfo {
-                        name: p.name.clone(),
-                        ty: RType::from_ast(&p.ty, &target_ty),
-                        is_mut: p.is_mut,
+                    .map(|p| {
+                        if p.is_out {
+                            self.err(
+                                "type",
+                                format!(
+                                    "method param '{}' cannot be an out param (only extern fns take out params)",
+                                    p.name
+                                ),
+                                m.line,
+                                m.col,
+                            );
+                        }
+                        ParamInfo {
+                            name: p.name.clone(),
+                            ty: RType::from_ast(&p.ty, &target_ty),
+                            is_mut: p.is_mut,
+                            is_out: false,
+                        }
                     })
                     .collect();
                 MethodInfo {
@@ -1682,6 +1738,13 @@ impl Analyzer {
             }
             Stmt::Break | Stmt::Continue | Stmt::Transition(_) => {}
         }
+        // I3: an extern call in this statement claimed fresh locals via `out`
+        // args. Bind them now so the enclosing block's *following* statements
+        // can use them (a call nested in a condition/expression binds after
+        // the surrounding statement, which is the documented surface).
+        for (name, ty) in self.out_bindings.drain(..) {
+            scope.push(name, ty, true);
+        }
     }
 
     /// L7: type-check an enum match arm pattern `Shape::Variant(binds)` (or a
@@ -2009,6 +2072,13 @@ impl Analyzer {
             Expr::None => RType::Option(Box::new(RType::Any)),
             // I2: untyped until it reaches a handle-typed context.
             Expr::Null => RType::Handle(NULL_TAG.to_string()),
+            Expr::Out(_) => {
+                self.err_at(
+                    "type",
+                    "out marks an extern out argument; it is only valid directly inside an extern call",
+                );
+                RType::Any
+            }
             Expr::Unary(op, e) => {
                 let t = self.check_expr_inner(e, scope)?;
                 match (op, &t) {
@@ -2260,11 +2330,10 @@ impl Analyzer {
                     if let Expr::Ident(name) = callee.as_ref() {
                         // Check if it's an extern function
                         if let Some(extern_fn) = self.extern_fns.get(name) {
-                            let param_types: Vec<RType> = extern_fn.params.iter()
-                                .map(|p| p.ty.clone())
-                                .collect();
+                            let fname = extern_fn.name.clone();
+                            let params = extern_fn.params.clone();
                             let ret_ty = extern_fn.ret_ty.clone();
-                            self.check_args(args, &param_types, scope);
+                            self.check_extern_call(&fname, &params, args, scope);
                             ty = ret_ty.unwrap_or(RType::Empty);
                         } else {
                             match scope.lookup(name) {
@@ -2563,6 +2632,81 @@ impl Analyzer {
                             "type",
                             format!("closure argument {}: expected {:?}, got {:?}", i, p, at),
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    /// I3: check a call to an `extern "C"` fn. Out params (declared `out x: T`)
+    /// demand an `out name` argument; the compiler allocates a slot of type T,
+    /// passes its address, and binds `name` (a fresh local) for the following
+    /// statements. Regular params are checked exactly like `check_args`.
+    fn check_extern_call(
+        &mut self,
+        fname: &str,
+        params: &[ParamInfo],
+        args: &[Expr],
+        scope: &Scope,
+    ) {
+        if args.len() != params.len() {
+            self.err_at(
+                "type",
+                format!(
+                    "extern fn '{}': arity mismatch (expected {}, got {})",
+                    fname,
+                    params.len(),
+                    args.len()
+                ),
+            );
+            return;
+        }
+        for (i, (a, p)) in args.iter().zip(params.iter()).enumerate() {
+            if p.is_out {
+                match a {
+                    Expr::Out(n) => {
+                        if scope.lookup(n).is_some() {
+                            self.err_at(
+                                "name",
+                                format!("out '{}' is already bound in this scope", n),
+                            );
+                        }
+                        self.out_bindings.push((n.clone(), p.ty.clone()));
+                    }
+                    _ => self.err_at(
+                        "type",
+                        format!(
+                            "out param {} of '{}' needs an 'out name' argument, got a value",
+                            i, fname
+                        ),
+                    ),
+                }
+            } else {
+                if let Expr::Out(n) = a {
+                    self.err_at(
+                        "type",
+                        format!(
+                            "param {} of '{}' is not an out param; 'out {}' is invalid there",
+                            i, fname, n
+                        ),
+                    );
+                } else {
+                    match a {
+                        Expr::Lambda(lam) => {
+                            let _ = self.check_lambda(lam, scope, Some(&[p.ty.clone()]));
+                        }
+                        other => {
+                            let at = self.check_expr_inner(other, scope).unwrap_or(RType::Any);
+                            if !types_compatible(&p.ty, &at) {
+                                self.err_at(
+                                    "type",
+                                    format!(
+                                        "closure argument {}: expected {:?}, got {:?}",
+                                        i, p.ty, at
+                                    ),
+                                );
+                            }
+                        }
                     }
                 }
             }

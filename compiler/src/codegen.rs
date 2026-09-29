@@ -168,6 +168,14 @@ struct LoopCtx<'ctx> {
     break_block: BasicBlock<'ctx>,
 }
 
+/// I3: a declared extern param plus whether the C callee writes through it
+/// (`out name: T` lowers to `T*`, i.e. a pointer to a slot we allocate).
+#[derive(Clone)]
+struct ExternParam {
+    ty: RType,
+    is_out: bool,
+}
+
 /// Snapshot of the per-function `Backend` state. Closure function bodies are
 /// generated in the middle of lowering the enclosing function, so the outer
 /// state is saved here and restored afterwards.
@@ -208,8 +216,9 @@ struct Backend<'ctx, 'p> {
     extern_fn_fns: HashMap<String, FunctionValue<'ctx>>,
     extern_fn_returns: HashMap<String, Option<RType>>,
     // I1: declared extern param types, so call args are coerced to the exact
-    // C-ABI width (e.g. passing a literal to a `u32` parameter).
-    extern_fn_params: HashMap<String, Vec<RType>>,
+    // C-ABI width (e.g. passing a literal to a `u32` parameter). I3: records
+    // out-ness so `out name: T` passes a `T*` slot instead of a value.
+    extern_fn_params: HashMap<String, Vec<ExternParam>>,
     // I8: `export fn` name -> function (exact C symbol name, scalar ABI).
     export_fn_fns: HashMap<String, FunctionValue<'ctx>>,
     export_fn_params: HashMap<String, Vec<RType>>,
@@ -677,6 +686,12 @@ block_terminated: false,
             let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
             for p in &info.params {
                 let rt = &p.ty;
+                if p.is_out {
+                    // I3: `out name: T` — the C callee writes through a `T*`
+                    // slot; the address is just a pointer.
+                    param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                    continue;
+                }
                 match rt {
                     RType::List(_) => {
                         param_tys.push(self.ctx.i64_type().into());
@@ -698,8 +713,13 @@ block_terminated: false,
             let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
             self.extern_fn_fns.insert(name.clone(), fnv);
             self.extern_fn_returns.insert(name.clone(), info.ret_ty.clone());
-            self.extern_fn_params
-                .insert(name.clone(), info.params.iter().map(|p| p.ty.clone()).collect());
+            self.extern_fn_params.insert(
+                name.clone(),
+                info.params
+                    .iter()
+                    .map(|p| ExternParam { ty: p.ty.clone(), is_out: p.is_out })
+                    .collect(),
+            );
         }
         Ok(())
     }
@@ -4692,6 +4712,11 @@ block_terminated: false,
                 let p = self.ctx.ptr_type(AddressSpace::default()).const_null();
                 Ok((p.into(), RType::Handle(NULL_TAG.to_string())))
             }
+            // I3: handled by lower_extern_call (alloca + store + bind).
+            Expr::Out(n) => Err(format!(
+                "codegen: 'out {}' must be a direct argument of an extern call",
+                n
+            )),
             Expr::Interp(parts) => {
                 let mut cur: Option<BasicValueEnum<'ctx>> = None;
                 for part in parts {
@@ -5299,16 +5324,40 @@ block_terminated: false,
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
         let mut arg_types: Vec<RType> = Vec::new();
         let declared_params = self.extern_fn_params.get(name).cloned().unwrap_or_default();
+        let mut out_slots: Vec<(String, PointerValue<'ctx>, RType)> = Vec::new();
 
         for (i, arg) in args.iter().enumerate() {
+            // I3: an `out name` argument — allocate a slot of the declared
+            // param type, pass the address, and bind `name` to the slot after
+            // the call returns (the callee's write is then the local's value).
+            if let (Expr::Out(name), Some(p)) = (arg, declared_params.get(i)) {
+                if !p.is_out {
+                    return Err(format!(
+                        "codegen: '{}' has no out param {} for 'out {}'",
+                        name, i, name
+                    ));
+                }
+                let slot = self
+                    .builder
+                    .build_alloca(self.basic_ty(&p.ty)?, &format!("out.{}", name))
+                    .map_err(|e| e.to_string())?;
+                call_args.push(slot.into());
+                out_slots.push((name.clone(), slot, p.ty.clone()));
+                continue;
+            } else if let Expr::Out(name) = arg {
+                return Err(format!(
+                    "codegen: '{}' has no out param {} for 'out {}'",
+                    name, i, name
+                ));
+            }
             let (mut v, mut rt) = self.lower_expr(arg)?;
             // I1: coerce a numeric arg to the extern's declared C-ABI width
             // (`f(5)` for a `u32` param passes an i32).
             if let Some(p) = declared_params.get(i) {
-                if is_numeric_codegen(&rt) && is_numeric_codegen(p) && rt != *p {
-                    let coerced = self.coerce_numeric(v, &rt, p)?;
+                if is_numeric_codegen(&rt) && is_numeric_codegen(&p.ty) && rt != p.ty {
+                    let coerced = self.coerce_numeric(v, &rt, &p.ty)?;
                     v = coerced;
-                    rt = p.clone();
+                    rt = p.ty.clone();
                 }
             }
             match &rt {
@@ -5348,7 +5397,13 @@ block_terminated: false,
         
         let call = self.builder.build_call(fnv, &call_args, "extern_call")
             .map_err(|e| e.to_string())?;
-        
+
+        // I3: bind each out local to its slot now that the callee has written
+        // through it. `is_ref: false` so a later `db = x` stores into the slot.
+        for (name, slot, rt) in out_slots {
+            self.define_var(&name, slot, rt, false);
+        }
+
         // Get return type from stored map
         let ret_rt = self.extern_fn_returns.get(name).cloned().flatten();
         

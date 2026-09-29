@@ -47,7 +47,7 @@ without the flag, keeping `LLVM_SYS_221_PREFIX` set (env or `[env]`).
 cd compiler
 cargo build                     # dev build
 cargo build --release           # release build
-cargo test                      # 302 unit/integration tests (0 warnings)
+cargo test                      # 314 unit/integration tests (0 warnings)
 cd ../tests
 & .\e2e.ps1                     # end-to-end suite
 ```
@@ -61,7 +61,7 @@ On Linux the same steps are:
 ```bash
 cd compiler
 cargo build                     # dev build
-cargo test                      # 302 unit/integration tests (0 warnings)
+cargo test                      # 314 unit/integration tests (0 warnings)
 cd ../tests
 bash e2e.sh                     # end-to-end suite
 ```

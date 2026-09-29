@@ -8,9 +8,9 @@ missing symbols are reported as live, non-fatal warnings, and end-of-source
 
 ## Wire chunks
 
-One wire chunk is one JSON line. `{"schema":3,"item":<top-level item>}` carries
+One wire chunk is one JSON line. `{"schema":4,"item":<top-level item>}` carries
 a single parsed top-level item (a `struct`, `impl`, `state`, `on`, ...). The
-`{"schema":3,"item":null}` line is the **end-of-source (EoS) marker**.
+`{"schema":4,"item":null}` line is the **end-of-source (EoS) marker**.
 
 Items are serde-serialized AST nodes; do not hand-author them. A source file is
 split into chunks by the compiler itself:
@@ -63,8 +63,8 @@ Each inbound text frame is one JSON document:
 
 | Frame | Meaning |
 | --- | --- |
-| `{"schema":3,"item":{...}}` | stream one top-level item |
-| `{"schema":3,"item":null}` or `{"verb":"eos"}` | close the stream, run the full analysis |
+| `{"schema":4,"item":{...}}` | stream one top-level item |
+| `{"schema":4,"item":null}` or `{"verb":"eos"}` | close the stream, run the full analysis |
 | `{"verb":"sync"}` | freeze the session to `DIR/.aegis/snapshot.json` |
 | `{"verb":"rollback"}` | restore the session from that snapshot |
 
@@ -118,8 +118,8 @@ printed to stdout (status goes to stderr). The connection is kept open across
 EoS failures, so a **single** stream can carry a whole authoring cycle:
 
 ```text
-draft chunks ... { "schema":3, "item": null }   # EoS fails: list of the missing
-fix chunks ..... { "schema":3, "item": null }   # EoS compiles, object written
+draft chunks ... { "schema":4, "item": null }   # EoS fails: list of the missing
+fix chunks ..... { "schema":4, "item": null }   # EoS compiles, object written
 ```
 
 `aegis-ws` exits when the server closes (successful EoS) or after it closes the
@@ -152,7 +152,7 @@ impl Program { fn size(self) -> Int { return 42 } }
 '@ | Set-Content fix.aegis
 compiler fix.aegis --ast-json > fix.jsonl
 
-(Get-Content part1.jsonl; '{"schema":3,"item":null}'; Get-Content fix.jsonl; '{"schema":3,"item":null}') |
+(Get-Content part1.jsonl; '{"schema":4,"item":null}'; Get-Content fix.jsonl; '{"schema":4,"item":null}') |
   aegis-ws $addr
 
 # 5. link the object and run

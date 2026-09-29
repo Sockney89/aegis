@@ -45,7 +45,7 @@ concurrency beyond the single cooperative event queue remains a non-goal for now
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
 opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
 gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
-see above. Opaque handles have landed (I2); the rest is open.
+see above. Opaque handles (I2) and out-params (I3) have landed; the rest is open.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -108,11 +108,30 @@ exercised by an e2e fixture linked against a real external library.
       `malloc`'d C struct, `handlebad.aegis` negative, both e2e gates, and a
       clean formatter sample. Still open: handles in `export fn` signatures (the
       export ABI is still scalar-only) and handles as generic type arguments.
-- [ ] **I3 - Out-params / address-of.** `out` (or `&`) in extern signatures so
+- [x] **I3 - Out-params / address-of.** `out` (or `&`) in extern signatures so
       `sqlite3_open(path, out db)` and `sqlite3_prepare_v2(db, sql, -1, out stmt, 0)`
       compile: the compiler allocates a slot, passes its address, and binds the
       callee's write into a fresh Aegis variable. This is the biggest ergonomic
       unlock for C APIs — every handle-creating function is an out-param.
+      ✓ DONE (I3): an extern param declared `out name: T` lowers to `T*` — the
+      declaration emits a plain pointer argument, and a call sites passes an
+      `out name` argument: the compiler allocas a slot of `T`, hands the callee
+      its address, and after the call binds `name` (a mutable local) into scope
+      for the following statements (statement-level, the sqlite idiom). Out
+      inner types are restricted to what has a width-matched slot - scalars,
+      `Str`, `Handle[Tag]` - so a `u32` out slots `uint32_t*` exactly (I1) and
+      `out msg: Str` slots `char**` for fetch-last-error getters. `out` is a
+      context-sensitive marker, not a keyword: `let mut out = ""` and `return out`
+      still work unchanged (stdlib compiled verbatim). Guards: a plain value
+      passed to an out param, an `out x` on a non-out param, `out` on method or
+      export-fn params, a stray `out x` outside a call, an out var read before
+      its call's statement, and non-slot out types (`out xs: List[Int]`) are all
+      rejected with precise diagnostics. Wire schema 4. 9 semantic + 3 frontend
+      unit tests, `out_suite.aegis` + `out_host.c` (db-open / pair / u32 / Str
+      write-backs), `outbad.aegis` negative, both e2e gates, and clean + dirty
+      formatter samples. Still open: `&` address-of of an *existing* local, and
+      READing an out-bound variable inside the same statement as its call (the
+      binding lands after the enclosing statement).
 - [ ] **I4 - C-string marshaling.** Automatic `Str` ↔ `char*` at the boundary:
       `aegis_str_cstr` (NUL-terminated copy on the way out) and
       `aegis_str_from_cstr` (scan + copy on the way in, declared `-> Str`), so

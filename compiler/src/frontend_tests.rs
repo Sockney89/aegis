@@ -511,7 +511,7 @@ fn lambda_free_vars_finds_captures() {
     let lam = LambdaDef {
         id: crate::ast::NodeId(0),
         params: vec![
-            Param { name: "x".into(), ty: Type::Named("Any".into()), is_mut: false },
+            Param { name: "x".into(), ty: Type::Named("Any".into()), is_mut: false, is_out: false },
         ],
         ret_ty: None,
         body: LambdaBody::Expr(Box::new(crate::ast::Expr::Binary(
@@ -921,6 +921,41 @@ fn parses_handle_type_with_a_phantom_tag() {
     };
     assert!(matches!(&f.params[0].ty, crate::ast::Type::Handle(t) if t == "FILE"));
     assert!(matches!(&f.ret_ty, Some(crate::ast::Type::Handle(t)) if t == "FILE"));
+}
+
+#[test]
+fn parses_out_param_in_extern_declaration() {
+    let program = parse_source("extern \"C\" fn open(path: Str, out db: Handle[Db]) -> Int\n");
+    let crate::ast::Item::ExternFn(f) = &program.items[0] else {
+        panic!("extern fn");
+    };
+    assert_eq!(f.params[0].is_out, false);
+    assert_eq!(f.params[1].is_out, true);
+    assert!(matches!(&f.params[1].ty, crate::ast::Type::Handle(t) if t == "Db"));
+}
+
+#[test]
+fn parses_out_argument_in_call() {
+    let program = parse_source(
+        "extern \"C\" fn open(path: Str, out db: Handle[Db]) -> Int\n\
+         struct S { }\nimpl S {\n  fn f(self) -> Int {\n    let rc = open(\"x\", out db)\n    return rc\n  }\n}\n",
+    );
+    let body = format!("{:?}", program.items);
+    assert!(body.contains("Out(\"db\")"), "out argument parsed: {}", body);
+}
+
+#[test]
+fn out_keyword_stays_an_identifier_in_other_positions() {
+    let program = parse_source(
+        "struct S { }\nimpl S {\n  fn f(self, out: Int) -> Int {\n    let out = out + 1\n    return out\n  }\n}\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[1] else {
+        panic!("impl");
+    };
+    assert_eq!(im.methods[0].params[1].name, "out");
+    assert_eq!(im.methods[0].params[1].is_out, false);
+    let body = format!("{:?}", program.items);
+    assert!(body.contains("Ident(\"out\")"), "`out` stays an identifier: {}", body);
 }
 
 #[test]

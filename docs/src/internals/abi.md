@@ -68,3 +68,15 @@ call into that library (`fclose`, `sqlite3_close`) like any other extern call.
 A pointer handle still rides the i64 *slot* ABI when it is stored in a
 container, exactly like `Str`: `to_slot64` is a `ptrtoint` and `from_slot64`
 an `inttoptr`, so a `List[Handle[Db]]` round-trips without widening shims.
+
+## Out params (I3)
+
+An extern out param `out name: T` is declared in the module as a plain pointer
+argument (`ptr`); the C callee sees `T*`. At the call site the compiler emits an
+`alloca` of `basic_ty(T)` (a pointer for `Handle`/`Str`, the I1 width for
+scalars), zero-invisible — it passes the allocation's address and, after the
+call, `define_var(name, slot, T, is_ref: false)` binds the local to that slot.
+Reads of `name` are ordinary loads from the slot, and a later `name = x` is an
+ordinary store (out locals are mutable). The `is_ref: false` slot means the i64
+container path (`to_slot64`/`from_slot64`) applies if an out value is stored in
+a `List`, with no widening shim needed.

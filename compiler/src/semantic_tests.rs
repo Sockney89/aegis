@@ -2342,3 +2342,181 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn accepts_out_param_binds_and_reads_back() {
+    let src = r#"
+extern "C" fn db_open(path: Str, out db: Handle[Db]) -> Int
+extern "C" fn db_tag(db: Handle[Db]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let rc = db_open("x", out db)
+        if rc != 0 {
+            return 1
+        }
+        if db == null {
+            return 2
+        }
+        return db_tag(db)
+    }
+}
+"#;
+    assert!(analyze(src).is_empty(), "valid out-param program: {:?}", analyze(src));
+}
+
+#[test]
+fn accepts_multiple_out_params_in_one_call() {
+    let src = r#"
+extern "C" fn prep(w: Str, out s: Handle[Stmt], out tail: Handle[Rest]) -> Int
+extern "C" fn stmt_tag(s: Handle[Stmt]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let rc = prep("select", out s, out t)
+        if rc != 0 {
+            return 1
+        }
+        let a = stmt_tag(s)
+        if t == null {
+            return 2
+        }
+        return a
+    }
+}
+"#;
+    assert!(analyze(src).is_empty(), "two out args: {:?}", analyze(src));
+}
+
+#[test]
+fn accepts_out_scalar_and_str_params() {
+    let src = r#"
+extern "C" fn grab(mut n: u32, out got: u32) -> Int
+extern "C" fn last_err(out msg: Str) -> Int
+struct S { }
+impl S {
+    fn f(self, mut n: u32) -> Int {
+        let a = grab(n, out got)
+        let b = last_err(out msg)
+        return a + b
+    }
+}
+"#;
+    assert!(analyze(src).is_empty(), "scalar/str out params: {:?}", analyze(src));
+}
+
+#[test]
+fn rejects_value_passed_to_out_param() {
+    let src = r#"
+extern "C" fn db_open(path: Str, out db: Handle[Db]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let h: Handle[Db] = null
+        return db_open("x", h)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("out param 1") && m.contains("out name")),
+        "value to out param rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_out_argument_on_non_out_param() {
+    let src = r#"
+extern "C" fn db_tag(db: Handle[Db]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        return db_tag(out h)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("is not an out param")),
+        "out on plain param rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_out_param_in_method_signature() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, out x: Int) -> Int {
+        return x
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("cannot be an out param")),
+        "out in a method rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_stray_out_argument_outside_a_call() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let q = out y
+        return q
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("only valid directly inside an extern call")),
+        "stray out rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_out_binding_used_before_its_statement() {
+    let src = r#"
+extern "C" fn db_open(path: Str, out db: Handle[Db]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let b = db
+        let rc = db_open("x", out db)
+        return rc
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "name" && m.contains("db")),
+        "out var not visible before its call: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_out_param_of_non_slot_type() {
+    let src = r#"
+extern "C" fn f(out xs: List[Int]) -> Int
+struct S { }
+impl S {
+    fn g(self) -> Int {
+        return f(out xs)
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("out param") && m.contains("must be a scalar")),
+        "out List rejected: {:?}",
+        diags
+    );
+}

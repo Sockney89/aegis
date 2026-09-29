@@ -266,7 +266,10 @@ impl Suite {
 
 The extern function must be implemented in C and linked at compile time.
 Parameters and return types must be primitive types (Int, Float, Bool, String)
-or sized widths or [opaque handles](#opaque-handles).
+or sized widths or [opaque handles](#opaque-handles). A parameter may instead be
+declared `out name: T` — `T*` on the C side: the callee writes a result into a
+slot Aegis allocates, and a call passes `out name` to claim it (see
+[Out params](../language/types.md#out-params-i3)).
 
 ### Opaque handles
 
@@ -311,6 +314,19 @@ if f == null { ... }           // fine
 Because the tag on a bare `null` is unknown, mixing is checked everywhere a
 handle travels: passing a `Handle[Db]` where a `Handle[File]` is expected is a
 type error, and so is `db == file`.
+
+An extern parameter declared `out name: T` is `T*` and is filled with an
+`out name` argument:
+
+```
+extern "C" fn sqlite3_open(path: Handle[CStr], out db: Handle[Db]) -> Int
+
+let rc = sqlite3_open(path, out db)   // db: Handle[Db], bound by this call
+```
+
+The compiler allocates the slot, passes its address, and binds the callee's
+write as a fresh local for the following statements. Only scalar, `Str`, and
+`Handle[Tag]` out types are allowed, so the slot width is always known.
 
 ## Calling Aegis from C (`export fn`)
 

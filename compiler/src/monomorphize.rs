@@ -311,7 +311,8 @@ impl Monomorphizer {
             | Expr::Str(_)
             | Expr::Bool(_)
             | Expr::Ident(_)
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Out(_) => {}
             Expr::TraitRef(inner, _) => {
                 self.walk_expr(inner);
             }
@@ -702,7 +703,8 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
             }
         },
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
-        | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) | Expr::Null => vec![],
+        | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) | Expr::Null
+        | Expr::Out(_) => vec![],
         Expr::Interp(parts) => parts
             .iter_mut()
             .filter_map(|p| match p {

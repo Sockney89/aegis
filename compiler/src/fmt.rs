@@ -189,14 +189,13 @@ impl Formatter {
             }
             Item::ExternFn(e) => {
                 self.write_indent();
-                let params = e.params.iter()
-                    .map(|p| format!("{}: {}", p.name, fmt_type(&p.ty)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                self.out.push_str(&format!("extern \"C\" fn {}(", e.name));
+                self.fmt_params(&e.params);
+                self.out.push(')');
                 let ret = e.ret_ty.as_ref()
                     .map(|t| format!(" -> {}", fmt_type(t)))
                     .unwrap_or_default();
-                self.out.push_str(&format!("extern \"C\" fn {}({}){}\n", e.name, params, ret));
+                self.out.push_str(&format!("{}\n", ret));
             }
             Item::ExportFn(e) => {
                 self.write_indent();
@@ -269,6 +268,9 @@ impl Formatter {
             } else {
                 if p.is_mut {
                     self.out.push_str("mut ");
+                }
+                if p.is_out {
+                    self.out.push_str("out ");
                 }
                 self.out.push_str(&format!("{}: {}", p.name, fmt_type(&p.ty)));
             }
@@ -546,6 +548,7 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         Expr::Some(None) => "some".to_string(),
         Expr::None => "none".to_string(),
         Expr::Null => "null".to_string(),
+        Expr::Out(n) => format!("out {}", n),
         Expr::Unary(op, inner) => {
             let (prefix, child_prec) = match op {
                 UnaryOp::Neg => ("-", 6),

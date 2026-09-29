@@ -239,6 +239,9 @@ pub struct Param {
     pub name: String,
     pub ty: Type,
     pub is_mut: bool,
+    /// I3: `out name: T` marks an extern parameter the C callee writes
+    /// through (`T*`). Only legal in `extern "C"` declarations.
+    pub is_out: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -436,6 +439,10 @@ pub enum Expr {
     /// I2: `null` - the null opaque pointer. Only valid where a handle is
     /// expected (an annotation, an argument, or a handle comparison).
     Null,
+    /// I3: `out name` in an extern call. The callee writes a fresh local
+    /// through a slot the compiler allocates; `name` is bound (in scope)
+    /// for statements following the one containing the call.
+    Out(String),
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     Unary(UnaryOp, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>),
@@ -553,7 +560,8 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             | Expr::Str(_)
             | Expr::Bool(_)
             | Expr::None
-            | Expr::Null => {}
+            | Expr::Null
+            | Expr::Out(_) => {}
             Expr::Interp(parts) => {
                 for part in parts {
                     if let InterpPart::Expr(hole, _) = part {

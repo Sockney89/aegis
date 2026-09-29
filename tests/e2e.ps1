@@ -670,6 +670,26 @@ $handleBadObj = Join-Path $tmp "handlebad.o"
 & $compiler (Join-Path $root "tests\e2e\handlebad.aegis") --emit-obj $handleBadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "handlebad.aegis compiled but a handle must be opaque" }
 
+# (c2) I3: out params. `out name: T` means `T*` — the compiler allocates a
+# slot, passes its address, and binds the callee's write as a fresh local.
+$outExe = Join-Path $tmp "out_suite.exe"
+& $compiler (Join-Path $root "tests\e2e\out_suite.aegis") (Join-Path $root "tests\e2e\out_host.c") --main Suite::run --emit-exe $outExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis out suite link failed" }
+$outOut = & $outExe
+if ($LASTEXITCODE -ne 0) { throw "out_suite.exe failed with exit $LASTEXITCODE" }
+$outJoined = $outOut -join ","
+if ($outJoined -notlike "*out suite OK*") {
+    throw "out_suite.exe unexpected output: $outOut"
+}
+if ($outJoined -notlike "*ok: out Str write-back is boom*") {
+    throw "out_suite.exe missing Str write-back check: $outOut"
+}
+
+# an out param cannot be filled by an ordinary value
+$outBadObj = Join-Path $tmp "outbad.o"
+& $compiler (Join-Path $root "tests\e2e\outbad.aegis") --emit-obj $outBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "outbad.aegis compiled but an out param needs an 'out name' argument" }
+
 # (d) I7: -L/-l resolve a static archive at the final link
 $helperLib = Join-Path $tmp "helper.lib"
 & "C:\LLVM\bin\llvm-ar.exe" rcs $helperLib $externC
@@ -987,4 +1007,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

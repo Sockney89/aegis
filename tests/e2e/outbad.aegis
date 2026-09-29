@@ -1,0 +1,12 @@
+// I3 negative: an out param is `T*` — it must be filled with an `out name`
+// argument, never an ordinary value.
+extern "C" fn out_open(path: Str, out db: Handle[Db]) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let h: Handle[Db] = null
+        return out_open("x", h)
+    }
+}

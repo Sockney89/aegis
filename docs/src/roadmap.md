@@ -70,7 +70,9 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 - **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — done: `Handle[Tag]` is one
   pointer wide and never dereferenceable, `null` is the null pointer, and
   `==`/`!=` compare identity.
-- **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`).
+- **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`)
+  — done: `out name: T` is `T*`, the call passes an address the callee writes and
+  binds as a fresh local.
 - **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
 - **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.

@@ -1,0 +1,62 @@
+// I3: out params. `out name: T` in an extern signature is `T*`: the compiler
+// allocates a slot of the declared type, passes its address, and binds `name`
+// for the following statements. C's write-through comes back as a plain local.
+// This is the sqlite3_open / sqlite3_prepare_v2 pattern.
+
+extern "C" fn out_open(path: Str, out db: Handle[Db]) -> Int
+extern "C" fn out_make_pair(a: Str, b: Str, out first: Handle[Db], out second: Handle[Db]) -> Int
+extern "C" fn out_tag(db: Handle[Db]) -> Int
+extern "C" fn out_free(db: Handle[Db]) -> Empty
+extern "C" fn out_read32(out n: u32) -> Int
+extern "C" fn out_last_error(out msg: Str) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let rc = out_open("x.db", out db)
+        if rc != 0 {
+            println("out suite failed: open rc " + str(rc))
+            return 1
+        }
+        if db == null {
+            println("out suite failed: db stayed null through the out slot")
+            return 1
+        }
+        let t = out_tag(db)
+        if t != 42 {
+            println("out suite failed: tag through out-bound handle is " + str(t))
+            return 1
+        }
+
+        let rc = out_make_pair("a", "b", out one, out two)
+        if rc != 0 || one == null || two == null {
+            println("out suite failed: two out params in one call")
+            return 1
+        }
+        if out_tag(one) != 1 || out_tag(two) != 2 {
+            println("out suite failed: pair tags through out slots")
+            return 1
+        }
+
+        let seven: u32 = 7
+        let rc = out_read32(out n)
+        if rc != 0 || n != seven {
+            println("out suite failed: u32 out param read " + str(n))
+            return 1
+        }
+
+        let rc = out_last_error(out msg)
+        if rc != 0 {
+            println("out suite failed: errmsg rc")
+            return 1
+        }
+        println("ok: out Str write-back is " + msg)
+
+        out_free(db)
+        out_free(one)
+        out_free(two)
+        println("out suite OK")
+        return 0
+    }
+}

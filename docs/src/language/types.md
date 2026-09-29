@@ -62,6 +62,41 @@ is expected, and it must be annotated to bind: `let h: Handle[Db] = null` is
 fine, `let h = null` is an error. That is what keeps an untyped null from
 being passed to a function expecting a different handle.
 
+## Out params (I3)
+
+An `extern "C"` parameter can be declared `out name: T`. It stands for `T*` on
+the C side — the C callee writes a result through it — so Aegis must pass an
+address, not a value. At the call site that address comes from `out name`:
+
+```aegis
+extern "C" fn sqlite3_open(path: Handle[CStr], out db: Handle[Db]) -> Int
+
+fn open(path: Handle[CStr]) -> Handle[Db] {
+    let rc = sqlite3_open(path, out db)
+    if rc != 0 {
+        return null
+    }
+    return db          // db: Handle[Db], bound by the call above
+}
+```
+
+The compiler allocates a slot big enough for `T`, passes its address to the C
+callee, and after the call binds `db` as a fresh local whose value is whatever
+the callee wrote. `db` becomes visible to the statements *following* the call
+(statement-level binding — reading it in the same statement is rejected).
+
+Holds for any type whose slot has a known width at the I16-boundary: scalars
+(the I1 widths bind `uint32_t*` etc. exactly), `Str` (`char**` — a C
+fetch-last-error getter writes the message Aegis opens as `Str`), and
+`Handle[Tag]` (`sqlite3**`). `let seven: u32 = 7` is a valid annotated literal.
+
+`out` is a context-sensitive marker, never a reserved word: `let mut out = ""`,
+`return out`, and a method param named `out` all still parse as identifiers.
+Rules enforced by the checker: a plain value cannot fill an out param, `out x`
+is rejected on non-out params and on method/export-fn params, a stray `out x`
+outside an extern call is rejected, out params cannot be aggregates
+(`out xs: List[Int]`), and an out variable cannot be read before its call.
+
 ## Sized numeric widths (I1)
 
 Beyond the i64 `Int` / f64 `Float` defaults, the compiler provides the sized

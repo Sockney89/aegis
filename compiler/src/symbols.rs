@@ -519,7 +519,7 @@ fn walk_expr(
     out: &mut Vec<RefSite>,
 ) {
     match expr {
-        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null | Expr::Out(_) => {}
         Expr::Interp(parts) => {
             for part in parts {
                 if let InterpPart::Expr(hole, _) = part {
