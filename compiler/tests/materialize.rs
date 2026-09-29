@@ -51,7 +51,7 @@ fn tag_item(name: &str) -> ast::Item {
 
 fn chunk(item: &ast::Item) -> String {
     format!(
-        "{{\"schema\":2,\"item\":{}}}",
+        "{{\"schema\":3,\"item\":{}}}",
         serde_json::to_string(item).expect("serialize item")
     )
 }
@@ -74,7 +74,7 @@ fn eos_marker_gates_materialization() {
 
     // an EoS chunk decodes to no item (end-of-source marker)
     let mut chunks = vec![chunk(&struct_item("Standalone"))];
-    chunks.push("{\"schema\":2,\"item\":null}".to_string());
+    chunks.push("{\"schema\":3,\"item\":null}".to_string());
     let mut parsed_items = 0;
     for c in &chunks {
         match materialize::parse_stream_chunk(c).expect("parse stream chunk") {

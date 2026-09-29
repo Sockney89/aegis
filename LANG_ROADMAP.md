@@ -45,7 +45,7 @@ concurrency beyond the single cooperative event queue remains a non-goal for now
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
 opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
 gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
-see above.
+see above. Opaque handles have landed (I2); the rest is open.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -90,11 +90,24 @@ exercised by an e2e fixture linked against a real external library.
       `4294967295` with no shim), wired into both e2e gates, 4 semantic unit
       tests, and a clean formatter round-trip sample. Still open: hex/typed
       literal suffixes and u64-range literals (the lexer caps at i64).
-- [ ] **I2 - Opaque handles.** A `Handle` type that can hold `sqlite3*`, `FILE*`,
+- [x] **I2 - Opaque handles.** A `Handle` type that can hold `sqlite3*`, `FILE*`,
       `HWND` without being dereferenceable from Aegis — created only by an extern
       return or out-param, passed back into extern calls, compared for equality.
       Preserves the "no raw pointers / no unsafe" guardrail: the handle is opaque
       and the C side owns memory (the `Actor[Name]` handle is the proven pattern).
+      ✓ DONE (I2): `Handle[Tag]` (a phantom tag that is never resolved or
+      declared, so `Handle[FILE]` and `Handle[sqlite3>` cannot be mixed) is one
+      pointer wide end to end - extern param, extern return, local, struct field -
+      and lowers to a raw LLVM pointer. `null` is the null pointer, valid only in
+      a handle context (`let h: Handle[Db] = null`, an argument, a comparison);
+      binding one without an annotation is rejected so a null local can never be
+      passed where any handle fits. `==`/`!=` compare identity (pointer `icmp`),
+      ordering is rejected, and field read/write through a handle is a distinct
+      `[opaque]` diagnostic. Wire schema 3. 10 semantic + 3 frontend + 1 wire
+      unit tests, `handle_suite.aegis` + `handle_test.c` round-tripping a real
+      `malloc`'d C struct, `handlebad.aegis` negative, both e2e gates, and a
+      clean formatter sample. Still open: handles in `export fn` signatures (the
+      export ABI is still scalar-only) and handles as generic type arguments.
 - [ ] **I3 - Out-params / address-of.** `out` (or `&`) in extern signatures so
       `sqlite3_open(path, out db)` and `sqlite3_prepare_v2(db, sql, -1, out stmt, 0)`
       compile: the compiler allocates a slot, passes its address, and binds the

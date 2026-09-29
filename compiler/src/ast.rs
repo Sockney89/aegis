@@ -254,6 +254,11 @@ pub enum Type {
     /// `&TraitName` — trait reference type for dynamic dispatch.
     /// Holds a pointer to an object and its vtable.
     TraitRef(String),
+    /// I2: `Handle[Tag]` - an opaque C pointer. The tag is a phantom name
+    /// (never resolved, never declared); it exists so a `Handle[FILE]` and a
+    /// `Handle[sqlite3]` cannot be mixed. One pointer wide at runtime and
+    /// never dereferenceable from Aegis.
+    Handle(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -428,6 +433,9 @@ pub enum Expr {
     Some(Option<Box<Expr>>),
     /// `Option[T]` absent-value constructor/pattern: `none`.
     None,
+    /// I2: `null` - the null opaque pointer. Only valid where a handle is
+    /// expected (an annotation, an argument, or a handle comparison).
+    Null,
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     Unary(UnaryOp, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>),
@@ -540,7 +548,12 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
         bound: &std::collections::HashSet<String>,
     ) {
         match e {
-            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => {}
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::None
+            | Expr::Null => {}
             Expr::Interp(parts) => {
                 for part in parts {
                     if let InterpPart::Expr(hole, _) = part {

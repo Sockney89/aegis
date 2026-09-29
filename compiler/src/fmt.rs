@@ -389,6 +389,7 @@ impl Formatter {
 fn fmt_type(t: &Type) -> String {
     match t {
         Type::Named(s) => s.clone(),
+        Type::Handle(tag) => format!("Handle[{}]", tag),
         Type::Option(inner) => format!("Option[{}]", fmt_type(inner)),
         Type::Result(ok, err) => format!("Result[{}, {}]", fmt_type(ok), fmt_type(err)),
         Type::List(inner) => format!("List[{}]", fmt_type(inner)),
@@ -544,6 +545,7 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         }
         Expr::Some(None) => "some".to_string(),
         Expr::None => "none".to_string(),
+        Expr::Null => "null".to_string(),
         Expr::Unary(op, inner) => {
             let (prefix, child_prec) = match op {
                 UnaryOp::Neg => ("-", 6),

@@ -2189,3 +2189,156 @@ fn export_fn_return_is_type_checked() {
         diags
     );
 }
+#[test]
+fn accepts_handle_round_trip_and_null_checks() {
+    let src = r#"
+extern "C" fn open_db(path: Handle[Db]) -> Handle[Db]
+extern "C" fn close_db(h: Handle[Db]) -> Empty
+struct S { }
+impl S {
+    fn f(self, h: Handle[Db]) -> Bool {
+        let e: Handle[Db] = null
+        if e == null {
+            return true
+        }
+        close_db(h)
+        return h != null
+    }
+}
+"#;
+    assert!(analyze(src).is_empty(), "valid handle program: {:?}", analyze(src));
+}
+
+#[test]
+fn rejects_mixing_handle_tags() {
+    let src = r#"
+extern "C" fn open_db(path: Handle[Db]) -> Handle[Db]
+extern "C" fn close_file(h: Handle[File]) -> Empty
+struct S { }
+impl S {
+    fn f(self, h: Handle[Db]) -> Empty {
+        close_file(h)
+        return
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("expected Handle(\"File\")")
+            && m.contains("got Handle(\"Db\")")),
+        "tag mismatch rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_comparing_handles_of_different_tags() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, a: Handle[Db], b: Handle[File]) -> Bool {
+        return a == b
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("cannot compare")),
+        "cross-tag comparison rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_reading_a_field_through_a_handle() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, h: Handle[Db]) -> Int {
+        return h.rows
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "opaque" && m.contains("is opaque: cannot read field 'rows'")),
+        "field read rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_ordering_handles() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, a: Handle[Db], b: Handle[Db]) -> Bool {
+        return a < b
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("cannot order handles with Lt")),
+        "ordering rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_null_without_a_handle_context() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let x = null
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("null needs a handle annotation")),
+        "unannotated null rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_null_assigned_to_a_non_handle() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let x: Int = null
+        return x
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("type mismatch for 'x'")),
+        "null as Int rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_null_inside_a_list() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self, h: Handle[Db]) -> Int {
+        let l = [h, null]
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("null in a list needs an annotated handle element")),
+        "null in a list rejected: {:?}",
+        diags
+    );
+}

@@ -32,6 +32,8 @@ pub enum TokenKind {
     Pub,
     Extern,
     After,
+    /// I2: the null opaque-pointer literal.
+    Null,
 
     // Literals
     Ident(String),

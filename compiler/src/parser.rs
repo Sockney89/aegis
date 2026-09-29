@@ -90,6 +90,7 @@ impl Parser {
             TokenKind::Err => "err",
             TokenKind::Some => "some",
             TokenKind::None => "none",
+            TokenKind::Null => "null",
             TokenKind::Import => "import",
             TokenKind::In => "in",
             TokenKind::Enum => "enum",
@@ -717,10 +718,31 @@ impl Parser {
                 ("List", 1) => Ok(Type::List(Box::new(type_args[0].clone()))),
                 ("Map", 2) => Ok(Type::Map(Box::new(type_args[0].clone()), Box::new(type_args[1].clone()))),
                 ("Result", 2) => Ok(Type::Result(Box::new(type_args[0].clone()), Box::new(type_args[1].clone()))),
+                // I2: `Handle[Tag]` - the tag is a phantom name, so it is kept
+                // as written rather than resolved as a type. A builtin type
+                // name is a mistake (`Handle[Int]`), not a tag.
+                ("Handle", 1) => match &type_args[0] {
+                    Type::Named(tag) if crate::symbols::BUILTIN_TYPES.contains(&tag.as_str()) => {
+                        let msg = format!(
+                            "Handle requires a name tag, got builtin type {}",
+                            Self::type_to_string(&type_args[0])
+                        );
+                        Err(self.error(&msg))
+                    }
+                    Type::Named(tag) => Ok(Type::Handle(tag.clone())),
+                    other => {
+                        let msg = format!(
+                            "Handle requires a name tag, got {}",
+                            Self::type_to_string(other)
+                        );
+                        Err(self.error(&msg))
+                    }
+                },
                 ("Option", _) => Err(self.error("Option requires exactly 1 type argument")),
                 ("List", _) => Err(self.error("List requires exactly 1 type argument")),
                 ("Map", _) => Err(self.error("Map requires exactly 2 type arguments")),
                 ("Result", _) => Err(self.error("Result requires exactly 2 type arguments")),
+                ("Handle", _) => Err(self.error("Handle requires exactly 1 type argument")),
                 // User-defined generics: encode as Named with full name
                 _ => {
                     let args_str = type_args.iter()
@@ -750,6 +772,7 @@ impl Parser {
                 format!("fn({}) -> {}", params_str, Parser::type_to_string(ret))
             }
             Type::TraitRef(name) => format!("&{}", name),
+            Type::Handle(tag) => format!("Handle[{}]", tag),
         }
     }
 
@@ -1219,6 +1242,7 @@ impl Parser {
                 | TokenKind::Err
                 | TokenKind::Some
                 | TokenKind::None
+                | TokenKind::Null
                 | TokenKind::Pipe
         )
     }
@@ -1319,6 +1343,12 @@ impl Parser {
             TokenKind::None => {
                 self.advance();
                 Ok(Expr::None)
+            }
+            // I2: `null` - only meaningful where a handle is expected; the
+            // semantic pass enforces that.
+            TokenKind::Null => {
+                self.advance();
+                Ok(Expr::Null)
             }
             TokenKind::Pipe => self.parse_lambda(),
             _ => self.parse_power(),

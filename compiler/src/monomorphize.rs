@@ -306,7 +306,12 @@ impl Monomorphizer {
                     }
                 }
             }
-            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => {}
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::Ident(_)
+            | Expr::Null => {}
             Expr::TraitRef(inner, _) => {
                 self.walk_expr(inner);
             }
@@ -598,6 +603,8 @@ pub(crate) fn substitute_type(ty: &Type, subst: &HashMap<String, String>) -> Typ
                 ty.clone()
             }
         }
+        // I2: a phantom tag is never a type parameter.
+        Type::Handle(tag) => Type::Handle(tag.clone()),
     }
 }
 
@@ -695,7 +702,7 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
             }
         },
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
-        | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) => vec![],
+        | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) | Expr::Null => vec![],
         Expr::Interp(parts) => parts
             .iter_mut()
             .filter_map(|p| match p {

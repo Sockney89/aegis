@@ -515,7 +515,52 @@ impl Suite {
 ```
 
 The extern function must be implemented in C and linked at compile time.
-Parameters and return types must be primitive types (Int, Float, Bool, String).
+Parameters and return types must be primitive types (Int, Float, Bool, String)
+or sized widths or [opaque handles](#opaque-handles).
+
+### Opaque handles
+
+A C library that hands back a pointer it owns - a `FILE*`, a `sqlite3*`, a
+`HWND` - is declared with `Handle[Tag]`. The tag is a phantom name: nothing
+declares it, and it exists only so two handle types cannot be mixed up.
+
+```
+extern "C" fn fopen(path: Handle[CStr], mode: Handle[CStr]) -> Handle[FILE]
+extern "C" fn fgetc(f: Handle[FILE]) -> Int
+extern "C" fn fclose(f: Handle[FILE]) -> Empty
+
+struct Suite { }
+
+impl Suite {
+    fn run(self, f: Handle[FILE]) -> Int {
+        if f == null {
+            return 1
+        }
+        let c = fgetc(f)
+        fclose(f)
+        return c
+    }
+}
+```
+
+A handle is exactly one pointer wide and is never dereferenced from Aegis:
+`f.value` is rejected with an `opaque` diagnostic, because the C side owns both
+the memory and the layout. The only things you can do with one are hand it back
+to an extern function, store it, test it against `null`, and compare it for
+identity with `==` / `!=`. Ordering (`<`) is rejected - pointers have no order.
+
+`null` is the null pointer. It is only meaningful where a handle is expected, so
+it needs an annotation to bind:
+
+```
+let f: Handle[FILE] = null     // fine - the tag is known
+let f = null                   // rejected: null needs a handle annotation
+if f == null { ... }           // fine
+```
+
+Because the tag on a bare `null` is unknown, mixing is checked everywhere a
+handle travels: passing a `Handle[Db]` where a `Handle[File]` is expected is a
+type error, and so is `db == file`.
 
 ## Calling Aegis from C (`export fn`)
 
@@ -700,6 +745,48 @@ Primitives are single-slot machine values on the stack.
 
 `String` and `Str` name the same type; both spellings are accepted in type
 annotations (`List[Str]` and `List[String]` are identical).
+
+## Opaque handles (I2)
+
+`Handle[Tag]` is a C pointer that Aegis can hold and pass but never look
+through. It is one pointer wide, like `Str`, and carries a phantom tag.
+
+| Type | Example | Notes |
+| --- | --- | --- |
+| `Handle[Tag]` | `Handle[FILE]` | opaque C pointer; tag is phantom, never declared |
+
+The tag exists for type safety only: `Handle[FILE]` and `Handle[sqlite3]` are
+different types, so the compiler rejects passing one where the other is
+expected, or comparing them with each other. It is not resolved, not declared,
+and carries no runtime cost - two handles with the same tag are the same type,
+and the tag is erased on the way to LLVM (both are `ptr`).
+
+What a handle supports is deliberately tiny, because the C side owns the
+memory: pass it to an `extern "C"` call, return it, store it in a local or a
+struct field, compare it with `==` / `!=` (pointer identity), and test it
+against `null`. Everything a raw pointer has and a safe language should not
+expose is gone: `h.field` is an `opaque` error, and ordering (`h1 < h2`) is
+rejected because pointers have no meaningful order.
+
+```aegis
+extern "C" fn sqlite3_open(path: Handle[CStr], db: Handle[Db]) -> Empty
+
+struct Db { }
+
+impl Db {
+    fn close(self, h: Handle[Db]) -> Empty {
+        if h == null {
+            return
+        }
+        // ... hand h back to the C library
+    }
+}
+```
+
+`null` is the null pointer. Because it has no tag, it only fits where a handle
+is expected, and it must be annotated to bind: `let h: Handle[Db] = null` is
+fine, `let h = null` is an error. That is what keeps an untyped null from
+being passed to a function expecting a different handle.
 
 ## Sized numeric widths (I1)
 
@@ -1727,9 +1814,9 @@ missing symbols are reported as live, non-fatal warnings, and end-of-source
 
 ## Wire chunks
 
-One wire chunk is one JSON line. `{"schema":2,"item":<top-level item>}` carries
+One wire chunk is one JSON line. `{"schema":3,"item":<top-level item>}` carries
 a single parsed top-level item (a `struct`, `impl`, `state`, `on`, ...). The
-`{"schema":2,"item":null}` line is the **end-of-source (EoS) marker**.
+`{"schema":3,"item":null}` line is the **end-of-source (EoS) marker**.
 
 Items are serde-serialized AST nodes; do not hand-author them. A source file is
 split into chunks by the compiler itself:
@@ -1782,8 +1869,8 @@ Each inbound text frame is one JSON document:
 
 | Frame | Meaning |
 | --- | --- |
-| `{"schema":2,"item":{...}}` | stream one top-level item |
-| `{"schema":2,"item":null}` or `{"verb":"eos"}` | close the stream, run the full analysis |
+| `{"schema":3,"item":{...}}` | stream one top-level item |
+| `{"schema":3,"item":null}` or `{"verb":"eos"}` | close the stream, run the full analysis |
 | `{"verb":"sync"}` | freeze the session to `DIR/.aegis/snapshot.json` |
 | `{"verb":"rollback"}` | restore the session from that snapshot |
 
@@ -1837,8 +1924,8 @@ printed to stdout (status goes to stderr). The connection is kept open across
 EoS failures, so a **single** stream can carry a whole authoring cycle:
 
 ```text
-draft chunks ... { "schema":2, "item": null }   # EoS fails: list of the missing
-fix chunks ..... { "schema":2, "item": null }   # EoS compiles, object written
+draft chunks ... { "schema":3, "item": null }   # EoS fails: list of the missing
+fix chunks ..... { "schema":3, "item": null }   # EoS compiles, object written
 ```
 
 `aegis-ws` exits when the server closes (successful EoS) or after it closes the
@@ -1871,7 +1958,7 @@ impl Program { fn size(self) -> Int { return 42 } }
 '@ | Set-Content fix.aegis
 compiler fix.aegis --ast-json > fix.jsonl
 
-(Get-Content part1.jsonl; '{"schema":2,"item":null}'; Get-Content fix.jsonl; '{"schema":2,"item":null}') |
+(Get-Content part1.jsonl; '{"schema":3,"item":null}'; Get-Content fix.jsonl; '{"schema":3,"item":null}') |
   aegis-ws $addr
 
 # 5. link the object and run
@@ -1986,7 +2073,7 @@ and will not link.
 
 `stream_source` accepts raw Aegis for a single top-level item
 (`struct`, `impl`, `state`, `on`, ...); pass multiple items separately. Raw
-wire chunks (`{"schema":2,"item":...}`) from a `chunk_source` call or a file
+wire chunks (`{"schema":3,"item":...}`) from a `chunk_source` call or a file
 can be streamed too, since the wire schema is shared.
 
 ### Stdlib preload
@@ -2157,6 +2244,18 @@ heap environment slot block. Environments are capture-by-value and scalar
 only; the runtime retains/releases them for the closure's lifetime, and the
 compiler emits saved/stored body closures so the environment is restored
 around every indirect call.
+## Opaque handles (I2)
+
+A `Handle[Tag]` needs nothing from the runtime: it is a bare LLVM `ptr`, and
+`null` is LLVM's null pointer. `==` / `!=` lower to `icmp eq`/`icmp ne` on the
+two pointers, so identity comparison is a single instruction with no runtime
+call. There is deliberately no refcount, no free, and no destructor path: a
+handle is only as valid as the C library that issued it, and freeing it is a
+call into that library (`fclose`, `sqlite3_close`) like any other extern call.
+
+A pointer handle still rides the i64 *slot* ABI when it is stored in a
+container, exactly like `Str`: `to_slot64` is a `ptrtoint` and `from_slot64`
+an `inttoptr`, so a `List[Handle[Db]]` round-trips without widening shims.
 
 # roadmap
 
@@ -2229,7 +2328,9 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 `extern "C"` crosses Int/Float/Bool/String only and links via a two-stage recipe.
 
 - **I1** sized integer widths (pulls L9 forward).
-- **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — never dereferenceable.
+- **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — done: `Handle[Tag]` is one
+  pointer wide and never dereferenceable, `null` is the null pointer, and
+  `==`/`!=` compare identity.
 - **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`).
 - **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
 - **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.

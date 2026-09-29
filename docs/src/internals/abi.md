@@ -56,3 +56,15 @@ heap environment slot block. Environments are capture-by-value and scalar
 only; the runtime retains/releases them for the closure's lifetime, and the
 compiler emits saved/stored body closures so the environment is restored
 around every indirect call.
+## Opaque handles (I2)
+
+A `Handle[Tag]` needs nothing from the runtime: it is a bare LLVM `ptr`, and
+`null` is LLVM's null pointer. `==` / `!=` lower to `icmp eq`/`icmp ne` on the
+two pointers, so identity comparison is a single instruction with no runtime
+call. There is deliberately no refcount, no free, and no destructor path: a
+handle is only as valid as the C library that issued it, and freeing it is a
+call into that library (`fclose`, `sqlite3_close`) like any other extern call.
+
+A pointer handle still rides the i64 *slot* ABI when it is stored in a
+container, exactly like `Str`: `to_slot64` is a `ptrtoint` and `from_slot64`
+an `inttoptr`, so a `List[Handle[Db]]` round-trips without widening shims.

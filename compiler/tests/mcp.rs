@@ -261,7 +261,7 @@ fn mcp_repair_loop_sync_and_link() {
     let (r, err) = m.tool(11, "chunk_source", json!({"path": split.to_str().unwrap()}));
     assert!(!err && !r.is_empty(), "{}", r);
     assert_eq!(r.lines().count(), 2, "one chunk per top-level item: {}", r);
-    assert!(r.starts_with("{\"schema\":2,\"item\":"), "{}", r);
+    assert!(r.starts_with("{\"schema\":3,\"item\":"), "{}", r);
 
     if std::env::var("AEGIS_CC").is_ok() && std::env::var("AEGIS_RUNTIME").is_ok() {
         let (r, err) = m.tool(12, "link_object", json!({

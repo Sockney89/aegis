@@ -56,6 +56,9 @@ pub enum RType {
     U32,
     U64,
     F32,
+    /// I2: an opaque C pointer with a phantom tag. One pointer wide; never
+    /// dereferenceable, and `Handle[A]` is not `Handle[B]`.
+    Handle(String),
 }
 
 impl RType {
@@ -97,8 +100,21 @@ impl RType {
                 Box::new(RType::from_ast(ret, self_ty)),
             ),
             Type::TraitRef(name) => RType::TraitRef(name.clone()),
+            // I2: the tag is a phantom name; nothing is resolved for it.
+            Type::Handle(tag) => RType::Handle(tag.clone()),
         }
     }
+}
+
+/// I2: the tag carried by the `null` literal. It is the top of the handle
+/// lattice - comparable to any handle, and rejected wherever a handle would be
+/// *bound* without a declared tag.
+pub const NULL_TAG: &str = "*";
+
+/// I2: `Handle` is opaque. Field reads, indexing, and method calls on one are
+/// the operations a raw pointer does not have.
+fn is_handle_rt(rt: &RType) -> bool {
+    matches!(rt, RType::Handle(_))
 }
 
 /// I8: the subset of types that cross the C ABI as a single machine word.
@@ -1235,6 +1251,20 @@ impl Analyzer {
                 let value_ty = self.check_expr(&l.value, scope, ret_ty, target, gated);
                 let decl_ty =
                     l.ty.as_ref().map(|t| RType::from_ast(t, target));
+                // I2: without a declared tag a `null` local would be a handle of
+                // no particular type, and so assignable to any handle.
+                if decl_ty.is_none()
+                    && value_ty
+                        .as_ref()
+                        .map_or(false, |v| *v == RType::Handle(NULL_TAG.to_string()))
+                {
+                    self.err(
+                        "type",
+                        "null needs a handle annotation: 'let h: Handle[Tag] = null'",
+                        l.line,
+                        l.col,
+                    );
+                }
                 if let (Some(decl), Some(actual)) = (&decl_ty, &value_ty) {
                     if !types_compatible(decl, actual) {
                         self.err(
@@ -1738,6 +1768,16 @@ impl Analyzer {
             },
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
+                if is_handle_rt(&base_ty) {
+                    self.err_at(
+                        "opaque",
+                        format!(
+                            "{:?} is opaque: cannot assign to field '{}' through it",
+                            base_ty, fname
+                        ),
+                    );
+                    return None;
+                }
                 self.check_field_receiver_mut(base, scope);
                 match resolve_field(self, &base_ty, fname) {
                     Some(f) => {
@@ -1967,6 +2007,8 @@ impl Analyzer {
                 RType::Option(inner)
             }
             Expr::None => RType::Option(Box::new(RType::Any)),
+            // I2: untyped until it reaches a handle-typed context.
+            Expr::Null => RType::Handle(NULL_TAG.to_string()),
             Expr::Unary(op, e) => {
                 let t = self.check_expr_inner(e, scope)?;
                 match (op, &t) {
@@ -2258,6 +2300,16 @@ impl Analyzer {
             }
             Expr::Field(base, fname) => {
                 let base_ty = self.check_expr_inner(base, scope)?;
+                if is_handle_rt(&base_ty) {
+                    self.err_at(
+                        "opaque",
+                        format!(
+                            "{:?} is opaque: cannot read field '{}' through it",
+                            base_ty, fname
+                        ),
+                    );
+                    return Some(RType::Any);
+                }
                 match resolve_field(self, &base_ty, fname) {
                     Some(f) => {
                         self.gate_field_visibility(&base_ty, fname, &f);
@@ -2293,6 +2345,10 @@ impl Analyzer {
                 let mut elem = RType::Any;
                 for it in items {
                     let t = self.check_expr_inner(it, scope).unwrap_or(RType::Any);
+                    // I2: a container cannot pin down a tag for `null`.
+                    if t == RType::Handle(NULL_TAG.to_string()) {
+                        self.err_at("type", "null in a list needs an annotated handle element");
+                    }
                     if elem == RType::Any {
                         elem = t;
                     } else if !types_compatible(&elem, &t) {
@@ -3266,6 +3322,23 @@ impl Analyzer {
             return RType::Any;
         }
         if comparison {
+            // I2: handles compare by identity, and `null` is comparable to any
+            // handle. Ordering is rejected - `<` on a pointer is meaningless.
+            if let (RType::Handle(a), RType::Handle(b)) = (lt, rt) {
+                let same_or_null = a == b || a == NULL_TAG || b == NULL_TAG;
+                if matches!(op, Eq | Ne) && same_or_null {
+                    return RType::Bool;
+                }
+                self.err_at(
+                    "type",
+                    if same_or_null {
+                        format!("cannot order handles with {:?}", op)
+                    } else {
+                        format!("cannot compare {:?} with {:?}", lt, rt)
+                    },
+                );
+                return RType::Any;
+            }
             if lt == rt || *lt == RType::Any || *rt == RType::Any {
                 return RType::Bool;
             }
@@ -3328,6 +3401,8 @@ fn types_compatible(declared: &RType, actual: &RType) -> bool {
         }
         // Actor handles match only when they refer to the same actor type.
         (RType::Actor(a), RType::Actor(b)) => a == b,
+        // I2: `null` fits any handle, but a tagged handle never fits another.
+        (RType::Handle(_), RType::Handle(actual_tag)) if actual_tag == NULL_TAG => true,
         _ => false,
     }
 }

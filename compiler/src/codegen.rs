@@ -14,7 +14,7 @@
 //! external `@aegis_assert_fail(i8*)` supplied by the Aegis runtime.
 
 use crate::ast::{BinaryOp, Expr, ExportFnDef, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
-use crate::semantic::{Analyzer, FieldInfo, RType};
+use crate::semantic::{Analyzer, FieldInfo, RType, NULL_TAG};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
@@ -450,6 +450,7 @@ block_terminated: false,
                 Box::new(self.rtype_of(ret, self_struct)),
             ),
             Type::TraitRef(name) => RType::TraitRef(name.clone()),
+            Type::Handle(tag) => RType::Handle(tag.clone()),
         }
     }
 
@@ -467,6 +468,8 @@ block_terminated: false,
             RType::U64 => self.ctx.i64_type().into(),
             RType::F32 => self.ctx.f32_type().into(),
             RType::Str | RType::Map(_, _) | RType::Func(_, _) => ptr.into(),
+            // I2: an opaque handle is one raw pointer, never dereferenced.
+            RType::Handle(_) => ptr.into(),
             RType::Empty => self.unit_ty.into(),
             RType::Error => self.ctx.i64_type().into(),
             RType::Named(name) => {
@@ -4684,6 +4687,11 @@ block_terminated: false,
                 let p = self.string_ptr(s);
                 Ok((p.into(), RType::Str))
             }
+            // I2: the null opaque pointer.
+            Expr::Null => {
+                let p = self.ctx.ptr_type(AddressSpace::default()).const_null();
+                Ok((p.into(), RType::Handle(NULL_TAG.to_string())))
+            }
             Expr::Interp(parts) => {
                 let mut cur: Option<BasicValueEnum<'ctx>> = None;
                 for part in parts {
@@ -7055,7 +7063,8 @@ block_terminated: false,
                     .map_err(|e| e.to_string())?;
                 b.into()
             }
-            RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _) | RType::TraitRef(_) => {
+            RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _) | RType::TraitRef(_)
+            | RType::Handle(_) => {
                 let p = self
                     .builder
                     .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "p")
@@ -7571,7 +7580,10 @@ fn lower_io_builtin(
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         let (l, rt) = lv;
         let (r, rrt) = rv;
-        if rt != rrt {
+        // I2: `null` lowers with the untagged handle type, so it is a valid
+        // partner for any handle.
+        let null_pair = matches!((&rt, &rrt), (RType::Handle(_), RType::Handle(t)) | (RType::Handle(t), RType::Handle(_)) if t == NULL_TAG);
+        if rt != rrt && !null_pair {
             return Err(format!(
                 "codegen: type mismatch in binary op ({} vs {})",
                 l.get_type(),
@@ -7709,6 +7721,19 @@ fn lower_io_builtin(
                 }
                 let i1 = self.str_compare(op, l, r)?;
                 Ok((i1.into(), RType::Bool))
+            }
+            RType::Handle(_) => {
+                let (l, r) = (l.into_pointer_value(), r.into_pointer_value());
+                let i64ty = self.ctx.i64_type();
+                let (l, r) = (
+                    self.builder.build_ptr_to_int(l, i64ty, "h").map_err(|e| e.to_string())?,
+                    self.builder.build_ptr_to_int(r, i64ty, "h").map_err(|e| e.to_string())?,
+                );
+                Ok(match op {
+                    BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
+                    _ => return Err(format!("codegen: only == and != are defined on a handle, got {:?}", op)),
+                })
             }
             RType::Named(n) if self.states.contains_key(&n) => {
                 let (l, r) = (l.into_int_value(), r.into_int_value());
@@ -7881,6 +7906,8 @@ fn describe_rt(rt: &RType) -> String {
         ),
         RType::Actor(name) => format!("Actor[{}]", name),
         RType::TraitRef(name) => format!("&{}", name),
+        RType::Handle(tag) if tag == NULL_TAG => "null".to_string(),
+        RType::Handle(tag) => format!("Handle[{}]", tag),
     }
 }
 

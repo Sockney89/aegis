@@ -67,7 +67,9 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 `extern "C"` crosses Int/Float/Bool/String only and links via a two-stage recipe.
 
 - **I1** sized integer widths (pulls L9 forward).
-- **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — never dereferenceable.
+- **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — done: `Handle[Tag]` is one
+  pointer wide and never dereferenceable, `null` is the null pointer, and
+  `==`/`!=` compare identity.
 - **I3** out-params / address-of in extern signatures (`sqlite3_open(path, out db)`).
 - **I4** automatic `Str` ↔ `char*` marshaling (`aegis_str_cstr`/`aegis_str_from_cstr`).
 - **I5** function-pointer params: Aegis methods/closures as C callbacks and UDFs.

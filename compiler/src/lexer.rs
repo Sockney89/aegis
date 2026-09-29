@@ -309,6 +309,7 @@ impl<'a> Lexer<'a> {
             "extern" => TokenKind::Extern,
             "after" => TokenKind::After,
             "enum" => TokenKind::Enum,
+            "null" => TokenKind::Null,
             "true" => TokenKind::Bool(true),
             "false" => TokenKind::Bool(false),
             _ => TokenKind::Ident(s),

@@ -20,6 +20,48 @@ Primitives are single-slot machine values on the stack.
 `String` and `Str` name the same type; both spellings are accepted in type
 annotations (`List[Str]` and `List[String]` are identical).
 
+## Opaque handles (I2)
+
+`Handle[Tag]` is a C pointer that Aegis can hold and pass but never look
+through. It is one pointer wide, like `Str`, and carries a phantom tag.
+
+| Type | Example | Notes |
+| --- | --- | --- |
+| `Handle[Tag]` | `Handle[FILE]` | opaque C pointer; tag is phantom, never declared |
+
+The tag exists for type safety only: `Handle[FILE]` and `Handle[sqlite3]` are
+different types, so the compiler rejects passing one where the other is
+expected, or comparing them with each other. It is not resolved, not declared,
+and carries no runtime cost - two handles with the same tag are the same type,
+and the tag is erased on the way to LLVM (both are `ptr`).
+
+What a handle supports is deliberately tiny, because the C side owns the
+memory: pass it to an `extern "C"` call, return it, store it in a local or a
+struct field, compare it with `==` / `!=` (pointer identity), and test it
+against `null`. Everything a raw pointer has and a safe language should not
+expose is gone: `h.field` is an `opaque` error, and ordering (`h1 < h2`) is
+rejected because pointers have no meaningful order.
+
+```aegis
+extern "C" fn sqlite3_open(path: Handle[CStr], db: Handle[Db]) -> Empty
+
+struct Db { }
+
+impl Db {
+    fn close(self, h: Handle[Db]) -> Empty {
+        if h == null {
+            return
+        }
+        // ... hand h back to the C library
+    }
+}
+```
+
+`null` is the null pointer. Because it has no tag, it only fits where a handle
+is expected, and it must be annotated to bind: `let h: Handle[Db] = null` is
+fine, `let h = null` is an error. That is what keeps an untyped null from
+being passed to a function expecting a different handle.
+
 ## Sized numeric widths (I1)
 
 Beyond the i64 `Int` / f64 `Float` defaults, the compiler provides the sized

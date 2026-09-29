@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 /// Bump whenever the serialized shape of the AST changes.
 /// v2 added the I8 `ExportFn` item variant.
-pub const SCHEMA_VERSION: u32 = 2;
+/// v3 added the I2 `Type::Handle` and `Expr::Null` variants.
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireChunk {
@@ -86,13 +87,33 @@ mod tests {
     #[test]
     fn chunk_carries_schema_and_external_item_shape() {
         let text = encode(&item()).expect("encode");
-        assert!(text.starts_with("{\"schema\":2,\"item\":{\"Struct\":"), "{}", text);
+        assert!(text.starts_with("{\"schema\":3,\"item\":{\"Struct\":"), "{}", text);
+    }
+
+    #[test]
+    fn handle_type_and_null_survive_the_wire() {
+        let f = ExternFnDef {
+            name: "open_db".to_string(),
+            params: vec![Param {
+                name: "p".to_string(),
+                ty: Type::Handle("Db".to_string()),
+                is_mut: false,
+            }],
+            ret_ty: Some(Type::Handle("Db".to_string())),
+            line: 1,
+            col: 1,
+        };
+        let text = encode(&Item::ExternFn(f)).expect("encode");
+        assert!(text.contains("\"Handle\":\"Db\""), "{}", text);
+        let (ver, decoded) = decode(&text).expect("decode");
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert_eq!(encode(&decoded.expect("item")).expect("re-encode"), text);
     }
 
     #[test]
     fn eos_marker_roundtrips_as_null_item() {
         let text = encode_eos().expect("encode eos");
-        assert_eq!(text, "{\"schema\":2,\"item\":null}");
+        assert_eq!(text, "{\"schema\":3,\"item\":null}");
         let (ver, item) = decode(&text).expect("decode eos");
         assert_eq!(ver, SCHEMA_VERSION);
         assert!(item.is_none(), "EoS chunk must carry no item");
@@ -101,9 +122,9 @@ mod tests {
     #[test]
     fn decode_rejects_garbage() {
         assert!(decode("not json").is_err());
-        assert!(decode("{\"schema\":2,\"item\":{\"NoSuchKind\":null}}").is_err());
+        assert!(decode("{\"schema\":3,\"item\":{\"NoSuchKind\":null}}").is_err());
         // `item` missing decodes leniently to the EoS marker (serde Option)
-        let (ver, item) = decode("{\"schema\":2}").expect("lenient eos");
+        let (ver, item) = decode("{\"schema\":3}").expect("lenient eos");
         assert_eq!(ver, SCHEMA_VERSION);
         assert!(item.is_none());
     }

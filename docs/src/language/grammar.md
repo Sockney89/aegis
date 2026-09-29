@@ -265,7 +265,52 @@ impl Suite {
 ```
 
 The extern function must be implemented in C and linked at compile time.
-Parameters and return types must be primitive types (Int, Float, Bool, String).
+Parameters and return types must be primitive types (Int, Float, Bool, String)
+or sized widths or [opaque handles](#opaque-handles).
+
+### Opaque handles
+
+A C library that hands back a pointer it owns - a `FILE*`, a `sqlite3*`, a
+`HWND` - is declared with `Handle[Tag]`. The tag is a phantom name: nothing
+declares it, and it exists only so two handle types cannot be mixed up.
+
+```
+extern "C" fn fopen(path: Handle[CStr], mode: Handle[CStr]) -> Handle[FILE]
+extern "C" fn fgetc(f: Handle[FILE]) -> Int
+extern "C" fn fclose(f: Handle[FILE]) -> Empty
+
+struct Suite { }
+
+impl Suite {
+    fn run(self, f: Handle[FILE]) -> Int {
+        if f == null {
+            return 1
+        }
+        let c = fgetc(f)
+        fclose(f)
+        return c
+    }
+}
+```
+
+A handle is exactly one pointer wide and is never dereferenced from Aegis:
+`f.value` is rejected with an `opaque` diagnostic, because the C side owns both
+the memory and the layout. The only things you can do with one are hand it back
+to an extern function, store it, test it against `null`, and compare it for
+identity with `==` / `!=`. Ordering (`<`) is rejected - pointers have no order.
+
+`null` is the null pointer. It is only meaningful where a handle is expected, so
+it needs an annotation to bind:
+
+```
+let f: Handle[FILE] = null     // fine - the tag is known
+let f = null                   // rejected: null needs a handle annotation
+if f == null { ... }           // fine
+```
+
+Because the tag on a bare `null` is unknown, mixing is checked everywhere a
+handle travels: passing a `Handle[Db]` where a `Handle[File]` is expected is a
+type error, and so is `db == file`.
 
 ## Calling Aegis from C (`export fn`)
 

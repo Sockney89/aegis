@@ -1,0 +1,12 @@
+// I2 negative: a handle is opaque. It has no fields, so a field read through
+// one is rejected even though the field is a real C struct member.
+
+extern "C" fn h_counter_get(c: Handle[Counter]) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self, c: Handle[Counter]) -> Int {
+        return c.value
+    }
+}

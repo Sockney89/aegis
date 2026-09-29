@@ -1,0 +1,47 @@
+// I2: opaque C handles. A handle is one pointer wide, carries a phantom tag
+// so Handle[Counter] and Handle[File] cannot be mixed, and is never
+// dereferenced from Aegis. `null` is the null pointer and compares with == / !=.
+
+extern "C" fn h_counter_new(v: Int) -> Handle[Counter]
+extern "C" fn h_counter_get(c: Handle[Counter]) -> Int
+extern "C" fn h_counter_free(c: Handle[Counter]) -> Empty
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let c: Handle[Counter] = h_counter_new(41)
+        let d: Handle[Counter] = h_counter_new(1)
+
+        let got = h_counter_get(c)
+        if got != 41 {
+            println("handle suite failed: expected 41 through the handle, got " + str(got))
+            return 1
+        }
+
+        if c == d {
+            println("handle suite failed: distinct handles compared equal")
+            return 1
+        }
+
+        if c != null {
+            println("ok: live handle is not null")
+        } else {
+            println("handle suite failed: live handle compared equal to null")
+            return 1
+        }
+
+        let e: Handle[Counter] = null
+        if e == null {
+            println("ok: null handle")
+        } else {
+            println("handle suite failed: null handle not equal to null")
+            return 1
+        }
+
+        h_counter_free(c)
+        h_counter_free(d)
+        println("handle suite OK")
+        return 0
+    }
+}

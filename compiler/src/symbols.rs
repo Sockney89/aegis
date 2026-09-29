@@ -381,6 +381,8 @@ fn walk_type(ty: &Type, pos: (usize, usize), node: Option<NodeId>, out: &mut Vec
             }
         }
         Type::Option(t) | Type::List(t) => walk_type(t, pos, node, out),
+        // I2: a phantom tag is not a type reference.
+        Type::Handle(_) => {}
         Type::Result(t, e) => {
             walk_type(t, pos, node, out);
             walk_type(e, pos, node, out);
@@ -517,7 +519,7 @@ fn walk_expr(
     out: &mut Vec<RefSite>,
 ) {
     match expr {
-        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) => {}
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null => {}
         Expr::Interp(parts) => {
             for part in parts {
                 if let InterpPart::Expr(hole, _) = part {

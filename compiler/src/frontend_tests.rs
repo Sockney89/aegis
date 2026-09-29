@@ -912,3 +912,36 @@ fn export_fn_accepts_sized_widths_and_no_return() {
     assert!(matches!(&e.params[1].ty, crate::ast::Type::Named(n) if n == "f32"));
     assert!(e.ret_ty.is_none());
 }
+
+#[test]
+fn parses_handle_type_with_a_phantom_tag() {
+    let program = parse_source("extern \"C\" fn open(p: Handle[FILE]) -> Handle[FILE]\n");
+    let crate::ast::Item::ExternFn(f) = &program.items[0] else {
+        panic!("extern fn");
+    };
+    assert!(matches!(&f.params[0].ty, crate::ast::Type::Handle(t) if t == "FILE"));
+    assert!(matches!(&f.ret_ty, Some(crate::ast::Type::Handle(t)) if t == "FILE"));
+}
+
+#[test]
+fn parses_null_literal() {
+    let program = parse_source("struct S { }\nimpl S {\n  fn f(self, h: Handle[Db]) -> Bool {\n    return h == null\n  }\n}\n");
+    let body = format!("{:?}", program.items);
+    assert!(body.contains("Null"), "null parsed as a literal: {}", body);
+}
+
+#[test]
+fn rejects_handle_without_a_name_tag() {
+    let mut lexer = Lexer::new(
+        "struct S { }\nimpl S {\n  fn f(self, h: Handle[Int]) -> Bool {\n    return h == null\n  }\n}\n",
+    );
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let err = parser.parse_program().expect_err("Handle[Int] must be rejected");
+    assert!(
+        err.message.contains("Handle requires a name tag"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+

@@ -307,14 +307,14 @@ fn jsonl_for(srcs: &[&str], with_eos: bool) -> String {
         .iter()
         .map(|it| {
             format!(
-                "{{\"schema\":2,\"item\":{}}}",
+                "{{\"schema\":3,\"item\":{}}}",
                 serde_json::to_string(it).expect("serialize item")
             )
         })
         .collect();
     let mut out = chunks.join("\n");
     if with_eos {
-        out.push_str("\n{\"schema\":2,\"item\":null}");
+        out.push_str("\n{\"schema\":3,\"item\":null}");
     }
     out.push('\n');
     out
