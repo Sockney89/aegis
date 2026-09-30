@@ -81,7 +81,11 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
   a cb-signature param `fn(...) -> R` marshals each closure literal to a real
   C-ABI thunk (`aegis.cb.N`) whose captured env is looked up in a program-lifetime
   registry, so captures outlive the C call. Signatures are C-scalar/Str-only.
-- **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
+- **I6** struct ABI (`#[repr(C)]` equivalent) for system headers — done:
+  `extern struct Name { f: T, ... }` declares a C-layout struct (C scalars /
+  `Handle[T]` / nested extern structs only) that crosses the extern boundary by
+  value as a param and by pointer through `out name: T`; C-struct returns by
+  value are deferred.
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).
 - **I8** Aegis as a callable C library — done: `export fn` entry points over scalar

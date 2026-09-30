@@ -1,0 +1,11 @@
+// I6 negative: `extern struct` fields declare raw C layout — no mut/pub
+// modifiers allowed.
+extern struct P { mut x: Int, y: Int }
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        return 0
+    }
+}

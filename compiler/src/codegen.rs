@@ -579,6 +579,12 @@ block_terminated: false,
             .ok_or_else(|| format!("codegen: unknown field '{}.{}'", name, field))
     }
 
+    /// I6: `extern struct` declarations carry a `repr(C)` marker in semantic;
+    /// they cross the boundary by value (params) / by pointer (`out`).
+    fn is_c_struct(&self, name: &str) -> bool {
+        self.analyzer.structs().get(name).map(|s| s.repr_c).unwrap_or(false)
+    }
+
     fn discriminant(&self, state: &str, variant: &str) -> Result<i64, String> {
         let vars = self
             .states
@@ -696,6 +702,18 @@ block_terminated: false,
                     RType::List(_) => {
                         param_tys.push(self.ctx.i64_type().into());
                         param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                    }
+                    // I6: `extern struct` (C layout) params. On Windows x64 clang passes
+                    // aggregates >8 bytes by REFERENCE (the callee copies), so
+                    // the declared param is a C pointer there; SysV and
+                    // <=8-byte structs pass the aggregate itself.
+                    RType::Named(n) if self.is_c_struct(n) => {
+                        let c = self.analyzer.structs().get(n).cloned().unwrap();
+                        if target_triple().contains("windows") && c.c_size > 8 {
+                            param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                        } else {
+                            param_tys.push(self.basic_ty(rt)?.into());
+                        }
                     }
                     RType::Named(_) => param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into()),
                     RType::Empty => {}
@@ -5651,15 +5669,58 @@ block_terminated: false,
                 RType::Empty => {
                     // Empty is not passed
                 }
-                RType::Named(_) => {
-                    // Structs are passed as pointers
-                    if let BasicValueEnum::StructValue(sv) = v {
-                        let ptr = self.builder.build_alloca(self.basic_ty(&rt)?, "struct.ptr")
-                            .map_err(|e| e.to_string())?;
-                        self.builder.build_store(ptr, sv).map_err(|e| e.to_string())?;
-                        call_args.push(ptr.into());
+                RType::Named(n) => {
+                    if self.is_c_struct(n) {
+                        let c = self.analyzer.structs().get(n).cloned().unwrap();
+                        if target_triple().contains("windows") && c.c_size > 8 {
+                            // MS x64 passes >8-byte aggregates by reference;
+                            // C reads the pointed-to copy (it never aliases an
+                            // external by-value slot), so the live slot works.
+                            let ptr = match v {
+                                BasicValueEnum::PointerValue(p) => p,
+                                sv => {
+                                    let p = self
+                                        .builder
+                                        .build_alloca(self.basic_ty(&rt)?, "cstruct.byref")
+                                        .map_err(|e| e.to_string())?;
+                                    self.builder
+                                        .build_store(p, sv)
+                                        .map_err(|e| e.to_string())?;
+                                    p
+                                }
+                            };
+                            call_args.push(ptr.into());
+                        } else {
+                            // I6: C-layout structs cross by value — the
+                            // aggregate itself; a ref-bound local is loaded
+                            // into one.
+                            let sty = self.basic_ty(&rt)?;
+                            let sv = match v {
+                                BasicValueEnum::StructValue(sv) => sv,
+                                BasicValueEnum::PointerValue(p) => self
+                                    .builder
+                                    .build_load(sty, p, "cstruct.load")
+                                    .map_err(|e| e.to_string())?
+                                    .into_struct_value(),
+                                other => {
+                                    return Err(format!(
+                                        "codegen: cannot pass {:?} as a C struct by value",
+                                        other
+                                    ))
+                                }
+                            };
+                            call_args.push(sv.into());
+                        }
                     } else {
-                        call_args.push(v.into());
+                        // Structs are passed as pointers
+                        if let BasicValueEnum::StructValue(sv) = v {
+                            let ptr = self.builder.build_alloca(self.basic_ty(&rt)?, "struct.ptr")
+                                .map_err(|e| e.to_string())?;
+                            self.builder.build_store(ptr, sv).map_err(|e| e.to_string())?;
+                            call_args.push(ptr.into());
+                        } else {
+                            call_args.push(v.into());
+                        }
                     }
                 }
                 _ => {

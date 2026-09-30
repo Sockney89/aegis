@@ -267,6 +267,15 @@ pub struct StructInfo {
     pub is_actor: bool,
     /// L4a: type parameters with bounds for generic structs
     pub ty_params: Vec<TyParam>,
+    /// I6: declared with `extern struct` — C layout, passed by value / by
+    /// pointer (`out`) across the C boundary; fields restricted to C scalars,
+    /// handles, and nested extern structs.
+    pub repr_c: bool,
+    /// I6: the C `sizeof` equivalent for repr_c structs (bytes), used by
+    /// codegen to pick register-vs-memory passing on the Windows x64 ABI.
+    pub c_size: usize,
+    /// I6: the C alignment of the repr_c struct (its largest field alignment).
+    pub c_align: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -508,6 +517,7 @@ impl Analyzer {
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
         self.collect_event_handlers(program);
+        self.check_c_structs();
         self.check_imports();
         self.check_bodies(program);
         self.checks = program.items.len() + self.methods.values().map(|v| v.len()).sum::<usize>();
@@ -628,17 +638,19 @@ impl Analyzer {
 
     fn collect_extern_fn(&mut self, e: &ExternFnDef) {
         // I3: `out` params must be written by a C callee through a slot of a
-        // width-matched scalar, a Str, or a handle — the types whose codegen
-        // slot has a known size.
+        // width-matched scalar, a Str, a handle, or (I6) a C-layout extern
+        // struct — the types whose codegen slot has a known size.
         for p in e.params.iter().filter(|p| p.is_out) {
             let rt = RType::from_ast(&p.ty, &RType::Any);
+            let c_struct = matches!(&rt, RType::Named(n) if self.structs.get(n).map(|s| s.repr_c).unwrap_or(false));
             let ok = matches!(rt, RType::Handle(_) | RType::Str)
-                || (is_abi_scalar(&rt) && rt != RType::Empty);
+                || (is_abi_scalar(&rt) && rt != RType::Empty)
+                || c_struct;
             if !ok {
                 self.err(
                     "type",
                     format!(
-                        "out param '{}' must be a scalar, Str, or a Handle tag, got {:?}",
+                        "out param '{}' must be a scalar, Str, a Handle tag, or a declared extern struct, got {:?}",
                         p.name, rt
                     ),
                     e.line,
@@ -688,6 +700,21 @@ impl Analyzer {
             })
             .collect();
         let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
+        // I6: returning a C struct by value is deferred (sret/register ABI);
+        // the established shape is an `out name: CStruct` param instead.
+        if let Some(RType::Named(n)) = &ret_ty {
+            if self.structs.get(n).map(|s| s.repr_c).unwrap_or(false) {
+                self.err(
+                    "type",
+                    format!(
+                        "extern fn '{}' may not return a C struct by value yet; declare an 'out {}' param instead",
+                        e.name, n
+                    ),
+                    e.line,
+                    e.col,
+                );
+            }
+        }
         
         if self.extern_fns.contains_key(&e.name) {
             self.err("name", format!("extern fn '{}' is defined twice", e.name), e.line, e.col);
@@ -776,14 +803,38 @@ impl Analyzer {
     }
 
     fn collect_struct(&mut self, s: &StructDef, module: Option<String>) {
+        // I6: `extern struct` fields are raw C data — no mutability or
+        // visibility modifiers, so the layout stays a clean `repr(C)` shape.
+        if s.repr_c {
+            for f in &s.fields {
+                if f.mutable || f.visibility != Visibility::Private {
+                    self.err(
+                        "type",
+                        format!(
+                            "extern struct field '{}' of '{}' may not be 'mut' or 'pub'",
+                            f.name, s.name
+                        ),
+                        s.line,
+                        s.col,
+                    );
+                }
+            }
+        }
         let fields: Vec<FieldInfo> = s
             .fields
             .iter()
             .map(|f| FieldInfo {
                 name: f.name.clone(),
                 ty: RType::from_ast(&f.ty, &RType::Named(s.name.clone())),
-                mutable: f.mutable,
-                visibility: f.visibility.clone(),
+                // I6: C struct fields are raw C memory — always writable (the
+                // receiver still needs `mut`), always visible (they declare the
+                // C ABI, not an API surface).
+                mutable: f.mutable || s.repr_c,
+                visibility: if s.repr_c {
+                    Visibility::Public
+                } else {
+                    f.visibility.clone()
+                },
             })
             .collect();
         self.structs.insert(
@@ -796,8 +847,123 @@ impl Analyzer {
                 visibility: s.visibility.clone(),
                 is_actor: s.is_actor,
                 ty_params: s.ty_params.clone(),
+                repr_c: s.repr_c,
+                c_size: 0,
+                c_align: 8,
             },
         );
+    }
+
+    /// I6: C field size and alignment for the allowed field set (no `long`
+    /// surprises: `Int` is the C `int64_t` width).
+    fn c_type_align(&self, ty: &RType) -> usize {
+        match ty {
+            RType::Bool | RType::I8 | RType::U8 => 1,
+            RType::I16 | RType::U16 => 2,
+            RType::F32 | RType::I32 | RType::U32 => 4,
+            RType::Int | RType::Float | RType::U64 | RType::Handle(_) => 8,
+            RType::Named(n) => self.structs.get(n).map(|s| s.c_align).unwrap_or(8),
+            _ => 8,
+        }
+    }
+
+    fn c_type_size(&self, ty: &RType) -> usize {
+        match ty {
+            RType::Bool | RType::I8 | RType::U8 => 1,
+            RType::I16 | RType::U16 => 2,
+            RType::F32 | RType::I32 | RType::U32 => 4,
+            RType::Int | RType::Float | RType::U64 | RType::Handle(_) => 8,
+            RType::Named(n) => self.structs.get(n).map(|s| s.c_size).unwrap_or(8),
+            _ => 8,
+        }
+    }
+
+    /// I6: field types of C-layout structs are limited to C scalars, handles,
+    /// and nested extern structs. Runs after `collect` so nested extern
+    /// structs form a closed set. Reported at the struct declaration. Also
+    /// computes the C `sizeof`/alignment for the layout-driven ABI decisions.
+    fn check_c_structs(&mut self) {
+        let decls: Vec<(String, usize, usize, Vec<(String, RType)>)> = self
+            .structs
+            .iter()
+            .filter(|(_, s)| s.repr_c)
+            .map(|(n, s)| {
+                let fields = s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
+                (n.clone(), s.line, s.col, fields)
+            })
+            .collect();
+        for (name, line, col, fields) in decls {
+            for (fname, fty) in &fields {
+                let ok = match fty {
+                    RType::Named(n) => self.structs.get(n).map(|s| s.repr_c).unwrap_or(false),
+                    other => is_abi_scalar(other) || matches!(other, RType::Handle(_)),
+                };
+                if !ok {
+                    self.err(
+                        "type",
+                        format!(
+                            "extern struct field '{}' of '{}' must be a C scalar (Int, Float, Bool, i8..u64, f32), Handle, or nested extern struct, got {:?}",
+                            fname, name, fty
+                        ),
+                        line,
+                        col,
+                    );
+                }
+            }
+            // C layout: each field at its alignment, total rounded up to the
+            // struct alignment (largest field alignment). HashMap order is not
+            // source order, so sizes for nested structs can arrive late; the
+            // fixpoint loop below converges in at most depth+1 passes.
+            let mut offset = 0usize;
+            let mut max_align = 1usize;
+            for (_, fty) in &fields {
+                let a = self.c_type_align(fty);
+                let sz = self.c_type_size(fty);
+                offset = (offset + a - 1) / a * a + sz;
+                if a > max_align {
+                    max_align = a;
+                }
+            }
+            let c_size = (offset + max_align - 1) / max_align * max_align;
+            if let Some(s) = self.structs.get_mut(&name) {
+                s.c_size = c_size;
+                s.c_align = max_align;
+            }
+        }
+        // Nested extern structs may have been sized late; recompute until the
+        // sizes stop changing (bounded by nesting depth).
+        for _ in 0..self.structs.len() {
+            let pending: Vec<(String, Vec<(String, RType)>)> = self
+                .structs
+                .iter()
+                .filter(|(_, s)| s.repr_c)
+                .map(|(n, s)| (n.clone(), s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect()))
+                .collect();
+            let mut changed = false;
+            for (name, fields) in pending {
+                let mut offset = 0usize;
+                let mut max_align = 1usize;
+                for (_, fty) in &fields {
+                    let a = self.c_type_align(fty);
+                    let sz = self.c_type_size(fty);
+                    offset = (offset + a - 1) / a * a + sz;
+                    if a > max_align {
+                        max_align = a;
+                    }
+                }
+                let c_size = (offset + max_align - 1) / max_align * max_align;
+                if let Some(s) = self.structs.get_mut(&name) {
+                    if s.c_size != c_size || s.c_align != max_align {
+                        s.c_size = c_size;
+                        s.c_align = max_align;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     fn collect_state(&mut self, s: &StateDef) {

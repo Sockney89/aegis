@@ -1,0 +1,11 @@
+// I6 negative: extern struct fields are C data only — no owned containers,
+// the C callee cannot manage Aegis memory.
+extern struct Rec { id: Int, tags: List[Int] }
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        return 0
+    }
+}

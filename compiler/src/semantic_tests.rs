@@ -2216,6 +2216,102 @@ extern "C" fn cbad(f: fn(List[Int]) -> Int) -> Int
 }
 
 #[test]
+fn accepts_extern_struct_abi() {
+    // I6: `extern struct` declares a C-layout struct usable both as an
+    // extern by-value param and through `out name: T` (T* written by C).
+    // Field sets are restricted to C scalars, Handles, and nested extern
+    // structs, and C computes the layout.
+    let src = r#"
+extern struct Point { x: Int, y: Int }
+extern struct Box { origin: Point, w: Int, h: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+extern "C" fn pnt_sum(a: Point, b: Point) -> Int
+extern "C" fn box_area(b: Box) -> Int
+extern "C" fn pnt_mul(out p: Point, k: Int) -> Empty
+extern "C" fn file_info(path: Str, out st: Stats) -> Int
+extern "C" fn node_ring() -> Handle[Node]
+struct Suite { }
+impl Suite {
+    fn run(self) -> Int {
+        let a = Point { x: 3, y: 4 }
+        let b = Point { x: 10, y: 20 }
+        let s = pnt_sum(a, b) + pnt_sum(Point { x: 1, y: 2 }, Point { x: 3, y: 4 })
+        pnt_mul(out p, 10)
+        file_info("anything", out st)
+        let n = Node { data: 5, next: node_ring() }
+        let bx = Box { origin: Point { x: 1, y: 2 }, w: 10, h: 20 }
+        return s + box_area(bx) + p.x + st.mtime + n.data
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn rejects_container_extern_struct_field() {
+    let src = r#"
+extern struct Rec { tags: List[Int] }
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("extern struct field 'tags' of 'Rec' must be a C scalar")
+            && m.contains("got List(Int)")),
+        "container field rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_c_struct_return_by_value() {
+    let src = r#"
+extern struct Point { x: Int, y: Int }
+extern "C" fn get_p() -> Point
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("extern fn 'get_p' may not return a C struct by value")),
+        "C-struct return rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_mut_or_pub_extern_struct_field() {
+    let src = "extern struct P { mut x: Int }\n";
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("extern struct field 'x' of 'P' may not be 'mut' or 'pub'")),
+        "mut extern field rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_extern_struct_inside_extern_struct() {
+    let src = r#"
+struct Inner { v: Int }
+extern struct Outer { inner: Inner }
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type"
+                && m.contains("extern struct field 'inner' of 'Outer' must be a C scalar")
+                && m.contains("got Named(\"Inner\")")),
+        "nested Aegis struct rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_non_scalar_export_param() {
     let src = "export fn aegis_greet(name: String) -> Int {\n  return 1\n}\n";
     let diags = analyze(src);

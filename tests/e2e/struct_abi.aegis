@@ -1,0 +1,84 @@
+// I6: `extern struct` declares a C-layout struct. It crosses the extern
+// boundary BY VALUE as a param (C semantics), by pointer through `out name`,
+// and its fields read/write like plain Aegis data (layout follows C's natural
+// packing for the scalar/handle field set).
+extern struct Point { x: Int, y: Int }
+extern struct Box { origin: Point, w: Int, h: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+
+extern "C" fn pnt_sum(a: Point, b: Point) -> Int
+extern "C" fn box_area(b: Box) -> Int
+extern "C" fn pnt_mul(out p: Point, k: Int) -> Empty
+extern "C" fn node_scale(n: Node, k: Int) -> Int
+extern "C" fn node_has_next(n: Node) -> Int
+extern "C" fn node_ring() -> Handle[Node]
+extern "C" fn file_info(path: Str, out st: Stats) -> Int
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        // by-value params: struct literals and locals both aggregate-pass
+        let a = Point { x: 3, y: 4 }
+        let b = Point { x: 10, y: 20 }
+        if pnt_sum(a, b) != 37 {
+            println("extern struct failed: pnt_sum got " + str(pnt_sum(a, b)))
+            return 1
+        }
+        if pnt_sum(Point { x: 1, y: 2 }, Point { x: 3, y: 4 }) != 10 {
+            println("extern struct failed: pnt_sum literal")
+            return 1
+        }
+
+        // nested extern struct crosses by value, fields read through the ABI
+        let bx = Box { origin: Point { x: 1, y: 2 }, w: 10, h: 20 }
+        if box_area(bx) != 200 {
+            println("extern struct failed: box_area")
+            return 1
+        }
+        if bx.origin.x != 1 {
+            println("extern struct failed: nested field read")
+            return 1
+        }
+
+        // field writes through a mutable local
+        let mut c = Point { x: 1, y: 2 }
+        c.x = 7
+        if pnt_sum(c, Point { x: 0, y: 0 }) != 9 {
+            println("extern struct failed: field write")
+            return 1
+        }
+
+        // an `out p: Point` slot is `Point*` written by the C callee; the
+        // fresh slot is filled by the callee and the readback reflects it
+        pnt_mul(out p, 10)
+        if p.x != 20 || p.y != 30 {
+            println("extern struct failed: pnt_mul got " + str(p.x) + "," + str(p.y))
+            return 1
+        }
+
+        // a Handle[Tag] field rides raw in the struct: a C-created handle
+        // lands in the field and `node_has_next` sees it through the ABI
+        let n = Node { data: 5, next: null }
+        let nn = Node { data: 9, next: node_ring() }
+        if node_scale(n, 2) != 10 || node_has_next(n) != 1 || node_has_next(nn) != 0 {
+            println("extern struct failed: node fields")
+            return 1
+        }
+
+        // the struct-stat shape: out-Str path + out struct -> scalar status
+        let rc = file_info("anything", out st)
+        if rc != 0 || st.size != 4096 || st.mtime != 1699999999 {
+            println("extern struct failed: file_info")
+            return 1
+        }
+        if st.mode != 493 {
+            println("extern struct failed: u32 field read (0755) got " + str(st.mode))
+            return 1
+        }
+
+        println("extern struct suite OK")
+        return 0
+    }
+}

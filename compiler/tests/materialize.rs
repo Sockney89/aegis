@@ -38,6 +38,7 @@ fn struct_item(name: &str) -> ast::Item {
         col: 1,
         visibility: ast::Visibility::Private,
         is_actor: false,
+        repr_c: false,
     })
 }
 

@@ -139,6 +139,12 @@ pub struct StructDef {
     /// unless written with `actor` instead of `struct`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_actor: bool,
+    /// I6: declared with `extern struct` — a C-layout struct with explicit
+    /// field layout, passed by value (or by pointer via `out name`) across the
+    /// extern boundary. Field types are restricted to C scalars, handles, and
+    /// nested extern structs (checked in semantic).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub repr_c: bool,
 }
 
 fn is_private(v: &Visibility) -> bool {

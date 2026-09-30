@@ -581,7 +581,30 @@ let rc = sqlite3_open(path, out db)   // db: Handle[Db], bound by this call
 
 The compiler allocates the slot, passes its address, and binds the callee's
 write as a fresh local for the following statements. Only scalar, `Str`, and
-`Handle[Tag]` out types are allowed, so the slot width is always known.
+`Handle[Tag]` out types are allowed, so the slot width is always known — plus,
+from the struct-ABI work, `out name: CStruct` for C-layout structs (the address
+of a fresh struct the callee fills in).
+
+## C-layout extern structs (`extern struct`)
+
+`extern struct Name { f: T, ... }` declares a struct whose layout is owned by
+the host C compiler — the shape from a header, not an Aegis-conceived layout:
+
+```
+extern struct Point { x: Int, y: Int }
+extern struct Box { origin: Point, w: Int, h: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+```
+
+Fields admit the C scalars (`Int`, `Float`, `Bool`, `i8..u64`, `f32`),
+`Handle[T]` (raw pointers from the header, `null` for C `NULL`), and nested
+extern structs; owned containers, non-extern structs, and `mut`/`pub` on fields
+are compile errors. An extern struct passes **by value** as a param and **by
+pointer** through `out name: T` (needed for the `struct stat*` shape); returning
+one by value is rejected v1. See
+[types: C-layout extern structs](../language/types.md#c-layout-extern-structs-i6)
+and [abi: C-layout extern structs](../internals/abi.md#c-layout-extern-structs-i6).
 
 An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
 argument must be a closure literal whose signature matches exactly:
@@ -622,8 +645,10 @@ export fn aegis_scale(x: Int) -> Int {
 
 Exports are restricted to C-marshalable scalars: `Int`, `Float`, `Bool`, the
 sized widths `i8`..`u64` and `f32`, and `void` (a body with no `-> T` arrow).
-A `String`, list, or struct parameter is a compile error — structs cross the
-boundary as opaque handles only once I6 lands.
+A `String`, list, or struct parameter is a compile error — C-layout `extern
+struct`s cross the *extern* boundary by value/out-param (see the I6 struct-ABI
+section), but `export fn` signatures stay scalar-only in v1; a struct export is
+still open.
 
 Export bodies are ordinary Aegis: they may call methods and `extern "C"`
 functions. Export functions are host-callable in v1, not Aegis-callable, so an
@@ -950,6 +975,44 @@ Signatures are checked precisely — mismatches produce
 non-closure arguments are rejected (`needs a closure literal, got a value`),
 and non-scalar/Str callback signatures are rejected at the declaration
 (`C callback parameter types must be scalars ... or Str, got ...`).
+
+## C-layout extern structs (I6)
+
+`extern struct` declares a struct whose layout is dictated by C, not by Aegis —
+the shape from a C header (`struct stat`, win32 structs), usable directly across
+the extern boundary:
+
+```aegis
+extern struct Point { x: Int, y: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+```
+
+Fields are limited to C-as-Aegis data: the C scalars (`Int`, `Float`, `Bool`,
+`i8..u64`, `f32`), `Handle[T]`, and nested extern structs. Owned containers and
+non-extern Aegis structs are rejected, as are `mut`/`pub` on fields (raw C
+memory is always writable). Layout follows the host C compiler's natural packing
+so the Aegis declaration and the C struct agree byte-for-byte; on Windows `long`
+is 32-bit, so host code should use `long long` for Aegis `Int` fields.
+
+An extern struct crosses the boundary **by value** as a parameter. Codegen picks
+the host ABI per target — on Windows x64 aggregates larger than 8 bytes pass by
+reference (`ptr`), on SysV up-to-16-byte aggregates pass by value — and
+**by pointer** through an `out` slot, which is the `Point*`/`struct stat*` the C
+callee writes:
+
+```aegis
+extern "C" fn pnt_sum(a: Point, b: Point) -> Int
+extern "C" fn pnt_mul(out p: Point, k: Int) -> Empty
+// p is a fresh Point*; C fills it, and p.x/p.y read back from the struct
+pnt_mul(out p, 10)
+```
+
+C-struct **returns** by value are not yet supported — an extern function that
+would return one should take an `out` param instead (a precise diagnostic tells
+you to). Pointer fields from real headers (e.g. `struct _Node* next`) are
+declared as `Handle[Tag]` fields, which ride raw in the struct and let `null`
+stand for C `NULL`.
 
 ## Sized numeric widths (I1)
 
@@ -2483,6 +2546,34 @@ during a later call), and the captures it closes over are still live. Per-call
 sites create fresh thunk+closure pairs, so a callback registered in a loop
 captures per-iteration state correctly.
 
+## C-layout extern structs (I6)
+
+`extern struct Name { f: T, ... }` is a `repr(C)`-equivalent: the C compiler
+owns layout, Aegis never reorders or pads fields. Semantic analysis computes a
+`c_size`/`c_align` per struct from the field set (scalars, `Handle[Tag]`, nested
+extern structs) and rejects anything C cannot represent as raw data — owned
+containers, Aegis structs, `mut`/`pub` fields, and struct *returns* by value.
+
+Codegen declares each extern fn's struct params behind the host C ABI
+(`codegen::is_c_struct`):
+
+- **Windows x64 (COFF):** clang passes aggregates ≤8 bytes by value and anything
+  larger **by reference**, so a >8-byte struct param is declared `ptr` and the
+  callsite passes a pointer. A struct-typed local is an aggregate; the callsite
+  passes that pointer directly when it already has one (a local/field backing
+  def), or does `alloca` + `store` a literal copy and passes the alloca.
+- **SysV (ELF):** up-to-16-byte aggregates pass by value, so the param is a
+  `{ i64, i64 }`-style aggregate `param_ty`. The callsite builds a `StructValue`
+  for literals or `load`s from the local's `PointerValue`.
+- **`out name: T`** is `T*` on every target — the `ptr` param is the address of
+  the fresh slot (I3), the C callee writes through it, and field reads pull from
+  the backing store. `nil`/`null` `Handle[Tag]` fields ride as `i64 0`.
+
+The IR snapshot asserts the split literally (`declare i64 @pnt_sum(ptr, ptr)`
+win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links `struct_host.c`
+so a clang-compiled host and the Aegis side agree on the same structs (`struct
+stat`-shaped `Stats`, handle-chain `Node`, nested `Box`).
+
 # roadmap
 
 # Roadmap
@@ -2568,7 +2659,11 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
   a cb-signature param `fn(...) -> R` marshals each closure literal to a real
   C-ABI thunk (`aegis.cb.N`) whose captured env is looked up in a program-lifetime
   registry, so captures outlive the C call. Signatures are C-scalar/Str-only.
-- **I6** struct ABI (`#[repr(C)]` equivalent) for system headers.
+- **I6** struct ABI (`#[repr(C)]` equivalent) for system headers — done:
+  `extern struct Name { f: T, ... }` declares a C-layout struct (C scalars /
+  `Handle[T]` / nested extern structs only) that crosses the extern boundary by
+  value as a param and by pointer through `out name: T`; C-struct returns by
+  value are deferred.
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).
 - **I8** Aegis as a callable C library — done: `export fn` entry points over scalar

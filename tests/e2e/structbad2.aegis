@@ -1,0 +1,12 @@
+// I6 negative: extern fns may not return a C struct by value (sret/register
+// ABI is deferred); the shape is an `out name: T` param instead.
+extern struct Point { x: Int, y: Int }
+extern "C" fn get_p() -> Point
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        return 0
+    }
+}

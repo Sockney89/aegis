@@ -355,6 +355,7 @@ impl Monomorphizer {
                 col: generic_def.col,
                 visibility: generic_def.visibility.clone(),
                 is_actor: generic_def.is_actor,
+                repr_c: generic_def.repr_c,
             };
 
             self.concrete_structs.insert(concrete_name.to_string(), concrete_struct);

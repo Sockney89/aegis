@@ -131,3 +131,31 @@ the calling statement has returned (e.g. a UDF or a callback that only fires
 during a later call), and the captures it closes over are still live. Per-call
 sites create fresh thunk+closure pairs, so a callback registered in a loop
 captures per-iteration state correctly.
+
+## C-layout extern structs (I6)
+
+`extern struct Name { f: T, ... }` is a `repr(C)`-equivalent: the C compiler
+owns layout, Aegis never reorders or pads fields. Semantic analysis computes a
+`c_size`/`c_align` per struct from the field set (scalars, `Handle[Tag]`, nested
+extern structs) and rejects anything C cannot represent as raw data — owned
+containers, Aegis structs, `mut`/`pub` fields, and struct *returns* by value.
+
+Codegen declares each extern fn's struct params behind the host C ABI
+(`codegen::is_c_struct`):
+
+- **Windows x64 (COFF):** clang passes aggregates ≤8 bytes by value and anything
+  larger **by reference**, so a >8-byte struct param is declared `ptr` and the
+  callsite passes a pointer. A struct-typed local is an aggregate; the callsite
+  passes that pointer directly when it already has one (a local/field backing
+  def), or does `alloca` + `store` a literal copy and passes the alloca.
+- **SysV (ELF):** up-to-16-byte aggregates pass by value, so the param is a
+  `{ i64, i64 }`-style aggregate `param_ty`. The callsite builds a `StructValue`
+  for literals or `load`s from the local's `PointerValue`.
+- **`out name: T`** is `T*` on every target — the `ptr` param is the address of
+  the fresh slot (I3), the C callee writes through it, and field reads pull from
+  the backing store. `nil`/`null` `Handle[Tag]` fields ride as `i64 0`.
+
+The IR snapshot asserts the split literally (`declare i64 @pnt_sum(ptr, ptr)`
+win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links `struct_host.c`
+so a clang-compiled host and the Aegis side agree on the same structs (`struct
+stat`-shaped `Stats`, handle-chain `Node`, nested `Box`).

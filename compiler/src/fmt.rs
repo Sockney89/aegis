@@ -105,7 +105,9 @@ impl Formatter {
             Item::Struct(s) => {
                 self.write_indent();
                 let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };
-                let kind = if s.is_actor { "actor" } else { "struct" };
+                let kind = if s.repr_c {
+                    "extern struct"
+                } else if s.is_actor { "actor" } else { "struct" };
                 let ty_params = fmt_ty_params(&s.ty_params);
                 self.out.push_str(&format!("{}{} {}{} {{\n", vis, kind, s.name, ty_params));
                 self.indent += 1;

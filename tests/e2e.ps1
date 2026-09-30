@@ -729,6 +729,34 @@ if ($LASTEXITCODE -eq 0) { throw "cbbad2.aegis compiled but a cb param needs a c
 & $compiler (Join-Path $root "tests\e2e\cbbad3.aegis") --emit-obj $cbBadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "cbbad3.aegis compiled but cb signatures are scalar/Str-only" }
 
+# (c5) I6: extern structs. C-layout structs cross the boundary by value as
+# params and by pointer through `out name`; fields read/write as Aegis data.
+$csExe = Join-Path $tmp "struct_abi.exe"
+& $compiler (Join-Path $root "tests\e2e\struct_abi.aegis") (Join-Path $root "tests\e2e\struct_host.c") --main Suite::run --emit-exe $csExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis extern struct suite link failed" }
+$csOut = & $csExe
+if ($LASTEXITCODE -ne 0) { throw "struct_abi.exe failed with exit $LASTEXITCODE" }
+$csJoined = $csOut -join ","
+if ($csJoined -notlike "*extern struct suite OK*") {
+    throw "struct_abi.exe unexpected output: $csOut"
+}
+
+# extern struct fields are C data only
+& $compiler (Join-Path $root "tests\e2e\structbad.aegis") --emit-obj $cbBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "structbad.aegis compiled but extern struct fields are C data only" }
+
+# extern fns may not return a C struct by value
+& $compiler (Join-Path $root "tests\e2e\structbad2.aegis") --emit-obj $cbBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "structbad2.aegis compiled but a C struct return needs an 'out' param" }
+
+# extern struct fields may not be mut/pub (layout modifiers are meaningless)
+& $compiler (Join-Path $root "tests\e2e\structbad3.aegis") --emit-obj $cbBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "structbad3.aegis compiled but extern struct fields may not be mut/pub" }
+
+# an Aegis struct cannot sit inside an extern struct
+& $compiler (Join-Path $root "tests\e2e\structbad4.aegis") --emit-obj $cbBadObj | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "structbad4.aegis compiled but nested fields must be extern structs" }
+
 # (d) I7: -L/-l resolve a static archive at the final link
 $helperLib = Join-Path $tmp "helper.lib"
 & "C:\LLVM\bin\llvm-ar.exe" rcs $helperLib $externC
@@ -1046,4 +1074,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"

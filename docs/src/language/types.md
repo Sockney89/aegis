@@ -184,6 +184,44 @@ non-closure arguments are rejected (`needs a closure literal, got a value`),
 and non-scalar/Str callback signatures are rejected at the declaration
 (`C callback parameter types must be scalars ... or Str, got ...`).
 
+## C-layout extern structs (I6)
+
+`extern struct` declares a struct whose layout is dictated by C, not by Aegis —
+the shape from a C header (`struct stat`, win32 structs), usable directly across
+the extern boundary:
+
+```aegis
+extern struct Point { x: Int, y: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+```
+
+Fields are limited to C-as-Aegis data: the C scalars (`Int`, `Float`, `Bool`,
+`i8..u64`, `f32`), `Handle[T]`, and nested extern structs. Owned containers and
+non-extern Aegis structs are rejected, as are `mut`/`pub` on fields (raw C
+memory is always writable). Layout follows the host C compiler's natural packing
+so the Aegis declaration and the C struct agree byte-for-byte; on Windows `long`
+is 32-bit, so host code should use `long long` for Aegis `Int` fields.
+
+An extern struct crosses the boundary **by value** as a parameter. Codegen picks
+the host ABI per target — on Windows x64 aggregates larger than 8 bytes pass by
+reference (`ptr`), on SysV up-to-16-byte aggregates pass by value — and
+**by pointer** through an `out` slot, which is the `Point*`/`struct stat*` the C
+callee writes:
+
+```aegis
+extern "C" fn pnt_sum(a: Point, b: Point) -> Int
+extern "C" fn pnt_mul(out p: Point, k: Int) -> Empty
+// p is a fresh Point*; C fills it, and p.x/p.y read back from the struct
+pnt_mul(out p, 10)
+```
+
+C-struct **returns** by value are not yet supported — an extern function that
+would return one should take an `out` param instead (a precise diagnostic tells
+you to). Pointer fields from real headers (e.g. `struct _Node* next`) are
+declared as `Handle[Tag]` fields, which ride raw in the struct and let `null`
+stand for C `NULL`.
+
 ## Sized numeric widths (I1)
 
 Beyond the i64 `Int` / f64 `Float` defaults, the compiler provides the sized

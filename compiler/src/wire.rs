@@ -68,6 +68,7 @@ mod tests {
             col: 1,
             visibility: Visibility::Public,
             is_actor: false,
+            repr_c: false,
         })
     }
 

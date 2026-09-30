@@ -1,0 +1,13 @@
+// I6 negative: a non-C (Aegis) struct cannot sit inside an extern struct —
+// only C scalars, handles, and nested extern structs make an ABI-safe layout.
+struct Inner { id: Int }
+
+extern struct Outer { inner: Inner, n: Int }
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        return 0
+    }
+}

@@ -186,7 +186,8 @@ impl Parser {
                 Ok(Item::Import(Import { module: name, line: t.line, col: t.col }))
             }
             TokenKind::Pub => {
-                // L4b: visibility modifier for structs
+                // L4b: visibility modifier for structs; I6 adds `pub extern
+                // struct` (the formatter prints repr_c structs as `pub extern`).
                 self.advance();
                 if self.check(&TokenKind::Struct) {
                     let mut item = self.parse_struct()?;
@@ -194,6 +195,22 @@ impl Parser {
                         s.visibility = Visibility::Public;
                     }
                     Ok(item)
+                } else if self.check(&TokenKind::Extern) {
+                    self.advance();
+                    if self.check(&TokenKind::Struct) {
+                        let mut item = self.parse_c_struct()?;
+                        if let Item::Struct(ref mut s) = item {
+                            s.visibility = Visibility::Public;
+                        }
+                        Ok(item)
+                    } else {
+                        let t = self.peek().clone();
+                        Err(ParseError {
+                            message: format!("expected 'struct' after 'pub extern', found {:?}", t.kind),
+                            line: t.line,
+                            col: t.col,
+                        })
+                    }
                 } else {
                     let t = self.peek().clone();
                     Err(ParseError {
@@ -224,7 +241,16 @@ impl Parser {
             // L5b: `actor Name { ... }` declares an actor type (a struct that
             // can be spawned into independent instances).
             TokenKind::Ident(s) if s == "actor" => self.parse_actor(),
-            TokenKind::Extern => self.parse_extern_fn(),
+            // I6: `extern struct Name { ... }` declares a C-layout struct; the
+            // plain `extern "C" fn` form follows (lookahead on `struct`).
+            TokenKind::Extern => {
+                self.advance(); // 'extern'
+                if self.check(&TokenKind::Struct) {
+                    self.parse_c_struct()
+                } else {
+                    self.parse_extern_fn_after_extern()
+                }
+            }
             // I8: `export fn name(...) -> Ret { body }` — a top-level function
             // with an exact C symbol name, callable from an embedding host.
             TokenKind::Ident(s) if s == "export" => self.parse_export_fn(),
@@ -285,6 +311,7 @@ impl Parser {
             col,
             visibility: Visibility::Private,
             is_actor,
+            repr_c: false,
         }))
     }
 
@@ -302,8 +329,8 @@ impl Parser {
         Ok(Field { name, ty, mutable, visibility })
     }
 
-    fn parse_extern_fn(&mut self) -> Result<Item, ParseError> {
-        let t = self.expect(&TokenKind::Extern)?;
+    fn parse_extern_fn_after_extern(&mut self) -> Result<Item, ParseError> {
+        let t = self.peek().clone();
         self.expect(&TokenKind::Str("C".to_string()))?;
         self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("function name")?;
@@ -326,6 +353,42 @@ impl Parser {
             None
         };
         Ok(Item::ExternFn(ExternFnDef { name, params, ret_ty, line: t.line, col: t.col }))
+    }
+
+    /// I6: `extern struct Name { f: T, ... }` — the `struct` token is already
+    /// the current token. Declares a C-layout struct whose fields are plain C
+    /// data (scalars, handles, nested extern structs); field modifiers are
+    /// rejected in semantic so the layout stays a clean `repr(C)` shape.
+    fn parse_c_struct(&mut self) -> Result<Item, ParseError> {
+        let t = self.expect(&TokenKind::Struct)?;
+        let name = self.expect_ident("struct name")?;
+        self.expect(&TokenKind::LBrace)?;
+        let mut fields = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+            fields.push(self.parse_field()?);
+            if self.advance_if(&TokenKind::Comma) {
+                continue;
+            }
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Item::Struct(StructDef {
+            name,
+            ty_params: Vec::new(),
+            fields,
+            line: t.line,
+            col: t.col,
+            visibility: Visibility::Public,
+            is_actor: false,
+            repr_c: true,
+        }))
     }
 
     /// I8: `export fn name(params) -> Ret { body }`. Params/returns reuse the
@@ -1555,10 +1618,27 @@ impl Parser {
                         }
                     }
                 }
+                let save = self.pos;
                 let init = if !self.suppress_struct_init {
                     self.parse_struct_init_after_name(name.clone())?
                 } else {
-                    None
+                    // Head context (`if`/`while`/`match` heads): `Name { ... }`
+                    // is a struct literal only when the braced body parses as
+                    // `field: value` pairs. A `{` opening a control-flow block
+                    // (or an empty `{ }` body) fails that scan, so back off and
+                    // let the caller treat the ident as a plain value — this
+                    // keeps `if flag { }` / `loop i in 0..n { }` intact while
+                    // still allowing struct literals inside head call args
+                    // (e.g. `if f(Point { x: 1 }) ...`).
+                    match self.parse_struct_init_after_name(name.clone()) {
+                        Ok(Some(Expr::StructInit(n, fields))) if !fields.is_empty() => {
+                            Some(Expr::StructInit(n, fields))
+                        }
+                        _ => {
+                            self.pos = save;
+                            None
+                        }
+                    }
                 };
                 match init {
                     Some(init) => Ok(init),

@@ -298,6 +298,83 @@ fn codegen_snapshots_extern_c_callback_thunks() {
 }
 
 #[test]
+fn codegen_snapshots_extern_struct_abi() {
+    // I6: an `extern struct` is laid out by C, not the Aegis formatter, and it
+    // crosses the extern boundary BY VALUE as a caller-passed aggregate. On
+    // win64 (COFF) clang passes aggregates >8 bytes by reference, so the
+    // candidate is a `ptr`; on SysV up-to-16-byte aggregates pass by value and
+    // the IR shows `{ i64, i64 }`. `out name: T` is a `ptr` on both, written
+    // by the C callee.
+    let src = "extern struct Point { x: Int, y: Int }\n\
+               extern struct Box { origin: Point, w: Int, h: Int }\n\
+               extern struct Node { data: Int, next: Handle[Node] }\n\
+               extern \"C\" fn pnt_sum(a: Point, b: Point) -> Int\n\
+               extern \"C\" fn box_area(b: Box) -> Int\n\
+               extern \"C\" fn pnt_mul(out p: Point, k: Int) -> Empty\n\
+               extern \"C\" fn node_scale(n: Node, k: Int) -> Int\n\
+               struct Suite { }\n\
+               impl Suite {\n\
+                 fn run(self) -> Int {\n\
+                   let a = Point { x: 3, y: 4 }\n\
+                   let b = Point { x: 10, y: 20 }\n\
+                   let s = pnt_sum(a, b)\n\
+                   let mut c = Point { x: 1, y: 2 }\n\
+                   c.x = 7\n\
+                   pnt_mul(out p, 10)\n\
+                   let n = Node { data: 5, next: null }\n\
+                   let nn = Node { data: 9, next: null }\n\
+                   let bx = Box { origin: Point { x: 1, y: 2 }, w: 10, h: 20 }\n\
+                   return s + p.x + p.y + box_area(bx) + node_scale(n, 2) + node_scale(nn, 3)\n\
+                 }\n\
+               }\n";
+    let dir = temp_dir();
+    let file = dir.join("cbabi.aegis");
+    std::fs::write(&file, src).unwrap();
+    let out = dir.join("cbabi.o");
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--main")
+        .arg("Suite::run")
+        .arg("--ir")
+        .arg("--emit-obj")
+        .arg(&out)
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    let text = String::from_utf8_lossy(&ir.stdout);
+    let byref = cfg!(windows);
+    let pnt_sum_ty = if byref { "ptr, ptr" } else { "{ i64, i64 }, { i64, i64 }" };
+    assert!(
+        text.contains(&format!("declare i64 @pnt_sum({pnt_sum_ty})")),
+        "pnt_sum ABI mismatch:\n{}",
+        text
+    );
+    let box_area_ty = if byref { "ptr" } else { "{ i64, i64, i64, i64 }" };
+    assert!(
+        text.contains(&format!("declare i64 @box_area({box_area_ty})")),
+        "box_area ABI mismatch:\n{}",
+        text
+    );
+    let node_scale_ty = if byref { "ptr, i64" } else { "{ i64, i64 }, i64" };
+    assert!(
+        text.contains(&format!("declare i64 @node_scale({node_scale_ty})")),
+        "node_scale ABI mismatch:\n{}",
+        text
+    );
+    assert!(
+        text.contains("declare {} @pnt_mul(ptr, i64)"),
+        "out param must stay a pointer:\n{}",
+        text
+    );
+    let bytes = std::fs::read(&out).expect("read object");
+    assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
+}
+
+#[test]
 fn codegen_compiles_map_operations() {
     let src = "struct M { scores: Map[String, Int] }\nimpl M {\n  fn probe(mut self) -> Int {\n    let mut m = {\"a\": 10, \"b\": 20}\n    m.insert(\"c\", 30)\n    let hit = m.contains(\"b\")\n    if hit && m.length() == 3 {\n      return m[\"c\"] + m[\"a\"]\n    }\n    return 99\n  }\n}\n";
     let dir = temp_dir();

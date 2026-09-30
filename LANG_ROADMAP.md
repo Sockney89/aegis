@@ -46,7 +46,8 @@ Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — n
 opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
 gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
 see above. Opaque handles (I2), out-params (I3), C-string marshaling (I4),
-and function-pointer callbacks (I5) have landed; the rest is open.
+function-pointer callbacks (I5), and the C struct ABI (I6) have landed; the
+rest is open.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -184,9 +185,28 @@ exercised by an e2e fixture linked against a real external library.
       gates, and a clean formatter sample. Still open: methods/curried closures as
       callbacks, Handle/container cb params, and `char**` row-callback data
       (slated with I6).
-- [ ] **I6 - Struct ABI (`#[repr(C)]` equivalent).** Extern structs with explicit
+- [x] **I6 - Struct ABI (`#[repr(C)]` equivalent).** Extern structs with explicit
       field layout, passed by value or pointer; needed for `struct stat`, win32
       structs, and system headers generally.
+      ✓ DONE (I6): `extern struct Name { f: T, ... }` declares a C-layout struct.
+      Fields are C scalars (Int/Float/Bool/i8..u64/f32), `Handle[T]`, or nested
+      extern structs only (no owned containers, no `mut`/`pub`); layout is C's
+      natural packing (clang/MSVC field sizes, no `long` under win64 — host code
+      uses `long long`). The struct crosses the extern boundary BY VALUE as a
+      param (win64 passes aggregates >8B by reference so it becomes a `ptr`,
+      SysV passes up-to-16B aggregates by value) and by pointer through
+      `out name: T` (a `Point*`/`struct stat*` slot the C callee writes; the
+      fresh I3 slot is read back). C-struct returns by value are rejected v1
+      (use an `out` param), non-extern structs may not nest inside them, and the
+      struct must precede its first use. Pointer fields from real headers work
+      through `Handle`/`null` (e.g. `struct _Node*`), and u32-fields on win64 use
+      `unsigned`/`uint32_t` host-side. 5 semantic unit tests + 1 codegen IR
+      snapshot test (win64 `ptr`/SysV `{ i64, i64 }` split), `struct_abi.aegis`
+      + `struct_host.c` (by-value pairs, nested Box, field writes, out-Point,
+      Handle-chain `Node`, `struct stat`-shaped out-Stats), `structbad/-2/-3/-4`
+      negatives, both e2e gates, and a clean formatter sample. Still open:
+      C-struct returns by value (sret/register ABI), C unions, `char**` callback
+      payloads, and passing C structs *into* `export fn` (embedding host side).
 - [x] **I7 - Single-command FFI linking (promotes S9).** `--emit-exe` accepts
       `.aegis` sources *together with* object/archive/C inputs and library flags
       (`-l sqlite3`, `-L <dir>`, vendored `sqlite3.c`, `AEGIS_LIBRARY_PATH`); one

@@ -331,7 +331,30 @@ let rc = sqlite3_open(path, out db)   // db: Handle[Db], bound by this call
 
 The compiler allocates the slot, passes its address, and binds the callee's
 write as a fresh local for the following statements. Only scalar, `Str`, and
-`Handle[Tag]` out types are allowed, so the slot width is always known.
+`Handle[Tag]` out types are allowed, so the slot width is always known — plus,
+from the struct-ABI work, `out name: CStruct` for C-layout structs (the address
+of a fresh struct the callee fills in).
+
+## C-layout extern structs (`extern struct`)
+
+`extern struct Name { f: T, ... }` declares a struct whose layout is owned by
+the host C compiler — the shape from a header, not an Aegis-conceived layout:
+
+```
+extern struct Point { x: Int, y: Int }
+extern struct Box { origin: Point, w: Int, h: Int }
+extern struct Node { data: Int, next: Handle[Node] }
+extern struct Stats { size: Int, mode: u32, mtime: Int }
+```
+
+Fields admit the C scalars (`Int`, `Float`, `Bool`, `i8..u64`, `f32`),
+`Handle[T]` (raw pointers from the header, `null` for C `NULL`), and nested
+extern structs; owned containers, non-extern structs, and `mut`/`pub` on fields
+are compile errors. An extern struct passes **by value** as a param and **by
+pointer** through `out name: T` (needed for the `struct stat*` shape); returning
+one by value is rejected v1. See
+[types: C-layout extern structs](../language/types.md#c-layout-extern-structs-i6)
+and [abi: C-layout extern structs](../internals/abi.md#c-layout-extern-structs-i6).
 
 An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
 argument must be a closure literal whose signature matches exactly:
@@ -372,8 +395,10 @@ export fn aegis_scale(x: Int) -> Int {
 
 Exports are restricted to C-marshalable scalars: `Int`, `Float`, `Bool`, the
 sized widths `i8`..`u64` and `f32`, and `void` (a body with no `-> T` arrow).
-A `String`, list, or struct parameter is a compile error — structs cross the
-boundary as opaque handles only once I6 lands.
+A `String`, list, or struct parameter is a compile error — C-layout `extern
+struct`s cross the *extern* boundary by value/out-param (see the I6 struct-ABI
+section), but `export fn` signatures stay scalar-only in v1; a struct export is
+still open.
 
 Export bodies are ordinary Aegis: they may call methods and `extern "C"`
 functions. Export functions are host-callable in v1, not Aegis-callable, so an
