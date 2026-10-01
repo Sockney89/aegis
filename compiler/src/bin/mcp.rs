@@ -562,49 +562,55 @@ impl Tools {
         }
         // Optional extra C sources (e.g. an FFI helper) compiled by clang
         // alongside the object — the batch `--emit-exe` recipe already accepts
-        // `.c` inputs in `run_link`. Accept a JSON array, a JSON-encoded
-        // string (some hosts serialize array params as strings), or a
-        // comma-separated list. Each path resolves against the session
-        // workspace when relative, and must exist.
+        // `.c` inputs in `run_link`. Accept a JSON array or a JSON-encoded /
+        // comma-separated string of `.c` paths. A JSON object (some hosts wrap
+        // single values as `{"item": ...}`) is a caller error, not silently
+        // dropped — otherwise the symbol shows up as "undefined" at link time
+        // and the failure looks like a compiler bug.
         let mut extras: Vec<std::path::PathBuf> = Vec::new();
-        let push_source = |s: &str, extras: &mut Vec<std::path::PathBuf>, a: &serde_json::Map<String, serde_json::Value>| {
-            // A host may send the array as a JSON-encoded string (e.g.
-            // `"[\"geom_helpers.c\"]"`); parse it if it looks like JSON, then
-            // split on commas and strip surrounding quotes/brackets.
-            let items: Vec<String> = if s.trim_start().starts_with('[') {
-                match serde_json::from_str::<Vec<String>>(s) {
-                    Ok(v) => v,
-                    Err(_) => s.split(',').map(|p| p.trim().to_string()).collect(),
+        if let Some(sources) = a.get("sources") {
+            let items: Vec<String> = if let Some(arr) = sources.as_array() {
+                let mut items = Vec::new();
+                for s in arr {
+                    match s.as_str() {
+                        Some(s) => items.push(s.to_string()),
+                        None => {
+                            return (
+                                err_text("sources must be a JSON array of .c paths or a string"),
+                                true,
+                            )
+                        }
+                    }
+                }
+                items
+            } else if let Some(s) = sources.as_str() {
+                // A host may send the array as a JSON-encoded string (e.g.
+                // `"[\"geom_helpers.c\"]"`); parse it if it looks like JSON,
+                // else split on commas and strip surrounding quotes/brackets.
+                if s.trim_start().starts_with('[') {
+                    match serde_json::from_str::<Vec<String>>(s) {
+                        Ok(v) => v,
+                        Err(_) => s.split(',').map(|p| p.trim().to_string()).collect(),
+                    }
+                } else {
+                    s.split(',').map(|p| p.trim().to_string()).collect()
                 }
             } else {
-                s.split(',').map(|p| p.trim().to_string()).collect()
+                return (
+                    err_text("sources must be a JSON array of .c paths or a string, got an unsupported shape"),
+                    true,
+                );
             };
-            for p in items {
-                let p = p.trim().trim_matches('"');
+            for item in items {
+                let p = item.trim().trim_matches('"');
                 if p.is_empty() {
                     continue;
                 }
                 let resolved = self.resolve_path_str(a, p);
                 if !resolved.exists() {
-                    return Some(resolved);
+                    return (err_text(&format!("source not found: {}", resolved.display())), true);
                 }
                 extras.push(resolved);
-            }
-            None
-        };
-        if let Some(sources) = a.get("sources") {
-            if let Some(arr) = sources.as_array() {
-                for s in arr {
-                    if let Some(s) = s.as_str() {
-                        if let Some(missing) = push_source(s, &mut extras, a) {
-                            return (err_text(&format!("source not found: {}", missing.display())), true);
-                        }
-                    }
-                }
-            } else if let Some(s) = sources.as_str() {
-                if let Some(missing) = push_source(s, &mut extras, a) {
-                    return (err_text(&format!("source not found: {}", missing.display())), true);
-                }
             }
         }
         let mut cmd = process::Command::new(&self.compiler_exe);

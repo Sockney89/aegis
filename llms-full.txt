@@ -2294,7 +2294,10 @@ linking path as the CLI (`compiler app.o --emit-exe app.exe`); extra `.c` FFI
 sources are passed to the linker and compiled with the runtime. The `sources`
 parameter tolerates a JSON array or a JSON-encoded string (some hosts
 serialize array params as strings); each path resolves against the session
-workspace. Without `create_session`'s `main`, the object has no `aegis_main`
+workspace. Any other shape (e.g. a `{"item": ...}` wrapper) is rejected with
+an explicit error rather than silently dropped, so a mistyped FFI source
+cannot masquerade as undefined symbols at link time. Without `create_session`'s
+`main`, the object has no `aegis_main`
 and will not link.
 
 `stream_source` accepts raw Aegis for a single top-level item

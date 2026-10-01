@@ -580,6 +580,34 @@ fn mcp_link_object_accepts_c_sources() {
 }
 
 // ---------------------------------------------------------------------------
+// link_object rejects a malformed `sources` shape instead of silently
+// dropping it (a `{"item": ...}` object used to slip through, leaving the
+// symbol undefined at link time)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_link_object_rejects_malformed_sources() {
+    let ws = temp_dir("m3");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (r, err) = m.tool(2, "link_object", json!({
+        "session_id": "mcp-1",
+        "object": "app.o",
+        "exe": "app.exe",
+        "sources": {"item": "helper.c"}
+    }));
+    assert!(err, "object-shaped sources must be rejected: {}", r);
+    assert!(r.contains("sources must be"), "diagnostic must explain the shape: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // S8: session continuity — eos is non-terminal, agent can stream more after
 // ---------------------------------------------------------------------------
 
