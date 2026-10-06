@@ -876,6 +876,35 @@ if (($bwOut -join ",") -ne "bitwise suite OK") {
 & $compiler (Join-Path $root "tests\e2e\bitwise_bad.aegis") --emit-obj (Join-Path $tmp "bitwisebad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "bitwise_bad.aegis (f32 & f32) must NOT compile" }
 
+# --- M5 stdlib net + http: loopback TCP and a minimal HTTP/1.1 exchange ---
+
+$netFile = Join-Path $root "stdlib\net.aegis"
+$httpFile = Join-Path $root "stdlib\http.aegis"
+
+# (a) both modules compile standalone
+$netStdObj = Join-Path $tmp "net_std.o"
+& $compiler $netFile --emit-obj $netStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\net.aegis) failed" }
+$httpStdObj = Join-Path $tmp "http_std.o"
+& $compiler $netFile $httpFile --emit-obj $httpStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\net.aegis + http.aegis) failed" }
+
+# (b) end-to-end: bind an ephemeral port, connect through the listen backlog,
+#     then serve one request and assert the wire response (200/404/400).
+$httpExe = Join-Path $tmp "http_smoke.exe"
+Remove-Item $httpExe -ErrorAction SilentlyContinue
+& $compiler $netFile $httpFile (Join-Path $root "tests\e2e\http_smoke.aegis") --main Suite::run --emit-exe $httpExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + http_smoke) failed" }
+$httpOut = & $httpExe
+if ($LASTEXITCODE -ne 0) { throw "http_smoke.exe failed with exit $LASTEXITCODE" }
+if (($httpOut -join ",") -ne "http smoke OK") {
+    throw "http_smoke.exe unexpected output: $httpOut"
+}
+
+# (c) negative: a handler that is not fn(Request) -> Response must NOT compile
+& $compiler $netFile $httpFile (Join-Path $root "tests\e2e\httpbad.aegis") --emit-obj (Join-Path $tmp "httpbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "httpbad.aegis (wrong handler type) must NOT compile" }
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 $timerExe = Join-Path $tmp "timer.exe"

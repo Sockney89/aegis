@@ -4300,7 +4300,19 @@ block_terminated: false,
             let val = self.from_slot64(arg.into(), t)?;
             let ty = self.basic_ty(t)?;
             let slot = self.entry_alloca(ty, &p.name)?;
-            self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
+            if matches!(t, RType::Named(_)) {
+                // The slot ABI hands a struct over as a box pointer; copy the
+                // aggregate out so the parameter is an ordinary struct local
+                // (field access and by-value passing both expect that).
+                let boxed = val.into_pointer_value();
+                let v = self
+                    .builder
+                    .build_load(ty, boxed, "cap.ld")
+                    .map_err(|e| e.to_string())?;
+                self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+            } else {
+                self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
+            }
             self.define_var(&p.name, slot, t.clone(), false);
         }
 
@@ -4393,6 +4405,18 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic();
         let out = self.from_slot64(r, &ret)?;
+        // A struct returns through the slot ABI as a box pointer. Load it here,
+        // before anything can reuse the callee's frame, so callers see a struct
+        // value (matching what a direct method call returns).
+        let out = match (&ret, out) {
+            (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
+                let sty = self.basic_ty(&ret)?;
+                self.builder
+                    .build_load(sty, p, "cbox")
+                    .map_err(|e| e.to_string())?
+            }
+            (_, v) => v,
+        };
         Ok((out, ret))
     }
 
@@ -7402,7 +7426,9 @@ block_terminated: false,
                 .build_bit_cast(f, i64t, "bits")
                 .map_err(|e| e.to_string())?
                 .into_int_value(),
-            (RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _), BasicValueEnum::PointerValue(p)) => {
+            // I2: a Handle is one pointer wide, so it slots into the i64 box
+            // payload (Option[Handle[T]] / event slots) exactly like a Str.
+            (RType::Str | RType::List(_) | RType::Map(_, _) | RType::Func(_, _) | RType::Handle(_), BasicValueEnum::PointerValue(p)) => {
                 self.builder
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?

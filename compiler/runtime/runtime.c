@@ -1,5 +1,14 @@
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
+/* M5: winsock2.h must precede windows.h, and windows.h must not pull in the
+ * legacy winsock.h or the two headers redefine sockaddr/fd_set. */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+/* The TCP helpers below need Ws2_32; carry the directive into every object
+ * derived from this file so host links (tests, emit_lib) do not have to
+ * name the library themselves. */
+#pragma comment(lib, "ws2_32.lib")
 #endif
 
 #include <stdio.h>
@@ -1523,4 +1532,237 @@ char *aegis_list_join(int64_t *list, const char *sep) {
     }
     *w = '\0';
     return out;
+}
+/* ------------------------------------------------------------------ */
+/* M5 networking (TCP) - minimal cross-platform backend transport.    */
+/* Blocking only: the HTTP server accepts, reads and answers one       */
+/* connection at a time. Handles are heap structs so SOCKET vs fd      */
+/* never leaks into the ABI.                                            */
+/* ------------------------------------------------------------------ */
+
+#ifdef _WIN32
+typedef struct {
+    SOCKET s;
+    char *buf;
+    size_t cap;
+    int is_listener;
+} aegis_sock;
+
+static int g_wsa_init = 0;
+
+static int aegis_tcp_ensure_wsa(void) {
+    if (g_wsa_init) return 0;
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
+    g_wsa_init = 1;
+    return 0;
+}
+
+static void aegis_sock_close(aegis_sock *k) {
+    if (k == NULL) return;
+    if (k->s != INVALID_SOCKET) closesocket(k->s);
+    free(k->buf);
+    free(k);
+}
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+
+typedef struct {
+    int fd;
+    char *buf;
+    size_t cap;
+    int is_listener;
+} aegis_sock;
+
+static void aegis_sock_close(aegis_sock *k) {
+    if (k == NULL) return;
+    if (k->fd >= 0) close(k->fd);
+    free(k->buf);
+    free(k);
+}
+#endif
+
+static aegis_sock *aegis_sock_new(int is_listener) {
+    aegis_sock *k = (aegis_sock *)calloc(1, sizeof(aegis_sock));
+    if (k == NULL) return NULL;
+#ifdef _WIN32
+    k->s = INVALID_SOCKET;
+#else
+    k->fd = -1;
+#endif
+    k->is_listener = is_listener;
+    return k;
+}
+
+int64_t aegis_tcp_init(void) {
+#ifdef _WIN32
+    return aegis_tcp_ensure_wsa() == 0 ? 0 : -1;
+#else
+    return 0;
+#endif
+}
+
+/* port 0 asks the OS for an ephemeral port; read it back with aegis_tcp_port. */
+void *aegis_tcp_listen(const char *host, int64_t port) {
+#ifdef _WIN32
+    if (aegis_tcp_ensure_wsa() != 0) return NULL;
+#else
+    (void)0;
+#endif
+    aegis_sock *k = aegis_sock_new(1);
+    if (k == NULL) return NULL;
+#ifdef _WIN32
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
+    k->s = s;
+#else
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { aegis_sock_close(k); return NULL; }
+    k->fd = fd;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#endif
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((unsigned short)port);
+    if (host == NULL || host[0] == '\0') {
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+        aegis_sock_close(k);
+        return NULL;
+    }
+#ifdef _WIN32
+    if (bind(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (listen(k->s, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
+#else
+    if (bind(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (listen(k->fd, 16) != 0) { aegis_sock_close(k); return NULL; }
+#endif
+    return k;
+}
+
+/* The bound port (useful after listening on port 0); -1 on failure. */
+int64_t aegis_tcp_port(void *listener) {
+    aegis_sock *k = (aegis_sock *)listener;
+    if (k == NULL || !k->is_listener) return -1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+#ifdef _WIN32
+    int alen = (int)sizeof(addr);
+    if (getsockname(k->s, (struct sockaddr *)&addr, &alen) != 0) return -1;
+#else
+    socklen_t alen = (socklen_t)sizeof(addr);
+    if (getsockname(k->fd, (struct sockaddr *)&addr, &alen) != 0) return -1;
+#endif
+    return (int64_t)ntohs(addr.sin_port);
+}
+
+/* Client side: connect to a listener. Same blocking model as accept. */
+void *aegis_tcp_connect(const char *host, int64_t port) {
+    if (host == NULL || host[0] == '\0') return NULL;
+#ifdef _WIN32
+    if (aegis_tcp_ensure_wsa() != 0) return NULL;
+#endif
+    aegis_sock *k = aegis_sock_new(0);
+    if (k == NULL) return NULL;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((unsigned short)port);
+    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { aegis_sock_close(k); return NULL; }
+#ifdef _WIN32
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
+    k->s = s;
+    if (connect(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+#else
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { aegis_sock_close(k); return NULL; }
+    k->fd = fd;
+    if (connect(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+#endif
+    return k;
+}
+
+/* Blocks until a peer arrives; NULL when the listener is dead. */
+void *aegis_tcp_accept(void *listener) {
+    aegis_sock *k = (aegis_sock *)listener;
+    if (k == NULL || !k->is_listener) return NULL;
+#ifdef _WIN32
+    SOCKET cs = accept(k->s, NULL, NULL);
+    if (cs == INVALID_SOCKET) return NULL;
+    aegis_sock *c = aegis_sock_new(0);
+    if (c == NULL) { closesocket(cs); return NULL; }
+    c->s = cs;
+    return c;
+#else
+    int fd = accept(k->fd, NULL, NULL);
+    if (fd < 0) return NULL;
+    aegis_sock *c = aegis_sock_new(0);
+    if (c == NULL) { close(fd); return NULL; }
+    c->fd = fd;
+    return c;
+#endif
+}
+
+/* Reads up to `max` bytes. Returns a fresh runtime string ("" on EOF or
+ * error) so the I4 `-> Str` snapshot copies it and the scratch buffer stays
+ * owned by the connection - no per-read leak in the accept loop. */
+char *aegis_tcp_recv(void *conn, int64_t max) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || k->is_listener || max <= 0) return str_copy_n("", 0);
+    if (k->cap < (size_t)max + 1) {
+        char *nb = (char *)realloc(k->buf, (size_t)max + 1);
+        if (nb == NULL) return str_copy_n("", 0);
+        k->buf = nb;
+        k->cap = (size_t)max + 1;
+    }
+#ifdef _WIN32
+    int n = recv(k->s, k->buf, (int)max, 0);
+#else
+    ssize_t n = recv(k->fd, k->buf, (size_t)max, 0);
+#endif
+    if (n <= 0) return str_copy_n("", 0);
+    return str_copy_n(k->buf, (size_t)n);
+}
+
+/* Sends a NUL-terminated buffer; returns bytes written, -1 on error. */
+int64_t aegis_tcp_send(void *conn, const char *data) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || k->is_listener || data == NULL) return -1;
+    int64_t len = (int64_t)strlen(data);
+    if (len == 0) return 0;
+    int64_t sent = 0;
+    while (sent < len) {
+#ifdef _WIN32
+        int n = send(k->s, data + sent, (int)(len - sent), 0);
+        if (n == SOCKET_ERROR || n == 0) return sent > 0 ? sent : -1;
+#else
+#ifdef MSG_NOSIGNAL
+        ssize_t n = send(k->fd, data + sent, (size_t)(len - sent), MSG_NOSIGNAL);
+#else
+        ssize_t n = send(k->fd, data + sent, (size_t)(len - sent), 0);
+#endif
+        if (n <= 0) return sent > 0 ? sent : -1;
+#endif
+        sent += n;
+    }
+    return sent;
+}
+
+void aegis_tcp_close_conn(void *conn) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || k->is_listener) return;
+    aegis_sock_close(k);
+}
+
+void aegis_tcp_close_listener(void *listener) {
+    aegis_sock *k = (aegis_sock *)listener;
+    if (k == NULL || !k->is_listener) return;
+    aegis_sock_close(k);
 }

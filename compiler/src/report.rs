@@ -310,6 +310,9 @@ fn run_link(
     if !cfg!(windows) {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
         cmd.arg("-lm");
+    } else {
+        // M5: the TCP helpers in runtime.c resolve against WinSock.
+        cmd.arg("-lws2_32");
     }
     cmd.arg(&shim_path).arg(&runtime);
     for i in inputs {
@@ -562,6 +565,9 @@ pub fn link_dylib(
     if !cfg!(windows) {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
         cmd.arg("-lm");
+    } else {
+        // M5: the TCP helpers in runtime.c resolve against WinSock.
+        cmd.arg("-lws2_32");
     }
     cmd.arg(&runtime).arg(&obj_path);
     for i in link_inputs {

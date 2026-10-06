@@ -1,0 +1,165 @@
+// M5 http: a minimal HTTP/1.1 server over stdlib/net.aegis.
+//
+// Design: `serve` blocks in an accept loop and dispatches each connection to
+// a `fn(Request) -> Response` handler, so routing is ordinary Aegis code
+// (match on req.path). Reads stop at the blank line that ends the headers
+// (or at the 64 KiB cap / EOF), enough for GET and POST-with-body. No
+// threading: one connection is handled to completion before the next accept.
+//
+// Only compiler builtins are used here (split/slice/join/length), so this
+// module compiles without splicing mathstr.aegis in front of it.
+
+struct Request { method: Str, path: Str, body: Str }
+struct Response { status: Int, body: Str }
+
+struct Http {}
+
+impl Http {
+    fn respond_ok(self, body: Str) -> Response {
+        return Response { status: 200, body: body }
+    }
+
+    fn respond_404(self) -> Response {
+        return Response { status: 404, body: "not found" }
+    }
+
+    fn respond_400(self) -> Response {
+        return Response { status: 400, body: "bad request" }
+    }
+
+    fn has_headers(self, raw: Str) -> Bool {
+        let pieces = raw.split("\r\n\r\n")
+        return pieces.length() > 1
+    }
+
+    fn read_request(self, net: Net, conn: Handle[TcpConn]) -> Str {
+        let mut buf = ""
+        loop {
+            if self.has_headers(buf) {
+                break
+            }
+            if buf.length() >= 65536 {
+                break
+            }
+            let chunk = net.recv(conn, 4096)
+            if chunk == "" {
+                break
+            }
+            buf = buf + chunk
+        }
+        return buf
+    }
+
+    // Head + body split on the first blank line. A malformed request yields a
+    // Request whose method is "" (check with `is_valid`) - v1 cannot carry a
+    // struct inside Option[...] across a return, so the empty sentinel is the
+    // error channel rather than `none`.
+    fn parse_request(self, raw: Str) -> Request {
+        let bad = Request { method: "", path: "", body: "" }
+        let parts = raw.split("\r\n\r\n")
+        if parts.length() < 2 {
+            return bad
+        }
+        let head_lines = parts[0].split("\r\n")
+        if head_lines.length() == 0 {
+            return bad
+        }
+        let head = head_lines[0]
+        let fields = head.split(" ")
+        if fields.length() < 2 {
+            return bad
+        }
+        let tail = parts.slice(1, parts.length())
+        let body = tail.join("\r\n\r\n")
+        return Request { method: fields[0], path: fields[1], body: body }
+    }
+
+    fn is_valid(self, req: Request) -> Bool {
+        return req.method != ""
+    }
+
+    fn status_phrase(self, status: Int) -> Str {
+        if status == 200 {
+            return "OK"
+        }
+        if status == 404 {
+            return "Not Found"
+        }
+        if status == 400 {
+            return "Bad Request"
+        }
+        return "Unknown"
+    }
+
+    fn response_text(self, r: Response) -> Str {
+        let phrase = self.status_phrase(r.status)
+        let n = r.body.length()
+        return "HTTP/1.1 {r.status} {phrase}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{r.body}"
+    }
+
+    // Answer exactly one connection on a listener the caller already bound,
+    // then release both. Splitting the bind out lets the caller pick an
+    // ephemeral port, read it back, and publish it before blocking in
+    // accept - which is what makes a one-process test deterministic.
+    fn serve_on(self, net: Net, l: Handle[TcpListener], handler: fn(Request) -> Response) -> Int {
+        let conn = net.accept(l)
+        if conn == null {
+            net.close_listener(l)
+            return 3
+        }
+        let raw = self.read_request(net, conn)
+        if raw == "" {
+            net.close_conn(conn)
+            net.close_listener(l)
+            return 4
+        }
+        let mut sent = 0
+        let req = self.parse_request(raw)
+        if self.is_valid(req) {
+            let resp = handler(req)
+            sent = net.send(conn, self.response_text(resp))
+        } else {
+            sent = net.send(conn, self.response_text(self.respond_400()))
+        }
+        net.close_conn(conn)
+        net.close_listener(l)
+        if sent <= 0 {
+            return 5
+        }
+        return 0
+    }
+
+    // Real server: listen, then answer connections until the listener dies.
+    // port 0 binds an ephemeral port (read it back with Net.port first).
+    fn serve(self, port: Int, handler: fn(Request) -> Response) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            return 1
+        }
+        let l = net.listen("127.0.0.1", port)
+        if l == null {
+            return 2
+        }
+        loop {
+            let conn = net.accept(l)
+            if conn == null {
+                break
+            }
+            let raw = self.read_request(net, conn)
+            if raw == "" {
+                net.close_conn(conn)
+            } else {
+                let req = self.parse_request(raw)
+                if self.is_valid(req) {
+                    let resp = handler(req)
+                    net.send(conn, self.response_text(resp))
+                } else {
+                    net.send(conn, self.response_text(self.respond_400()))
+                }
+                net.close_conn(conn)
+            }
+        }
+        net.close_listener(l)
+        return 0
+    }
+}

@@ -1,0 +1,137 @@
+// M5 http smoke: one process is both client and server. The connect lands in
+// the listen backlog, so accept() after connect() in the same thread works.
+// The handler is a self-contained closure (v1 closures capture scalars and
+// containers, not structs), so routing lives on its own namespace struct.
+
+struct Router { }
+
+impl Router {
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        let parts = hay.split(needle)
+        return parts.length() > 1
+    }
+
+    fn route(self, req: Request) -> Response {
+        let http = Http {}
+        if req.method == "GET" {
+            if req.path == "/hello" {
+                return http.respond_ok("hello")
+            }
+            return http.respond_404()
+        }
+        return http.respond_400()
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        let parts = hay.split(needle)
+        return parts.length() > 1
+    }
+
+    fn handler(self) -> fn(Request) -> Response {
+        return |req: Request| -> Response {
+            let r = Router {}
+            return r.route(req)
+        }
+    }
+
+    fn run(self) -> Int {
+        let http = Http {}
+        let net = Net {}
+        if net.init() != 0 {
+            println("http smoke failed: init")
+            return 1
+        }
+
+        let l = net.listen("127.0.0.1", 0)
+        if l == null {
+            println("http smoke failed: listen")
+            return 2
+        }
+        let port = net.port(l)
+        if port <= 0 {
+            println("http smoke failed: port")
+            return 3
+        }
+
+        let client = net.connect("127.0.0.1", port)
+        if client == null {
+            println("http smoke failed: connect")
+            return 4
+        }
+
+        let get = "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        if net.send(client, get) != get.length() {
+            println("http smoke failed: send request")
+            return 5
+        }
+
+        let rc = http.serve_on(net, l, self.handler())
+        if rc != 0 {
+            println("http smoke failed: serve_on " + str(rc))
+            return 6
+        }
+
+        let mut resp = ""
+        loop {
+            let chunk = net.recv(client, 4096)
+            if chunk == "" {
+                break
+            }
+            resp = resp + chunk
+        }
+        net.close_conn(client)
+        let pieces = resp.split("\r\n\r\n")
+        self.expect(pieces.length() == 2)
+        self.expect(self.has(resp, "HTTP/1.1 200 OK"))
+        self.expect(self.has(resp, "Content-Length: 5"))
+        self.expect(pieces[1] == "hello")
+
+        // 404 path: same handshake, different route
+        let l2 = net.listen("127.0.0.1", 0)
+        let port2 = net.port(l2)
+        let client2 = net.connect("127.0.0.1", port2)
+        net.send(client2, "GET /nope HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        let rc2 = http.serve_on(net, l2, self.handler())
+        self.expect(rc2 == 0)
+        let mut resp2 = ""
+        loop {
+            let chunk = net.recv(client2, 4096)
+            if chunk == "" {
+                break
+            }
+            resp2 = resp2 + chunk
+        }
+        net.close_conn(client2)
+        self.expect(self.has(resp2, "HTTP/1.1 404 Not Found"))
+        self.expect(self.has(resp2, "not found"))
+
+        // Malformed request line -> 400
+        let l3 = net.listen("127.0.0.1", 0)
+        let port3 = net.port(l3)
+        let client3 = net.connect("127.0.0.1", port3)
+        net.send(client3, "garbage\r\n\r\n")
+        let rc3 = http.serve_on(net, l3, self.handler())
+        self.expect(rc3 == 0)
+        let mut resp3 = ""
+        loop {
+            let chunk = net.recv(client3, 4096)
+            if chunk == "" {
+                break
+            }
+            resp3 = resp3 + chunk
+        }
+        net.close_conn(client3)
+        self.expect(self.has(resp3, "HTTP/1.1 400 Bad Request"))
+
+        println("http smoke OK")
+        return 0
+    }
+}

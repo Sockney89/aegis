@@ -1,0 +1,59 @@
+// M5 net: minimal blocking TCP over the runtime's WinSock/POSIX helpers.
+// Handles are opaque (I2): created by the externs, never dereferenced here.
+// Every constructor returns Handle[T] directly; `null` is the failure value,
+// which keeps the Option wrapper out of the FFI surface.
+
+extern "C" fn aegis_tcp_init() -> Int
+extern "C" fn aegis_tcp_listen(host: Str, port: Int) -> Handle[TcpListener]
+extern "C" fn aegis_tcp_port(listener: Handle[TcpListener]) -> Int
+extern "C" fn aegis_tcp_connect(host: Str, port: Int) -> Handle[TcpConn]
+extern "C" fn aegis_tcp_accept(listener: Handle[TcpListener]) -> Handle[TcpConn]
+extern "C" fn aegis_tcp_recv(conn: Handle[TcpConn], max: Int) -> Str
+extern "C" fn aegis_tcp_send(conn: Handle[TcpConn], data: Str) -> Int
+extern "C" fn aegis_tcp_close_conn(conn: Handle[TcpConn])
+extern "C" fn aegis_tcp_close_listener(listener: Handle[TcpListener])
+
+// Namespace struct: Aegis has no free functions, so TCP hangs off one
+// instance (`let net = Net {}`).
+struct Net {}
+
+impl Net {
+    fn init(self) -> Int {
+        return aegis_tcp_init()
+    }
+
+    // port 0 = ephemeral; read the real port back with .port().
+    fn listen(self, host: Str, port: Int) -> Handle[TcpListener] {
+        return aegis_tcp_listen(host, port)
+    }
+
+    fn port(self, listener: Handle[TcpListener]) -> Int {
+        return aegis_tcp_port(listener)
+    }
+
+    fn connect(self, host: Str, port: Int) -> Handle[TcpConn] {
+        return aegis_tcp_connect(host, port)
+    }
+
+    fn accept(self, listener: Handle[TcpListener]) -> Handle[TcpConn] {
+        return aegis_tcp_accept(listener)
+    }
+
+    // "" means EOF or error - the caller's read loop stops either way.
+    fn recv(self, conn: Handle[TcpConn], max: Int) -> Str {
+        return aegis_tcp_recv(conn, max)
+    }
+
+    // bytes written; a short count (or -1) means the peer went away.
+    fn send(self, conn: Handle[TcpConn], data: Str) -> Int {
+        return aegis_tcp_send(conn, data)
+    }
+
+    fn close_conn(self, conn: Handle[TcpConn]) {
+        aegis_tcp_close_conn(conn)
+    }
+
+    fn close_listener(self, listener: Handle[TcpListener]) {
+        aegis_tcp_close_listener(listener)
+    }
+}
