@@ -1134,12 +1134,14 @@ impl Parser {
     /// A single match pattern. `_` (Underscore) is the wildcard catch-all,
     /// represented as the binding-ident "_" (never referenced by name).
     /// L7: `lo..hi` range patterns are allowed, as is any literal path.
+    /// The pattern expression stops below bitwise-or so a bare `|` is always
+    /// an arm-level alternative, consumed by the caller's or_patterns loop.
     fn parse_pattern(&mut self) -> Result<Expr, ParseError> {
         if self.check(&TokenKind::Underscore) {
             self.advance();
             return Ok(Expr::Ident("_".to_string()));
         }
-        let mut pat = self.parse_expr()?;
+        let mut pat = self.parse_bxor()?;
         if self.advance_if(&TokenKind::DotDot) {
             let upper = self.parse_expr()?;
             pat = Expr::Range(Box::new(pat), Box::new(upper));
@@ -1163,13 +1165,22 @@ impl Parser {
             | TokenKind::MinusAssign
             | TokenKind::StarAssign
             | TokenKind::SlashAssign
-            | TokenKind::PercentAssign) => {
+            | TokenKind::PercentAssign
+            | TokenKind::ShlAssign
+            | TokenKind::ShrAssign
+            | TokenKind::BandAssign
+            | TokenKind::BorAssign
+            | TokenKind::XorAssign) => {
                 let op = match kind {
                     TokenKind::PlusAssign => BinaryOp::Add,
                     TokenKind::MinusAssign => BinaryOp::Sub,
                     TokenKind::StarAssign => BinaryOp::Mul,
                     TokenKind::SlashAssign => BinaryOp::Div,
-                    _ => BinaryOp::Mod,
+                    TokenKind::ShlAssign => BinaryOp::Shl,
+                    TokenKind::ShrAssign => BinaryOp::Shr,
+                    TokenKind::BandAssign => BinaryOp::Band,
+                    TokenKind::BorAssign => BinaryOp::Bor,
+                    _ => BinaryOp::Bxor,
                 };
                 self.advance();
                 let value = self.parse_expr()?;
@@ -1208,10 +1219,37 @@ impl Parser {
     }
 
     fn parse_and(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_equality()?;
+        let mut left = self.parse_bitor()?;
         while self.advance_if(&TokenKind::And) {
-            let right = self.parse_equality()?;
+            let right = self.parse_bitor()?;
             left = Expr::Binary(BinaryOp::And, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_bitor(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_bxor()?;
+        while self.advance_if(&TokenKind::Pipe) {
+            let right = self.parse_bxor()?;
+            left = Expr::Binary(BinaryOp::Bor, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_bxor(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_band()?;
+        while self.advance_if(&TokenKind::Caret) {
+            let right = self.parse_band()?;
+            left = Expr::Binary(BinaryOp::Bxor, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_band(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_equality()?;
+        while self.advance_if(&TokenKind::Ampersand) {
+            let right = self.parse_equality()?;
+            left = Expr::Binary(BinaryOp::Band, Box::new(left), Box::new(right));
         }
         Ok(left)
     }
@@ -1237,13 +1275,33 @@ impl Parser {
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_term()?;
+        let mut left = self.parse_shift()?;
         loop {
             let op = match self.peek_kind() {
                 TokenKind::Lt => Some(BinaryOp::Lt),
                 TokenKind::Lte => Some(BinaryOp::Lte),
                 TokenKind::Gt => Some(BinaryOp::Gt),
                 TokenKind::Gte => Some(BinaryOp::Gte),
+                _ => None,
+            };
+            match op {
+                Some(op) => {
+                    self.advance();
+                    let right = self.parse_shift()?;
+                    left = Expr::Binary(op, Box::new(left), Box::new(right));
+                }
+                None => break,
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_shift(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_term()?;
+        loop {
+            let op = match self.peek_kind() {
+                TokenKind::Shl => Some(BinaryOp::Shl),
+                TokenKind::Shr => Some(BinaryOp::Shr),
                 _ => None,
             };
             match op {
@@ -1311,6 +1369,7 @@ impl Parser {
                 | TokenKind::LBracket
                 | TokenKind::Minus
                 | TokenKind::Not
+                | TokenKind::Tilde
                 | TokenKind::Old
                 | TokenKind::Ok
                 | TokenKind::Err
@@ -1374,6 +1433,11 @@ impl Parser {
                 self.advance();
                 let e = self.parse_unary()?;
                 Ok(Expr::Unary(UnaryOp::Not, Box::new(e)))
+            }
+            TokenKind::Tilde => {
+                self.advance();
+                let e = self.parse_unary()?;
+                Ok(Expr::Unary(UnaryOp::Bnot, Box::new(e)))
             }
             TokenKind::Ampersand => {
                 self.advance();

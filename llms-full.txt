@@ -283,20 +283,33 @@ Highest precedence to lowest:
 
 | Level | Operators |
 | --- | --- |
-| unary | `-` (numeric negate), `!` (Bool not) |
+| unary | `-` (numeric negate), `!` (Bool not), `~` (bitwise not) |
+| power | `**` (right-associative) |
 | multiplicative | `*` `/` `%` |
 | additive | `+` `-` |
+| shift | `<<` `>>` |
 | comparison | `<` `<=` `>` `>=` |
 | equality | `==` `!=` |
+| bitwise and | `&` |
+| bitwise xor | `^` |
+| bitwise or | `\|` |
 | logical and (short-circuit) | `&&` |
 | logical or (short-circuit) | `\|\|` |
+
+The `&` `|` `^` `~` `<<` `>>` operators are integer-only (natively sized
+`i8..u64` or `Int`) and width-exact: bare literals adopt the other operand's
+width (same rule as arithmetic), and mixed widths without an explicit
+conversion are rejected. Precedence follows C/Rust, so equality binds looser
+than `&` — a mask comparison needs parentheses, as in C: `(attrs & 3) == 1`.
+A prefix `|` in expression position opens a lambda head (`|x: Int| x * 2`),
+never bitwise-or; a match-arm `|` still forms alternatives
+(`Kind::Int(n) | Kind::Str(s) => ...`).
 
 `+` also concatenates `Str`, and `==`/`!=` compare strings by content. `**`
 is the power operator (`a ** b` desugars to `a.pow(b)`; right-associative,
 so `2 ** 3 ** 2` is `2 ** (3 ** 2)`, and `-2 ** 2` is `-(2 ** 2)`). There is
-**no `^` power operator** — use `**`, or call `Float.pow(e)` (or `Int.pow(e)`)
-directly — and no `++`/`--` (use `+= 1`). Compound assignment `+= -= *= /= %=`
-is supported.
+no `++`/`--` (use `+= 1`). Compound assignment `+= -= *= /= %= <<= >>= &= ^=
+|=` is supported, each desugaring to a read-modify-write of the same target.
 
 ## Top-level items
 

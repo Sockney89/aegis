@@ -2282,7 +2282,17 @@ impl Analyzer {
                     (UnaryOp::Neg, RType::Int) => RType::Int,
                     (UnaryOp::Neg, RType::Float) => RType::Float,
                     (UnaryOp::Not, RType::Bool) => RType::Bool,
-                    (UnaryOp::Neg, RType::Any) | (UnaryOp::Not, RType::Any) => t,
+                    (UnaryOp::Bnot, RType::Int)
+                    | (UnaryOp::Bnot, RType::I8)
+                    | (UnaryOp::Bnot, RType::I16)
+                    | (UnaryOp::Bnot, RType::I32)
+                    | (UnaryOp::Bnot, RType::U8)
+                    | (UnaryOp::Bnot, RType::U16)
+                    | (UnaryOp::Bnot, RType::U32)
+                    | (UnaryOp::Bnot, RType::U64) => t,
+                    (UnaryOp::Neg, RType::Any)
+                    | (UnaryOp::Not, RType::Any)
+                    | (UnaryOp::Bnot, RType::Any) => t,
                     _ => {
                         self.err_at("type", format!("unary {:?} on {:?} not allowed", op, t));
                         RType::Any
@@ -3664,6 +3674,7 @@ impl Analyzer {
     fn check_binary(&mut self, op: &BinaryOp, lt: &RType, rt: &RType) -> RType {
         use BinaryOp::*;
         let numeric = matches!(op, Add | Sub | Mul | Div | Mod);
+        let bitwise = matches!(op, Band | Bor | Bxor | Shl | Shr);
         let comparison = matches!(op, Eq | Ne | Lt | Lte | Gt | Gte);
         let logical = matches!(op, And | Or);
 
@@ -3690,6 +3701,21 @@ impl Analyzer {
                 "type",
                 format!(
                     "arithmetic op {:?} needs matching numeric operands, got {:?} and {:?}",
+                    op, lt, rt
+                ),
+            );
+            return RType::Any;
+        }
+        if bitwise {
+            // Bitwise ops are integer-only and width-exact; a bare literal
+            // operand already adopted the other side's width above.
+            if lt == rt && is_int_rt(lt) {
+                return lt.clone();
+            }
+            self.err_at(
+                "type",
+                format!(
+                    "bitwise op {:?} needs matching integer operands, got {:?} and {:?}",
                     op, lt, rt
                 ),
             );
@@ -3747,6 +3773,20 @@ fn is_numeric_rt(rt: &RType) -> bool {
             | RType::U32
             | RType::U64
             | RType::F32
+    )
+}
+
+fn is_int_rt(rt: &RType) -> bool {
+    matches!(
+        rt,
+        RType::Int
+            | RType::I8
+            | RType::I16
+            | RType::I32
+            | RType::U8
+            | RType::U16
+            | RType::U32
+            | RType::U64
     )
 }
 

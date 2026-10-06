@@ -729,6 +729,74 @@ fn lexer_emits_starstar_token() {
 }
 
 #[test]
+fn lexer_emits_bitwise_tokens() {
+    let kinds = lex_source("a & b | c ^ d << 2 >> 2 ~x");
+    assert!(kinds.contains(&TokenKind::Ampersand), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::Pipe), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::Caret), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::Shl), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::Shr), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::Tilde), "{:?}", kinds);
+    // & and | still lex as their long forms when doubled
+    let kinds2 = lex_source("a && b || c");
+    assert!(kinds2.contains(&TokenKind::And) && !kinds2.contains(&TokenKind::Ampersand), "{:?}", kinds2);
+    assert!(kinds2.contains(&TokenKind::Or) && !kinds2.contains(&TokenKind::Pipe), "{:?}", kinds2);
+}
+
+#[test]
+fn lexer_emits_bitwise_compound_assignments() {
+    let kinds = lex_source("&= |= ^= <<= >>=");
+    assert!(kinds.contains(&TokenKind::BandAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::BorAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::XorAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::ShlAssign), "{:?}", kinds);
+    assert!(kinds.contains(&TokenKind::ShrAssign), "{:?}", kinds);
+    // a lone < or > still lexes as the comparison, and <= is not Shl
+    let kinds2 = lex_source("a < b > c <= d >= e");
+    assert!(kinds2.contains(&TokenKind::Lt) && kinds2.contains(&TokenKind::Gt), "{:?}", kinds2);
+    assert!(!kinds2.contains(&TokenKind::Shl) && !kinds2.contains(&TokenKind::Shr), "{:?}", kinds2);
+}
+
+#[test]
+fn bitwise_ops_follow_conventional_precedence() {
+    let program = parse_source(
+        "impl S { fn f(self) -> Int { return a & b | c ^ d << e } }\n",
+    );
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(r), ..) = &imp.methods[0].body[0] else { panic!("return") };
+    // `a & b | c ^ d << e` = `(a & b) | (c ^ (d << e))`: outer Bor, whose left
+    // is a Band and whose right is a Bxor whose right is a Shl.
+    let crate::ast::Expr::Binary(crate::ast::BinaryOp::Bor, l, r) = &*r else { panic!("bor") };
+    assert!(matches!(**l, crate::ast::Expr::Binary(crate::ast::BinaryOp::Band, _, _)));
+    let crate::ast::Expr::Binary(crate::ast::BinaryOp::Bxor, _, rr) = &**r else { panic!("bxor") };
+    assert!(matches!(**rr, crate::ast::Expr::Binary(crate::ast::BinaryOp::Shl, _, _)));
+}
+
+#[test]
+fn bitwise_assign_desugars_into_binary() {
+    let program = parse_source("impl S { fn f(mut self) { x |= y } }\n");
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Assign(a) = &im.methods[0].body[0] else { panic!("assign") };
+    assert!(
+        matches!(
+            &a.value,
+            crate::ast::Expr::Binary(crate::ast::BinaryOp::Bor, l, r)
+                if matches!(**l, crate::ast::Expr::Ident(ref n) if *n == "x")
+                    && matches!(**r, crate::ast::Expr::Ident(ref m) if *m == "y")
+        ),
+        "x |= y should desugar to x = x | y"
+    );
+}
+
+#[test]
+fn bitwise_not_unary_parses() {
+    let program = parse_source("impl S { fn f(self) -> Int { return ~x } }\n");
+    let crate::ast::Item::Impl(imp) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Return(Some(r), ..) = &imp.methods[0].body[0] else { panic!("return") };
+    assert!(matches!(&*r, crate::ast::Expr::Unary(crate::ast::UnaryOp::Bnot, _)));
+}
+
+#[test]
 fn pair_loop_parses() {
     let program = parse_source(
         "impl S {\n\

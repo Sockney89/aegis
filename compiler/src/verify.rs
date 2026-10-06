@@ -274,6 +274,23 @@ impl<'a> Verifier<'a> {
                             AbsValue::Int(l % r)
                         }
                     }
+                    BinaryOp::Band => AbsValue::Int(l & r),
+                    BinaryOp::Bor => AbsValue::Int(l | r),
+                    BinaryOp::Bxor => AbsValue::Int(l ^ r),
+                    BinaryOp::Shl => {
+                        if *r < 0 || *r >= 64 {
+                            AbsValue::Top
+                        } else {
+                            AbsValue::Int(l.wrapping_shl(*r as u32))
+                        }
+                    }
+                    BinaryOp::Shr => {
+                        if *r < 0 || *r >= 64 {
+                            AbsValue::Top
+                        } else {
+                            AbsValue::Int(l.wrapping_shr(*r as u32))
+                        }
+                    }
                     BinaryOp::Eq => AbsValue::Bool(l == r),
                     BinaryOp::Ne => AbsValue::Bool(l != r),
                     BinaryOp::Lt => AbsValue::Bool(l < r),
@@ -344,6 +361,7 @@ impl<'a> Verifier<'a> {
         match (op, v) {
             (UnaryOp::Neg, AbsValue::Int(n)) => AbsValue::Int(-n),
             (UnaryOp::Not, AbsValue::Bool(b)) => AbsValue::Bool(!b),
+            (UnaryOp::Bnot, AbsValue::Int(n)) => AbsValue::Int(!n),
             _ => AbsValue::Top,
         }
     }

@@ -69,6 +69,8 @@ pub enum TokenKind {
     Backslash,
     Underscore,
     Ampersand,
+    Caret,
+    Tilde,
 
     // Operators
     Plus,
@@ -92,6 +94,13 @@ pub enum TokenKind {
     And,
     Or,
     Pipe,
+    Shl,
+    Shr,
+    BandAssign,
+    BorAssign,
+    XorAssign,
+    ShlAssign,
+    ShrAssign,
     Not,
     At,
     Question,

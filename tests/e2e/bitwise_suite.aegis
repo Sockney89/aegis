@@ -1,0 +1,90 @@
+// L6b: bitwise operators — `& | ^ ~ << >>` plus compound `&=` `|=` `^=` `<<=` `>>=`.
+// Integer-only and width-exact (Int or sized i8..u64); bare literals adopt the
+// other operand's width (same rule as arithmetic). Precedence is C/Rust-like,
+// tight -> loose: shifts, comparison, equality, &, ^, | (&& and || bind of
+// booleans only), so equality is looser than `&` — mask comparisons need
+// parentheses, as in C. The infix `|` is bitwise-or; a prefix `|` still opens
+// a lambda head, and a match-arm `|` still forms alternatives.
+// Self-checked: "bitwise suite OK".
+
+enum Kind {
+    Int(Int),
+    Str(String),
+    Nil,
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn hn(self, k: Kind) -> Int {
+        match k {
+            Kind::Int(n) | Kind::Str(s) => { return 7 }
+            Kind::Nil => { return 0 }
+        }
+    }
+
+    fn run(self) -> Int {
+        let a: u32 = 255
+        let b: u32 = 3840
+        self.expect((a & 15) == 15)
+        self.expect((a | b) == 4095)
+        self.expect((a ^ b) == 4095)
+        self.expect((a & 258) == 2)
+
+        self.expect(1 << 4 == 16)
+        self.expect(1024 >> 3 == 128)
+        let sh: u32 = 2
+        self.expect((a << sh) == 1020)
+        self.expect((4095 >> sh) == 1023)
+
+        let z: u32 = 0
+        self.expect(~z == 4294967295)
+        let zi: i32 = 0
+        self.expect(~zi == -1)
+
+        let sn: i32 = -64
+        self.expect(sn >> 2 == -16)
+        self.expect(sn << 2 == -256)
+
+        let x: u32 = 7
+        let y: u32 = 8
+        let w: u32 = 6
+        self.expect((x | (y & w)) == 7)
+        self.expect(((y >> 2) | (y << 2)) == 34)
+        self.expect((x ^ y) == 15)
+        self.expect(((a + 1) & 254) == 0)
+
+        let mut acc: u32 = 1
+        acc |= 4
+        self.expect(acc == 5)
+        acc ^= 7
+        self.expect(acc == 2)
+        acc &= 3
+        self.expect(acc == 2)
+        acc <<= 3
+        self.expect(acc == 16)
+        acc >>= 1
+        self.expect(acc == 8)
+
+        let saved: u32 = 4294967295
+        self.expect((saved & 4294967288) == 4294967288)
+
+        let dbl = |n: Int| n * 2
+        self.expect(dbl(21) == 42)
+
+        self.expect(self.hn(Kind::Str("hi")) == 7)
+        self.expect(self.hn(Kind::Nil) == 0)
+
+        println("bitwise suite OK")
+        return 0
+    }
+}

@@ -727,6 +727,11 @@ pub enum BinaryOp {
     Mul,
     Div,
     Mod,
+    Shl,
+    Shr,
+    Band,
+    Bxor,
+    Bor,
     Eq,
     Ne,
     Lt,
@@ -741,6 +746,7 @@ pub enum BinaryOp {
 pub enum UnaryOp {
     Neg,
     Not,
+    Bnot,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

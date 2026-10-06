@@ -1,0 +1,13 @@
+// Negative: bitwise operators require integer operands. A float `&` float
+// must be rejected by semantic analysis ("matching integer operands").
+
+struct Bad { }
+
+impl Bad {
+    fn run(self) -> Int {
+        let l: f32 = 1.5
+        let r: f32 = 2.5
+        let m = l & r
+        return m.to_int()
+    }
+}

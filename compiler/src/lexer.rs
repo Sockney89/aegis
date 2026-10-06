@@ -185,6 +185,14 @@ impl<'a> Lexer<'a> {
                 if self.peek() == Some('=') {
                     self.advance();
                     Ok(TokenKind::Lte)
+                } else if self.peek() == Some('<') {
+                    self.advance();
+                    if self.peek() == Some('=') {
+                        self.advance();
+                        Ok(TokenKind::ShlAssign)
+                    } else {
+                        Ok(TokenKind::Shl)
+                    }
                 } else {
                     Ok(TokenKind::Lt)
                 }
@@ -194,6 +202,14 @@ impl<'a> Lexer<'a> {
                 if self.peek() == Some('=') {
                     self.advance();
                     Ok(TokenKind::Gte)
+                } else if self.peek() == Some('>') {
+                    self.advance();
+                    if self.peek() == Some('=') {
+                        self.advance();
+                        Ok(TokenKind::ShrAssign)
+                    } else {
+                        Ok(TokenKind::Shr)
+                    }
                 } else {
                     Ok(TokenKind::Gt)
                 }
@@ -203,6 +219,9 @@ impl<'a> Lexer<'a> {
                 if self.peek() == Some('&') {
                     self.advance();
                     Ok(TokenKind::And)
+                } else if self.peek() == Some('=') {
+                    self.advance();
+                    Ok(TokenKind::BandAssign)
                 } else {
                     Ok(TokenKind::Ampersand)
                 }
@@ -212,10 +231,23 @@ impl<'a> Lexer<'a> {
                 if self.peek() == Some('|') {
                     self.advance();
                     Ok(TokenKind::Or)
+                } else if self.peek() == Some('=') {
+                    self.advance();
+                    Ok(TokenKind::BorAssign)
                 } else {
                     Ok(TokenKind::Pipe)
                 }
             }
+            '^' => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    Ok(TokenKind::XorAssign)
+                } else {
+                    Ok(TokenKind::Caret)
+                }
+            }
+            '~' => { self.advance(); Ok(TokenKind::Tilde) }
             '@' => { self.advance(); Ok(TokenKind::At) }
             '?' => { self.advance(); Ok(TokenKind::Question) }
             '"' => self.read_string(line, col, self.pos),

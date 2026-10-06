@@ -5277,6 +5277,17 @@ block_terminated: false,
                 let r = self.builder.build_not(i1, "not").map_err(|e| e.to_string())?;
                 Ok((r.into(), RType::Bool))
             }
+            Expr::Unary(UnaryOp::Bnot, e) => {
+                let (v, rt) = self.lower_expr(e)?;
+                match (&rt, v) {
+                    (RType::Int | RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16
+                        | RType::U32 | RType::U64, BasicValueEnum::IntValue(i)) => {
+                        let r = self.builder.build_not(i, "bnot").map_err(|e| e.to_string())?;
+                        Ok((r.into(), rt))
+                    }
+                    other => Err(format!("codegen: cannot bitwise-not a {}", other.1.get_type())),
+                }
+            }
             Expr::List(items) => self.lower_list_literal(items),
             Expr::Map(kvs) => self.lower_map_literal(kvs),
             Expr::Range(_, _) => {
@@ -8042,6 +8053,11 @@ fn lower_io_builtin(
                     BinaryOp::Add => (self.builder.build_int_add(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Sub => (self.builder.build_int_sub(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Mul => (self.builder.build_int_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Band => (self.builder.build_and(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Bor => (self.builder.build_or(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Bxor => (self.builder.build_xor(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Shl => (self.builder.build_left_shift(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Shr => (self.builder.build_right_shift(l, r, signed, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Div => {
                         if signed {
                             (self.builder.build_int_signed_div(l, r, "").map_err(|e| e.to_string())?.into(), rt)
@@ -8081,7 +8097,8 @@ fn lower_io_builtin(
                     BinaryOp::Lte => (self.builder.build_float_compare(FloatPredicate::OLE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Gt => (self.builder.build_float_compare(FloatPredicate::OGT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Gte => (self.builder.build_float_compare(FloatPredicate::OGE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
-                    BinaryOp::And | BinaryOp::Or => {
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Band | BinaryOp::Bor
+                    | BinaryOp::Bxor | BinaryOp::Shl | BinaryOp::Shr => {
                         return Err(String::from("codegen: cannot and/or f32"))
                     }
                 })
@@ -8094,6 +8111,11 @@ fn lower_io_builtin(
                     BinaryOp::Mul => (self.builder.build_int_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Div => (self.builder.build_int_signed_div(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Mod => (self.builder.build_int_signed_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Band => (self.builder.build_and(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Bor => (self.builder.build_or(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Bxor => (self.builder.build_xor(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Shl => (self.builder.build_left_shift(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Shr => (self.builder.build_right_shift(l, r, true, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Lt => (self.builder.build_int_compare(IntPredicate::SLT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
@@ -8118,7 +8140,8 @@ fn lower_io_builtin(
                     BinaryOp::Lte => (self.builder.build_float_compare(FloatPredicate::OLE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Gt => (self.builder.build_float_compare(FloatPredicate::OGT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Gte => (self.builder.build_float_compare(FloatPredicate::OGE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
-                    BinaryOp::And | BinaryOp::Or => {
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Band | BinaryOp::Bor
+                    | BinaryOp::Bxor | BinaryOp::Shl | BinaryOp::Shr => {
                         return Err(String::from("codegen: cannot and/or floats"))
                     }
                 })
@@ -8177,7 +8200,8 @@ fn lower_io_builtin(
                     BinaryOp::Gt => (self.builder.build_int_compare(IntPredicate::SGT, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Gte => (self.builder.build_int_compare(IntPredicate::SGE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::And | BinaryOp::Or | BinaryOp::Add | BinaryOp::Sub
-                    | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
+                    | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod | BinaryOp::Band
+                    | BinaryOp::Bor | BinaryOp::Bxor | BinaryOp::Shl | BinaryOp::Shr => {
                         return Err(format!("codegen: unsupported op on state '{}'", n))
                     }
                 })

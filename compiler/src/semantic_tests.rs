@@ -1089,6 +1089,71 @@ impl S {
 }
 
 #[test]
+fn accepts_bitwise_ops_on_ints() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a: u32 = 4294967288
+        let raw = a & 7
+        let flag = raw | 2
+        let toggled = flag ^ 1
+        let shifted = toggled << 3
+        let back = shifted >> 3
+        let flip = ~back
+        let good = raw == 0 && flag == 2 && toggled == 3 && shifted == 24 && back == 3 && flip == -4
+        if good {
+            return 0
+        }
+        return 1
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "bitwise ops on ints should type-check: {:?}", diags);
+}
+
+#[test]
+fn rejects_bitwise_op_on_float() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a = 1.5
+        return (a & 1).to_int()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("matching integer operands")),
+        "float & int must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_bitwise_not_on_float() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a = 1.5
+        return (~a).to_int()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("unary Bnot on Float")),
+        "unary ~ on a float must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_conversion_to_unknown_width() {
     let src = r#"
 struct S { }

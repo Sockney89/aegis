@@ -409,12 +409,16 @@ fn fmt_type(t: &Type) -> String {
 
 fn op_prec(op: &BinaryOp) -> u8 {
     match op {
-        BinaryOp::Or => 0,
-        BinaryOp::And => 1,
-        BinaryOp::Eq | BinaryOp::Ne => 2,
-        BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => 3,
-        BinaryOp::Add | BinaryOp::Sub => 4,
-        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 5,
+        BinaryOp::Or => 1,
+        BinaryOp::And => 2,
+        BinaryOp::Bor => 3,
+        BinaryOp::Bxor => 4,
+        BinaryOp::Band => 5,
+        BinaryOp::Eq | BinaryOp::Ne => 6,
+        BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => 7,
+        BinaryOp::Shl | BinaryOp::Shr => 8,
+        BinaryOp::Add | BinaryOp::Sub => 9,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 10,
     }
 }
 
@@ -425,6 +429,11 @@ fn op_str(op: &BinaryOp) -> &'static str {
         BinaryOp::Mul => "*",
         BinaryOp::Div => "/",
         BinaryOp::Mod => "%",
+        BinaryOp::Shl => "<<",
+        BinaryOp::Shr => ">>",
+        BinaryOp::Band => "&",
+        BinaryOp::Bxor => "^",
+        BinaryOp::Bor => "|",
         BinaryOp::Eq => "==",
         BinaryOp::Ne => "!=",
         BinaryOp::Lt => "<",
@@ -531,21 +540,21 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         Expr::Ident(s) => s.clone(),
         Expr::Old(inner) => {
             let inner_str = fmt_expr(inner, 0);
-            wrap_if(prec > 6, &format!("old({})", inner_str))
+            wrap_if(prec > 11, &format!("old({})", inner_str))
         }
         Expr::Ok(Some(inner)) => {
             let inner_str = fmt_expr(inner, 0);
-            wrap_if(prec > 6, &format!("ok({})", inner_str))
+            wrap_if(prec > 11, &format!("ok({})", inner_str))
         }
         Expr::Ok(None) => "ok".to_string(),
         Expr::Err(Some(inner)) => {
             let inner_str = fmt_expr(inner, 0);
-            wrap_if(prec > 6, &format!("err({})", inner_str))
+            wrap_if(prec > 11, &format!("err({})", inner_str))
         }
         Expr::Err(None) => "err".to_string(),
         Expr::Some(Some(inner)) => {
             let inner_str = fmt_expr(inner, 0);
-            wrap_if(prec > 6, &format!("some({})", inner_str))
+            wrap_if(prec > 11, &format!("some({})", inner_str))
         }
         Expr::Some(None) => "some".to_string(),
         Expr::None => "none".to_string(),
@@ -553,11 +562,12 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         Expr::Out(n) => format!("out {}", n),
         Expr::Unary(op, inner) => {
             let (prefix, child_prec) = match op {
-                UnaryOp::Neg => ("-", 6),
-                UnaryOp::Not => ("!", 6),
+                UnaryOp::Neg => ("-", 11),
+                UnaryOp::Not => ("!", 11),
+                UnaryOp::Bnot => ("~", 11),
             };
             let inner_str = fmt_expr(inner, child_prec);
-            wrap_if(prec > 6, &format!("{}{}", prefix, inner_str))
+            wrap_if(prec > 11, &format!("{}{}", prefix, inner_str))
         }
         Expr::Binary(op, l, r) => {
             let parent = op_prec(op);
@@ -566,41 +576,41 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             wrap_if(prec > parent, &format!("{} {} {}", l_str, op_str(op), r_str))
         }
         Expr::Call(recv, args) => {
-            let recv_str = fmt_expr(recv, 7);
+            let recv_str = fmt_expr(recv, 11);
             let args_str: Vec<_> = args.iter().map(|a| fmt_expr(a, 0)).collect();
-            wrap_if(prec > 7, &format!("{}({})", recv_str, args_str.join(", ")))
+            wrap_if(prec > 11, &format!("{}({})", recv_str, args_str.join(", ")))
         }
         Expr::Field(recv, name) => {
-            let recv_str = fmt_expr(recv, 7);
-            wrap_if(prec > 7, &format!("{}.{}", recv_str, name))
+            let recv_str = fmt_expr(recv, 11);
+            wrap_if(prec > 11, &format!("{}.{}", recv_str, name))
         }
         Expr::MethodCall(recv, name, args) => {
-            let recv_str = fmt_expr(recv, 7);
+            let recv_str = fmt_expr(recv, 11);
             let args_str: Vec<_> = args.iter().map(|a| fmt_expr(a, 0)).collect();
-            wrap_if(prec > 7, &format!("{}.{}({})", recv_str, name, args_str.join(", ")))
+            wrap_if(prec > 11, &format!("{}.{}({})", recv_str, name, args_str.join(", ")))
         }
         Expr::StructInit(name, fields) => {
             let fields_str: Vec<_> = fields
                 .iter()
                 .map(|(f, e)| format!("{}: {}", f, fmt_expr(e, 0)))
                 .collect();
-            wrap_if(prec > 7, &format!("{} {{ {} }}", name, fields_str.join(", ")))
+            wrap_if(prec > 11, &format!("{} {{ {} }}", name, fields_str.join(", ")))
         }
         Expr::List(exprs) => {
             let inner: Vec<_> = exprs.iter().map(|e| fmt_expr(e, 0)).collect();
-            wrap_if(prec > 7, &format!("[{}]", inner.join(", ")))
+            wrap_if(prec > 11, &format!("[{}]", inner.join(", ")))
         }
         Expr::Map(pairs) => {
             let inner: Vec<_> = pairs
                 .iter()
                 .map(|(k, v)| format!("{}: {}", fmt_expr(k, 0), fmt_expr(v, 0)))
                 .collect();
-            wrap_if(prec > 7, &format!("{{ {} }}", inner.join(", ")))
+            wrap_if(prec > 11, &format!("{{ {} }}", inner.join(", ")))
         }
         Expr::Index(recv, idx) => {
-            let recv_str = fmt_expr(recv, 7);
+            let recv_str = fmt_expr(recv, 11);
             let idx_str = fmt_expr(idx, 0);
-            wrap_if(prec > 7, &format!("{}[{}]", recv_str, idx_str))
+            wrap_if(prec > 11, &format!("{}[{}]", recv_str, idx_str))
         }
         Expr::Range(lo, hi) => {
             let lo_str = fmt_expr(lo, 1);
@@ -608,12 +618,12 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             wrap_if(prec > 0, &format!("{}..{}", lo_str, hi_str))
         }
         Expr::Try(inner) => {
-            let s = fmt_expr(inner, 8);
-            wrap_if(prec > 8, &format!("{}?", s))
+            let s = fmt_expr(inner, 11);
+            wrap_if(prec > 11, &format!("{}?", s))
         }
         Expr::Spawn(inner) => {
             let s = fmt_expr(inner, 0);
-            wrap_if(prec > 8, &format!("spawn {}", s))
+            wrap_if(prec > 11, &format!("spawn {}", s))
         }
         Expr::Lambda(lam) => {
             let mut params = Vec::new();
@@ -643,7 +653,7 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
         }
         Expr::TraitRef(inner, trait_name) => {
             let inner_str = fmt_expr(inner, 0);
-            wrap_if(prec > 6, &format!("&{}({})", trait_name, inner_str))
+            wrap_if(prec > 11, &format!("&{}({})", trait_name, inner_str))
         }
     }
 }

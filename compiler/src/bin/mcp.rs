@@ -1035,13 +1035,24 @@ fn json_rpc(id: &serde_json::Value, result: serde_json::Value, err: Option<(i64,
 }
 
 fn tool_definitions() -> Vec<serde_json::Value> {
+    fn type_schema(ty: &str) -> serde_json::Value {
+        if let Some(inner) = ty.strip_suffix("[]") {
+            serde_json::json!({ "type": "array", "items": { "type": inner } })
+        } else {
+            serde_json::json!({ "type": ty })
+        }
+    }
     fn tool(name: &str, description: &str, props: &[(&str, &str)], required: &[&str]) -> serde_json::Value {
         let mut properties = serde_json::Map::new();
         for (k, ty) in props {
-            properties.insert(
-                (*k).into(),
-                serde_json::json!({ "type": ty, "description": format!("{}", (*k).replace('_', " ")) }),
-            );
+            let mut prop = serde_json::Map::new();
+            if let Some(obj) = type_schema(ty).as_object() {
+                for (key, value) in obj {
+                    prop.insert(key.clone(), value.clone());
+                }
+            }
+            prop.insert("description".into(), serde_json::json!((*k).replace('_', " ")));
+            properties.insert((*k).into(), serde_json::Value::Object(prop));
         }
         serde_json::json!({
             "name": name,

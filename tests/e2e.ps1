@@ -859,6 +859,23 @@ if (($widthOut -join ",") -ne "width suite OK") {
 & $compiler (Join-Path $root "tests\e2e\widthbad.aegis") --emit-obj (Join-Path $tmp "widthbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "widthbad.aegis (i32 + i16) must NOT compile" }
 
+# --- L6b bitwise operators: & | ^ ~ << >> with C/Rust precedence ---
+
+# (a) positive: masks, shifts, not, compound assigns, width adoption
+$bwExe = Join-Path $tmp "bitwise.exe"
+Remove-Item $bwExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\bitwise_suite.aegis") --main Suite::run --emit-exe $bwExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (bitwise_suite.aegis) failed" }
+$bwOut = & $bwExe
+if ($LASTEXITCODE -ne 0) { throw "bitwise.exe failed with exit $LASTEXITCODE" }
+if (($bwOut -join ",") -ne "bitwise suite OK") {
+    throw "bitwise.exe unexpected output: $bwOut"
+}
+
+# (b) negative: a bitwise op on floats must NOT compile
+& $compiler (Join-Path $root "tests\e2e\bitwise_bad.aegis") --emit-obj (Join-Path $tmp "bitwisebad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "bitwise_bad.aegis (f32 & f32) must NOT compile" }
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 $timerExe = Join-Path $tmp "timer.exe"
@@ -1074,4 +1091,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"

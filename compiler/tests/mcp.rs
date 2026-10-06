@@ -163,6 +163,49 @@ fn mcp_surface_tools_and_resources() {
         create
     );
 
+    // Every tool property must carry a valid JSON-Schema type keyword — never
+    // a naively array-suffixed tag like "string[]" (the host provider rejects
+    // the whole tool otherwise). Array params are "array" + "items".
+    for t in tools["result"]["tools"].as_array().unwrap() {
+        for (key, prop) in t["inputSchema"]["properties"].as_object().unwrap() {
+            let ty = prop["type"].as_str().unwrap_or_else(|| {
+                panic!(
+                    "tool '{}' param '{}' must declare a JSON-Schema type, got {}",
+                    t["name"], key, prop
+                )
+            });
+            assert!(
+                !ty.ends_with("[]"),
+                "tool '{}' param '{}' must not use a 'string[]'-style type tag: {}",
+                t["name"],
+                key,
+                prop
+            );
+            if ty == "array" {
+                assert_eq!(
+                    prop["items"]["type"],
+                    json!("string"),
+                    "tool '{}' param '{}' array items must be typed: {}",
+                    t["name"],
+                    key,
+                    prop
+                );
+            }
+        }
+    }
+    let link = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "link_object")
+        .expect("link_object tool");
+    assert_eq!(
+        link["inputSchema"]["properties"]["sources"]["type"],
+        json!("array"),
+        "link_object sources must be an array schema: {}",
+        link
+    );
+
     let res = m.req(4, "resources/list", json!({}));
     let uris: Vec<String> = res["result"]["resources"]
         .as_array()

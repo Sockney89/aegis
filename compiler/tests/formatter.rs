@@ -113,6 +113,8 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/pattern_depth_suite.aegis", true),
         ("tests/e2e/stategate_suite.aegis", true),
         ("tests/e2e/width_suite.aegis", true),
+        ("tests/e2e/bitwise_suite.aegis", true),
+        ("tests/e2e/bitwise_bad.aegis", false),
         ("tests/e2e/extern_suite.aegis", true),
         ("tests/e2e/handle_suite.aegis", true),
         ("tests/e2e/out_suite.aegis", true),

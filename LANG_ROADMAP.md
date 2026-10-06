@@ -21,7 +21,8 @@ by a generated `aegis_main` event loop (`--main X::m`); `let`/`let mut`, assignm
 `if`/`else`, `loop {}`, `loop item in list {}`, `loop i in a..b`, `while`,
 `break`/`continue`, `match` (Int/Bool/String literals, state-variant paths, ok/err/some/
 none destructuring, trailing catch-all binding); short-circuit `&&`/`||`, compound
-assignment, `?` propagation; `const` globals; arithmetic/comparison/logical operators;
+assignment, `?` propagation; `const` globals; arithmetic/comparison/logical/bitwise
+operators;
 method/field/index access; list/map/struct literals; refcounted containers +
 string comparison in the C runtime; host-native objects (`x86_64-pc-windows-msvc`
 COFF on Windows, `x86_64-unknown-linux-gnu` ELF on Linux; IR text dump available);
@@ -620,6 +621,30 @@ concepts: parser + stdlib only.
       by `tests/e2e/power_suite.aegis` (self-checked, "power operator OK",
       int/float, right-assoc, unary interplay) wired into both e2e gates,
       4 parser/lexer unit tests, and a formatter round-trip sample.
+- [x] Bitwise operators `&` `|` `^` `~` `<<` `>>` (plus compound `&=` `|=` `^=`
+      `<<=` `>>=`).
+      — DONE (L6b): the lexer emits `&`/`|`/`^`/`~` and `<<`/`>>` (plus their
+      compound-assign forms), and the parser adds two shift levels and three
+      bitwise levels between comparison/equality and the logical ops —
+      precedence matches C/Rust (tight -> loose: `~` unary, shifts,
+      comparison, equality, `&`, `^`, `|`, `&&`, `||`), so `==` binds looser
+      than `&` and a mask comparison needs parentheses, as in C. Operators are
+      integer-only and width-exact (`Int` or sized `i8..u64`; bare literals
+      adopt the other operand's width like arithmetic, mixed widths are
+      rejected with "bitwise op Band needs matching integer operands, got U32
+      and Bool"-style diagnostics). Codegen lowers sized ops at native width
+      (ASHR for signed right shifts) and `Int` ops with a sign-flag shift, via
+      LLVM `and`/`or`/`xor`/`not`/`shl`/`shr`. The infix `|` never collides
+      with the prefix `|` lambda head or the match-arm `|` alternatives
+      (`parse_pattern` stops below bitwise-or), so or-patterns survive; the
+      `--verify` SMT fold covers the new ops. Verified by
+      `tests/e2e/bitwise_suite.aegis` (uint32 masks incl. a
+      `saved & 0xFFFFFFF8`-style mask shape, Int/u32/i32 shifts, arithmetic
+      right shift on a negative i32, `~`, precedence group checks, compound
+      assigns, lambda + or-pattern sanity — self-checked "bitwise suite OK") +
+      `bitwise_bad.aegis` (f32 & f32 must NOT compile), wired into both e2e
+      gates, 5 parser/lexer + 3 semantic unit tests, and a clean formatter
+      round-trip sample.
 - Gate: a formatting-heavy CLI (e.g. a report tool) is written without manual digit
       padding and without single-line literal contortions.
 
