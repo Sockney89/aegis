@@ -624,6 +624,27 @@ echo "ok: bitwise suite (& | ^ ~ << >> + compound assigns)"
 must_not_compile bitwisebad "$root/tests/e2e/bitwise_bad.aegis" --emit-obj "$tmp/bitwisebad.o"
 echo "ok: bitwisebad rejected (f32 & f32)"
 
+# --- M5 stdlib net + http: loopback TCP and a minimal HTTP/1.1 exchange ---
+
+netFile="$root/stdlib/net.aegis"
+httpFile="$root/stdlib/http.aegis"
+
+# (a) both modules compile standalone (with net)
+run_ok compile-net "$compiler" "$netFile" --emit-obj "$tmp/net_std.o"
+run_ok compile-http-withnet "$compiler" "$netFile" "$httpFile" --emit-obj "$tmp/http_std.o"
+
+# (b) end-to-end
+httpExe="$tmp/http_smoke"
+rm -f "$httpExe"
+run_ok compile-http-smoke "$compiler" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
+run_ok run-http-smoke "$httpExe"
+[ "$(out_of run-http-smoke)" = "http smoke OK" ] || die "http_smoke unexpected output: $(out_of run-http-smoke)"
+echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
+
+# (c) negative: wrong handler type
+must_not_compile httpbad "$netFile" "$httpFile" "$root/tests/e2e/httpbad.aegis" --emit-obj "$tmp/httpbad.o"
+echo "ok: httpbad rejected (handler type)"
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 timerExe="$tmp/timer"

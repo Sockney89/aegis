@@ -1,0 +1,10 @@
+struct Bad {}
+impl Bad {
+    fn run(self) -> Int {
+        let net = Net {}
+        let http = Http {}
+        let l = net.listen("127.0.0.1", 0)
+        http.serve_on(net, l, 123)
+        return 0
+    }
+}
