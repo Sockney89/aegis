@@ -1569,6 +1569,7 @@ static void aegis_sock_close(aegis_sock *k) {
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <unistd.h>
 
 typedef struct {
@@ -1606,6 +1607,29 @@ int64_t aegis_tcp_init(void) {
 #endif
 }
 
+/* Resolve host/port to a sockaddr. Numeric IPv4 is tried first (no resolver
+ * round trip for 127.0.0.1), then DNS via getaddrinfo. */
+static int aegis_tcp_resolve(const char *host, int64_t port, struct sockaddr_in *out) {
+    memset(out, 0, sizeof(*out));
+    out->sin_family = AF_INET;
+    out->sin_port = htons((unsigned short)port);
+    if (host == NULL || host[0] == '\0') {
+        out->sin_addr.s_addr = htonl(INADDR_ANY);
+        return 0;
+    }
+    if (inet_pton(AF_INET, host, &out->sin_addr) == 1) return 0;
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    char portbuf[16];
+    snprintf(portbuf, sizeof(portbuf), "%d", (int)port);
+    if (getaddrinfo(host, portbuf, &hints, &res) != 0 || res == NULL) return -1;
+    memcpy(out, res->ai_addr, sizeof(*out));
+    freeaddrinfo(res);
+    return 0;
+}
+
 /* port 0 asks the OS for an ephemeral port; read it back with aegis_tcp_port. */
 void *aegis_tcp_listen(const char *host, int64_t port) {
 #ifdef _WIN32
@@ -1627,15 +1651,7 @@ void *aegis_tcp_listen(const char *host, int64_t port) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 #endif
     struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((unsigned short)port);
-    if (host == NULL || host[0] == '\0') {
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
-        aegis_sock_close(k);
-        return NULL;
-    }
+    if (aegis_tcp_resolve(host, port, &addr) != 0) { aegis_sock_close(k); return NULL; }
 #ifdef _WIN32
     if (bind(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
     if (listen(k->s, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
@@ -1671,10 +1687,7 @@ void *aegis_tcp_connect(const char *host, int64_t port) {
     aegis_sock *k = aegis_sock_new(0);
     if (k == NULL) return NULL;
     struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((unsigned short)port);
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { aegis_sock_close(k); return NULL; }
+    if (aegis_tcp_resolve(host, port, &addr) != 0) { aegis_sock_close(k); return NULL; }
 #ifdef _WIN32
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
