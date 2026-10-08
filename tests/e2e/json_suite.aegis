@@ -1,0 +1,218 @@
+// L7b stdlib self-test: stdlib/json.aegis is spliced in front of this file by
+// the e2e harness (the stdlib file is a pure library; the harness lives here).
+// Every expectation is a `requires` guard, so a failure aborts the process and
+// a nonzero exit code means the JSON library failed.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn parse_ok(self, jp: JsonParser, s: String) -> Json {
+        match jp.parse(s) {
+            ok(j) => { return j }
+            err(e) => { return Json::Null }
+        }
+    }
+
+    fn is_err(self, jp: JsonParser, s: String) -> Bool {
+        match jp.parse(s) {
+            ok(j) => { return false }
+            err(e) => { return true }
+        }
+    }
+
+    fn int_of(self, jp: JsonParser, j: Json, k: String) -> Int {
+        match jp.get(j, k) {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(n) => { return n }
+                    none => { return -999999 }
+                }
+            }
+            none => { return -999999 }
+        }
+    }
+
+    fn str_of(self, jp: JsonParser, j: Json, k: String) -> String {
+        match jp.get(j, k) {
+            some(v) => {
+                match jp.as_str(v) {
+                    some(s) => { return s }
+                    none => { return "<none>" }
+                }
+            }
+            none => { return "<none>" }
+        }
+    }
+
+    fn elem_int(self, jp: JsonParser, j: Json, i: Int) -> Int {
+        match jp.at(j, i) {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(n) => { return n }
+                    none => { return -999999 }
+                }
+            }
+            none => { return -999999 }
+        }
+    }
+
+    fn run(self) -> Int {
+        let jp = JsonParser {}
+
+        // --- scalars + type_of ---
+        let jn = self.parse_ok(jp, "null")
+        self.expect(jp.is_null(jn))
+        self.expect(jp.type_of(jn) == "null")
+
+        match jp.parse("true") {
+            ok(j) => {
+                self.expect(jp.type_of(j) == "bool")
+                match jp.as_bool(j) {
+                    some(b) => { self.expect(b) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(e) => { self.expect(false) }
+        }
+
+        match jp.parse("false") {
+            ok(j) => {
+                match jp.as_bool(j) {
+                    some(b) => { self.expect(!b) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(e) => { self.expect(false) }
+        }
+
+        // --- numbers: ints, floats, sign, exponent, leading-zero rejection ---
+        let j42 = self.parse_ok(jp, "42")
+        self.expect(jp.type_of(j42) == "num")
+        match jp.as_int(j42) {
+            some(n) => { self.expect(n == 42) }
+            none => { self.expect(false) }
+        }
+        match jp.as_float(self.parse_ok(jp, "-3.5")) {
+            some(f) => { self.expect(f == -3.5) }
+            none => { self.expect(false) }
+        }
+        match jp.as_float(self.parse_ok(jp, "1e3")) {
+            some(f) => { self.expect(f == 1000.0) }
+            none => { self.expect(false) }
+        }
+        match jp.as_float(self.parse_ok(jp, "2.5E-1")) {
+            some(f) => { self.expect(f == 0.25) }
+            none => { self.expect(false) }
+        }
+        // a fractional number does not degrade to an Int
+        match jp.as_int(self.parse_ok(jp, "3.5")) {
+            some(n) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        self.expect(self.is_err(jp, "01"))
+        self.expect(self.is_err(jp, "-"))
+        self.expect(self.is_err(jp, "1."))
+        self.expect(self.is_err(jp, ".5"))
+        self.expect(self.is_err(jp, "1e"))
+        self.expect(self.is_err(jp, "+1"))
+        self.expect(self.is_err(jp, "tru"))
+        self.expect(self.is_err(jp, ""))
+
+        // --- strings + escapes ---
+        match jp.as_str(self.parse_ok(jp, "\"hello\"")) {
+            some(s) => { self.expect(s == "hello") }
+            none => { self.expect(false) }
+        }
+        let esc = self.parse_ok(jp, "\"a\\nb\\tc\"")
+        match jp.as_str(esc) {
+            some(s) => {
+                self.expect(s.length() == 5)
+                self.expect(s[1] == "\n")
+                self.expect(s[3] == "\t")
+            }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"q\\\"q\"")) {
+            some(s) => { self.expect(s == "q\"q") }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"b\\\\b\"")) {
+            some(s) => { self.expect(s == "b\\b") }
+            none => { self.expect(false) }
+        }
+        // supported \u code points decode; others are a documented error
+        match jp.as_str(self.parse_ok(jp, "\"x\\u0009y\"")) {
+            some(s) => { self.expect(s == "x\ty") }
+            none => { self.expect(false) }
+        }
+        self.expect(self.is_err(jp, "\"\\u0041\""))
+        self.expect(self.is_err(jp, "\"\\x41\""))
+        self.expect(self.is_err(jp, "\"abc"))
+
+        // --- arrays ---
+        let ja = self.parse_ok(jp, "[1,2,3]")
+        self.expect(jp.type_of(ja) == "arr")
+        self.expect(self.elem_int(jp, ja, 0) == 1)
+        self.expect(self.elem_int(jp, ja, 2) == 3)
+        match jp.at(ja, 3) {
+            some(v) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        match jp.at(ja, -1) {
+            some(v) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        self.expect(self.elem_int(jp, self.parse_ok(jp, "[]"), 0) == -999999)
+        self.expect(self.is_err(jp, "[1,]"))
+        self.expect(self.is_err(jp, "[1 2]"))
+
+        // --- objects + accessors ---
+        let jo = self.parse_ok(jp, "\{\"a\": 1, \"b\": \"hi\", \"c\": \{\"d\": 4\}, \"e\": [5,6]\}")
+        self.expect(jp.type_of(jo) == "obj")
+        self.expect(self.int_of(jp, jo, "a") == 1)
+        self.expect(self.str_of(jp, jo, "b") == "hi")
+        match jp.get(jo, "zzz") {
+            some(v) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        match jp.get(jo, "c") {
+            some(inner) => { self.expect(self.int_of(jp, inner, "d") == 4) }
+            none => { self.expect(false) }
+        }
+        match jp.get(jo, "e") {
+            some(arr) => { self.expect(self.elem_int(jp, arr, 1) == 6) }
+            none => { self.expect(false) }
+        }
+        self.expect(self.is_err(jp, "\{\"a\":\}"))
+        self.expect(self.is_err(jp, "\{\"a\" 1\}"))
+        self.expect(self.is_err(jp, "\{a:1\}"))
+        self.expect(self.is_err(jp, "\{\"a\":1,\}"))
+
+        // --- trailing content is rejected ---
+        self.expect(self.is_err(jp, "1 2"))
+        self.expect(self.is_err(jp, "[1] x"))
+        // leading/trailing whitespace is fine
+        self.expect(self.elem_int(jp, self.parse_ok(jp, "  [ 7 ]  "), 0) == 7)
+
+        // --- stringify + round trip ---
+        self.expect(jp.to_string(Json::Str("a\nb\"c\\d")) == "\"a\\nb\\\"c\\\\d\"")
+        self.expect(jp.to_string(Json::Num(2.5)) == "2.5")
+        self.expect(jp.to_string(Json::Bool(true)) == "true")
+        self.expect(jp.to_string(Json::Null) == "null")
+
+        let rt = "\{\"x\":[1,2,3],\"y\":true,\"z\":null,\"s\":\"hi\\nthere\"\}"
+        let jrt = self.parse_ok(jp, rt)
+        let s1 = jp.to_string(jrt)
+        let jrt2 = self.parse_ok(jp, s1)
+        self.expect(jp.to_string(jrt2) == s1)
+        self.expect(self.int_of(jp, jrt, "x") == -999999)
+        self.expect(self.elem_int(jp, self.parse_ok(jp, "[7,8]"), 1) == 8)
+
+        println("json stdlib suite OK")
+        return 0
+    }
+}

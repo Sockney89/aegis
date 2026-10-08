@@ -87,6 +87,18 @@ int64_t *aegis_list_alloc(int64_t n) {
     return (int64_t *)l;
 }
 
+/* A heap box for composite values (enum payload structs) that live in
+ * container slots. Boxes are intentionally never freed (the value leaks),
+ * matching the string-argument leak policy. */
+void *aegis_box_alloc(int64_t n) {
+    void *p = malloc((size_t)n);
+    if (p == NULL) {
+        fprintf(stderr, "AEGIS OOM\n");
+        abort();
+    }
+    return p;
+}
+
 void aegis_list_free(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     if (l == NULL)

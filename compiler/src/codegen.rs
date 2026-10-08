@@ -1938,10 +1938,71 @@ block_terminated: false,
         }
     }
 
+    /// A referenced container (`is_ref` var: match-bound payload or parameter)
+    /// holds the raw runtime handle. Spill it into a fresh slot holding the
+    /// ordinary by-value representation so builtin method lowering can load it.
+    fn spill_container_ref(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        rt: &RType,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        match rt {
+            RType::List(elem) => {
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(i64t.into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "ref.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let lv = self.make_list_value(handle, len, elem)?;
+                let slot = self.entry_alloca(lv.get_type(), "_refsl")?;
+                self.builder.build_store(slot, lv).map_err(|e| e.to_string())?;
+                Ok(slot)
+            }
+            RType::Map(_, _) => {
+                let pt = self.ctx.ptr_type(AddressSpace::default());
+                let slot = self.entry_alloca(pt.into(), "_refsl")?;
+                self.builder.build_store(slot, handle).map_err(|e| e.to_string())?;
+                Ok(slot)
+            }
+            other => Err(format!("codegen: {:?} is not a container", other)),
+        }
+    }
+
     fn container_ty(rt: &RType) -> bool {
         // Closures are reference-counted like List/Map: values are pointers
         // to an `aegis_env` with the same retain/release discipline.
         matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _))
+    }
+
+    /// Normalize a lowered expression for a *value* context (let, assign,
+    /// return). An `is_ref` binding (a match payload or a `Named` parameter)
+    /// lowers to the raw box pointer, but the value is the struct/enum the
+    /// pointer points at: loading it keeps the store into an aggregate slot
+    /// type-correct (otherwise the pointer's bytes would land in the
+    /// discriminant).
+    fn value_expr(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(rt, RType::Named(_)) {
+            if let BasicValueEnum::PointerValue(p) = v {
+                let bt = self.basic_ty(rt)?;
+                return self
+                    .builder
+                    .build_load(bt, p, "ref.val")
+                    .map_err(|e| e.to_string());
+            }
+        }
+        Ok(v)
     }
 
     fn container_retain_fn(&self, rt: &RType) -> Result<FunctionValue<'ctx>, String> {
@@ -2020,7 +2081,8 @@ block_terminated: false,
         for stmt in stmts {
             match stmt {
                 Stmt::Let(ls) => {
-                    let (val, mut rt) = self.lower_expr(&ls.value)?;
+                    let (val0, mut rt) = self.lower_expr(&ls.value)?;
+                    let val = self.value_expr(val0, &rt)?;
                     // An empty literal carries no element type; the annotation
                     // does. Record the annotation's type for shape-sensitive
                     // methods (append/contains/insert/...).
@@ -2081,7 +2143,8 @@ block_terminated: false,
                         .find(|(p, _)| *p == ptr)
                         .map(|(_, rt)| rt.clone())
                     {
-                        let v = self.lower_expr(&a.value)?;
+                        let (v0, vt) = self.lower_expr(&a.value)?;
+                        let v = (self.value_expr(v0, &vt)?, vt);
                         // retain first: if src == dst the old handle must not
                         // drop below 1 before the new value is stored.
                         if Self::container_ty(&v.1) {
@@ -2104,7 +2167,8 @@ block_terminated: false,
                         }
                         self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
                     } else {
-                        let v = self.lower_expr(&a.value)?;
+                        let (v0, vt) = self.lower_expr(&a.value)?;
+                        let v = (self.value_expr(v0, &vt)?, vt);
                         if Self::container_ty(&v.1) {
                             self.arc_retain_value(v.0, &v.1)?;
                         }
@@ -2126,7 +2190,8 @@ block_terminated: false,
                     continue;
                 }
                 self.emit_ensures()?;
-                let v = self.lower_expr(e)?;
+                let (rv, rt) = self.lower_expr(e)?;
+                let v = (self.value_expr(rv, &rt)?, rt);
                     let skip = if Self::container_ty(&v.1) {
                         if let Expr::Ident(name) = e {
                             if let Some(cv) = self.lookup_var(name) {
@@ -2334,17 +2399,24 @@ block_terminated: false,
         let ptr = self.ctx.ptr_type(AddressSpace::default());
 
         // Materialize the list value at an address; slide 1 = runtime handle.
-        let iter_slot = self.entry_alloca(iter_v.get_type(), "_it")?;
-        self.builder.build_store(iter_slot, iter_v).map_err(|e| e.to_string())?;
-        let it_struct = self
-            .builder
-            .build_load(iter_v.get_type(), iter_slot, "it")
-            .map_err(|e| e.to_string())?;
-        let runtime_ptr = self
-            .builder
-            .build_extract_value(it_struct.into_struct_value(), 1, "it.rt")
-            .map_err(|e| e.to_string())?
-            .into_pointer_value();
+        // A match-bound list var already holds the runtime handle directly.
+        let runtime_ptr = match iter_v {
+            BasicValueEnum::PointerValue(p) => p,
+            _ => {
+                let iter_slot = self.entry_alloca(iter_v.get_type(), "_it")?;
+                self.builder
+                    .build_store(iter_slot, iter_v)
+                    .map_err(|e| e.to_string())?;
+                let it_struct = self
+                    .builder
+                    .build_load(iter_v.get_type(), iter_slot, "it")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_extract_value(it_struct.into_struct_value(), 1, "it.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value()
+            }
+        };
 
         let idx_ptr = self.entry_alloca(i64t.into(), "_i")?;
         self.builder
@@ -5385,17 +5457,23 @@ block_terminated: false,
                 match &bt {
                     RType::List(elem_rt) => {
                         let elem_rt: RType = (**elem_rt).clone();
-                        let slot = self.entry_alloca(bv.get_type(), "_ix")?;
-                        self.builder.build_store(slot, bv).map_err(|e| e.to_string())?;
-                        let st = self
-                            .builder
-                            .build_load(bv.get_type(), slot, "ix.l")
-                            .map_err(|e| e.to_string())?;
-                        let runtime_ptr = self
-                            .builder
-                            .build_extract_value(st.into_struct_value(), 1, "ix.rt")
-                            .map_err(|e| e.to_string())?
-                            .into_pointer_value();
+                        // A match-bound/parameter List is already the runtime
+                        // handle; a local List value is a {len, ptr} struct.
+                        let runtime_ptr = match bv {
+                            BasicValueEnum::PointerValue(p) => p,
+                            _ => {
+                                let slot = self.entry_alloca(bv.get_type(), "_ix")?;
+                                self.builder.build_store(slot, bv).map_err(|e| e.to_string())?;
+                                let st = self
+                                    .builder
+                                    .build_load(bv.get_type(), slot, "ix.l")
+                                    .map_err(|e| e.to_string())?;
+                                self.builder
+                                    .build_extract_value(st.into_struct_value(), 1, "ix.rt")
+                                    .map_err(|e| e.to_string())?
+                                    .into_pointer_value()
+                            }
+                        };
                         let (iv, irt) = self.lower_expr(idx)?;
                         if irt != RType::Int {
                             return Err(String::from("codegen: list index must be an Int"));
@@ -5873,13 +5951,20 @@ block_terminated: false,
                 // A match-bound payload is stored by reference (`is_ref`): its
                 // pointer *is* the value. The by-value sealed builtins must be
                 // passed as a temporary, not dereferenced as a slot address.
+                // Container references hold the raw runtime handle, so they are
+                // spilled into a throwaway slot that the builtin method bodies
+                // load from like any other container value.
+                let is_ref_ident = matches!(base, Expr::Ident(n)
+                    if self.lookup_var(n).map(|v| v.is_ref).unwrap_or(false));
                 let ref_scalar = matches!(t, RType::Int | RType::Float | RType::Str)
-                    && matches!(base, Expr::Ident(n)
-                        if self.lookup_var(n).map(|v| v.is_ref).unwrap_or(false));
+                    && is_ref_ident;
                 if ref_scalar {
                     let v: BasicValueEnum<'ctx> = p.into();
                     tmp_self = Some((v, t.clone()));
                     base_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
+                    base_ty = t;
+                } else if is_ref_ident && matches!(t, RType::List(_) | RType::Map(_, _)) {
+                    base_ptr = self.spill_container_ref(p, &t)?;
                     base_ty = t;
                 } else {
                     base_ptr = p;
@@ -6875,11 +6960,19 @@ block_terminated: false,
                 call_args.push(slot.into());
             } else if let RType::Named(_) = &v.1 {
                 // A struct argument crosses as a pointee pointer (the declared
-                // parameter is `ptr`); box a temporary so literals and other
-                // non-lvalue values match the signature.
-                let slot = self.entry_alloca(self.basic_ty(&v.1)?, "struct.arg")?;
-                self.builder.build_store(slot, v.0).map_err(|e| e.to_string())?;
-                call_args.push(slot.into());
+                // parameter is `ptr`). A match-bound (`is_ref`) value lowers to
+                // that pointer already (it *is* the box); a by-value struct
+                // needs a temporary slot so the signature matches.
+                match v.0 {
+                    BasicValueEnum::PointerValue(p) => {
+                        call_args.push(p.into());
+                    }
+                    _ => {
+                        let slot = self.entry_alloca(self.basic_ty(&v.1)?, "struct.arg")?;
+                        self.builder.build_store(slot, v.0).map_err(|e| e.to_string())?;
+                        call_args.push(slot.into());
+                    }
+                }
             } else {
                 call_args.push(v.0.into());
             }
@@ -7373,6 +7466,11 @@ block_terminated: false,
             RType::Str | RType::List(_) | RType::Map(_, _) => {
                 self.ctx.ptr_type(AddressSpace::default()).into()
             }
+            // L7b: enum values occupy container slots as heap-box pointers
+            // (the box holds the {disc, p0..p3} struct).
+            RType::Named(n) if self.enums.contains_key(n) => {
+                self.ctx.ptr_type(AddressSpace::default()).into()
+            }
             other => {
                 return Err(format!(
                     "codegen: cannot store {:?} in a list slot",
@@ -7433,6 +7531,17 @@ block_terminated: false,
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
+            // A compiled List value is {len, handle}; the slot is its handle.
+            (RType::List(_), BasicValueEnum::StructValue(sv)) => {
+                let p = self
+                    .builder
+                    .build_extract_value(sv, 1, "l.slot")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                self.builder
+                    .build_ptr_to_int(p, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
             // L5b: actor handle ids pass through verbatim.
             (RType::Actor(_), BasicValueEnum::IntValue(i)) => i,
             (RType::Any, BasicValueEnum::IntValue(i)) => i,
@@ -7446,6 +7555,36 @@ block_terminated: false,
                 .build_ptr_to_int(p, i64t, "ap")
                 .map_err(|e| e.to_string())?,
             (RType::Empty | RType::Error, _) => i64t.const_zero(),
+            // L7b: enum values are heap-boxed so the box outlives the source
+            // frame (container slots are read back long after the builder
+            // returns). The box is a plain malloc'd blob sized for the
+            // {disc, p0..p3} enum struct (5 x i64).
+            (RType::Named(n), v) if self.enums.contains_key(n) => {
+                let bt = self.basic_ty(&RType::Named(n.clone()))?;
+                let src = match v {
+                    BasicValueEnum::PointerValue(p) => self
+                        .builder
+                        .build_load(bt, p, "nbox")
+                        .map_err(|e| e.to_string())?,
+                    sv => sv,
+                };
+                let box_f = self.ensure_function(
+                    "aegis_box_alloc",
+                    vec![i64t.into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let box_p = self
+                    .builder
+                    .build_call(box_f, &[i64t.const_int(40, false).into()], "box")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                self.builder.build_store(box_p, src).map_err(|e| e.to_string())?;
+                self.builder
+                    .build_ptr_to_int(box_p, i64t, "slot")
+                    .map_err(|e| e.to_string())?
+            }
             (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
                 self.builder
                     .build_ptr_to_int(p, i64t, "slot")
@@ -7546,8 +7685,7 @@ block_terminated: false,
             RType::Actor(_) => v.into(),
             RType::Empty => self.unit_ty.const_zero().into(),
             RType::Named(n) => {
-                let sty = self.struct_ty(n)?;
-                let _ = sty;
+                let _ = n;
                 self.builder
                     .build_int_to_ptr(v, self.ctx.ptr_type(AddressSpace::default()), "np")
                     .map_err(|e| e.to_string())?

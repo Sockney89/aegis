@@ -1,0 +1,480 @@
+// M6 json: a typed JSON value (RFC 8259) with a recursive-descent parser,
+// a compact serializer, and typed accessors. Self-contained - only compiler
+// builtins, so it compiles standalone like net/http.
+//
+//   let jp = JsonParser {}
+//   match jp.parse(text) {
+//       ok(j)  => { ... jp.get(j, "name") ... }
+//       err(m) => { println(m) }
+//   }
+//
+// Strings decode the literal escapes \" \\ \/ \n \t \r plus the unicode forms
+// for those same code points (\u0022 \u005c \u002f \u000a \u0009 \u000d) and
+// \u0000. Other \uXXXX escapes - and \b / \f, which have no Aegis literal -
+// are reported as errors: the value type is a String of bytes, not a code
+// point stream.
+
+enum Json {
+    Null,
+    Bool(Bool),
+    Num(Float),
+    Str(String),
+    Arr(List[Json]),
+    Obj(Map[String, Json]),
+}
+
+// Jbuf is the mutable cursor: recursive-descent methods advance `i` and fold
+// failures into Result, so the caller threads no state of its own.
+struct Jbuf {
+    src: String,
+    mut i: Int
+}
+
+impl Jbuf {
+    fn peek(self) -> String {
+        if self.i >= self.src.length() {
+            return ""
+        }
+        return self.src[self.i]
+    }
+
+    fn slice(self, a: Int, b: Int) -> String {
+        let mut out = ""
+        let mut k = a
+        while k < b && k < self.src.length() {
+            out = out + self.src[k]
+            k = k + 1
+        }
+        return out
+    }
+
+    fn is_digit(self, c: String) -> Bool {
+        if c >= "0" && c <= "9" {
+            return true
+        }
+        return false
+    }
+
+    fn skip_ws(mut self) {
+        while self.i < self.src.length() {
+            let c = self.peek()
+            if c == " " || c == "\t" || c == "\n" || c == "\r" {
+                self.i = self.i + 1
+            } else {
+                break
+            }
+        }
+    }
+
+    fn match_word(mut self, w: String) -> Bool {
+        let end = self.i + w.length()
+        if end > self.src.length() {
+            return false
+        }
+        if self.slice(self.i, end) == w {
+            self.i = end
+            return true
+        }
+        return false
+    }
+
+    fn literal(mut self) -> Result[Json, Str] {
+        if self.match_word("true") {
+            return ok(Json::Bool(true))
+        }
+        if self.match_word("false") {
+            return ok(Json::Bool(false))
+        }
+        if self.match_word("null") {
+            return ok(Json::Null)
+        }
+        return err("invalid literal")
+    }
+
+    fn hex4(mut self) -> String {
+        if self.i + 4 > self.src.length() {
+            return ""
+        }
+        let h = self.slice(self.i, self.i + 4)
+        self.i = self.i + 4
+        return h
+    }
+
+    fn unicode_escape(mut self) -> Result[String, Str] {
+        let h = self.hex4()
+        if h == "0022" {
+            return ok("\"")
+        }
+        if h == "005c" {
+            return ok("\\")
+        }
+        if h == "002f" {
+            return ok("/")
+        }
+        if h == "000a" {
+            return ok("\n")
+        }
+        if h == "000d" {
+            return ok("\r")
+        }
+        if h == "0009" {
+            return ok("\t")
+        }
+        if h == "0000" {
+            return ok("\0")
+        }
+        return err("unsupported unicode escape \\u" + h)
+    }
+
+    fn string_raw(mut self) -> Result[String, Str] {
+        self.i = self.i + 1
+        let mut out = ""
+        while self.i < self.src.length() {
+            let c = self.peek()
+            if c == "\"" {
+                self.i = self.i + 1
+                return ok(out)
+            }
+            if c == "\\" {
+                self.i = self.i + 1
+                let e = self.peek()
+                self.i = self.i + 1
+                if e == "\"" {
+                    out = out + "\""
+                } else if e == "\\" {
+                    out = out + "\\"
+                } else if e == "/" {
+                    out = out + "/"
+                } else if e == "n" {
+                    out = out + "\n"
+                } else if e == "t" {
+                    out = out + "\t"
+                } else if e == "r" {
+                    out = out + "\r"
+                } else if e == "u" {
+                    match self.unicode_escape() {
+                        ok(s) => { out = out + s }
+                        err(m) => { return err(m) }
+                    }
+                } else {
+                    return err("invalid escape '\\" + e + "'")
+                }
+            } else {
+                out = out + c
+                self.i = self.i + 1
+            }
+        }
+        return err("unterminated string")
+    }
+
+    fn string_node(mut self) -> Result[Json, Str] {
+        match self.string_raw() {
+            ok(s) => { return ok(Json::Str(s)) }
+            err(m) => { return err(m) }
+        }
+    }
+
+    fn number(mut self) -> Result[Json, Str] {
+        let start = self.i
+        if self.peek() == "-" {
+            self.i = self.i + 1
+        }
+        if self.peek() == "0" {
+            self.i = self.i + 1
+            if self.is_digit(self.peek()) {
+                return err("leading zero in number")
+            }
+        } else if self.is_digit(self.peek()) {
+            while self.is_digit(self.peek()) {
+                self.i = self.i + 1
+            }
+        } else {
+            return err("invalid number")
+        }
+        if self.peek() == "." {
+            self.i = self.i + 1
+            if !self.is_digit(self.peek()) {
+                return err("expected digit after '.'")
+            }
+            while self.is_digit(self.peek()) {
+                self.i = self.i + 1
+            }
+        }
+        if self.peek() == "e" || self.peek() == "E" {
+            self.i = self.i + 1
+            if self.peek() == "+" || self.peek() == "-" {
+                self.i = self.i + 1
+            }
+            if !self.is_digit(self.peek()) {
+                return err("expected digit in exponent")
+            }
+            while self.is_digit(self.peek()) {
+                self.i = self.i + 1
+            }
+        }
+        let text = self.slice(start, self.i)
+        match text.to_float() {
+            ok(v) => { return ok(Json::Num(v)) }
+            err(e) => { return err("invalid number '" + text + "'") }
+        }
+    }
+
+    fn array(mut self) -> Result[Json, Str] {
+        self.i = self.i + 1
+        let mut xs: List[Json] = []
+        self.skip_ws()
+        if self.peek() == "]" {
+            self.i = self.i + 1
+            return ok(Json::Arr(xs))
+        }
+        loop {
+            self.skip_ws()
+            match self.value() {
+                ok(j) => { xs.append(j) }
+                err(m) => { return err(m) }
+            }
+            self.skip_ws()
+            let c = self.peek()
+            if c == "," {
+                self.i = self.i + 1
+            } else if c == "]" {
+                self.i = self.i + 1
+                return ok(Json::Arr(xs))
+            } else {
+                return err("expected ',' or ']' in array")
+            }
+        }
+    }
+
+    fn object(mut self) -> Result[Json, Str] {
+        self.i = self.i + 1
+        let mut m: Map[String, Json] = {}
+        self.skip_ws()
+        if self.peek() == "\}" {
+            self.i = self.i + 1
+            return ok(Json::Obj(m))
+        }
+        loop {
+            self.skip_ws()
+            if self.peek() != "\"" {
+                return err("expected string key in object")
+            }
+            let mut key = ""
+            match self.string_raw() {
+                ok(k) => { key = k }
+                err(e) => { return err(e) }
+            }
+            self.skip_ws()
+            if self.peek() != ":" {
+                return err("expected ':' after object key")
+            }
+            self.i = self.i + 1
+            self.skip_ws()
+            let mut val = Json::Null
+            match self.value() {
+                ok(v) => { val = v }
+                err(e) => { return err(e) }
+            }
+            m.insert(key, val)
+            self.skip_ws()
+            let c = self.peek()
+            if c == "," {
+                self.i = self.i + 1
+            } else if c == "\}" {
+                self.i = self.i + 1
+                return ok(Json::Obj(m))
+            } else {
+                return err("expected ',' or '}' in object")
+            }
+        }
+    }
+
+    fn value(mut self) -> Result[Json, Str] {
+        self.skip_ws()
+        let c = self.peek()
+        if c == "\{" {
+            return self.object()
+        }
+        if c == "[" {
+            return self.array()
+        }
+        if c == "\"" {
+            return self.string_node()
+        }
+        if c == "t" || c == "f" || c == "n" {
+            return self.literal()
+        }
+        if c == "" {
+            return err("unexpected end of input")
+        }
+        return self.number()
+    }
+}
+
+struct JsonParser {}
+
+impl JsonParser {
+    fn parse(self, text: String) -> Result[Json, Str] {
+        let mut b = Jbuf { src: text, i: 0 }
+        let mut r = Json::Null
+        match b.value() {
+            ok(j) => { r = j }
+            err(m) => { return err(m) }
+        }
+        b.skip_ws()
+        if b.i < b.src.length() {
+            return err("trailing characters at offset " + str(b.i))
+        }
+        return ok(r)
+    }
+
+    fn type_of(self, j: Json) -> String {
+        match j {
+            Json::Null => { return "null" }
+            Json::Bool(b) => { return "bool" }
+            Json::Num(f) => { return "num" }
+            Json::Str(s) => { return "str" }
+            Json::Arr(xs) => { return "arr" }
+            Json::Obj(m) => { return "obj" }
+        }
+    }
+
+    fn is_null(self, j: Json) -> Bool {
+        match j {
+            Json::Null => { return true }
+            _ => { return false }
+        }
+    }
+
+    fn as_bool(self, j: Json) -> Option[Bool] {
+        match j {
+            Json::Bool(b) => { return some(b) }
+            _ => { return none }
+        }
+    }
+
+    fn as_float(self, j: Json) -> Option[Float] {
+        match j {
+            Json::Num(f) => { return some(f) }
+            _ => { return none }
+        }
+    }
+
+    fn as_int(self, j: Json) -> Option[Int] {
+        match j {
+            Json::Num(f) => {
+                if f == f.floor() {
+                    return some(f.to_int())
+                }
+                return none
+            }
+            _ => { return none }
+        }
+    }
+
+    fn as_str(self, j: Json) -> Option[String] {
+        match j {
+            Json::Str(s) => { return some(s) }
+            _ => { return none }
+        }
+    }
+
+    fn as_arr(self, j: Json) -> Option[List[Json]] {
+        match j {
+            Json::Arr(xs) => { return some(xs) }
+            _ => { return none }
+        }
+    }
+
+    fn as_obj(self, j: Json) -> Option[Map[String, Json]] {
+        match j {
+            Json::Obj(m) => { return some(m) }
+            _ => { return none }
+        }
+    }
+
+    fn get(self, j: Json, key: String) -> Option[Json] {
+        match j {
+            Json::Obj(m) => {
+                if m.contains(key) {
+                    return some(m[key])
+                }
+                return none
+            }
+            _ => { return none }
+        }
+    }
+
+    fn at(self, j: Json, i: Int) -> Option[Json] {
+        match j {
+            Json::Arr(xs) => {
+                if i >= 0 && i < xs.length() {
+                    return some(xs[i])
+                }
+                return none
+            }
+            _ => { return none }
+        }
+    }
+
+    fn quote(self, s: String) -> String {
+        let mut out = "\""
+        let mut i = 0
+        while i < s.length() {
+            let c = s[i]
+            if c == "\"" {
+                out = out + "\\\""
+            } else if c == "\\" {
+                out = out + "\\\\"
+            } else if c == "\n" {
+                out = out + "\\n"
+            } else if c == "\t" {
+                out = out + "\\t"
+            } else if c == "\r" {
+                out = out + "\\r"
+            } else {
+                out = out + c
+            }
+            i = i + 1
+        }
+        return out + "\""
+    }
+
+    fn to_string(self, j: Json) -> String {
+        match j {
+            Json::Null => { return "null" }
+            Json::Bool(b) => {
+                if b {
+                    return "true"
+                }
+                return "false"
+            }
+            Json::Num(f) => { return str(f) }
+            Json::Str(s) => { return self.quote(s) }
+            Json::Arr(xs) => {
+                let mut out = "["
+                let mut n = 0
+                loop item in xs {
+                    if n > 0 {
+                        out = out + ","
+                    }
+                    out = out + self.to_string(item)
+                    n = n + 1
+                }
+                return out + "]"
+            }
+            Json::Obj(m) => {
+                let mut out = "\{"
+                let mut n = 0
+                loop (key, v) in m {
+                    if n > 0 {
+                        out = out + ","
+                    }
+                    out = out + self.quote(key) + ":" + self.to_string(v)
+                    n = n + 1
+                }
+                return out + "\}"
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+// L7b negative: a non-enum struct cannot occupy a container slot. Only enum
+// values (and scalars/Str) are valid element/payload types; a bare struct must
+// stay a direct field or local, not a List/Map element.
+struct Pt {
+    x: Int
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let p = Pt { x: 1 }
+        let mut xs: List[Pt] = []
+        xs.append(p)
+        return 0
+    }
+}
