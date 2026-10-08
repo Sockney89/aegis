@@ -15,7 +15,16 @@ on Windows, `x86_64-unknown-linux-gnu` (ELF) on Linux (see
 
 PowerShell 5.1 is the shell. Notes for shell commands:
 
+- **Run every cargo command with `compiler/` as the working directory.**
+  `cargo build --manifest-path compiler/Cargo.toml` from the repo root does
+  *not* read `compiler/.cargo/config.toml`, so `-C target-feature=+crt-static`
+  is dropped: the compiler then mixes a dynamic-CRT Rust runtime with
+  statically linked LLVM and *every* emitted program dies with 0xC0000005
+  (heap corruption), including pristine HEAD. Symptom is nondeterministic
+  hangs, AVs, or `-1073741819` from any fixture.
 - Cargo prints build results to **stderr**; use `cargo build 2>&1 | ...`.
+- If `cargo build` fails with `failed to remove file ... aegis-mcp.exe`, that
+  binary is running (it is an MCP server). Use `cargo build --bin compiler`.
 - `rg`/`grep` are not necessarily installed; search with the editor's tools.
 - LLVM 22 is required. `compiler/.cargo/config.toml` is local-only and
   git-ignored (skip-worktree): keep `LLVM_SYS_221_PREFIX` pointing at your

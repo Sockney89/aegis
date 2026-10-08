@@ -1927,14 +1927,17 @@ block_terminated: false,
     /// A `List[T]` value is `{ i64 len, ptr runtime }`; a `Map[K,V]` value is
     /// a bare handle (`ptr`). Return the runtime handle for either.
     fn container_handle(&self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<PointerValue<'ctx>, String> {
-        match rt {
-            RType::List(_) => self
+        match (rt, v) {
+            // An `is_ref` List (match payload / parameter) is already the raw
+            // runtime handle; a by-value List is {len, handle}.
+            (RType::List(_), BasicValueEnum::PointerValue(p)) => Ok(p),
+            (RType::List(_), v) => self
                 .builder
                 .build_extract_value(v.into_struct_value(), 1, "l.rt")
                 .map_err(|e| e.to_string())
                 .map(|b| b.into_pointer_value()),
-            RType::Map(_, _) | RType::Func(_, _) => Ok(v.into_pointer_value()),
-            other => Err(format!("codegen: {:?} is not a container", other)),
+            (RType::Map(_, _) | RType::Func(_, _), v) => Ok(v.into_pointer_value()),
+            (other, _) => Err(format!("codegen: {:?} is not a container", other)),
         }
     }
 
@@ -1993,16 +1996,44 @@ block_terminated: false,
         v: BasicValueEnum<'ctx>,
         rt: &RType,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        if matches!(rt, RType::Named(_)) {
-            if let BasicValueEnum::PointerValue(p) = v {
+        match (rt, v) {
+            (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
                 let bt = self.basic_ty(rt)?;
-                return self
-                    .builder
-                    .build_load(bt, p, "ref.val")
-                    .map_err(|e| e.to_string());
+                self.builder.build_load(bt, p, "ref.val").map_err(|e| e.to_string())
             }
+            // A container slot and an `is_ref` binding both carry the bare
+            // runtime handle; materialize the `{len, handle}` value form.
+            (RType::List(elem), BasicValueEnum::PointerValue(handle)) => {
+                let i64t = self.ctx.i64_type();
+                let ptr = self.ctx.ptr_type(AddressSpace::default());
+                let f = self.ensure_function("aegis_list_len", vec![ptr.into()], Some(i64t.into()))?;
+                let len = self
+                    .builder
+                    .build_call(f, &[handle.into()], "len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                self.make_list_value(handle, len, elem)
+            }
+            (_, v) => Ok(v),
         }
-        Ok(v)
+    }
+
+    /// Bind a value decoded out of a container slot to a non-ref variable. A
+    /// variable read loads `basic_ty(rt)` from its slot, so the raw handle
+    /// (List) or box pointer (enum) must first be brought into by-value form.
+    fn bind_elem_var(
+        &mut self,
+        raw: BasicValueEnum<'ctx>,
+        rt: &RType,
+        name: &str,
+    ) -> Result<(), String> {
+        let v = self.value_expr(raw, rt)?;
+        let slot = self.entry_alloca(v.get_type(), name)?;
+        self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+        self.define_var(name, slot, rt.clone(), false);
+        Ok(())
     }
 
     fn container_retain_fn(&self, rt: &RType) -> Result<FunctionValue<'ctx>, String> {
@@ -2394,7 +2425,6 @@ block_terminated: false,
             ));
         };
         let elem_rt: RType = (**elem_rt).clone();
-        let elem_ty = self.list_elem_ty(&elem_rt)?;
         let i64t = self.ctx.i64_type();
         let ptr = self.ctx.ptr_type(AddressSpace::default());
 
@@ -2485,11 +2515,7 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic();
         let item_v = self.from_slot64(raw, &elem_rt)?;
-        let item_slot = self.entry_alloca(elem_ty, item)?;
-        self.builder
-            .build_store(item_slot, item_v)
-            .map_err(|e| e.to_string())?;
-        self.define_var(item, item_slot, elem_rt.clone(), false);
+        self.bind_elem_var(item_v, &elem_rt, item)?;
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
@@ -2543,9 +2569,6 @@ block_terminated: false,
             }
             _ => return Err(String::from("codegen: next loop needs a Named iterable")),
         };
-        // Element slot: the Option payload decodes through the universal slot.
-        let elem_ty = self.basic_ty(&opt_ty)?;
-
         // Materialize the iterable into a mutable local slot.
         let it_slot = self.entry_alloca(iter_v.get_type(), "_it")?;
         self.builder.build_store(it_slot, iter_v).map_err(|e| e.to_string())?;
@@ -2592,9 +2615,7 @@ block_terminated: false,
             .map_err(|e| e.to_string())?
             .into_int_value();
         let item_v = self.from_slot64(raw.into(), &opt_ty)?;
-        let item_slot = self.entry_alloca(elem_ty, item)?;
-        self.builder.build_store(item_slot, item_v).map_err(|e| e.to_string())?;
-        self.define_var(item, item_slot, opt_ty.clone(), false);
+        self.bind_elem_var(item_v, &opt_ty, item)?;
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
@@ -2643,13 +2664,6 @@ block_terminated: false,
         let elem_rt: RType = (**elem_rt).clone();
         let i64t = self.ctx.i64_type();
         let ptr = self.ctx.ptr_type(AddressSpace::default());
-        // Any/Empty (empty list) has no concrete slot type; i64 is the
-        // universal slot representation and the body never runs for it.
-        let elem_ty = if matches!(elem_rt, RType::Any | RType::Empty) {
-            i64t.into()
-        } else {
-            self.list_elem_ty(&elem_rt)?
-        };
 
         let list_slot = self.entry_alloca(list_v.get_type(), "_en")?;
         self.builder.build_store(list_slot, list_v).map_err(|e| e.to_string())?;
@@ -2731,9 +2745,7 @@ block_terminated: false,
         let k_slot = self.entry_alloca(i64t.into(), k)?;
         self.builder.build_store(k_slot, i_b).map_err(|e| e.to_string())?;
         self.define_var(k, k_slot, RType::Int, false);
-        let v_slot = self.entry_alloca(elem_ty, v)?;
-        self.builder.build_store(v_slot, item_v).map_err(|e| e.to_string())?;
-        self.define_var(v, v_slot, elem_rt.clone(), false);
+        self.bind_elem_var(item_v, &elem_rt, v)?;
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
@@ -2789,18 +2801,6 @@ block_terminated: false,
         let b_elem: RType = (**b_elem).clone();
         let i64t = self.ctx.i64_type();
         let ptr = self.ctx.ptr_type(AddressSpace::default());
-        // Any/Empty (empty list) has no concrete slot type; i64 is the
-        // universal slot representation and the body never runs for it.
-        let a_ty = if matches!(a_elem, RType::Any | RType::Empty) {
-            i64t.into()
-        } else {
-            self.list_elem_ty(&a_elem)?
-        };
-        let b_ty = if matches!(b_elem, RType::Any | RType::Empty) {
-            i64t.into()
-        } else {
-            self.list_elem_ty(&b_elem)?
-        };
 
         let a_slot = self.entry_alloca(a_v.get_type(), "_za")?;
         self.builder.build_store(a_slot, a_v).map_err(|e| e.to_string())?;
@@ -2914,12 +2914,8 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic();
         let v_v = self.from_slot64(rb, &b_elem)?;
-        let k_slot = self.entry_alloca(a_ty, k)?;
-        self.builder.build_store(k_slot, k_v).map_err(|e| e.to_string())?;
-        self.define_var(k, k_slot, a_elem.clone(), false);
-        let v_slot = self.entry_alloca(b_ty, v)?;
-        self.builder.build_store(v_slot, v_v).map_err(|e| e.to_string())?;
-        self.define_var(v, v_slot, b_elem.clone(), false);
+        self.bind_elem_var(k_v, &a_elem, k)?;
+        self.bind_elem_var(v_v, &b_elem, v)?;
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
@@ -3080,24 +3076,8 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic();
         let v_v = self.from_slot64(raw_v, &vty)?;
-        // Any (empty map) has no concrete slot type; i64 is the universal
-        // slot representation and the body never runs for an empty map.
-        let k_ty = if matches!(kty, RType::Any) {
-            i64t.into()
-        } else {
-            self.list_elem_ty(&kty)?
-        };
-        let v_ty = if matches!(vty, RType::Any) {
-            i64t.into()
-        } else {
-            self.list_elem_ty(&vty)?
-        };
-        let k_slot = self.entry_alloca(k_ty, k)?;
-        self.builder.build_store(k_slot, k_v).map_err(|e| e.to_string())?;
-        self.define_var(k, k_slot, kty.clone(), false);
-        let v_slot = self.entry_alloca(v_ty, v)?;
-        self.builder.build_store(v_slot, v_v).map_err(|e| e.to_string())?;
-        self.define_var(v, v_slot, vty.clone(), false);
+        self.bind_elem_var(k_v, &kty, k)?;
+        self.bind_elem_var(v_v, &vty, v)?;
         self.compile_stmts(body)?;
         if !self.block_terminated {
             self.builder
@@ -7452,34 +7432,6 @@ block_terminated: false,
         Ok((runtime.into(), map_rt))
     }
 
-    fn list_elem_ty(&self, rt: &RType) -> Result<BasicTypeEnum<'ctx>, String> {
-        Ok(match rt {
-            RType::Int => self.ctx.i64_type().into(),
-            RType::Float => self.ctx.f64_type().into(),
-            RType::Bool => self.ctx.bool_type().into(),
-            // I1: sized widths are stored widened in list slots (the runtime
-            // keeps i64/f64 element slots), so list iteration reads them via
-            // from_slot64's truncation.
-            RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32
-            | RType::U64 => self.ctx.i64_type().into(),
-            RType::F32 => self.ctx.f64_type().into(),
-            RType::Str | RType::List(_) | RType::Map(_, _) => {
-                self.ctx.ptr_type(AddressSpace::default()).into()
-            }
-            // L7b: enum values occupy container slots as heap-box pointers
-            // (the box holds the {disc, p0..p3} struct).
-            RType::Named(n) if self.enums.contains_key(n) => {
-                self.ctx.ptr_type(AddressSpace::default()).into()
-            }
-            other => {
-                return Err(format!(
-                    "codegen: cannot store {:?} in a list slot",
-                    other
-                ))
-            }
-        })
-    }
-
     /// Coerce any slot-encodable value into an i64 slot (pointer slots use
     /// their address bits, Bool is zero-extended, Float keeps its bit pattern).
     fn to_slot64(
@@ -7487,6 +7439,13 @@ block_terminated: false,
         v: BasicValueEnum<'ctx>,
         rt: &RType,
     ) -> Result<IntValue<'ctx>, String> {
+        // A slot is read back long after this frame returns (enum box, container
+        // element, struct field, closure capture, event payload), so it takes
+        // its own reference to the handle. Without this the owning local's
+        // release at `return` drops rc to zero and the slot dangles.
+        if matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _)) {
+            self.arc_retain_value(v, rt)?;
+        }
         let i64t = self.ctx.i64_type();
         Ok(match (rt, v) {
             (RType::Int, BasicValueEnum::IntValue(i)) => i,
