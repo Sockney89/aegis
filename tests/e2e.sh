@@ -767,6 +767,18 @@ run_ok run-enum "$enumExe"
 must_not_compile enumbad "$root/tests/e2e/enumbad.aegis" --emit-obj "$tmp/enumbad.o"
 echo "ok: user sum types (enums)"
 
+# --- L7b stdlib: JSON parse/stringify over container-slot enum values (stdlib/json.aegis) ---
+
+run_ok compile-json-std "$compiler" "$root/stdlib/json.aegis" --emit-obj "$tmp/json_std.o"
+cat "$root/stdlib/json.aegis" "$root/tests/e2e/json_suite.aegis" >"$tmp/json_combined.aegis"
+jsonExe="$tmp/json"
+rm -f "$jsonExe"
+run_ok compile-json "$compiler" "$tmp/json_combined.aegis" --main Suite::run --emit-exe "$jsonExe"
+run_ok run-json "$jsonExe"
+[ "$(out_of run-json)" = "json stdlib suite OK" ] || die "json unexpected output: $(out_of run-json)"
+must_not_compile jsonbad "$root/tests/e2e/jsonbad.aegis" --emit-obj "$tmp/jsonbad.o"
+echo "ok: JSON stdlib ok+bad"
+
 # --- L7 pattern depth: guards, range patterns, | alternatives with bindings ---
 
 pdExe="$tmp/pattern_depth"
@@ -800,4 +812,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"

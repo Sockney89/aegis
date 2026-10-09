@@ -1073,6 +1073,31 @@ $enumbadObj = Join-Path $tmp "enumbad.o"
 & $compiler (Join-Path $root "tests\e2e\enumbad.aegis") --emit-obj $enumbadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "enumbad.aegis (non-exhaustive match) must NOT compile" }
 
+# --- L7b stdlib: JSON parse/stringify over container-slot enum values (stdlib\json.aegis) ---
+
+# (a) the JSON stdlib compiles standalone to an object file
+$jsonStdlib = Join-Path $root "stdlib\json.aegis"
+$jsonStdObj = Join-Path $tmp "json_std.o"
+& $compiler $jsonStdlib --emit-obj $jsonStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\json.aegis) failed" }
+
+# (b) stdlib + its self-test suite compile and run green
+$jsonCombo = Join-Path $tmp "json_combined.aegis"
+[System.IO.File]::WriteAllText($jsonCombo, ([System.IO.File]::ReadAllText($jsonStdlib) + "`n" + [System.IO.File]::ReadAllText((Join-Path $root "tests\e2e\json_suite.aegis"))), $noBom)
+$jsonExe = Join-Path $tmp "json.exe"
+Remove-Item $jsonExe -ErrorAction SilentlyContinue
+& $compiler $jsonCombo --main Suite::run --emit-exe $jsonExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + json_suite) failed" }
+$jsonOut = & $jsonExe
+if ($LASTEXITCODE -ne 0) { throw "json.exe failed with exit $LASTEXITCODE" }
+if (($jsonOut -join ",") -ne "json stdlib suite OK") {
+    throw "json.exe unexpected output: $jsonOut"
+}
+
+# (c) negative: a bare struct cannot occupy a container slot
+& $compiler (Join-Path $root "tests\e2e\jsonbad.aegis") --emit-obj (Join-Path $tmp "jsonbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "jsonbad.aegis (struct as container element) must NOT compile" }
+
 # --- L7 pattern depth: guards, range patterns, | alternatives with bindings ---
 
 $pdExe = Join-Path $tmp "pattern_depth.exe"
@@ -1120,4 +1145,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7 pattern depth (guards/ranges/alternatives), L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"

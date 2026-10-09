@@ -2634,6 +2634,7 @@ impl Analyzer {
                         );
                     }
                 }
+                self.check_slot_storable(&elem, "container element type");
                 RType::List(Box::new(elem))
             }
             Expr::Map(kvs) => {
@@ -2662,6 +2663,7 @@ impl Analyzer {
                         self.err_at("type", format!("heterogeneous map values: {:?} vs {:?}", vt, vty));
                     }
                 }
+                self.check_slot_storable(&vt, "container value type");
                 RType::Map(Box::new(kt), Box::new(vt))
             }
             Expr::Index(base, idx) => {
@@ -3277,7 +3279,8 @@ impl Analyzer {
                 Some(RType::Str)
             }
             (RType::List(_), "length") if args.is_empty() => Some(RType::Int),
-            (RType::List(_), "append") if args.len() == 1 => {
+            (RType::List(elem), "append") if args.len() == 1 => {
+                self.check_slot_storable(elem, "container element type");
                 if let Expr::Ident(n) = base {
                     if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
                         self.err_at("mut", format!("append requires mutable list '{}'", n));
@@ -3295,7 +3298,8 @@ impl Analyzer {
             }
             (RType::Map(_, _), "length") if args.is_empty() => Some(RType::Int),
             (RType::Map(_, _), "contains") if args.len() == 1 => Some(RType::Bool),
-            (RType::Map(_, _), "insert") if args.len() == 2 => {
+            (RType::Map(_, vty), "insert") if args.len() == 2 => {
+                self.check_slot_storable(vty, "container value type");
                 if let Expr::Ident(n) = base {
                     if !scope.lookup(n).map(|v| v.mutable).unwrap_or(false) {
                         self.err_at("mut", format!("insert requires mutable map '{}'", n));
@@ -3413,6 +3417,27 @@ impl Analyzer {
                 Some(RType::Str)
             }
             _ => None,
+        }
+    }
+
+    /// L7b: a container slot is read back long after the frame that produced
+    /// it, so a bare struct (lowered to a pointer into that frame) cannot
+    /// occupy one. Enums are heap-boxed instead; scalars, String and nested
+    /// containers slot directly.
+    fn check_slot_storable(&mut self, ty: &RType, what: &str) {
+        let bare_struct = match ty {
+            RType::Named(n) => {
+                self.structs.contains_key(n)
+                    && !self.enums.contains_key(n)
+                    && !self.states.contains_key(n)
+            }
+            _ => false,
+        };
+        if bare_struct {
+            self.err_at(
+                "type",
+                format!("{} must be an enum, scalar, String, or container, got {:?}", what, ty),
+            );
         }
     }
 

@@ -16,6 +16,7 @@
   - [String operations](stdlib/string.md)
   - [List operations](stdlib/list.md)
   - [Collections](stdlib/collections.md)
+  - [JSON](stdlib/json.md)
   - [File IO & stdin](stdlib/io.md)
   - [Time & randomness](stdlib/time-rand.md)
   - [Net](stdlib/net.md)

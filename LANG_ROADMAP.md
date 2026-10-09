@@ -803,7 +803,15 @@ Make data code idiomatic instead of loop-and-index.
 
 ## M7 - Data Packages (stdlib continuation)
 
-- [ ] JSON: parse + serialize (pure Aegis over `String`/`Map`/`List`).
+- [x] JSON: parse + serialize (pure Aegis over `String`/`Map`/`List`) — **done as M6/L7b**:
+      `stdlib/json.aegis` is a self-contained RFC 8259 parser (recursive descent over a
+      `Jbuf` cursor with `Result[Json, Str]` errors), a compact serializer
+      (`JsonParser.to_string`), and typed accessors (`as_*`, `get`, `at`) returning
+      `Option`. Container-slot enum values (L7b) make `List[Json]`/`Map[String, Json]`
+      nest to arbitrary depth. Verified by `tests/e2e/json_suite.aegis`
+      ("json stdlib suite OK") + `jsonbad.aegis` (a bare struct in a container slot
+      must NOT compile), wired into both e2e gates, 2 semantic unit tests, a formatter
+      sample, and `docs/src/stdlib/json.md`.
 - [ ] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
       iteration sugar (pairs with L8).
 - [ ] String/format module (pairs with L6), CSV/table, and file/dir listing.

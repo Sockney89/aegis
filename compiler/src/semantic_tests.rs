@@ -2766,3 +2766,44 @@ impl S {
         diags
     );
 }
+
+#[test]
+fn rejects_bare_struct_as_container_element() {
+    let src = r#"
+struct Pt { x: Int }
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mut xs: List[Pt] = []
+        xs.append(Pt { x: 1 })
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("container element type")),
+        "bare struct list element rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_enum_as_container_element() {
+    let src = r#"
+enum Json {
+    Num(Int),
+    Arr(List[Json])
+}
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mut xs: List[Json] = []
+        xs.append(Json::Num(1))
+        return xs.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(diags.is_empty(), "enum list elements accepted: {:?}", diags);
+}
