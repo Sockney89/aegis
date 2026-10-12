@@ -241,9 +241,19 @@ exercised by an e2e fixture linked against a real external library.
       dylib + import-lib host call-through) + e2e `export_lib` (static and
       dylib hosts printing `export lib OK`) and `exportbad` fixtures in both
       gates. Wire schema bumped to 2 for the new `ExportFn` item variant.
-- Gate: the **SQLite milestone** — open a DB, create a table, insert rows, and read
+- [x] Gate: **SQLite milestone** — open a DB, create a table, insert rows, and read
       them back, all from Aegis with a single `--emit-exe` command and no
-      hand-written C.
+      hand-written C. Landed via `tests/e2e/sqlite_suite.aegis` +
+      `tests/e2e/vendor/sqlite3/sqlite_local.c` (SQLite 3.54.0 amalgamation with
+      `SQLITE_THREADSAFE 0`) in both gates; the suite opens an in-memory DB,
+      creates a table, inserts three bound-parameter rows
+      (`sqlite3_bind_text`/`sqlite3_bind_double`), reads them back through
+      `-> Str`/`-> Float`/`-> i32` returns (`sqlite3_column_*`), counts rows,
+      and closes — printing `sqlite suite OK`. Two codegen gaps surfaced and
+      fixed: out-slot zero-init (sqlite3_exec leaves `*errmsg` untouched on
+      success; readback is now a zeroed slot) and numeric conversions on
+      non-lvalue (call-result) receivers (sized-width returns can be consumed
+      directly, e.g. `sqlite3_column_int(...).to_int()`).
 
 **Rust interop assessment (why Rust is "free" after the I-track):** Rust already
 exports C ABI via `#[no_mangle] pub extern "C" fn` and `#[repr(C)]` structs, so once

@@ -5716,6 +5716,20 @@ block_terminated: false,
                     .builder
                     .build_alloca(self.basic_ty(&p.ty)?, &format!("out.{}", name))
                     .map_err(|e| e.to_string())?;
+                let zero: BasicValueEnum<'ctx> = match self.basic_ty(&p.ty)? {
+                    BasicTypeEnum::IntType(t) => t.const_zero().into(),
+                    BasicTypeEnum::FloatType(t) => t.const_zero().into(),
+                    BasicTypeEnum::PointerType(_) => self
+                        .ctx
+                        .ptr_type(AddressSpace::default())
+                        .const_null()
+                        .into(),
+                    BasicTypeEnum::StructType(t) => t.const_zero().into(),
+                    BasicTypeEnum::ArrayType(t) => t.const_zero().into(),
+                    BasicTypeEnum::VectorType(t) => t.const_zero().into(),
+                    BasicTypeEnum::ScalableVectorType(t) => t.const_zero().into(),
+                };
+                self.builder.build_store(slot, zero).map_err(|e| e.to_string())?;
                 call_args.push(slot.into());
                 out_slots.push((name.clone(), slot, p.ty.clone()));
                 continue;
@@ -5961,7 +5975,22 @@ block_terminated: false,
                 base_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
             }
         }
-        if tmp_self.is_some() && !matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
+        if tmp_self.is_some()
+            && !matches!(
+                &base_ty,
+                RType::Int
+                    | RType::Float
+                    | RType::Str
+                    | RType::I8
+                    | RType::I16
+                    | RType::I32
+                    | RType::U8
+                    | RType::U16
+                    | RType::U32
+                    | RType::U64
+                    | RType::F32
+            )
+        {
             return Err(format!(
                 "codegen: method '{}' needs a named (lvalue) receiver of this type",
                 name

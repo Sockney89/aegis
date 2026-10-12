@@ -1,0 +1,150 @@
+// I-track milestone: the full FFI surface against a real external library.
+// One --emit-exe links this suite with the vendored SQLite 3.54.0 amalgamation
+// (tests\e2e\vendor\sqlite3\sqlite_local.c). Opens an in-memory DB, creates a
+// table, inserts rows through bound statements, and reads them back - handle
+// out-params (sqlite3_open/prepare), out-Str error readback (sqlite3_exec),
+// Str snapshots (sqlite3_column_text), sized returns (i32 rc / column_int),
+// and one-shot linking. No hand-written C.
+
+extern "C" fn sqlite3_open(path: Str, out db: Handle[Db]) -> i32
+extern "C" fn sqlite3_exec(db: Handle[Db], sql: Str, cb: Handle[Cb], data: Handle[Data], out errmsg: Str) -> i32
+extern "C" fn sqlite3_prepare_v2(db: Handle[Db], sql: Str, n: i32, out stmt: Handle[Stmt], tail: Handle[Tail]) -> i32
+extern "C" fn sqlite3_bind_text(stmt: Handle[Stmt], i: i32, v: Str, n: i32, dtor: Handle[Dtor]) -> i32
+extern "C" fn sqlite3_bind_double(stmt: Handle[Stmt], i: i32, v: Float) -> i32
+extern "C" fn sqlite3_step(stmt: Handle[Stmt]) -> i32
+extern "C" fn sqlite3_column_text(stmt: Handle[Stmt], i: i32) -> Str
+extern "C" fn sqlite3_column_double(stmt: Handle[Stmt], i: i32) -> Float
+extern "C" fn sqlite3_column_int(stmt: Handle[Stmt], i: i32) -> i32
+extern "C" fn sqlite3_finalize(stmt: Handle[Stmt]) -> i32
+extern "C" fn sqlite3_close(db: Handle[Db]) -> i32
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let rc = sqlite3_open(":memory:", out db)
+        if rc.to_int() != 0 || db == null {
+            println("sqlite failed: open rc " + str(rc.to_int()))
+            return 1
+        }
+
+        let rc = sqlite3_exec(db, "CREATE TABLE items(x INTEGER PRIMARY KEY, name TEXT, price REAL)", null, null, out errmsg)
+        if rc.to_int() != 0 {
+            println("sqlite failed: create: '" + errmsg + "'")
+            return 1
+        }
+
+        let names: List[String] = ["alpha", "beta", "gamma"]
+        let prices: List[Float] = [0.5, 1.5, 2.5]
+        loop row in 0..3 {
+            let rc = sqlite3_prepare_v2(db, "INSERT INTO items(name, price) VALUES(?, ?)", -1, out ins, null)
+            if rc.to_int() != 0 {
+                println("sqlite failed: prepare insert " + str(row))
+                return 1
+            }
+            let rc = sqlite3_bind_text(ins, 1, names[row], -1, null)
+            if rc.to_int() != 0 {
+                println("sqlite failed: bind name " + str(row))
+                return 1
+            }
+            let rc = sqlite3_bind_double(ins, 2, prices[row])
+            if rc.to_int() != 0 {
+                println("sqlite failed: bind price " + str(row))
+                return 1
+            }
+            let rc = sqlite3_step(ins)
+            if rc.to_int() != 101 {
+                println("sqlite failed: insert step rc " + str(rc.to_int()))
+                return 1
+            }
+            let rc = sqlite3_finalize(ins)
+            if rc.to_int() != 0 {
+                println("sqlite failed: finalize insert " + str(row))
+                return 1
+            }
+        }
+
+        let rc = sqlite3_prepare_v2(db, "SELECT name, price, x FROM items ORDER BY x", -1, out sel, null)
+        if rc.to_int() != 0 {
+            println("sqlite failed: prepare select")
+            return 1
+        }
+        let mut seen = 0
+        let mut id_sum = 0
+        let mut price_sum = 0.0
+        loop {
+            let rc = sqlite3_step(sel)
+            if rc.to_int() == 101 {
+                break
+            }
+            if rc.to_int() != 100 {
+                println("sqlite failed: select step rc " + str(rc.to_int()))
+                return 1
+            }
+            let name = sqlite3_column_text(sel, 0)
+            let price = sqlite3_column_double(sel, 1)
+            let mut id = sqlite3_column_int(sel, 2).to_int()
+            let mut expect = ""
+            if id == 1 {
+                expect = "alpha"
+            } else if id == 2 {
+                expect = "beta"
+            } else {
+                expect = "gamma"
+            }
+            if name != expect {
+                println("sqlite failed: row " + str(id) + " name is '" + name + "'")
+                return 1
+            }
+            seen = seen + 1
+            id_sum = id_sum + id
+            price_sum = price_sum + price
+        }
+        let rc = sqlite3_finalize(sel)
+        if rc.to_int() != 0 {
+            println("sqlite failed: finalize select")
+            return 1
+        }
+        if seen != 3 {
+            println("sqlite failed: saw " + str(seen) + " rows")
+            return 1
+        }
+        if id_sum != 6 {
+            println("sqlite failed: id sum " + str(id_sum))
+            return 1
+        }
+        if price_sum != 4.5 {
+            println("sqlite failed: price sum " + str(price_sum))
+            return 1
+        }
+
+        let rc = sqlite3_prepare_v2(db, "SELECT count(*) FROM items", -1, out cnt, null)
+        if rc.to_int() != 0 {
+            println("sqlite failed: prepare count")
+            return 1
+        }
+        let rc = sqlite3_step(cnt)
+        if rc.to_int() != 100 {
+            println("sqlite failed: count step rc " + str(rc.to_int()))
+            return 1
+        }
+        let n = sqlite3_column_int(cnt, 0).to_int()
+        if n != 3 {
+            println("sqlite failed: count is " + str(n))
+            return 1
+        }
+        let rc = sqlite3_finalize(cnt)
+        if rc.to_int() != 0 {
+            println("sqlite failed: finalize count")
+            return 1
+        }
+
+        let rc = sqlite3_close(db)
+        if rc.to_int() != 0 {
+            println("sqlite failed: close rc " + str(rc.to_int()))
+            return 1
+        }
+        println("sqlite suite OK")
+        return 0
+    }
+}
