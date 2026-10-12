@@ -119,6 +119,24 @@ fn generic_items_reach_eos() {
 }
 
 #[test]
+fn str_spelling_of_string_is_a_builtin_type() {
+    // `Str` names the same type as `String` in annotations
+    // (docs/language/types.md); both must be builtins in the streaming table or
+    // stdlib modules that spell `Str` (net/http/json) fail the stdlib preload
+    // at EoS with "unresolved type 'Str'".
+    let mut sc = ingest_all(
+        "struct Conn { mut host: Str, mut tags: List[Str] }\n\
+         impl Conn {\n  fn dial(self, name: Str) -> Str { return name }\n}",
+    );
+    assert!(
+        sc.missing_list().is_empty(),
+        "Str must not be an unresolved type: {:?}",
+        sc.missing_list()
+    );
+    assert!(sc.eos().is_ok(), "a Str-using module must reach EoS cleanly");
+}
+
+#[test]
 fn missing_struct_ref_warns_live_then_clears() {
     let mut sc = stream::StreamCompiler::new();
     for it in parse_items("impl Ghost { fn f(self) {} }") {

@@ -22,6 +22,8 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "Int",
     "Float",
     "String",
+    // Str names the same type as String in annotations (docs/language/types.md).
+    "Str",
     "Bool",
     "Empty",
     "Error",

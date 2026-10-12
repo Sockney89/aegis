@@ -26,7 +26,7 @@ and lowers to LLVM IR. Flags:
 | `--emit-archive FILE` | wrap the object in a static archive via `llvm-ar rcs` |
 | `--emit-lib FILE` | emit a static library (`.lib`/`.a`) of the `export fn` surface |
 | `--emit-dylib FILE` | link the object + `runtime.c` into a shared library (`.dll`/`.so`) |
-| `--emit-ll` / `--emit-ir` | print LLVM IR |
+| `--ir` | print LLVM IR |
 | `--main  Struct::method` | choose the entry point |
 | `-l <name>` / `-l<name>` | pass `-l<name>` to the final clang/lld link |
 | `-L <dir>` / `-L<dir>` | add a library search dir for the final link |

@@ -70,6 +70,11 @@ the report and whose `isError` is `true`.
 
 ## Tools
 
+Tool names are advertised unqualified (`create_session`, `stream_source`, ...).
+Hosts may namespace them under the server name: opencode, for instance, exposes
+`aegis_create_session`, `aegis_stream_source`, `aegis_eos`, `aegis_link_object`,
+`aegis_run_object`, and so on.
+
 | Tool | Purpose |
 | --- | --- |
 | `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |

@@ -40,7 +40,7 @@ EOF
 `--emit-exe` produces a standalone executable (`.exe` suffix is appended on
 Windows). Without an explicit filename the executable is written next to the
 first input file under that file's basename; pass a path (`--emit-exe app.exe`)
-to control it. `--emit-obj` emits an object file, `--emit-ll` prints the LLVM
+to control it. `--emit-obj` emits an object file, `--ir` prints the LLVM
 IR, and `--fmt` prints the canonical formatted source.
 
 The entry point defaults to the method named `main` (an `impl X { fn main(self) }`)
@@ -53,11 +53,19 @@ propagation. There is no `args: List[String]` parameter — programs read
 start at `arg(1)` (see [wordfreq CLI](examples.md) for a full argv-driven
 program).
 
+## Driving the compiler from an agent (MCP)
+
+`aegis-mcp` exposes the same streaming pipeline as MCP tools and resources, so
+an agent host (opencode and other MCP clients) can compile without a shell:
+open a session, stream the source item by item, then link and run. See
+[internals/mcp.md](internals/mcp.md) for the tool list and the
+`create_session` → `stream_source` → `eos` → `link_object` → `run_object` loop.
+
 ## Tests
 
 ```sh
 cd compiler
-cargo test            # 271 unit/integration tests
+cargo test            # 338 unit/integration tests
 cd ../tests
 powershell -File e2e.ps1   # Windows end-to-end: positive, negative, features, events
 bash e2e.sh            # Linux end-to-end (needs clang + lld)

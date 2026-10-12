@@ -9,10 +9,12 @@ The authoritative Markdown below is the single source of truth. It renders as
 a human-readable book and as the AI corpus you are reading. Companion
 planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
 
-Served over MCP, the same pages are resources: aegis://docs/<path> and
-aegis://stdlib/<path> (the docs/src/ prefix above becomes aegis://docs/),
-plus aegis://llms.txt and aegis://llms-full.txt. List resources to see the
-exact URIs.
+Served over MCP, each page above is also a resource: drop the leading
+docs/src/ from the link and prefix aegis://docs/, so
+docs/src/language/types.md is aegis://docs/language/types.md (not
+aegis://docs/src/language/types.md). Seed sources under stdlib/ are
+aegis://stdlib/<path>. Also available: aegis://llms.txt and
+aegis://llms-full.txt. List resources to see the exact URIs.
 
 ## Language
 - [docs/src/introduction.md](docs/src/introduction.md): What Aegis is, its design principles, and current status
