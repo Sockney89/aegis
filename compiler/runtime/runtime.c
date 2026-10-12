@@ -229,8 +229,9 @@ int64_t *aegis_list_reverse(int64_t *list) {
 /* A closure value is a pointer to an aegis_env. Slot 0 holds the     */
 /* function pointer; slot 1+i holds the i-th capture. A parallel      */
 /* `kinds` array tags each capture slot (0 scalar, 1 List, 2 Map,     */
-/* 3 String) so env release can ARC-release captured containers       */
-/* (L8: closures may capture List/Map/String).                        */
+/* 3 String, 4 closure env) so env release can ARC-release captured   */
+/* containers (L8: closures may capture List/Map/String) and nested   */
+/* closure values.                                                    */
 /* Generated closure functions use the C-compatible slot ABI          */
 /* `int64_t f(int64_t env, int64_t a, ...)`, so they can be passed    */
 /* directly to the combinators below as callbacks.                    */
@@ -287,6 +288,8 @@ void aegis_env_release(int64_t *env) {
                 aegis_list_release((int64_t *)(intptr_t)v);
             else if (e->kinds[i] == 2)
                 aegis_map_release((int64_t *)(intptr_t)v);
+            else if (e->kinds[i] == 4)
+                aegis_env_release((int64_t *)(intptr_t)v);
         }
         free(e->slots);
         free(e->kinds);

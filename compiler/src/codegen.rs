@@ -4110,8 +4110,13 @@ block_terminated: false,
             };
             param_tys.push(t);
         }
-        // 2. Captured free variables, resolved from the enclosing scope.
-        let free = lam.free_vars();
+        // 2. Captured free variables, resolved from the enclosing scope. A
+        // builtin or extern fn used as a call target is a direct call, not a
+        // captured slot (semantic filters the same way), so drop it here.
+        let mut free = lam.free_vars();
+        free.retain(|n| {
+            !(crate::symbols::is_builtin_call(n) || self.extern_fn_fns.contains_key(n))
+        });
         let mut cap_tys: Vec<(String, RType)> = Vec::new();
         for n in &free {
             let v = self
@@ -4120,18 +4125,21 @@ block_terminated: false,
             cap_tys.push((n.clone(), v.ty.clone()));
         }
         for (n, t) in &cap_tys {
-            // L8: scalars plus List/Map/String may be captured. A captured
-            // container is retained into the env block and released when the
-            // env is freed (see aegis_env_release kinds).
+            // L8: scalars plus List/Map/String may be captured, and (I2/L3)
+            // one-pointer handles and closure values. A captured container is
+            // retained into the env block and released when the env is freed
+            // (see aegis_env_release kinds).
             if !matches!(
                 t,
                 RType::Int | RType::Float | RType::Bool | RType::Any
                     | RType::Str
                     | RType::List(_)
                     | RType::Map(_, _)
+                    | RType::Handle(_)
+                    | RType::Func(_, _)
             ) {
                 return Err(format!(
-                    "codegen: closure cannot capture '{}' of type {:?} (v1: scalars + List/Map/String only)",
+                    "codegen: closure cannot capture '{}' of type {:?} (v1: scalars + List/Map/String/handle/closure)",
                     n, t
                 ));
             }
@@ -4204,13 +4212,16 @@ block_terminated: false,
                         let lv = self.builder.build_load(ty, v.ptr, n).map_err(|e| e.to_string())?;
                         lv
                     };
-                    (self.to_slot64(val, t)?, 0)
+                    // A captured closure value is a pointer to a nested env;
+                    // kind 4 lets env release drop that reference.
+                    let kind = if matches!(t, RType::Func(_, _)) { 4 } else { 0 };
+                    (self.to_slot64(val, t)?, kind)
                 }
             };
             cap_slots.push((sv, kind));
         }
         // 4. Generate the closure function (temporarily switches function).
-        let (fnv, body_rt) = self.gen_closure_fn(lam, &param_tys)?;
+        let (fnv, body_rt) = self.gen_closure_fn(lam, &param_tys, &free)?;
         // 5. Allocate the environment and stash fn ptr + captures.
         let ncaps = i64t.const_int(cap_tys.len() as u64, false);
         let alloc = self.ensure_function(
@@ -4263,10 +4274,10 @@ block_terminated: false,
         &mut self,
         lam: &LambdaDef,
         param_tys: &[RType],
+        free: &[String],
     ) -> Result<(FunctionValue<'ctx>, RType), String> {
         let state = self.save_fn_state();
         let i64t = self.ctx.i64_type();
-        let free = lam.free_vars();
         let free_tys: Vec<RType> = free
             .iter()
             .map(|n| {

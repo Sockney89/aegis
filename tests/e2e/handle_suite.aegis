@@ -39,6 +39,16 @@ impl Suite {
             return 1
         }
 
+        // A closure may capture the handle and call an extern fn on it.
+        let reader = |x: Int| -> Int {
+            return h_counter_get(c) + x
+        }
+        let via_capture = reader(1)
+        if via_capture != 42 {
+            println("handle suite failed: captured handle extern call got " + str(via_capture))
+            return 1
+        }
+
         h_counter_free(c)
         h_counter_free(d)
         println("handle suite OK")

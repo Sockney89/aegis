@@ -624,6 +624,74 @@ impl S {
 }
 
 #[test]
+fn accepts_builtin_call_in_closure() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let g = |x: Int| -> Int {
+            println("v " + str(x))
+            return x
+        }
+        return g(3)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "builtin call inside closure: {:?}", diags);
+}
+
+#[test]
+fn accepts_extern_call_in_closure() {
+    let src = r#"
+extern "C" fn h_get(v: Int) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let g = |x: Int| h_get(x) + 1
+        return g(1)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "extern call inside closure: {:?}", diags);
+}
+
+#[test]
+fn accepts_capturing_closure_value_in_closure() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let step = |x: Int| x + 1
+        let twice = |x: Int| step(step(x))
+        return twice(1)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "closure-value capture: {:?}", diags);
+}
+
+#[test]
+fn accepts_capturing_handle_in_closure() {
+    let src = r#"
+extern "C" fn h_new(v: Int) -> Handle[Counter]
+extern "C" fn h_get(c: Handle[Counter]) -> Int
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let c: Handle[Counter] = h_new(1)
+        let g = |x: Int| h_get(c) + x
+        return g(1)
+    }
+}
+"#;
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "handle capture + extern call: {:?}", diags);
+}
+
+#[test]
 fn rejects_capturing_container_in_closure() {
     let src = r#"
 struct S { }

@@ -2754,14 +2754,21 @@ impl Analyzer {
         }
 
         for fv in lam.free_vars() {
+            // A builtin or extern fn used as a call target is lowered to a
+            // direct call, not a captured slot; codegen filters the same way.
+            if crate::symbols::is_builtin_call(&fv) || self.extern_fns.contains_key(&fv) {
+                continue;
+            }
             match scope.lookup(&fv) {
                 None => self.err_at("lambda", format!("unknown captured variable '{}'", fv)),
                 // L8: closures may capture List/Map/String in addition to
-                // scalars (ARC retain/release on the env block).
+                // scalars (ARC retain/release on the env block); L3 closure
+                // values and I2 handles are one pointer wide, so they capture
+                // as scalars too.
                 Some(v)
                     if matches!(
                         v.ty,
-                        RType::Int | RType::Float | RType::Bool | RType::Str | RType::List(_) | RType::Map(_, _)
+                        RType::Int | RType::Float | RType::Bool | RType::Str | RType::List(_) | RType::Map(_, _) | RType::Handle(_) | RType::Func(_, _)
                     ) => {}
                 Some(v) => self.err_at(
                     "lambda",

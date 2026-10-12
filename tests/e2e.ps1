@@ -1043,6 +1043,18 @@ $ncbadObj = Join-Path $tmp "nestedbad.o"
 & $compiler (Join-Path $root "tests\e2e\nestedbad.aegis") --emit-obj $ncbadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "nestedbad.aegis (inner arg mismatch) must NOT compile" }
 
+# --- L3 capture extras: builtins/externs called in closures + closure capture ---
+
+$ceExe = Join-Path $tmp "closure_extra.exe"
+Remove-Item $ceExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\closure_extra_suite.aegis") --main Suite::run --emit-exe $ceExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (closure_extra_suite.aegis) failed" }
+$ceOut = & $ceExe
+if ($LASTEXITCODE -ne 0) { throw "closure_extra.exe failed with exit $LASTEXITCODE" }
+if (($ceOut -join ",") -ne "builtin 7,closure extra OK") {
+    throw "closure_extra.exe unexpected output: $ceOut"
+}
+
 # --- L8 user iteration protocol: loop item in x with next() -> Option[T] ---
 
 $iterExe = Join-Path $tmp "iterator.exe"

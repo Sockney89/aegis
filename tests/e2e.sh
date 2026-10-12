@@ -747,6 +747,16 @@ run_ok run-nested-closure "$ncExe"
 must_not_compile nestedbad "$root/tests/e2e/nestedbad.aegis" --emit-obj "$tmp/nestedbad.o"
 echo "ok: nested closures"
 
+# --- L3 capture extras: builtins/externs called in closures + closure capture ---
+
+ceExe="$tmp/closure_extra"
+rm -f "$ceExe"
+run_ok compile-closure-extra "$compiler" "$root/tests/e2e/closure_extra_suite.aegis" --main Suite::run --emit-exe "$ceExe"
+run_ok run-closure-extra "$ceExe"
+[ "$(out_of run-closure-extra)" = "builtin 7
+closure extra OK" ] || die "closure_extra unexpected output: $(out_of run-closure-extra)"
+echo "ok: closure extras (builtins/externs/closure capture)"
+
 # --- L8 user iteration protocol: loop item in x with next() -> Option[T] ---
 
 iterExe="$tmp/iterator"

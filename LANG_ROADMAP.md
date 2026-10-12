@@ -735,6 +735,22 @@ Make data code idiomatic instead of loop-and-index.
       OK") wired into both e2e gates, plus semantic unit tests (List capture now
       accepted, Named struct still rejected) and a clean formatter round-trip
       sample.
+- [x] Closure capture extras: a closure body may call compiler builtins and
+      `extern "C"` fns directly (the call target is no longer mis-collected as
+      a free variable), and may capture a `Handle[T]` (one pointer wide) or
+      another closure value (`Func`, an env kind-4 slot ARC-released with the
+      capturing env).
+      — DONE: `lambda_free_vars` still lists a bare callee Ident, but the
+      semantic/codegen capture passes skip names that resolve to a builtin or
+      an extern fn; codegen filters `free_vars()` with the same test and passes
+      the list to `gen_closure_fn` so env slot indices stay aligned. A captured
+      closure value is retained into the env at capture (`aegis_env_retain`)
+      and released by `aegis_env_release` on env kind 4. Verified by
+      `tests/e2e/closure_extra_suite.aegis` (builtin call in a closure, closure
+      value captured and invoked — self-checked "closure extra OK") and a
+      captured-handle + extern-call check added to `handle_suite.aegis`, plus
+      4 semantic unit tests and a clean formatter round-trip sample, wired into
+      both e2e gates.
 - [x] Nested closures.
       — DONE (L8d): a lambda may be defined inside another lambda's body. The
       AST free-variable pass descends into nested lambda bodies, binding the

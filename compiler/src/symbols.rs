@@ -78,6 +78,31 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "join",
 ];
 
+/// Compiler builtin free-function names. Calls to these are lowered straight to
+/// runtime helpers (never resolved through the lexical scope), so a closure's
+/// free-variable pass must not mistake the call target for a captured slot.
+pub const BUILTIN_CALLS: &[&str] = &[
+    "print",
+    "println",
+    "str",
+    "argc",
+    "arg",
+    "read_file",
+    "write_file",
+    "file_exists",
+    "read_line",
+    "now_ms",
+    "rand_seed",
+    "rand_int",
+    "rand_float",
+    "send",
+];
+
+/// Whether `name` is a compiler builtin free function (see `BUILTIN_CALLS`).
+pub fn is_builtin_call(name: &str) -> bool {
+    BUILTIN_CALLS.contains(&name)
+}
+
 /// A symbol reference collected from an item: the smallest unit the live table
 /// can answer "defined yet?" for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

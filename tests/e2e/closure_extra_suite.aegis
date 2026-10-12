@@ -1,0 +1,29 @@
+// L3 capture extras: a closure body may call compiler builtins (lowered
+// directly, not captured), may call an extern fn, and may capture a closure
+// value from the enclosing scope and invoke it. Self-checked: "closure extra OK".
+
+struct Suite { }
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn run(self) -> Int {
+        let announce = |x: Int| -> Int {
+            println("builtin " + str(x))
+            return x
+        }
+        self.expect(announce(7) == 7)
+
+        let step = |x: Int| x + 1
+        let twice = |x: Int| step(step(x))
+        self.expect(twice(40) == 42)
+
+        println("closure extra OK")
+        return 0
+    }
+}
