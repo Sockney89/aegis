@@ -19,6 +19,12 @@ impl Router {
             }
             return http.respond_404()
         }
+        if req.method == "POST" {
+            if req.path == "/echo" {
+                return http.respond_ok(req.body)
+            }
+            return http.respond_404()
+        }
         return http.respond_400()
     }
 }
@@ -130,6 +136,40 @@ impl Suite {
         }
         net.close_conn(client3)
         self.expect(self.has(resp3, "HTTP/1.1 400 Bad Request"))
+
+        // Split body: the body is larger than one recv (4096), so it arrives
+        // across several reads. read_request must keep going until the declared
+        // Content-Length has arrived instead of stopping at the header
+        // terminator - the old behavior truncated the body here.
+        let mut big = ""
+        let mut k = 0
+        while k < 2000 {
+            big = big + "0123456789"
+            k = k + 1
+        }
+        let l4 = net.listen("127.0.0.1", 0)
+        let port4 = net.port(l4)
+        let client4 = net.connect("127.0.0.1", port4)
+        let req4 = "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + str(big.length()) + "\r\n\r\n" + big
+        if net.send(client4, req4) != req4.length() {
+            println("http smoke failed: send split request")
+            return 7
+        }
+        let rc4 = http.serve_on(net, l4, self.handler())
+        self.expect(rc4 == 0)
+        let mut resp4 = ""
+        loop {
+            let chunk = net.recv(client4, 4096)
+            if chunk == "" {
+                break
+            }
+            resp4 = resp4 + chunk
+        }
+        net.close_conn(client4)
+        let pieces4 = resp4.split("\r\n\r\n")
+        self.expect(pieces4.length() == 2)
+        self.expect(self.has(resp4, "HTTP/1.1 200 OK"))
+        self.expect(pieces4[1] == big)
 
         println("http smoke OK")
         return 0

@@ -2,9 +2,11 @@
 //
 // Design: `serve` blocks in an accept loop and dispatches each connection to
 // a `fn(Request) -> Response` handler, so routing is ordinary Aegis code
-// (match on req.path). Reads stop at the blank line that ends the headers
-// (or at the 64 KiB cap / EOF), enough for GET and POST-with-body. No
-// threading: one connection is handled to completion before the next accept.
+// (match on req.path). Reads stop once the headers are terminated *and* the
+// declared Content-Length body has arrived (or at the 64 KiB cap / EOF), so a
+// body that lands in a later TCP segment than the header terminator is not
+// dropped. No threading: one connection is handled to completion before the
+// next accept.
 //
 // Only compiler builtins are used here (split/slice/join/length), so this
 // module compiles without splicing mathstr.aegis in front of it.
@@ -27,16 +29,120 @@ impl Http {
         return Response { status: 400, body: "bad request" }
     }
 
-    fn has_headers(self, raw: Str) -> Bool {
-        let pieces = raw.split("\r\n\r\n")
-        return pieces.length() > 1
+    fn digit_of(self, c: Str) -> Int {
+        match c {
+            "0" => { return 0 }
+            "1" => { return 1 }
+            "2" => { return 2 }
+            "3" => { return 3 }
+            "4" => { return 4 }
+            "5" => { return 5 }
+            "6" => { return 6 }
+            "7" => { return 7 }
+            "8" => { return 8 }
+            "9" => { return 9 }
+            _ => { return -1 }
+        }
+    }
+
+    fn parse_uint(self, s: Str) -> Int {
+        let mut v = 0
+        let mut any = false
+        loop c in s {
+            let d = self.digit_of(c)
+            if d < 0 {
+                return 0
+            }
+            v = v * 10 + d
+            any = true
+        }
+        if !any {
+            return 0
+        }
+        return v
+    }
+
+    fn lower(self, c: Str) -> Str {
+        if c >= "A" && c <= "Z" {
+            let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            let low = "abcdefghijklmnopqrstuvwxyz"
+            loop i in 0..26 {
+                if upper[i] == c {
+                    return low[i]
+                }
+            }
+        }
+        return c
+    }
+
+    fn ci_eq(self, a: Str, b: Str) -> Bool {
+        if a.length() != b.length() {
+            return false
+        }
+        loop i in 0..a.length() {
+            if self.lower(a[i]) != self.lower(b[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Index just past the blank line ending the headers, or -1 while that
+    // terminator has not arrived yet.
+    fn header_end(self, raw: Str) -> Int {
+        let parts = raw.split("\r\n\r\n")
+        if parts.length() < 2 {
+            return -1
+        }
+        let first = parts[0]
+        return first.length() + 4
+    }
+
+    // Content-Length from the header block, 0 when absent or unparsable.
+    fn content_length(self, raw: Str) -> Int {
+        let parts = raw.split("\r\n\r\n")
+        if parts.length() < 2 {
+            return 0
+        }
+        let head = parts[0]
+        let lines = head.split("\r\n")
+        loop i in 0..lines.length() {
+            let line = lines[i]
+            let kv = line.split(":")
+            if kv.length() >= 2 {
+                let name_field = kv[0]
+                let name = name_field.trim()
+                if self.ci_eq(name, "content-length") {
+                    let rest = kv.slice(1, kv.length())
+                    let joined = rest.join(":")
+                    let val = joined.trim()
+                    return self.parse_uint(val)
+                }
+            }
+        }
+        return 0
+    }
+
+    fn take(self, s: Str, n: Int) -> Str {
+        let mut out = ""
+        loop i in 0..n {
+            out = out + s[i]
+        }
+        return out
     }
 
     fn read_request(self, net: Net, conn: Handle[TcpConn]) -> Str {
         let mut buf = ""
         loop {
-            if self.has_headers(buf) {
-                break
+            let he = self.header_end(buf)
+            if he >= 0 {
+                let need = he + self.content_length(buf)
+                if buf.length() >= need {
+                    if buf.length() > need {
+                        return self.take(buf, need)
+                    }
+                    return buf
+                }
             }
             if buf.length() >= 65536 {
                 break
