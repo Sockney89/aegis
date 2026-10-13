@@ -34,13 +34,11 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** numeric widths beyond i64/f64; nested patterns (a variant payload
-that is itself an enum) over the L7 enums; a user iteration protocol is done
-(L8e).
+**Not yet:** numeric widths beyond i64/f64;
 Closures, traits, generics, module visibility, multi-line literals, format
 specifiers, `**`, Result-returning `main`, user sum types (enums) with exhaustive
-`match` and pattern depth (guards, ranges, `|` alternatives) are **done** (see
-L3/L4/L6/L7);
+`match` and pattern depth (guards, ranges, `|` alternatives, nested enum payloads)
+are **done** (see L3/L4/L6/L7);
 concurrency beyond the single cooperative event queue remains a non-goal for now.
 **Interop is deliberately shallow today:** L4c extern calls cross with Int/Float/
 Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
@@ -708,8 +706,29 @@ The largest missing abstraction: first-class enumerated types with payloads.
       ranges, `Kind::Int(n) | Kind::Nil` alternatives with bindings — self-checked
       "pattern depth OK") + `pattern_depthbad.aegis` (range on a String must NOT
       compile), wired into both e2e gates, 1 parser + 6 semantic unit tests, and a
-      clean formatter round-trip sample. Nested patterns (a variant payload that is
-      itself an enum) remain open.
+      clean formatter round-trip sample.
+- [x] Nested patterns: a variant payload that is itself an enum can be matched
+      directly — `Outer::A(Inner::B(x))` binds the inner payload.
+      — DONE (L7): `Kind::Pair(Kind::Int(m))` type-checks, binds `m` to the inner
+      Int payload, and dispatches on both discriminants. Parser: enum-pattern
+      call arguments parse as patterns (`parse_pattern` under an `in_pattern`
+      flag), so `_` wildcards (`Kind::Pair(_)`) and nested unit patterns
+      (`Kind::Pair(Kind::Nil)`) parse in payload slots. Semantic recurses
+      `check_enum_pat_match` for enum-typed payload binds (a plain-name bind
+      like `Kind::Pair(inner)` still binds the whole inner enum) and extends the
+      exhaustiveness check one level: breaking a payload into nested variants
+      requires covering all of them (`Kind::Pair(Kind::Int(n))` plus Int/Nil
+      arms fails with `non-exhaustive match on 'Kind': missing Pair, Nil inside
+      Pair::Kind`; a `_` or plain-name payload bind counts as an inner
+      catch-all). Codegen descends a discriminant chain per alternative
+      (`enum_alt_chain`), binding nested payloads at the shared body and in
+      guard blocks (`bind_enum_alt_binds`, null-box-guarded so a `A | B`
+      alternative can match without a payload). Verified by
+      `tests/e2e/nested_enum_suite.aegis` (nested payloads, nested units, `_`
+      wildcard payloads, guards over nested names, bind-then-match — self-checked
+      "nested enum suite OK") + `nested_enumbad.aegis` (non-exhaustive nested
+      match must NOT compile), wired into both e2e gates, 2 semantic + 1 parser
+      unit tests, and a clean formatter round-trip sample.
 - Gate: a JSON parser / mini interpreter models its AST as enums and evaluates it with
       an exhaustive `match`.
 

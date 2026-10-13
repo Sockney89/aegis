@@ -1,5 +1,5 @@
 use crate::ast::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct Diag {
@@ -1875,7 +1875,7 @@ impl Analyzer {
                 // L7: exhaustive-match diagnostic — every enum variant must be
                 // covered, or a catch-all (`_` / binding) arm must exist.
                 if let Some(RType::Named(en)) = &vt {
-                    if let Some(info) = self.enums.get(en) {
+                    if let Some(info) = self.enums.get(en).cloned() {
                         let covered: Vec<&str> = ms
                             .arms
                             .iter()
@@ -1905,11 +1905,11 @@ impl Analyzer {
                             })
                             .collect();
                         let has_catchall = covered.contains(&"_");
-                        let missing: Vec<&str> = info
+                        let missing: Vec<String> = info
                             .variants
                             .iter()
-                            .map(|v| v.name.as_str())
-                            .filter(|v| !covered.contains(v))
+                            .map(|v| v.name.clone())
+                            .filter(|v| !covered.contains(&v.as_str()))
                             .collect();
                         if !has_catchall && !missing.is_empty() {
                             self.err_at(
@@ -1920,6 +1920,90 @@ impl Analyzer {
                                     missing.join(", ")
                                 ),
                             );
+                        }
+                        // L7 nested: when an outer variant is covered only by
+                        // patterns that break its enum-typed payloads out into
+                        // nested variants, those inner variants must also be
+                        // covered (a plain-name / `_` payload bind anywhere
+                        // counts as an inner catch-all).
+                        if !has_catchall {
+                            let mut inner_plain: HashSet<(String, usize)> = HashSet::new();
+                            let mut inner_cov: HashMap<(String, usize), (String, Vec<String>)> =
+                                HashMap::new();
+                            for arm in &ms.arms {
+                                for pat in arm.all_patterns() {
+                                    let (variant, binds) = match pat {
+                                        Expr::Call(c, binds) => match c.as_ref() {
+                                            Expr::Ident(n) => {
+                                                match n.split_once("::") {
+                                                    Some((e, v)) if e == en => (v, binds.as_slice()),
+                                                    _ => continue,
+                                                }
+                                            }
+                                            _ => continue,
+                                        },
+                                        Expr::Ident(n) => match n.split_once("::") {
+                                            Some((e, v)) if e == en => (v, &[][..]),
+                                            _ => continue,
+                                        },
+                                        _ => continue,
+                                    };
+                                    let Some(vv) = info.variants.iter().find(|v| v.name == variant)
+                                    else {
+                                        continue;
+                                    };
+                                    for (i, b) in binds.iter().enumerate() {
+                                        let Some(ft) = vv.fields.get(i) else { continue };
+                                        if !matches!(ft, RType::Named(_)) {
+                                            continue;
+                                        }
+                                        let RType::Named(inn) = ft else { unreachable!() };
+                                        if !self.enums.contains_key(inn) {
+                                            continue;
+                                        }
+                                        let key = (variant.to_string(), i);
+                                        if let Some((ien, iv, _)) = Self::nested_enum_pat(b) {
+                                            if ien == *inn {
+                                                let icov = inner_cov.entry(key.clone()).or_insert_with(|| {
+                                                    (inn.clone(), Vec::new())
+                                                });
+                                                if !icov.1.contains(&iv) {
+                                                    icov.1.push(iv);
+                                                }
+                                            } else {
+                                                inner_plain.insert(key);
+                                            }
+                                        } else {
+                                            inner_plain.insert(key);
+                                        }
+                                    }
+                                }
+                            }
+                            for ((variant, i), (inn, covering)) in &inner_cov {
+                                if inner_plain.contains(&(variant.clone(), *i)) {
+                                    continue;
+                                }
+                                let all_inner: Vec<String> = match self.enums.get(inn) {
+                                    Some(e) => e.variants.iter().map(|v| v.name.clone()).collect(),
+                                    None => continue,
+                                };
+                                let imissing: Vec<String> = all_inner
+                                    .into_iter()
+                                    .filter(|v| !covering.contains(v))
+                                    .collect();
+                                if !imissing.is_empty() {
+                                    self.err_at(
+                                        "type",
+                                        format!(
+                                            "non-exhaustive match on '{}': missing {} inside {}::{}",
+                                            en,
+                                            imissing.join(", "),
+                                            variant,
+                                            inn
+                                        ),
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -1989,19 +2073,55 @@ impl Analyzer {
             );
         }
         for (i, b) in binds.iter().enumerate() {
+            let ft = if i < v.fields.len() { v.fields[i].clone() } else { RType::Any };
+            // L7 nested: a payload whose declared type is an enum may itself
+            // pattern-match its variants — `Outer::A(Inner::B(x))` (payload)
+            // or `Outer::A(Inner::C)` (unit). Recurse so the inner names bind.
+            if let Some((ien, iv, ib)) = Self::nested_enum_pat(b) {
+                if matches!(&ft, RType::Named(n) if n == &ien) {
+                    if let Some(iinfo) = self.enums.get(&ien).cloned() {
+                        self.check_enum_pat_match(
+                            &Some(RType::Named(ien.clone())),
+                            &ien,
+                            &iinfo,
+                            &iv,
+                            ib,
+                            inner,
+                            ret_ty,
+                            target,
+                            gated,
+                        );
+                        continue;
+                    }
+                }
+            }
             match b {
                 Expr::Ident(name) if name != "_" => {
-                    let ft = if i < v.fields.len() {
-                        v.fields[i].clone()
-                    } else {
-                        RType::Any
-                    };
                     inner.push(name.clone(), ft, false);
                 }
+                // `_` inside a variant payload is a wildcard: nothing binds.
+                Expr::Ident(name) if name == "_" => {}
                 other => {
                     let _ = self.check_expr(other, inner, ret_ty, target, gated);
                 }
             }
+        }
+    }
+
+    /// L7 nested: classify a bind as a nested enum-variant pattern
+    /// (`Inner::B(x)` or unit `Inner::C`). `_` and plain names are not.
+    fn nested_enum_pat<'a>(b: &'a Expr) -> Option<(String, String, &'a [Expr])> {
+        match b {
+            Expr::Call(callee, ibinds) => match callee.as_ref() {
+                Expr::Ident(p) => {
+                    p.split_once("::").map(|(e, v)| (e.to_string(), v.to_string(), ibinds.as_slice()))
+                }
+                _ => None,
+            },
+            Expr::Ident(p) => {
+                p.split_once("::").map(|(e, v)| (e.to_string(), v.to_string(), &[][..]))
+            }
+            _ => None,
         }
     }
 

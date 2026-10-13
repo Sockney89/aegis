@@ -53,7 +53,9 @@ verification (`--verify`).
   with explicit exit codes (done)**, **`**` power sugar (done, desugars to `.pow()`)**.
 - **L7** sum types & pattern depth: **user-defined enums with payloads + exhaustive
   match (done)**, **guards / range patterns / `|` alternatives with bindings
-  (done)**; nested patterns remain open.
+  (done)**, **nested patterns — a variant payload that is itself an enum matches
+  directly, e.g. `Outer::A(Inner::B(x))`, with one-level exhaustive inner
+  coverage (done)**.
 - **L8** iteration & capture: **`loop (k, v) in map` (done, L8a)**, **`enumerate()` /
   `zip` pair views over lists (done, L8b)**, **container-capturing closures (done,
   L8c)**, **nested closures (done, L8d)**, **user iteration protocol (done, L8e)** —

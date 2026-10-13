@@ -297,6 +297,13 @@ Missing a variant is a compile error: `non-exhaustive match on 'Shape':
 missing Rect`. Variant arity and payload types are checked at construction
 (`variant 'Shape::Circle' expects 1 payload argument, got 2`).
 
+An enum-typed payload can itself be matched directly in the pattern — a nested
+variant chain (`Outer::A(Inner::B(x))`) binds the inner payload and dispatches
+on both discriminants; `_` in a payload slot is a wildcard, and a plain-name
+bind (`Kind::Pair(inner)`) binds the whole inner enum. Coverage extends one
+level: breaking a payload into nested variants requires covering all of them
+(see *Nested enum patterns* in the control-flow docs).
+
 ## Container ABI
 
 A `List[T]` value is a two-field struct `{ i64 len, ptr handle }`; the handle

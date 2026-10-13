@@ -2035,6 +2035,73 @@ impl S {
 }
 
 #[test]
+fn accepts_nested_enum_patterns_in_match() {
+    // L7 nested: `Outer::A(Inner::B(x))` binds the inner payload, `_` in a
+    // payload slot is a wildcard, a nested unit pattern `Inner::C` binds
+    // nothing, and guards can reference nested payload names.
+    let src = r#"
+enum Kind { Int(Int), Pair(Kind), Nil }
+struct S { }
+impl S {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Int(m)) if m > 10 => { return 100 + m }
+            Kind::Pair(Kind::Int(m)) => { return m }
+            Kind::Pair(Kind::Nil) => { return -2 }
+            Kind::Pair(_) => { return -3 }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+    fn g(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Pair(Kind::Int(a))) => { return 1000 + a }
+            Kind::Pair(Kind::Pair(Kind::Nil)) => { return 7 }
+            Kind::Pair(Kind::Int(x)) => { return x }
+            Kind::Pair(Kind::Nil) => { return 8 }
+            Kind::Pair(_) => { return 9 }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().all(|(c, _)| c != "type"),
+        "nested enum patterns accepted: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_non_exhaustive_nested_enum_match() {
+    // `Kind::Pair(Kind::Int(n))` covers only the Int inner variant for Pair;
+    // Pair and Nil inside that payload must still be covered.
+    let src = r#"
+enum Kind { Int(Int), Pair(Kind), Nil }
+struct S { }
+impl S {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Int(n)) => { return n }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("missing Pair, Nil inside Pair::Kind")),
+        "non-exhaustive nested enum match rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn state_gate_survives_ungated_impl() {
     // A struct with a state-gated impl AND a plain impl must keep its gate:
     // `impl_gates` is set-once, so the ungated impl cannot clear it.

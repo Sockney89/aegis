@@ -3528,62 +3528,34 @@ block_terminated: false,
             if !enum_pats.is_empty() {
                 let body = self.append_block("match.arm");
                 if !cur_terminated {
-                    // One discriminant test per alternative, each branching
+                    // One discriminant chain per alternative (nested patterns
+                    // descend through enum-typed payload slots), each branching
                     // into `body` (through a guard block if one exists); each
-                    // test's failure chains into the next alternative's test.
+                    // chain's failure falls through into the next alternative's
+                    // test block.
                     let mut fallthrough = cur;
                     for (enum_name, variant, binds) in &enum_pats {
                         if !self.enums.contains_key(enum_name) {
                             return Err(format!("codegen: unknown enum '{}'", enum_name));
                         }
-                        let disc = self.enum_disc(enum_name, variant)?;
-                        let fields = self.enum_fields(enum_name, variant)?;
                         let cont = self.append_block("match.test");
                         self.move_to(fallthrough);
                         let val_sv = self.enum_scrutinee_value(val, &val_rt)?;
-                        let d = self
-                            .builder
-                            .build_extract_value(val_sv, 0, "enum.disc")
-                            .map_err(|e| e.to_string())?
-                            .into_int_value();
-                        let kv = self.ctx.i64_type().const_int(disc as u64, false);
-                        let eq = self
-                            .builder
-                            .build_int_compare(IntPredicate::EQ, d, kv, "enum.test")
-                            .map_err(|e| e.to_string())?;
                         // L7: a guard is tested per alternative after binding
                         // its payloads (so the guard can reference them).
                         if arm.guard.is_some() {
                             let gb = self.append_block("match.guard");
-                            self.builder
-                                .build_conditional_branch(eq, gb, cont)
-                                .map_err(|e| e.to_string())?;
+                            let gtest = self.append_block("match.gtest");
+                            self.enum_alt_chain(val_sv, enum_name, variant, binds, gb, cont)?;
                             self.move_to(gb);
-                            let gsv = self.enum_scrutinee_value(val, &val_rt)?;
-                            for (i, be) in binds.iter().enumerate() {
-                                if let Expr::Ident(name) = be {
-                                    if name != "_" {
-                                        let raw = self
-                                            .builder
-                                            .build_extract_value(gsv, (i + 1) as u32, "enum.pay")
-                                            .map_err(|e| e.to_string())?;
-                                        let ft = if i < fields.len() {
-                                            fields[i].clone()
-                                        } else {
-                                            RType::Any
-                                        };
-                                        self.bind_pattern_value(name, raw, &ft)?;
-                                    }
-                                }
-                            }
+                            self.bind_enum_alt_binds(val_sv, enum_name, variant, binds, gtest)?;
+                            self.move_to(gtest);
                             let g = self.arm_guard_eq(arm)?.unwrap();
                             self.builder
                                 .build_conditional_branch(g, body, cont)
                                 .map_err(|e| e.to_string())?;
                         } else {
-                            self.builder
-                                .build_conditional_branch(eq, body, cont)
-                                .map_err(|e| e.to_string())?;
+                            self.enum_alt_chain(val_sv, enum_name, variant, binds, body, cont)?;
                         }
                         fallthrough = cont;
                     }
@@ -3593,24 +3565,10 @@ block_terminated: false,
                 // alternative (alternatives must bind the same names).
                 self.move_to(body);
                 let (fname, _fv, fbinds) = &enum_pats[0];
-                let fields = self.enum_fields(fname, _fv)?;
                 let val_sv = self.enum_scrutinee_value(val, &val_rt)?;
-                for (i, b) in fbinds.iter().enumerate() {
-                    if let Expr::Ident(name) = b {
-                        if name != "_" {
-                            let raw = self
-                                .builder
-                                .build_extract_value(val_sv, (i + 1) as u32, "enum.pay")
-                                .map_err(|e| e.to_string())?;
-                            let ft = if i < fields.len() {
-                                fields[i].clone()
-                            } else {
-                                RType::Any
-                            };
-                            self.bind_pattern_value(name, raw, &ft)?;
-                        }
-                    }
-                }
+                let bind_cont = self.append_block("match.bind");
+                self.bind_enum_alt_binds(val_sv, fname, _fv, fbinds, bind_cont)?;
+                self.move_to(bind_cont);
                 self.compile_stmts(&arm.body)?;
                 if !self.block_terminated {
                     self.builder
@@ -3747,6 +3705,201 @@ block_terminated: false,
             return None;
         }
         Some((e.to_string(), v.to_string(), binds))
+    }
+
+    /// L7 nested: emit the discriminant chain for one enum alternative
+    /// (`Outer::A(Inner::B(x))` and deeper). `sv` is the outer enum struct at
+    /// the current position; every level recurses through enum-typed payload
+    /// slots whose patterns are enum variants. A full match branches to `ok`
+    /// (the shared body, or a guard block); any mismatch branches to `cont`
+    /// (the next alternative's test). Emits a terminating branch, so callers
+    /// position the builder before invoking and move through `cont` after.
+    fn enum_alt_chain(
+        &mut self,
+        sv: StructValue<'ctx>,
+        enum_name: &str,
+        variant: &str,
+        binds: &[&Expr],
+        ok: BasicBlock<'ctx>,
+        cont: BasicBlock<'ctx>,
+    ) -> Result<(), String> {
+        let i64t = self.ctx.i64_type();
+        // If the payload is a box pointer, load the inner enum struct so the
+        // discriminant test below operates on this level's own struct.
+        let disc = self.enum_disc(enum_name, variant)?;
+        let d = self
+            .builder
+            .build_extract_value(sv, 0, "enum.disc")
+            .map_err(|e| e.to_string())?
+            .into_int_value();
+        let kv = i64t.const_int(disc as u64, false);
+        let eq = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, d, kv, "enum.test")
+            .map_err(|e| e.to_string())?;
+        let lbody = self.append_block("match.nest");
+        self.builder
+            .build_conditional_branch(eq, lbody, cont)
+            .map_err(|e| e.to_string())?;
+        self.move_to(lbody);
+        let fields = self.enum_fields(enum_name, variant)?;
+        let mut nested: Vec<(usize, String, String, Vec<&Expr>)> = Vec::new();
+        for (i, b) in binds.iter().enumerate() {
+            let Some(np) = Self::enum_pattern(*b, &self.enums) else { continue };
+            let Some(ft) = fields.get(i) else { continue };
+            let RType::Named(inn) = ft else { continue };
+            if inn != &np.0 {
+                continue;
+            }
+            nested.push((i, np.0, np.1, np.2));
+        }
+        if nested.is_empty() {
+            self.builder
+                .build_unconditional_branch(ok)
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        // Slot success chains into the next slot's test; the last slot's
+        // success is the whole-pattern match (`ok`).
+        let mut slots: Vec<BasicBlock<'ctx>> = Vec::new();
+        for _ in &nested {
+            slots.push(self.append_block("match.nest"));
+        }
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        for (k, (i, ien, ivar, ibinds)) in nested.iter().enumerate() {
+            let target = if k + 1 == nested.len() { ok } else { slots[k + 1] };
+            self.move_to(slots[k]);
+            let raw = self
+                .builder
+                .build_extract_value(sv, (i + 1) as u32, "enum.pay")
+                .map_err(|e| e.to_string())?;
+            let p = self
+                .builder
+                .build_int_to_ptr(raw.into_int_value(), ptr, "nboxp")
+                .map_err(|e| e.to_string())?;
+            let ity = self.basic_ty(&RType::Named(ien.clone()))?;
+            let inner_sv = self
+                .builder
+                .build_load(ity, p, "enum.inner")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            self.enum_alt_chain(inner_sv, ien, ivar, ibinds, target, cont)?;
+        }
+        self.move_to(lbody);
+        self.builder
+            .build_unconditional_branch(slots[0])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// L7 nested: bind an alternative's payload names from the scrutinee
+    /// struct, descending through enum-typed payload slots whose patterns are
+    /// enum variants, then branch to `cont`. Wildcards bind nothing; plain
+    /// names bind via `bind_pattern_value`. A nested slot whose box pointer is
+    /// null (a `A | B` alternative where B matched without that payload) skips
+    /// its subtree instead of dereferencing — reading the left-over name then
+    /// yields garbage, matching how flat alternatives bind on mismatch.
+    fn bind_enum_alt_binds(
+        &mut self,
+        sv: StructValue<'ctx>,
+        enum_name: &str,
+        variant: &str,
+        binds: &[&Expr],
+        cont: BasicBlock<'ctx>,
+    ) -> Result<(), String> {
+        let fields = self.enum_fields(enum_name, variant)?;
+        if binds.is_empty() {
+            self.builder
+                .build_unconditional_branch(cont)
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let i64t = self.ctx.i64_type();
+        // Entry block per element; element 0 emits into the caller's current
+        // position, later elements each get their own block (so a split slot's
+        // dive/skip paths can converge into the following element). Each
+        // element ends by branching to the next element's entry (or `cont`).
+        let mut entries: Vec<BasicBlock<'ctx>> = Vec::new();
+        for _ in binds.iter().skip(1) {
+            entries.push(self.append_block("enum.bind"));
+        }
+        for (i, b) in binds.iter().enumerate() {
+            let next_entry = match entries.get(i) {
+                Some(e) => *e,
+                None => cont,
+            };
+            let entry = if i == 0 {
+                self.cur_block.unwrap().clone()
+            } else {
+                entries[i - 1]
+            };
+            self.move_to(entry);
+            match Self::enum_pattern(*b, &self.enums) {
+                Some(np) => {
+                    let fits = match fields.get(i) {
+                        Some(RType::Named(inn)) => inn == &np.0,
+                        _ => false,
+                    };
+                    if !fits {
+                        self.builder
+                            .build_unconditional_branch(next_entry)
+                            .map_err(|e| e.to_string())?;
+                        continue;
+                    }
+                    let raw = self
+                        .builder
+                        .build_extract_value(sv, (i + 1) as u32, "enum.pay")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let zero = i64t.const_zero();
+                    let isnull = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, raw, zero, "nbox.null")
+                        .map_err(|e| e.to_string())?;
+                    let dive = self.append_block("enum.dive");
+                    let skip = self.append_block("enum.skip");
+                    self.builder
+                        .build_conditional_branch(isnull, skip, dive)
+                        .map_err(|e| e.to_string())?;
+                    self.move_to(dive);
+                    let p = self
+                        .builder
+                        .build_int_to_ptr(raw, ptr, "nboxp")
+                        .map_err(|e| e.to_string())?;
+                    let ity = self.basic_ty(&RType::Named(np.0.clone()))?;
+                    let inner_sv = self
+                        .builder
+                        .build_load(ity, p, "enum.inner")
+                        .map_err(|e| e.to_string())?
+                        .into_struct_value();
+                    self.bind_enum_alt_binds(inner_sv, &np.0, &np.1, &np.2, next_entry)?;
+                    self.move_to(skip);
+                    self.builder
+                        .build_unconditional_branch(next_entry)
+                        .map_err(|e| e.to_string())?;
+                }
+                None => match b {
+                    Expr::Ident(name) if name != "_" => {
+                        let raw = self
+                            .builder
+                            .build_extract_value(sv, (i + 1) as u32, "enum.pay")
+                            .map_err(|e| e.to_string())?;
+                        let ft = fields.get(i).cloned().unwrap_or(RType::Any);
+                        self.bind_pattern_value(name, raw, &ft)?;
+                        self.builder
+                            .build_unconditional_branch(next_entry)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    _ => {
+                        self.builder
+                            .build_unconditional_branch(next_entry)
+                            .map_err(|e| e.to_string())?;
+                    }
+                },
+            }
+        }
+        Ok(())
     }
 
 /// L7: evaluate an arm's `if <guard>` to an i1 (after its pattern has

@@ -436,6 +436,33 @@ fn option_match_patterns_parse() {
 }
 
 #[test]
+fn nested_enum_match_patterns_parse() {
+    // L7 nested: payload args of an enum pattern parse as patterns, so a
+    // nested `Kind::Pair(Kind::Int(m))` and a `_` wildcard payload both parse.
+    let program = parse_source(
+        "impl S { fn f(mut self, k: Kind) -> Int { \
+         match k { Kind::Pair(Kind::Int(m)) => { return m } \
+                   Kind::Pair(_) => { return 0 } \
+                   Kind::Int(n) => { return n } \
+                   Kind::Nil => { return 0 } } } }\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let crate::ast::Stmt::Match(m) = &im.methods[0].body[0] else { panic!("match") };
+    assert_eq!(m.arms.len(), 4);
+    let crate::ast::Expr::Call(callee0, args0) = &m.arms[0].pattern else {
+        panic!("nested payload must parse as a Call");
+    };
+    assert!(matches!(callee0.as_ref(), crate::ast::Expr::Ident(p) if p == "Kind::Pair"));
+    assert!(matches!(&args0[0],
+        crate::ast::Expr::Call(c, a) if matches!(c.as_ref(), crate::ast::Expr::Ident(p) if p == "Kind::Int")
+            && matches!(a.as_slice(), [crate::ast::Expr::Ident(n)] if n == "m")));
+    let crate::ast::Expr::Call(_, args1) = &m.arms[1].pattern else {
+        panic!("wildcard payload must parse as a Call");
+    };
+    assert!(matches!(&args1[0], crate::ast::Expr::Ident(n) if n == "_"));
+}
+
+#[test]
 fn lambda_literals_parse() {
     let program = parse_source(
         "impl S { fn f(mut self, xs: List[Int]) -> Int { \

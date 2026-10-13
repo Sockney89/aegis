@@ -1,0 +1,22 @@
+// L7 nested: exhaustiveness extends one level — breaking a payload into
+// nested variants requires covering all of them. This match covers only the
+// Int inner variant for Pair, so Pair and Nil inside that payload are missing:
+// "non-exhaustive match on 'Kind': missing Pair, Nil inside Pair::Kind".
+
+enum Kind {
+    Int(Int),
+    Pair(Kind),
+    Nil,
+}
+
+struct S { }
+
+impl S {
+    fn f(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Int(n)) => { return n }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+}

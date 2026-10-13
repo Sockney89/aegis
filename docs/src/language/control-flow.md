@@ -191,6 +191,29 @@ match k {
 }
 ```
 
+### Nested enum patterns (L7)
+
+A variant payload that is itself an enum can be matched directly — the inner
+payload binds through the two discriminants:
+
+```aegis
+match k {
+    Kind::Pair(Kind::Int(m)) => { return m }        // inner payload binds m
+    Kind::Pair(Kind::Nil) => { return 0 }           // nested unit variant
+    Kind::Pair(_) => { return 1 }                   // `_` wildcard payload
+    Kind::Int(n) => { return n }
+    Kind::Nil => { return -1 }
+}
+```
+
+A plain-name payload bind (`Kind::Pair(inner)`) still binds the whole inner
+enum, which can then be matched separately. Guards can reference nested payload
+names (`Kind::Pair(Kind::Int(m)) if m > 10 =>`). Exhaustiveness extends one
+level: when a payload is broken out into nested variants, all of its variants
+must be covered too — `Kind::Pair(Kind::Int(n))` alone reports
+`non-exhaustive match on 'Kind': missing Pair, Nil inside Pair::Kind`. A `_` or
+plain-name payload bind counts as a catch-all for the inner enum.
+
 ## Errors as values
 
 Functions signal failure by returning `Result[T, Error]` (or `Option`). A

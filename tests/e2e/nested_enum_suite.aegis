@@ -1,0 +1,78 @@
+// L7 nested enum patterns: a variant payload that is itself an enum can be
+// matched directly — `Outer::A(Inner::B(x))` — binding the inner payload.
+// `_` in a payload slot is a wildcard (`Kind::Pair(_)`), a plain name binds
+// the whole inner enum, a nested unit pattern (`Kind::Pair(Kind::Nil)`)
+// matches without binding, and guards can reference nested payload names.
+// Exhaustiveness extends one level: when a payload is broken out into nested
+// variants, they must all be covered. Self-checked: "nested enum suite OK".
+
+enum Kind {
+    Int(Int),
+    Pair(Kind),
+    Nil,
+}
+
+struct Suite {
+    mut failures: Int,
+}
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("FAILED")
+        }
+        return
+    }
+
+    fn total(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Int(m)) => { return 200 + m }
+            Kind::Pair(Kind::Nil) => { return 300 }
+            Kind::Pair(_) => { return 400 }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+
+    fn guarded(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(Kind::Int(m)) if m > 10 => { return 800 + m }
+            Kind::Pair(Kind::Int(m)) => { return 900 + m }
+            Kind::Pair(_) => { return 1000 }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+
+    fn bound(self, k: Kind) -> Int {
+        match k {
+            Kind::Pair(inner) => {
+                match inner {
+                    Kind::Int(v) => { return v }
+                    _ => { return 0 }
+                }
+            }
+            Kind::Int(n) => { return n }
+            Kind::Nil => { return -1 }
+        }
+    }
+
+    fn run(self) -> Int {
+        self.expect(self.total(Kind::Pair(Kind::Int(42))) == 242)
+        self.expect(self.total(Kind::Pair(Kind::Nil)) == 300)
+        self.expect(self.total(Kind::Pair(Kind::Pair(Kind::Int(7)))) == 400)
+        self.expect(self.total(Kind::Int(5)) == 5)
+        self.expect(self.total(Kind::Nil) == -1)
+
+        self.expect(self.guarded(Kind::Pair(Kind::Int(50))) == 850)
+        self.expect(self.guarded(Kind::Pair(Kind::Int(4))) == 904)
+        self.expect(self.guarded(Kind::Pair(Kind::Pair(Kind::Int(1)))) == 1000)
+
+        self.expect(self.bound(Kind::Pair(Kind::Int(9))) == 9)
+        self.expect(self.bound(Kind::Pair(Kind::Pair(Kind::Int(3)))) == 0)
+        self.expect(self.bound(Kind::Int(2)) == 2)
+
+        println("nested enum suite OK")
+        return 0
+    }
+}

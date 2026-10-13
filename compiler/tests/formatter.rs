@@ -116,6 +116,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/jsonbad.aegis", false),
         ("tests/e2e/sqlite_suite.aegis", true),
         ("tests/e2e/pattern_depth_suite.aegis", true),
+        ("tests/e2e/nested_enum_suite.aegis", true),
         ("tests/e2e/stategate_suite.aegis", true),
         ("tests/e2e/width_suite.aegis", true),
         ("tests/e2e/bitwise_suite.aegis", true),

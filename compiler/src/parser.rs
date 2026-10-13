@@ -6,6 +6,7 @@ pub struct Parser {
     pos: usize,
     module_name: Option<String>,
     suppress_struct_init: bool,
+    in_pattern: bool,
     nodes: NodeIdGen,
 }
 
@@ -18,7 +19,7 @@ pub struct ParseError {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0, module_name: None, suppress_struct_init: false, nodes: NodeIdGen::new() }
+        Self { tokens, pos: 0, module_name: None, suppress_struct_init: false, in_pattern: false, nodes: NodeIdGen::new() }
     }
 
     fn peek(&self) -> &Token {
@@ -1141,7 +1142,14 @@ impl Parser {
             self.advance();
             return Ok(Expr::Ident("_".to_string()));
         }
+        // L7 nested: inside a pattern a `Variant(...)` payload parses its
+        // arguments as patterns too, so `Outer::A(Inner::B(x))` and a `_`
+        // wildcard payload (`Kind::Pair(_)`) are legal. The flag is only live
+        // while a pattern's own call arguments are being parsed — see the
+        // LParen branch of the postfix chain.
+        self.in_pattern = true;
         let mut pat = self.parse_bxor()?;
+        self.in_pattern = false;
         if self.advance_if(&TokenKind::DotDot) {
             let upper = self.parse_expr()?;
             pat = Expr::Range(Box::new(pat), Box::new(upper));
@@ -1566,12 +1574,24 @@ impl Parser {
                 }
                 TokenKind::LParen => {
                     self.advance();
+                    // L7 nested: when this call is a match pattern, its args
+                    // are patterns too — nested variant payloads and `_`
+                    // wildcards. Force the flag for the whole arg list and
+                    // restore afterwards, so a nested pattern's own exit does
+                    // not leak into later args (`Kind::F(Kind::Int(m), xs)`).
+                    let prev_pattern = self.in_pattern;
                     let mut args = Vec::new();
                     while !self.check(&TokenKind::RParen) {
-                        args.push(self.parse_expr()?);
+                        if prev_pattern {
+                            self.in_pattern = true;
+                            args.push(self.parse_pattern()?);
+                        } else {
+                            args.push(self.parse_expr()?);
+                        }
                         self.advance_if(&TokenKind::Comma);
                     }
                     self.expect(&TokenKind::RParen)?;
+                    self.in_pattern = prev_pattern;
                     expr = Expr::Call(Box::new(expr), args);
                 }
                 TokenKind::LBracket => {
