@@ -39,12 +39,23 @@ handled yet (AF_INET only).
   mutable/ownership simple (handles closed after close).
 
 - `stdlib/http.aegis` — minimal HTTP/1.1 server: `Request { method: Str, path:
-  Str, headers: List[(Str,Str)], body: Str }`, `Response { status: Int, headers:
-  List[(Str,Str)], body: Str }`, `Server { routes: List[Route], ... }` or just
+  Str, headers: Map[Str,Str], body: Str }`, `Response { status: Int, headers:
+  Map[Str,Str], body: Str }`, `Server { routes: List[Route], ... }` or just
   closures; `route(method, path, handler)`;
   `serve(host, port, handler_or_server)` blocking loop (accept, read request
   line + headers, read body if Content-Length, dispatch, write response, close
   conn; handle 1 request in smoke mode if desired). Keep small and testable.
+
+> **Status (http headers):** `Request`/`Response` now carry
+> `headers: Map[Str, Str]`. `respond_json` sets a JSON content-type,
+> `with_header` adds one header, `response_text` emits the custom lines then a
+> default `text/plain` Content-Type only when unset, forcing Content-Length +
+> Connection last; request headers parse into `Request.headers` (case
+> preserved, last duplicate wins). Stored as a `Map` rather than the
+> `List[(Str,Str)]` sketched above because pairs are loop-only views (L8b),
+> not first-class values - so a `Map` (hash iteration order) is the v1 shape,
+> and multi-value headers (e.g. two `Set-Cookie`) wait until pairs are
+> first-class.
 
 ## 3) Interop (Rust libs)
 

@@ -17,6 +17,13 @@ impl Router {
             if req.path == "/hello" {
                 return http.respond_ok("hello")
             }
+            if req.path == "/json" {
+                let base = http.respond_json("null")
+                return http.with_header(base, "X-Custom", "abc")
+            }
+            if req.path == "/flag" {
+                return http.respond_ok(req.headers.get_or("X-Flag", "none"))
+            }
             return http.respond_404()
         }
         if req.method == "POST" {
@@ -97,6 +104,7 @@ impl Suite {
         let pieces = resp.split("\r\n\r\n")
         self.expect(pieces.length() == 2)
         self.expect(self.has(resp, "HTTP/1.1 200 OK"))
+        self.expect(self.has(resp, "Content-Type: text/plain; charset=utf-8"))
         self.expect(self.has(resp, "Content-Length: 5"))
         self.expect(pieces[1] == "hello")
 
@@ -170,6 +178,53 @@ impl Suite {
         self.expect(pieces4.length() == 2)
         self.expect(self.has(resp4, "HTTP/1.1 200 OK"))
         self.expect(pieces4[1] == big)
+
+        // Custom response headers + JSON content-type: /json sets application/json
+        // via respond_json and adds X-Custom, so the default text/plain must be
+        // silenced and the custom line must appear verbatim.
+        let l5 = net.listen("127.0.0.1", 0)
+        let port5 = net.port(l5)
+        let client5 = net.connect("127.0.0.1", port5)
+        net.send(client5, "GET /json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        let rc5 = http.serve_on(net, l5, self.handler())
+        self.expect(rc5 == 0)
+        let mut resp5 = ""
+        loop {
+            let chunk = net.recv(client5, 4096)
+            if chunk == "" {
+                break
+            }
+            resp5 = resp5 + chunk
+        }
+        net.close_conn(client5)
+        let pieces5 = resp5.split("\r\n\r\n")
+        self.expect(pieces5.length() == 2)
+        self.expect(self.has(resp5, "HTTP/1.1 200 OK"))
+        self.expect(self.has(resp5, "Content-Type: application/json; charset=utf-8"))
+        self.expect(self.has(resp5, "X-Custom: abc"))
+        self.expect(!self.has(resp5, "Content-Type: text/plain"))
+        self.expect(pieces5[1] == "null")
+
+        // Request headers parse into Request.headers (case-sensitive map lookup).
+        let l6 = net.listen("127.0.0.1", 0)
+        let port6 = net.port(l6)
+        let client6 = net.connect("127.0.0.1", port6)
+        net.send(client6, "GET /flag HTTP/1.1\r\nHost: localhost\r\nX-Flag: on\r\n\r\n")
+        let rc6 = http.serve_on(net, l6, self.handler())
+        self.expect(rc6 == 0)
+        let mut resp6 = ""
+        loop {
+            let chunk = net.recv(client6, 4096)
+            if chunk == "" {
+                break
+            }
+            resp6 = resp6 + chunk
+        }
+        net.close_conn(client6)
+        let pieces6 = resp6.split("\r\n\r\n")
+        self.expect(pieces6.length() == 2)
+        self.expect(self.has(resp6, "HTTP/1.1 200 OK"))
+        self.expect(pieces6[1] == "on")
 
         println("http smoke OK")
         return 0

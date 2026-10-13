@@ -80,7 +80,7 @@ aegis://llms-full.txt. List resources to see the exact URIs.
 - [docs/src/stdlib/io.md](docs/src/stdlib/io.md): File IO & stdin builtins: read_file/write_file/file_exists/read_line
 - [docs/src/stdlib/time-rand.md](docs/src/stdlib/time-rand.md): Time & randomness builtins: now_ms and a seeded PRNG
 - [docs/src/stdlib/net.md](docs/src/stdlib/net.md): Blocking TCP over the runtime socket helpers: init/listen/accept/connect/recv/send, hostname DNS resolution
-- [docs/src/stdlib/http.md](docs/src/stdlib/http.md): Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing
+- [docs/src/stdlib/http.md](docs/src/stdlib/http.md): Minimal HTTP/1.1 server: custom response headers + JSON content-type, serve_on + serve accept loop, plain-code routing
 
 ## Using Aegis
 - [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests

@@ -8,25 +8,41 @@
 // dropped. No threading: one connection is handled to completion before the
 // next accept.
 //
+// Responses carry custom headers: `with_header` / `respond_json` build them,
+// `response_text` emits custom lines then the default `text/plain`
+// Content-Type only when none was set, and Content-Length + Connection are
+// always computed last. Request headers parse into `Request.headers` (names
+// keep their case, last duplicate wins, map lookups are case-sensitive).
+//
 // Only compiler builtins are used here (split/slice/join/length), so this
 // module compiles without splicing mathstr.aegis in front of it.
 
-struct Request { method: Str, path: Str, body: Str }
-struct Response { status: Int, body: Str }
+struct Request { method: Str, path: Str, headers: Map[Str, Str], body: Str }
+struct Response { status: Int, headers: Map[Str, Str], body: Str }
 
 struct Http {}
 
 impl Http {
     fn respond_ok(self, body: Str) -> Response {
-        return Response { status: 200, body: body }
+        return Response { status: 200, headers: {}, body: body }
     }
 
     fn respond_404(self) -> Response {
-        return Response { status: 404, body: "not found" }
+        return Response { status: 404, headers: {}, body: "not found" }
     }
 
     fn respond_400(self) -> Response {
-        return Response { status: 400, body: "bad request" }
+        return Response { status: 400, headers: {}, body: "bad request" }
+    }
+
+    fn with_header(self, r: Response, name: Str, value: Str) -> Response {
+        let mut headers = r.headers
+        headers.insert(name, value)
+        return Response { status: r.status, headers: headers, body: r.body }
+    }
+
+    fn respond_json(self, body: Str) -> Response {
+        return self.with_header(self.respond_ok(body), "Content-Type", "application/json; charset=utf-8")
     }
 
     fn digit_of(self, c: Str) -> Int {
@@ -156,28 +172,46 @@ impl Http {
         return buf
     }
 
+    // Header lines after the request line -> Map. Duplicate names collapse
+    // (last wins) and names keep their case; lookups are case-sensitive.
+    fn parse_headers(self, lines: List[Str]) -> Map[Str, Str] {
+        let mut m: Map[Str, Str] = {}
+        loop i in 0..lines.length() {
+            let line = lines[i]
+            let kv = line.split(":")
+            if kv.length() >= 2 {
+                let rest = kv.slice(1, kv.length())
+                let value = rest.join(":").trim()
+                m.insert(kv[0].trim(), value)
+            }
+        }
+        return m
+    }
+
     // Head + body split on the first blank line. A malformed request yields a
     // Request whose method is "" (check with `is_valid`) - v1 cannot carry a
     // struct inside Option[...] across a return, so the empty sentinel is the
     // error channel rather than `none`.
     fn parse_request(self, raw: Str) -> Request {
-        let bad = Request { method: "", path: "", body: "" }
+        let bad = Request { method: "", path: "", headers: {}, body: "" }
         let parts = raw.split("\r\n\r\n")
         if parts.length() < 2 {
             return bad
         }
-        let head_lines = parts[0].split("\r\n")
-        if head_lines.length() == 0 {
+        let lines = parts[0].split("\r\n")
+        if lines.length() == 0 {
             return bad
         }
-        let head = head_lines[0]
+        let head = lines[0]
         let fields = head.split(" ")
         if fields.length() < 2 {
             return bad
         }
+        let rest = lines.slice(1, lines.length())
+        let headers = self.parse_headers(rest)
         let tail = parts.slice(1, parts.length())
         let body = tail.join("\r\n\r\n")
-        return Request { method: fields[0], path: fields[1], body: body }
+        return Request { method: fields[0], path: fields[1], headers: headers, body: body }
     }
 
     fn is_valid(self, req: Request) -> Bool {
@@ -200,7 +234,19 @@ impl Http {
     fn response_text(self, r: Response) -> Str {
         let phrase = self.status_phrase(r.status)
         let n = r.body.length()
-        return "HTTP/1.1 {r.status} {phrase}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{r.body}"
+        let mut head = "HTTP/1.1 {r.status} {phrase}\r\n"
+        let mut has_ct = false
+        loop (k, v) in r.headers {
+            if self.ci_eq(k, "content-type") {
+                has_ct = true
+            }
+            head = head + k + ": " + v + "\r\n"
+        }
+        if !has_ct {
+            head = head + "Content-Type: text/plain; charset=utf-8\r\n"
+        }
+        head = head + "Content-Length: {n}\r\nConnection: close\r\n\r\n{r.body}"
+        return head
     }
 
     // Answer exactly one connection on a listener the caller already bound,
