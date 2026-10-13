@@ -65,8 +65,10 @@ verification (`--verify`).
 ## I-track - Interop & Foreign Code (traction priority)
 
 First-class C interop so Aegis reaches real libraries (SQLite as the proving
-ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
-`extern "C"` crosses Int/Float/Bool/String only and links via a two-stage recipe.
+ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. `extern "C"` now spans
+the C scalar widths, `Handle`, `Str`/`char*`, out-params, callbacks, `extern
+struct`, and struct returns by value, and a single `--emit-exe` command links
+sources with C/objects/archives.
 
 - **I1** sized integer widths (pulls L9 forward).
 - **I2** opaque `Handle` type (`sqlite3*`, `FILE*`) — done: `Handle[Tag]` is one
@@ -86,13 +88,16 @@ ground) and, via C ABI, the Rust/Zig/C++/Go ecosystems. Shallow today: L4c
 - **I6** struct ABI (`#[repr(C)]` equivalent) for system headers — done:
   `extern struct Name { f: T, ... }` declares a C-layout struct (C scalars /
   `Handle[T]` / nested extern structs only) that crosses the extern boundary by
-  value as a param and by pointer through `out name: T`; C-struct returns by
-  value are deferred.
+  value as a param, by pointer through `out name: T`, and by value as a return
+  (I9).
 - **I7** single-command FFI linking — done: `--emit-exe` mixes `.aegis` sources with
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).
 - **I8** Aegis as a callable C library — done: `export fn` entry points over scalar
   params, `--emit-lib` (static `.lib`/`.a`) and `--emit-dylib` (`.dll` + import lib on
   Windows, `.so` on Linux, with `runtime.c` linked in).
+- **I9** C-struct returns by value — done: an `extern "C"` fn may return an `extern
+  struct` (registers when it fits, else the hidden struct-return pointer), closing the
+  I6 deferral; a non-extern Aegis struct return is still rejected.
 - Gate: **SQLite milestone** — open a DB, create a table, insert and read rows back
   from Aegis in one command with no hand-written C.
 

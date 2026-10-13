@@ -34,19 +34,20 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** numeric widths beyond i64/f64;
+**Not yet:** C unions, `char**` callback payloads, and passing C structs *into*
+`export fn` (see the I-track for the open interop work);
 Closures, traits, generics, module visibility, multi-line literals, format
 specifiers, `**`, Result-returning `main`, user sum types (enums) with exhaustive
-`match` and pattern depth (guards, ranges, `|` alternatives, nested enum payloads)
-are **done** (see L3/L4/L6/L7);
+`match` and pattern depth (guards, ranges, `|` alternatives, nested enum payloads),
+and sized numeric widths (`i8`..`u64`/`f32`)
+are **done** (see L3/L4/L6/L7/L9);
 concurrency beyond the single cooperative event queue remains a non-goal for now.
-**Interop is deliberately shallow today:** L4c extern calls cross with Int/Float/
-Bool/String/List and link only via a two-stage `--emit-obj` + clang recipe — no
-opaque handles, out-params, C-string marshaling, callbacks, or struct ABI. That
-gap is the **I-track** (first-class C interop, SQLite as the proving ground) —
-see above. Opaque handles (I2), out-params (I3), C-string marshaling (I4),
-function-pointer callbacks (I5), and the C struct ABI (I6) have landed; the
-rest is open.
+**Interop (the I-track, SQLite as the proving ground) has landed through I9:**
+`extern "C"` spans the C scalar widths plus `Handle`, `Str`/`char*`, out-params,
+function-pointer callbacks, and the C struct ABI (by-value params, `out` pointers,
+and by-value returns), linking in one `--emit-exe` command, with `export fn`
+libraries (`--emit-lib`/`--emit-dylib`) for the reverse direction. Still open:
+C unions, `char**` callback payloads, and passing C structs *into* `export fn`.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules and a growing Aegis stdlib, built and
@@ -195,17 +196,18 @@ exercised by an e2e fixture linked against a real external library.
       param (win64 passes aggregates >8B by reference so it becomes a `ptr`,
       SysV passes up-to-16B aggregates by value) and by pointer through
       `out name: T` (a `Point*`/`struct stat*` slot the C callee writes; the
-      fresh I3 slot is read back). C-struct returns by value are rejected v1
-      (use an `out` param), non-extern structs may not nest inside them, and the
-      struct must precede its first use. Pointer fields from real headers work
-      through `Handle`/`null` (e.g. `struct _Node*`), and u32-fields on win64 use
+      fresh I3 slot is read back). C-struct returns by value landed in I9;
+      non-extern structs may not nest inside them, and the struct must precede
+      its first use. Pointer fields from real headers work through
+      `Handle`/`null` (e.g. `struct _Node*`), and u32-fields on win64 use
       `unsigned`/`uint32_t` host-side. 5 semantic unit tests + 1 codegen IR
       snapshot test (win64 `ptr`/SysV `{ i64, i64 }` split), `struct_abi.aegis`
       + `struct_host.c` (by-value pairs, nested Box, field writes, out-Point,
       Handle-chain `Node`, `struct stat`-shaped out-Stats), `structbad/-2/-3/-4`
-      negatives, both e2e gates, and a clean formatter sample. Still open:
-      C-struct returns by value (sret/register ABI), C unions, `char**` callback
-      payloads, and passing C structs *into* `export fn` (embedding host side).
+      negatives, both e2e gates, and a clean formatter sample. C-struct returns
+      by value (sret/register ABI) landed in I9. Still open: C unions, `char**`
+      callback payloads, and passing C structs *into* `export fn` (embedding host
+      side).
 - [x] **I7 - Single-command FFI linking (promotes S9).** `--emit-exe` accepts
       `.aegis` sources *together with* object/archive/C inputs and library flags
       (`-l sqlite3`, `-L <dir>`, vendored `sqlite3.c`, `AEGIS_LIBRARY_PATH`); one
@@ -239,6 +241,26 @@ exercised by an e2e fixture linked against a real external library.
       dylib + import-lib host call-through) + e2e `export_lib` (static and
       dylib hosts printing `export lib OK`) and `exportbad` fixtures in both
       gates. Wire schema bumped to 2 for the new `ExportFn` item variant.
+- [x] **I9 - C-struct returns by value.** An `extern "C"` fn may return an
+      `extern struct` by value (closing the I6 deferral), so C functions shaped
+      `struct Point make(void)` are callable directly instead of via `out`.
+      — DONE: the return type may be a C-layout `extern struct`; a non-extern
+      Aegis struct return is still rejected (compiler-defined layout) with
+      `... may return only a C-layout extern struct by value, got 'T'; use an
+      'out T' param`. The front-end materializes the aggregate ABI explicitly:
+      the callee's hidden struct-return pointer is emulated by allocating a slot
+      in the caller's entry block and passing its address as the first argument
+      (win64 sret iff the struct is >8B, SysV iff >16B — mirroring the by-value
+      param rule), while smaller aggregates return in registers and are bound
+      directly; either way the result binds like any struct local and flows back
+      into by-value params. Gates: `accepts_c_struct_return_by_value` +
+      `rejects_non_c_struct_return_by_value` (2 semantic unit tests),
+      `struct_abi.aegis`/`struct_host.c` extended with `pnt_make`/`box_make`/
+      `stats_make` (register- and sret-sized returns), the repurposed
+      `structbad2.aegis` negative (non-C struct return), the extern-struct IR
+      snapshot extended with the register vs hidden-pointer return declarations,
+      both e2e gates, and probes covering 8B/16B/24B/32B integer- and
+      float-field aggregates.
 - [x] Gate: **SQLite milestone** — open a DB, create a table, insert rows, and read
       them back, all from Aegis with a single `--emit-exe` command and no
       hand-written C. Landed via `tests/e2e/sqlite_suite.aegis` +

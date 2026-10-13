@@ -304,7 +304,9 @@ fn codegen_snapshots_extern_struct_abi() {
     // win64 (COFF) clang passes aggregates >8 bytes by reference, so the
     // candidate is a `ptr`; on SysV up-to-16-byte aggregates pass by value and
     // the IR shows `{ i64, i64 }`. `out name: T` is a `ptr` on both, written
-    // by the C callee.
+    // by the C callee. I9 adds struct returns: a small aggregate returns in
+    // registers, a large one through a hidden struct-return pointer passed as
+    // the first arg (declared `{}`-returning, like the existing void case).
     let src = "extern struct Point { x: Int, y: Int }\n\
                extern struct Box { origin: Point, w: Int, h: Int }\n\
                extern struct Node { data: Int, next: Handle[Node] }\n\
@@ -312,6 +314,8 @@ fn codegen_snapshots_extern_struct_abi() {
                extern \"C\" fn box_area(b: Box) -> Int\n\
                extern \"C\" fn pnt_mul(out p: Point, k: Int) -> Empty\n\
                extern \"C\" fn node_scale(n: Node, k: Int) -> Int\n\
+               extern \"C\" fn pnt_make(x: Int, y: Int) -> Point\n\
+               extern \"C\" fn box_make(origin: Point, w: Int, h: Int) -> Box\n\
                struct Suite { }\n\
                impl Suite {\n\
                  fn run(self) -> Int {\n\
@@ -324,7 +328,9 @@ fn codegen_snapshots_extern_struct_abi() {
                    let n = Node { data: 5, next: null }\n\
                    let nn = Node { data: 9, next: null }\n\
                    let bx = Box { origin: Point { x: 1, y: 2 }, w: 10, h: 20 }\n\
-                   return s + p.x + p.y + box_area(bx) + node_scale(n, 2) + node_scale(nn, 3)\n\
+                   let m = pnt_make(30, 4)\n\
+                   let mb = box_make(m, 3, 4)\n\
+                   return s + p.x + p.y + box_area(bx) + node_scale(n, 2) + node_scale(nn, 3) + m.x + mb.w\n\
                  }\n\
                }\n";
     let dir = temp_dir();
@@ -370,6 +376,22 @@ fn codegen_snapshots_extern_struct_abi() {
         "out param must stay a pointer:\n{}",
         text
     );
+    // I9: pnt_make (16B) returns in registers on SysV (<=16) but via the hidden
+    // struct-return pointer on win64 (>8).
+    let pnt_make_decl = if byref {
+        "declare {} @pnt_make(ptr, i64, i64)"
+    } else {
+        "declare { i64, i64 } @pnt_make(i64, i64)"
+    };
+    assert!(text.contains(pnt_make_decl), "pnt_make return ABI mismatch:\n{}", text);
+    // I9: box_make (32B) exceeds both thresholds, so it always uses the hidden
+    // struct-return pointer (first arg), with `origin` by-ref on win64.
+    let box_make_decl = if byref {
+        "declare {} @box_make(ptr, ptr, i64, i64)"
+    } else {
+        "declare {} @box_make(ptr, { i64, i64 }, i64, i64)"
+    };
+    assert!(text.contains(box_make_decl), "box_make return ABI mismatch:\n{}", text);
     let bytes = std::fs::read(&out).expect("read object");
     assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
 }

@@ -132,13 +132,14 @@ during a later call), and the captures it closes over are still live. Per-call
 sites create fresh thunk+closure pairs, so a callback registered in a loop
 captures per-iteration state correctly.
 
-## C-layout extern structs (I6)
+## C-layout extern structs (I6/I9)
 
 `extern struct Name { f: T, ... }` is a `repr(C)`-equivalent: the C compiler
 owns layout, Aegis never reorders or pads fields. Semantic analysis computes a
 `c_size`/`c_align` per struct from the field set (scalars, `Handle[Tag]`, nested
 extern structs) and rejects anything C cannot represent as raw data — owned
-containers, Aegis structs, `mut`/`pub` fields, and struct *returns* by value.
+containers, Aegis structs, and `mut`/`pub` fields. A C-layout struct may be
+returned by value (I9); a non-extern Aegis struct return is rejected.
 
 Codegen declares each extern fn's struct params behind the host C ABI
 (`codegen::is_c_struct`):
@@ -155,7 +156,17 @@ Codegen declares each extern fn's struct params behind the host C ABI
   the fresh slot (I3), the C callee writes through it, and field reads pull from
   the backing store. `nil`/`null` `Handle[Tag]` fields ride as `i64 0`.
 
-The IR snapshot asserts the split literally (`declare i64 @pnt_sum(ptr, ptr)`
-win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links `struct_host.c`
-so a clang-compiled host and the Aegis side agree on the same structs (`struct
-stat`-shaped `Stats`, handle-chain `Node`, nested `Box`).
+Struct **returns** by value (I9) mirror the param rules. When the aggregate does
+not fit the target's register-return rule (**>8 bytes on Windows x64**, **>16 on
+SysV**) the C callee returns through the hidden struct-return pointer, which the
+front-end reproduces explicitly: the extern fn is declared `void` with a leading
+`ptr` param, and the callsite allocates a slot in its entry block, passes the
+slot's address as the first argument, and loads the aggregate back out. Smaller
+aggregates return in registers and are bound directly; either way the result is
+an ordinary struct value.
+
+The IR snapshot asserts the param split literally (`declare i64 @pnt_sum(ptr,
+ptr)` win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links
+`struct_host.c` so a clang-compiled host and the Aegis side agree on the same
+structs (`struct stat`-shaped `Stats`, handle-chain `Node`, nested `Box`,
+register- and sret-sized returns via `pnt_make`/`box_make`/`stats_make`).

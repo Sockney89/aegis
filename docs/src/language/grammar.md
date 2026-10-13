@@ -363,11 +363,11 @@ extern struct Stats { size: Int, mode: u32, mtime: Int }
 Fields admit the C scalars (`Int`, `Float`, `Bool`, `i8..u64`, `f32`),
 `Handle[T]` (raw pointers from the header, `null` for C `NULL`), and nested
 extern structs; owned containers, non-extern structs, and `mut`/`pub` on fields
-are compile errors. An extern struct passes **by value** as a param and **by
-pointer** through `out name: T` (needed for the `struct stat*` shape); returning
-one by value is rejected v1. See
-[types: C-layout extern structs](../language/types.md#c-layout-extern-structs-i6)
-and [abi: C-layout extern structs](../internals/abi.md#c-layout-extern-structs-i6).
+are compile errors. An extern struct passes **by value** as a param, **by
+pointer** through `out name: T` (needed for the `struct stat*` shape), and may be
+returned **by value** (I9; a non-extern struct return is still rejected). See
+[types: C-layout extern structs](../language/types.md#c-layout-extern-structs-i6i9)
+and [abi: C-layout extern structs](../internals/abi.md#c-layout-extern-structs-i6i9).
 
 An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
 argument must be a closure literal whose signature matches exactly:

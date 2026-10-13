@@ -22,3 +22,25 @@ long long file_info(const char *path, stats_s *st) {
     st->mtime = 1699999999;
     return 0;
 }
+
+/* I9: structs returned by value (aggregate ABI). */
+pnt_s pnt_make(long long x, long long y) {
+    pnt_s p;
+    p.x = x;
+    p.y = y;
+    return p;
+}
+box_s box_make(pnt_s origin, long long w, long long h) {
+    box_s b;
+    b.origin = origin;
+    b.w = w;
+    b.h = h;
+    return b;
+}
+stats_s stats_make(void) {
+    stats_s st;
+    st.size = 2048;
+    st.mode = 0644;
+    st.mtime = 1700000000;
+    return st;
+}

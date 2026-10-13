@@ -700,15 +700,20 @@ impl Analyzer {
             })
             .collect();
         let ret_ty = e.ret_ty.as_ref().map(|t| RType::from_ast(t, &RType::Any));
-        // I6: returning a C struct by value is deferred (sret/register ABI);
-        // the established shape is an `out name: CStruct` param instead.
+        // I9: a C-layout extern struct may return by value — the aggregate ABI
+        // (returned in registers when the platform's classification fits, else
+        // through a hidden struct-return pointer the callee fills). Non-C Aegis
+        // structs stay `out`-typed because their layout is compiler-defined,
+        // not C's.
         if let Some(RType::Named(n)) = &ret_ty {
-            if self.structs.get(n).map(|s| s.repr_c).unwrap_or(false) {
+            if self.structs.contains_key(n)
+                && !self.structs.get(n).map(|s| s.repr_c).unwrap_or(false)
+            {
                 self.err(
                     "type",
                     format!(
-                        "extern fn '{}' may not return a C struct by value yet; declare an 'out {}' param instead",
-                        e.name, n
+                        "extern fn '{}' may return only a C-layout extern struct by value, got '{}'; use an 'out {}' param",
+                        e.name, n, n
                     ),
                     e.line,
                     e.col,

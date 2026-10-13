@@ -585,6 +585,24 @@ block_terminated: false,
         self.analyzer.structs().get(name).map(|s| s.repr_c).unwrap_or(false)
     }
 
+    /// I9: whether a C-layout struct returned by value uses the platform's
+    /// hidden struct-return pointer instead of registers. Win64 MS returns
+    /// only <=8-byte aggregates in RAX (everything larger goes through a
+    /// hidden pointer in rcx); SysV returns <=16-byte aggregates in registers
+    /// (RAX/RDX or XMM0/1) and routes larger ones through memory.
+    fn c_struct_return_sret(&self, name: &str) -> bool {
+        match self.analyzer.structs().get(name) {
+            Some(s) if s.repr_c => {
+                if target_triple().contains("windows") {
+                    s.c_size > 8
+                } else {
+                    s.c_size > 16
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn discriminant(&self, state: &str, variant: &str) -> Result<i64, String> {
         let vars = self
             .states
@@ -723,6 +741,13 @@ block_terminated: false,
             let ret_ty: BasicTypeEnum<'ctx> = match &info.ret_ty {
                 None | Some(RType::Empty) => {
                     // Void return - use unit type instead
+                    self.unit_ty.into()
+                }
+                // I9: a C struct too large for register return crosses as a
+                // hidden struct-return pointer (the first parameter on both
+                // Win64 and SysV), so the declared return is void.
+                Some(RType::Named(n)) if self.c_struct_return_sret(n) => {
+                    param_tys.insert(0, self.ctx.ptr_type(AddressSpace::default()).into());
                     self.unit_ty.into()
                 }
                 Some(rt) => self.basic_ty(rt)?,
@@ -5865,6 +5890,19 @@ block_terminated: false,
         let declared_params = self.extern_fn_params.get(name).cloned().unwrap_or_default();
         let mut out_slots: Vec<(String, PointerValue<'ctx>, RType)> = Vec::new();
 
+        // I9: a C struct returned by value that the platform ABI returns via a
+        // hidden pointer — allocate the return slot up front and pass its
+        // address as the first argument; the value is loaded back after the
+        // call.
+        let sret_slot = match self.extern_fn_returns.get(name).cloned().flatten() {
+            Some(RType::Named(ref n)) if self.c_struct_return_sret(n) => {
+                let rt = RType::Named(n.clone());
+                let ty = self.basic_ty(&rt)?;
+                Some(self.entry_alloca(ty, "sret.ret")?)
+            }
+            _ => None,
+        };
+
         for (i, arg) in args.iter().enumerate() {
             // I3: an `out name` argument — allocate a slot of the declared
             // param type, pass the address, and bind `name` to the slot after
@@ -6001,6 +6039,11 @@ block_terminated: false,
             arg_types.push(rt);
         }
         
+        // I9: the hidden struct-return slot is passed as the first argument.
+        if let Some(slot) = sret_slot {
+            call_args.insert(0, slot.into());
+        }
+
         let call = self.builder.build_call(fnv, &call_args, "extern_call")
             .map_err(|e| e.to_string())?;
 
@@ -6043,6 +6086,15 @@ block_terminated: false,
                 Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
             }
             Some(rt) => {
+                // I9: the callee wrote the struct through the hidden return
+                // slot; load it back as the by-value result.
+                if let Some(slot) = sret_slot {
+                    let v = self
+                        .builder
+                        .build_load(self.basic_ty(&rt)?, slot, "sret.load")
+                        .map_err(|e| e.to_string())?;
+                    return Ok((v, rt));
+                }
                 // Get the return value
                 let v = call.try_as_basic_value().unwrap_basic();
                 // I4: a C `char*` return is at best transient - snapshot it

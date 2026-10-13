@@ -1,7 +1,8 @@
-// I6 negative: extern fns may not return a C struct by value (sret/register
-// ABI is deferred); the shape is an `out name: T` param instead.
-extern struct Point { x: Int, y: Int }
-extern "C" fn get_p() -> Point
+// I9 negative: an extern fn may return a C-layout `extern struct` by value,
+// but a normal Aegis struct has a compiler-defined layout — return it through
+// an `out name: T` param instead.
+struct Inner { v: Int }
+extern "C" fn get_inner() -> Inner
 
 struct Suite { }
 

@@ -2465,17 +2465,42 @@ extern struct Rec { tags: List[Int] }
 }
 
 #[test]
-fn rejects_c_struct_return_by_value() {
+fn accepts_c_struct_return_by_value() {
+    // I9: a C-layout extern struct may be returned by value (the aggregate
+    // ABI: registers when it fits, else a hidden struct-return pointer). The
+    // result binds like any struct local and flows back into a by-value param.
     let src = r#"
 extern struct Point { x: Int, y: Int }
-extern "C" fn get_p() -> Point
+extern struct Box { origin: Point, w: Int, h: Int }
+extern "C" fn pnt_make(x: Int, y: Int) -> Point
+extern "C" fn box_make(origin: Point, w: Int, h: Int) -> Box
+struct Suite { }
+impl Suite {
+    fn run(self) -> Int {
+        let p = pnt_make(1, 2)
+        let b = box_make(p, 3, 4)
+        return p.x + b.w + b.origin.y
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert_eq!(diags.len(), 0, "C-struct return accepted: {:?}", diags);
+}
+
+#[test]
+fn rejects_non_c_struct_return_by_value() {
+    // I9: a normal (non-extern) Aegis struct has a compiler-defined layout, so
+    // an extern fn may not return it by value.
+    let src = r#"
+struct Inner { v: Int }
+extern "C" fn get_inner() -> Inner
 "#;
     let diags = analyze(src);
     assert!(
-        diags
-            .iter()
-            .any(|(c, m)| c == "type" && m.contains("extern fn 'get_p' may not return a C struct by value")),
-        "C-struct return rejected: {:?}",
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("may return only a C-layout extern struct by value")
+            && m.contains("got 'Inner'")),
+        "non-C struct return rejected: {:?}",
         diags
     );
 }

@@ -1,7 +1,8 @@
 // I6: `extern struct` declares a C-layout struct. It crosses the extern
 // boundary BY VALUE as a param (C semantics), by pointer through `out name`,
-// and its fields read/write like plain Aegis data (layout follows C's natural
-// packing for the scalar/handle field set).
+// and — I9 — BY VALUE as a return (registers when it fits, else a hidden
+// struct-return pointer). Its fields read/write like plain Aegis data (layout
+// follows C's natural packing for the scalar/handle field set).
 extern struct Point { x: Int, y: Int }
 extern struct Box { origin: Point, w: Int, h: Int }
 extern struct Node { data: Int, next: Handle[Node] }
@@ -14,6 +15,9 @@ extern "C" fn node_scale(n: Node, k: Int) -> Int
 extern "C" fn node_has_next(n: Node) -> Int
 extern "C" fn node_ring() -> Handle[Node]
 extern "C" fn file_info(path: Str, out st: Stats) -> Int
+extern "C" fn pnt_make(x: Int, y: Int) -> Point
+extern "C" fn box_make(origin: Point, w: Int, h: Int) -> Box
+extern "C" fn stats_make() -> Stats
 
 struct Suite { }
 
@@ -75,6 +79,29 @@ impl Suite {
         }
         if st.mode != 493 {
             println("extern struct failed: u32 field read (0755) got " + str(st.mode))
+            return 1
+        }
+
+        // I9: a C struct returned by value binds like any local; the value
+        // fields read through the aggregate and flow back into by-value params
+        // (small structs return in registers, larger ones via a hidden slot)
+        let m = pnt_make(30, 4)
+        if m.x != 30 || m.y != 4 {
+            println("extern struct failed: pnt_make got " + str(m.x) + "," + str(m.y))
+            return 1
+        }
+        if pnt_sum(m, Point { x: 7, y: 8 }) != 49 {
+            println("extern struct failed: returned param")
+            return 1
+        }
+        let mb = box_make(m, 10, 20)
+        if box_area(mb) != 200 || mb.origin.x != 30 || mb.w != 10 || mb.h != 20 {
+            println("extern struct failed: box_make")
+            return 1
+        }
+        let ms = stats_make()
+        if ms.size != 2048 || ms.mode != 420 || ms.mtime != 1700000000 {
+            println("extern struct failed: stats_make got " + str(ms.size))
             return 1
         }
 

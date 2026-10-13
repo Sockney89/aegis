@@ -184,7 +184,7 @@ non-closure arguments are rejected (`needs a closure literal, got a value`),
 and non-scalar/Str callback signatures are rejected at the declaration
 (`C callback parameter types must be scalars ... or Str, got ...`).
 
-## C-layout extern structs (I6)
+## C-layout extern structs (I6/I9)
 
 `extern struct` declares a struct whose layout is dictated by C, not by Aegis —
 the shape from a C header (`struct stat`, win32 structs), usable directly across
@@ -216,11 +216,23 @@ extern "C" fn pnt_mul(out p: Point, k: Int) -> Empty
 pnt_mul(out p, 10)
 ```
 
-C-struct **returns** by value are not yet supported — an extern function that
-would return one should take an `out` param instead (a precise diagnostic tells
-you to). Pointer fields from real headers (e.g. `struct _Node* next`) are
-declared as `Handle[Tag]` fields, which ride raw in the struct and let `null`
-stand for C `NULL`.
+An extern function may also **return** an extern struct by value (I9), which
+mirrors the param ABI: the aggregate returns in registers when it fits the
+target's rule (≤8 bytes on Windows x64, ≤16 on SysV) and otherwise through the
+C callee's hidden struct-return pointer, which codegen reproduces by passing a
+caller-allocated slot as the first argument. The result binds like any struct
+local:
+
+```aegis
+extern "C" fn pnt_make(x: Int, y: Int) -> Point
+let p = pnt_make(30, 4)   // p.x == 30, p.y == 4
+```
+
+A non-extern Aegis struct may **not** be returned by value (its layout is
+compiler-defined); give the extern function an `out` param instead — the
+diagnostic says which type and why. Pointer fields from real headers (e.g.
+`struct _Node* next`) are declared as `Handle[Tag]` fields, which ride raw in the
+struct and let `null` stand for C `NULL`.
 
 ## Sized numeric widths (I1)
 
