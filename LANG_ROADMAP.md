@@ -891,7 +891,14 @@ Make data code idiomatic instead of loop-and-index.
       slot equality) covered by the extended `builtin_suite`. Still open:
       struct-keyed `Map`, map iteration sugar.
 - [ ] String/format module (pairs with L6), CSV/table, and file/dir listing.
-- [ ] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
+- [x] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
+      — DONE (M7): `hash(x)` is a value-level builtin (runtime `aegis_hash_str`
+      / `aegis_hash_int`) computing FNV-1a (64-bit), masked to a non-negative
+      63-bit `Int`, for `Int`/`Bool`/`String` inputs; the same FNV-1a family the
+      `Map` uses for its string keys, but not cryptographic. Covered by the
+      `hash` checks in `tests/e2e/builtin_suite.aegis`, the
+      `hash_builtin_type_checks_and_rejects_bad_args` unit test, and
+      `docs/src/stdlib/hashing.md`.
 - Gate: a JSON config file is read, queried and rewritten in Aegis end to end.
 
 ## Non-goals (identity guardrails)

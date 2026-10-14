@@ -2650,6 +2650,20 @@ impl Analyzer {
                             }
                             ty = RType::Float;
                         }
+                        "hash" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("hash takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Int | RType::Bool | RType::Str) {
+                                    self.err_at(
+                                        "type",
+                                        format!("hash argument must be an Int, Bool, or String, got {:?}", other),
+                                    );
+                                }
+                            }
+                            ty = RType::Int;
+                        }
                         "send" => {
                             builtin = true;
                             self.check_send(args, scope);

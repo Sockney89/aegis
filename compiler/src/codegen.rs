@@ -5432,7 +5432,7 @@ block_terminated: false,
                         n.as_str(),
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
                             | "write_file" | "file_exists" | "read_line" | "now_ms"
-                            | "rand_seed" | "rand_int" | "rand_float"
+                            | "rand_seed" | "rand_int" | "rand_float" | "hash"
                     ) {
                         return self.lower_io_builtin(n, args);
                     }
@@ -8320,6 +8320,45 @@ fn lower_io_builtin(
                     .try_as_basic_value()
                     .unwrap_basic();
                 Ok((v, RType::Float))
+            }
+            "hash" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: hash takes exactly one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let (arg, fname): (BasicValueEnum<'ctx>, &str) = match rt {
+                    RType::Str => (v, "aegis_hash_str"),
+                    RType::Int => (v, "aegis_hash_int"),
+                    RType::Bool => {
+                        let w = self
+                            .builder
+                            .build_int_z_extend(v.into_int_value(), i64t, "hash.b")
+                            .map_err(|e| e.to_string())?;
+                        (w.into(), "aegis_hash_int")
+                    }
+                    other => {
+                        return Err(format!(
+                            "codegen: hash argument must be an Int, Bool, or String, got {:?}",
+                            other
+                        ))
+                    }
+                };
+                let param = if fname == "aegis_hash_str" {
+                    ptr.into()
+                } else {
+                    i64t.into()
+                };
+                let f = self.ensure_function(fname, vec![param], Some(i64t.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[arg.into()], "hash")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((r, RType::Int))
             }
             other => Err(format!("codegen: unknown builtin '{}'", other)),
         }

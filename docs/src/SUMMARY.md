@@ -19,6 +19,7 @@
   - [JSON](stdlib/json.md)
   - [File IO & stdin](stdlib/io.md)
   - [Time & randomness](stdlib/time-rand.md)
+  - [Hashing](stdlib/hashing.md)
   - [Net](stdlib/net.md)
   - [HTTP](stdlib/http.md)
 - [Compiler internals](internals/index.md)

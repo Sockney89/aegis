@@ -96,6 +96,7 @@ pub const BUILTIN_CALLS: &[&str] = &[
     "rand_int",
     "rand_float",
     "send",
+    "hash",
 ];
 
 /// Whether `name` is a compiler builtin free function (see `BUILTIN_CALLS`).

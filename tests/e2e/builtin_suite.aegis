@@ -48,6 +48,14 @@ impl Suite {
         self.expect("ab".repeat(0) == "")
         self.expect("".repeat(5) == "")
 
+        self.expect(hash("hello") == hash("hello"))
+        self.expect(hash("hello") != hash("world"))
+        self.expect(hash("") >= 0)
+        self.expect(hash(42) == hash(42))
+        self.expect(hash(42) != hash(43))
+        self.expect(hash(true) != hash(false))
+        self.expect(hash("hello") >= 0)
+
         println("builtin stdlib suite OK")
         return 0
     }

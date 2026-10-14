@@ -461,6 +461,33 @@ int64_t aegis_str_len(const char *a) {
     return (int64_t)strlen(a == NULL ? "" : a);
 }
 
+/* FNV-1a (64-bit), the same family the Map uses for string keys. The
+   result is masked to 63 bits so it is a non-negative Aegis Int. */
+static uint64_t fnv1a_bytes(uint64_t h, const unsigned char *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+}
+
+int64_t aegis_hash_str(const char *s) {
+    const unsigned char *p = (const unsigned char *)(s == NULL ? "" : s);
+    return (int64_t)(fnv1a_bytes(1469598103934665603ULL, p, strlen((const char *)p)) &
+                     0x7fffffffffffffffULL);
+}
+
+int64_t aegis_hash_int(int64_t v) {
+    unsigned char b[8];
+    uint64_t x = (uint64_t)v;
+    for (int i = 0; i < 8; i++)
+        b[i] = (unsigned char)((x >> (i * 8)) & 0xFF);
+    return (int64_t)(fnv1a_bytes(1469598103934665603ULL, b, 8) & 0x7fffffffffffffffULL);
+}
+
 /* ------------------------------------------------------------------ */
 /* Map[K, V] runtime                                                   */
 /*                                                                     */

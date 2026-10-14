@@ -433,6 +433,21 @@ fn io_builtins_reject_bad_args() {
     assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("Int")), "{:?}", diags);
 }
 
+#[test]
+fn hash_builtin_type_checks_and_rejects_bad_args() {
+    let src = "struct S { }\nimpl S { fn f(mut self) { let a = hash(1)\n  let b = hash(true)\n  let c = hash(\"x\")\n  if a > b { print(c) } } }";
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "hash should accept Int/Bool/Str: {:?}", diags);
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { hash(1, 2) } }\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("exactly one")), "{:?}", diags);
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { hash([1, 2]) } }\n");
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("hash argument must be an Int, Bool, or String")),
+        "{:?}",
+        diags
+    );
+}
+
 
 #[test]
 fn allows_string_le_ge_and_float_mod() {
