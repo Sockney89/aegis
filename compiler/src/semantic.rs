@@ -3534,6 +3534,9 @@ impl Analyzer {
             (RType::List(elem), "reverse") if args.is_empty() => {
                 Some(RType::List((**elem).clone().into()))
             }
+            (RType::List(elem), "dedupe") if args.is_empty() => {
+                Some(RType::List((**elem).clone().into()))
+            }
             (RType::Str, "to_upper") | (RType::Str, "to_lower") if args.is_empty() => {
                 Some(RType::Str)
             }

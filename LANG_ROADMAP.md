@@ -440,8 +440,8 @@ The small-language features users hit within minutes of real use.
       `aegis_map_keys`/`aegis_map_values` copy live entries into a fresh list),
       plus `List.slice(a, b)` (`aegis_list_slice`, half-open, clamped). Verified
       by `tests/e2e/coll_suite.aegis` + `collbad.aegis`. Still open: map
-      iteration sugar, element-wise `List` dedupe/`Deque`, string-keyed
-      `contains` by content in list helpers.
+      iteration sugar, string-keyed `contains` by content in list helpers
+      (`List.dedupe` and `Deque` landed in M7 below).
       — DONE (M6): flagship. `examples/dungeon.aegis` is a deterministic,
       argv-driven text adventure compiled over the spliced stdlib
       (`mathstr`/`stack`/`set`) and run in `tests/e2e.ps1` + `e2e.sh`. One run
@@ -879,8 +879,17 @@ Make data code idiomatic instead of loop-and-index.
       ("json stdlib suite OK") + `jsonbad.aegis` (a bare struct in a container slot
       must NOT compile), wired into both e2e gates, 2 semantic unit tests, a formatter
       sample, and `docs/src/stdlib/json.md`.
-- [ ] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
+- [~] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
       iteration sugar (pairs with L8).
+      — PARTIAL (M7): `stdlib/deque.aegis` is a two-stack double-ended queue
+      (`struct Deque[T] { mut front: List[T], mut back: List[T] }`) with
+      amortized-O(1) `push_front`/`push_back`/`pop_front`/`pop_back` (the
+      reverse-into-empty rebalance uses native `List.reverse()`) and non-mutating
+      `peek_front`/`peek_back`/`is_empty`/`len`, verified by
+      `tests/e2e/deque_suite.aegis` in both gates. `List.dedupe()` also lands as
+      a native builtin (runtime `aegis_list_dedupe`, first-occurrence order,
+      slot equality) covered by the extended `builtin_suite`. Still open:
+      struct-keyed `Map`, map iteration sugar.
 - [ ] String/format module (pairs with L6), CSV/table, and file/dir listing.
 - [ ] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
 - Gate: a JSON config file is read, queried and rewritten in Aegis end to end.

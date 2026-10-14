@@ -1,0 +1,69 @@
+// M7 suite: Deque as a two-stack double-ended queue. Verifies both-end
+// push/pop/peek, interleaved order, the reverse-on-empty rebalance paths,
+// emptiness/length, and String elements.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let d = Deque[Int] { front: [], back: [] }
+        self.expect(d.is_empty())
+        self.expect(d.len() == 0)
+        d.push_back(2)
+        d.push_back(3)
+        d.push_front(1)
+        d.push_front(0)
+        self.expect(d.len() == 4)
+        self.expect(d.peek_front() == 0)
+        self.expect(d.peek_back() == 3)
+        self.expect(d.pop_front() == 0)
+        self.expect(d.pop_back() == 3)
+        self.expect(d.pop_front() == 1)
+        self.expect(d.pop_back() == 2)
+        self.expect(d.is_empty())
+        self.expect(d.len() == 0)
+
+        // Back-only traffic: pop_front must reverse `back` into `front`.
+        d.push_back(10)
+        d.push_back(20)
+        self.expect(d.pop_front() == 10)
+        self.expect(d.peek_front() == 20)
+        // Front traffic then pop_back must reverse `front` into `back`.
+        d.push_front(15)
+        self.expect(d.peek_front() == 15)
+        self.expect(d.pop_back() == 20)
+        self.expect(d.pop_front() == 15)
+        self.expect(d.is_empty())
+
+        // Alternating ends stay ordered.
+        d.push_back(5)
+        d.push_front(4)
+        d.push_back(6)
+        d.push_front(3)
+        self.expect(d.len() == 4)
+        self.expect(d.pop_front() == 3)
+        self.expect(d.pop_back() == 6)
+        self.expect(d.pop_front() == 4)
+        self.expect(d.pop_back() == 5)
+        self.expect(d.is_empty())
+
+        let s = Deque[String] { front: [], back: [] }
+        s.push_back("b")
+        s.push_front("a")
+        s.push_back("c")
+        self.expect(s.len() == 3)
+        self.expect(s.peek_front() == "a")
+        self.expect(s.peek_back() == "c")
+        self.expect(s.pop_front() == "a")
+        self.expect(s.pop_back() == "c")
+        self.expect(s.pop_front() == "b")
+        self.expect(s.is_empty())
+
+        println("deque stdlib suite OK")
+        return 0
+    }
+}

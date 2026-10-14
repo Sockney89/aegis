@@ -1,0 +1,60 @@
+// M7 generic collection: a double-ended queue built from two grow-only List
+// stacks (`front` holds elements in reverse, `back` holds them in order, each
+// with its live element at the end). push/pop at either end is amortized O(1):
+// when one side empties, the other is reversed into it. `peek` never mutates,
+// reading the far element of whichever side is populated. Instantiated per
+// concrete element type via monomorphization of `Deque[T]`.
+
+struct Deque[T] { mut front: List[T], mut back: List[T] }
+
+impl Deque[T] {
+    fn push_front(mut self, v: T) -> Empty {
+        self.front.append(v)
+    }
+
+    fn push_back(mut self, v: T) -> Empty {
+        self.back.append(v)
+    }
+
+    requires !self.is_empty()
+    fn pop_front(mut self) -> T {
+        if self.front.length() == 0 {
+            self.front = self.back.reverse()
+            self.back = []
+        }
+        return self.front.pop()
+    }
+
+    requires !self.is_empty()
+    fn pop_back(mut self) -> T {
+        if self.back.length() == 0 {
+            self.back = self.front.reverse()
+            self.front = []
+        }
+        return self.back.pop()
+    }
+
+    requires !self.is_empty()
+    fn peek_front(self) -> T {
+        if self.front.length() == 0 {
+            return self.back[0]
+        }
+        return self.front[self.front.length() - 1]
+    }
+
+    requires !self.is_empty()
+    fn peek_back(self) -> T {
+        if self.back.length() == 0 {
+            return self.front[0]
+        }
+        return self.back[self.back.length() - 1]
+    }
+
+    fn is_empty(self) -> Bool {
+        return self.front.length() == 0 && self.back.length() == 0
+    }
+
+    fn len(self) -> Int {
+        return self.front.length() + self.back.length()
+    }
+}

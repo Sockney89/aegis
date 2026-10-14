@@ -6797,6 +6797,43 @@ block_terminated: false,
                 let v = self.make_list_value(handle, len, &elem)?;
                 return Ok((v, RType::List(elem)));
             }
+            (RType::List(elem), "dedupe") => {
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function(
+                    "aegis_list_dedupe",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[runtime.into()], "dedupe")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[handle.into()], "dedupe.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let v = self.make_list_value(handle, len, &elem)?;
+                return Ok((v, RType::List(elem)));
+            }
             (RType::List(elem), "slice") => {
                 let lv = self
                     .builder

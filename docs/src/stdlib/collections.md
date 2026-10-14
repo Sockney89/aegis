@@ -2,9 +2,9 @@
 
 Beyond the builtin containers, the standard library ships seed collections
 written in Aegis itself under `stdlib/`. Each is generic: `Stack[T]`, `Set[T]`,
-`Queue[T]` are monomorphized into one concrete struct per element type used
-(`Stack[Int]`, `Stack[String]`, ...) so a single stdlib definition serves every
-element type.
+`Queue[T]`, `Deque[T]` are monomorphized into one concrete struct per element
+type used (`Stack[Int]`, `Stack[String]`, ...) so a single stdlib definition
+serves every element type.
 
 ## Stack (`stdlib/stack.aegis`)
 
@@ -91,6 +91,44 @@ q.push(6)
 q.pop()            // 5 (FIFO order)
 ```
 
+## Deque (`stdlib/deque.aegis`)
+
+A double-ended queue implemented as two grow-only `List` stacks: `front` holds
+its elements reversed (live element at the end) and `back` holds them in order.
+`push`/`pop` at either end are amortized O(1) — when one side empties, the other
+is reversed into it (`List.reverse()` is a native builtin). `peek` never mutates:
+it reads the far element of whichever side is populated. All four end operations
+are guarded by `requires !self.is_empty()`.
+
+```aegis
+struct Deque[T] { mut front: List[T], mut back: List[T] }
+
+impl Deque[T] {
+    fn push_front(mut self, v: T) -> Empty
+    fn push_back(mut self, v: T) -> Empty
+    requires !self.is_empty()
+    fn pop_front(mut self) -> T
+    requires !self.is_empty()
+    fn pop_back(mut self) -> T
+    requires !self.is_empty()
+    fn peek_front(self) -> T
+    requires !self.is_empty()
+    fn peek_back(self) -> T
+    fn is_empty(self) -> Bool
+    fn len(self) -> Int
+}
+```
+
+```aegis
+let d = Deque[Int] { front: [], back: [] }
+d.push_back(2)
+d.push_front(1)
+d.peek_front()     // 1
+d.peek_back()      // 2
+d.pop_front()      // 1
+d.pop_back()       // 2
+```
+
 ## Map enumeration (`keys` / `values` / `get_or`)
 
 The native `Map[K, V]` gained (M5) a non-aborting lookup and entry
@@ -129,6 +167,6 @@ An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 
 ## Roadmap
 
-The roadmap calls for additional collections (e.g. `Deque`), `Map` aliases,
-and richer stdlib suites wired into CI. See
+The M7 continuation still calls for richer `Map` keys (struct keys via
+hashing), map iteration sugar, and more stdlib suites wired into CI. See
 [Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.

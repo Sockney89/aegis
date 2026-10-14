@@ -15,6 +15,7 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 | `contains(x)` | - | `Bool` | whether an element equal to `x` is present |
 | `index_of(x)` | - | `Int` | index of first match, `-1` when absent |
 | `reverse()` | - | `List[T]` | fresh reversed copy (original untouched) |
+| `dedupe()` | - | `List[T]` | fresh copy with duplicates removed, keeping the first occurrence |
 | `slice(a, b)` | - | `List[T]` | fresh copy of the half-open range `[a, b)`, clamped to `[0, len]` |
 | `map(f)` | - | `List[U]` | see [closures](../language/closures.md) |
 | `filter(p)` | - | `List[T]` | predicates must be `Func(T -> Bool)` |
@@ -25,6 +26,11 @@ value (`{ i64 len, ptr handle }`) stays small; the handle owns the storage.
 `append` and `pop` require a **mutable** receiver (a `mut` binding). Calling
 `pop()` on an immutable list is a compile error:
 `pop requires mutable list 'xs'`.
+
+`dedupe()` compares elements by slot, so it removes duplicate `Int`/`Bool`/
+`Handle` values by value and `String` elements by identity (two distinct but
+equal strings are both kept). It returns a fresh list and leaves the receiver
+untouched.
 
 ## Composite receivers
 

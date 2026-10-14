@@ -223,6 +223,31 @@ int64_t *aegis_list_reverse(int64_t *list) {
     return out;
 }
 
+/* Fresh copy of `list` with duplicate elements removed, keeping the first
+ * occurrence (order-preserving). Equality is slot equality, so it dedupes
+ * Int/Bool/Handle elements by value and String elements by identity. */
+int64_t *aegis_list_dedupe(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    aegis_list *o = (aegis_list *)out;
+    size_t n = 0;
+    for (size_t i = 0; i < l->len; i++) {
+        int seen = 0;
+        for (size_t j = 0; j < n; j++) {
+            if (o->data[j] == l->data[i]) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) {
+            o->data[n++] = l->data[i];
+        }
+    }
+    o->len = n;
+    return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* L3: closure environments and higher-order list methods.            */
 /*                                                                    */

@@ -43,8 +43,10 @@ verification (`--verify`).
 - **M1-M6 (done):** numeric conversions + math/transcendentals; string deepening;
   file IO + stdin; time + randomness; map enumeration + `List.slice`; and the
   dungeon-adventure flagship.
-- **M7 (planned):** data packages — JSON parse/serialize, `Deque`, richer `Map`
-  keys/iteration, a string-format module, and hashing.
+- **M7 (in progress):** data packages. Done: JSON parse/serialize (M6/L7b),
+  `Deque` (two-stack double-ended queue), and `List.dedupe`. Planned: hashing
+  runtime helpers, richer `Map` keys (struct keys) + map iteration sugar, a
+  string-format module (CSV/table, file/dir listing), and JSON pretty-printing.
 
 ## L6-L9 - Surface & depth
 

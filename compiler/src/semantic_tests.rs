@@ -1651,6 +1651,7 @@ impl S {
         let hit = xs.contains(2)
         let at = xs.index_of(3)
         let back = xs.reverse()
+        let uniq = xs.dedupe()
         let s = "aBc"
         let hi = s.to_upper()
         let lo = s.to_lower()
