@@ -2610,6 +2610,20 @@ impl Analyzer {
                             }
                             ty = RType::Result(Box::new(RType::Str), Box::new(RType::Str));
                         }
+                        "list_dir" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("list_dir takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Str) {
+                                    self.err_at("type", format!("list_dir path must be a String, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Result(
+                                Box::new(RType::List(Box::new(RType::Str))),
+                                Box::new(RType::Str),
+                            );
+                        }
                         "now_ms" => {
                             builtin = true;
                             if !args.is_empty() {

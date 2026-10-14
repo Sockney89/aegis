@@ -1,0 +1,54 @@
+// M7 suite: the list_dir builtin. The harness receives a scratch directory via
+// argv[1] (arg(0) is the program path) and a non-existent path via argv[2].
+// Checks that entry names are returned (dot entries omitted) and that an
+// unopenable directory yields err.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn contains(self, xs: List[Str], want: Str) -> Bool {
+        let mut i = 0
+        while i < xs.length() {
+            if xs[i] == want {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    fn run(self) -> Int {
+        let dir = arg(1)
+        let missing = arg(2)
+
+        match list_dir(dir) {
+            ok(entries) => {
+                self.expect(entries.length() == 3)
+                self.expect(self.contains(entries, "alpha.txt"))
+                self.expect(self.contains(entries, "bravo.txt"))
+                self.expect(self.contains(entries, "subdir"))
+                self.expect(self.contains(entries, ".") == false)
+                self.expect(self.contains(entries, "..") == false)
+            }
+            err(e) => {
+                self.expect(false)
+            }
+        }
+
+        match list_dir(missing) {
+            ok(entries) => {
+                self.expect(false)
+            }
+            err(e) => {
+                self.expect(e.length() > 0)
+            }
+        }
+
+        println("list_dir suite OK")
+        return 0
+    }
+}

@@ -2007,9 +2007,11 @@ An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 
 ## Roadmap
 
-The M7 continuation still calls for richer `Map` keys (struct keys via
-hashing), map iteration sugar, and more stdlib suites wired into CI. See
-[Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+The M7 continuation still calls for JSON pretty-printing and a richer L6 string
+formatter. Struct-keyed maps are deliberately out of scope: structs are
+mutable, so a mutated key would invalidate its hash slot — encode composite
+keys as a `String` instead. See [Roadmap](../roadmap.md) and `LANG_ROADMAP.md`
+in the repo root.
 
 # stdlib/json
 
@@ -2117,15 +2119,79 @@ indentation control in `to_string`, full `\uXXXX` code point decoding, and a
 `parse_file` convenience over the IO stdlib. See
 [Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
 
+# stdlib/csv-table
+
+# CSV & tables
+
+`stdlib/csv.aegis` and `stdlib/table.aegis` are self-contained text-formatting
+modules written in Aegis on top of compiler builtins (no C). Both compile
+standalone and are spliced ahead of their self-test suites in the e2e gate.
+
+## CSV (`stdlib/csv.aegis`)
+
+`Csv` encodes and decodes an RFC 4180 subset. A table is a `List[List[Str]]` —
+rows of fields — which needs no new runtime support (`List` of `List` of `Str`
+is an ordinary nested container).
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `parse(text)` | `List[List[Str]]` | split into records and fields |
+| `encode(rows)` | `Str` | serialize, quoting only fields that need it |
+
+```aegis
+let csv = Csv {}
+let rows = csv.parse("name,note\nalice,\"x, y\"\n")
+let back = csv.encode(rows)   // "name,note\nalice,\"x, y\"\n"
+```
+
+`parse` follows the small RFC:
+
+- a field may be double-quoted to embed a comma, a quote, or a newline;
+- a doubled quote (`""`) decodes to a literal `"`;
+- records end at `\n` or `\r\n` (a lone `\r` is dropped);
+- a trailing newline does not create an empty final record, and blank input
+  yields no rows.
+
+`encode` quotes a field only when it contains a comma, quote, CR, or LF, and
+doubles any embedded quote. For canonical input, `encode(parse(t)) == t`.
+
+## Tables (`stdlib/table.aegis`)
+
+`Table.render(headers, rows)` turns a header `List[Str]` and a `List[List[Str]]`
+into a fixed-width text table: each column is padded to the widest of its header
+and cells, the header is underlined with a dash rule, and short rows pad their
+missing trailing cells.
+
+```aegis
+let t = Table {}
+let table = t.render(["Name", "Age"], [["Al", "7"], ["Bea", "12"]])
+// Name | Age
+// -----+----
+// Al   | 7
+// Bea  | 12
+```
+
+Padding is built from `String.repeat` (`s + " ".repeat(width - s.length())`),
+so the module stays standalone and does not depend on `stdlib/mathstr.aegis`.
+
+## Round-trip
+
+The self-test suites (`tests/e2e/csv_suite.aegis`, `tests/e2e/table_suite.aegis`)
+print `csv stdlib suite OK` / `table stdlib suite OK` after splicing the matching
+module ahead of them; they cover quoted fields, CRLF and LF records, the
+trailing-newline rule, blank input, encode round-trips, and table alignment.
+
+
 # stdlib/io
 
 # File IO & stdin
 
 These are value-level compiler builtins (like `print` / `argc`), implemented in
-`compiler/runtime/runtime.c`. Failures are values: `read_file` and `read_line`
-return `Result[String, String]`, and `write_file` returns `Result[Int, String]`
-(bytes written). Files are read/written as raw bytes; `read_line` is the only
-operation that strips a newline.
+`compiler/runtime/runtime.c`. Failures are values: `read_file`, `read_line`, and
+`list_dir` return `Result[String, String]` / `Result[List[String], String]`, and
+`write_file` returns `Result[Int, String]` (bytes written). Files are
+read/written as raw bytes; `read_line` is the only operation that strips a
+newline.
 
 | Function | Returns | Notes |
 | --- | --- | --- |
@@ -2133,6 +2199,7 @@ operation that strips a newline.
 | `write_file(path, content)` | `Result[Int, Str]` | bytes written; `err` on failure |
 | `file_exists(path)` | `Bool` | |
 | `read_line()` | `Result[Str, Str]` | one line from stdin, trailing newline stripped; `err` at EOF |
+| `list_dir(path)` | `Result[List[Str], Str]` | entry names of a directory (unsorted, `.`/`..` omitted); `err` when it cannot be opened |
 
 ```aegis
 match read_file("notes.txt") {
@@ -2143,17 +2210,34 @@ match write_file("out.txt", "hello\n") {
     ok(n) => { println(str(n) + " bytes") }
     err(why) => { println(why) }
 }
+match list_dir("src") {
+    ok(entries) => {
+        let mut i = 0
+        while i < entries.length() {
+            println(entries[i])
+            i = i + 1
+        }
+    }
+    err(why) => { println(why) }
+}
 ```
 
 Paths are ordinary `String`s; the separator is not abstracted
 (`"C:/tmp/a.txt"` and `"dir/file"` both work). The argument type is checked:
-`read_file(42)` fails with `read_file path must be a String, got Int`.
+`read_file(42)` fails with `read_file path must be a String, got Int`, and
+`list_dir(42)` fails with `list_dir path must be a String, got Int`.
+
+`list_dir` returns leaf entry names (not full paths) and does not distinguish
+files from subdirectories; inspecting an entry further is a job for
+`file_exists` or a subsequent `list_dir`. It is implemented per-platform in the
+runtime (`FindFirstFileA` on Windows, `readdir` elsewhere).
 
 A `match` on a `Result` binds its payload by reference, so a bound `String`
 supports the full string surface. This needed a codegen fix (a match-bound
 payload was treated as an lvalue slot); it is exercised by
 `tests/e2e/io_suite.aegis`, which round-trips a scratch file passed as
-`arg(1)` and checks the `err` path on a missing file.
+`arg(1)` and checks the `err` path on a missing file. `tests/e2e/listdir_suite.aegis`
+does the same for a scratch directory (`arg(1)`) and a missing path (`arg(2)`).
 
 The stdlib is not auto-loaded: these IO builtins need no `import`, but
 seed-module methods (for example `String.replace`) require
@@ -3030,10 +3114,13 @@ verification (`--verify`).
   file IO + stdin; time + randomness; map enumeration + `List.slice`; and the
   dungeon-adventure flagship.
 - **M7 (in progress):** data packages. Done: JSON parse/serialize (M6/L7b),
-  `Deque` (two-stack double-ended queue), `List.dedupe`, and the `hash(x)`
-  FNV-1a builtin (Int/Bool/String -> non-negative Int). Planned: richer `Map`
-  keys (struct keys) + map iteration sugar, a string-format module
-  (CSV/table, file/dir listing), and JSON pretty-printing.
+  `Deque` (two-stack double-ended queue), `List.dedupe`, the `hash(x)` FNV-1a
+  builtin (Int/Bool/String -> non-negative Int), map iteration
+  (`loop (k, v) in m`, L8), CSV + fixed-width tables
+  (`stdlib/csv.aegis`, `stdlib/table.aegis`), and directory listing
+  (`list_dir(path)` -> `Result[List[Str], Str]`). Struct-keyed maps are
+  deliberately out of scope (mutable keys would invalidate their hash slots;
+  encode composite keys as a `String` instead). Planned: JSON pretty-printing.
 
 ## L6-L9 - Surface & depth
 

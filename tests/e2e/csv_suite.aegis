@@ -1,0 +1,87 @@
+// M7 suite: CSV parse/encode. Verifies record/field splitting, quoted fields
+// with embedded commas and doubled-quote escapes, CRLF and LF records, the
+// trailing-newline rule, blank input, and encode<->parse round-trips.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let c = Csv {}
+
+        let rows = c.parse("a,b,c\n1,2,3\n")
+        self.expect(rows.length() == 2)
+        let r0 = rows[0]
+        let r1 = rows[1]
+        self.expect(r0.length() == 3)
+        self.expect(r0[0] == "a")
+        self.expect(r0[1] == "b")
+        self.expect(r0[2] == "c")
+        self.expect(r1[0] == "1")
+        self.expect(r1[1] == "2")
+        self.expect(r1[2] == "3")
+
+        // No trailing newline still flushes the final record.
+        let noNl = c.parse("a,b")
+        self.expect(noNl.length() == 1)
+        let n0 = noNl[0]
+        self.expect(n0.length() == 2)
+        self.expect(n0[0] == "a")
+        self.expect(n0[1] == "b")
+
+        // CRLF records; the \r is dropped.
+        let crlf = c.parse("a,b\r\nc,d")
+        self.expect(crlf.length() == 2)
+        let c1 = crlf[1]
+        self.expect(c1[0] == "c")
+        self.expect(c1[1] == "d")
+
+        // Quoted field with an embedded comma.
+        let quoted = c.parse("x,\"a,b\",y")
+        self.expect(quoted.length() == 1)
+        let q0 = quoted[0]
+        self.expect(q0.length() == 3)
+        self.expect(q0[0] == "x")
+        self.expect(q0[1] == "a,b")
+        self.expect(q0[2] == "y")
+
+        // Doubled quotes decode to a literal quote.
+        let esc = c.parse("\"a\"\"b\"")
+        self.expect(esc.length() == 1)
+        let e0 = esc[0]
+        self.expect(e0[0] == "a\"b")
+
+        // A quoted field may contain a newline without ending the record.
+        let multiline = c.parse("\"line1\nline2\",z")
+        self.expect(multiline.length() == 1)
+        let m0 = multiline[0]
+        self.expect(m0[0] == "line1\nline2")
+        self.expect(m0[1] == "z")
+
+        // Blank input yields no rows.
+        let blank = c.parse("")
+        self.expect(blank.length() == 0)
+
+        // Encode: only fields needing quotes are quoted.
+        let mut out_rows: List[List[Str]] = []
+        let mut orow: List[Str] = []
+        orow.append("plain")
+        orow.append("a,b")
+        orow.append("he said \"hi\"")
+        out_rows.append(orow)
+        let text = c.encode(out_rows)
+        self.expect(text == "plain,\"a,b\",\"he said \"\"hi\"\"\"\n")
+
+        // Round-trip: encode(parse(t)) == t for canonical input.
+        let src = "name,note\nalice,\"x, y\"\nbob,plain\n"
+        let parsed = c.parse(src)
+        let back = c.encode(parsed)
+        self.expect(back == src)
+
+        println("csv stdlib suite OK")
+        return 0
+    }
+}

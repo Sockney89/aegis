@@ -44,10 +44,13 @@ verification (`--verify`).
   file IO + stdin; time + randomness; map enumeration + `List.slice`; and the
   dungeon-adventure flagship.
 - **M7 (in progress):** data packages. Done: JSON parse/serialize (M6/L7b),
-  `Deque` (two-stack double-ended queue), `List.dedupe`, and the `hash(x)`
-  FNV-1a builtin (Int/Bool/String -> non-negative Int). Planned: richer `Map`
-  keys (struct keys) + map iteration sugar, a string-format module
-  (CSV/table, file/dir listing), and JSON pretty-printing.
+  `Deque` (two-stack double-ended queue), `List.dedupe`, the `hash(x)` FNV-1a
+  builtin (Int/Bool/String -> non-negative Int), map iteration
+  (`loop (k, v) in m`, L8), CSV + fixed-width tables
+  (`stdlib/csv.aegis`, `stdlib/table.aegis`), and directory listing
+  (`list_dir(path)` -> `Result[List[Str], Str]`). Struct-keyed maps are
+  deliberately out of scope (mutable keys would invalidate their hash slots;
+  encode composite keys as a `String` instead). Planned: JSON pretty-printing.
 
 ## L6-L9 - Surface & depth
 

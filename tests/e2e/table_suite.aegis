@@ -1,0 +1,46 @@
+// M7 suite: fixed-width table rendering. Verifies column widths (header and
+// cell driven), left-aligned padding, the header rule, and short rows that
+// pad missing trailing cells.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let t = Table {}
+
+        let mut headers: List[Str] = []
+        headers.append("Name")
+        headers.append("Age")
+        let mut rows: List[List[Str]] = []
+        let mut r0: List[Str] = []
+        r0.append("Al")
+        r0.append("7")
+        let mut r1: List[Str] = []
+        r1.append("Bea")
+        r1.append("12")
+        rows.append(r0)
+        rows.append(r1)
+
+        let table = t.render(headers, rows)
+        self.expect(table == "Name | Age\n-----+----\nAl   | 7  \nBea  | 12 \n")
+
+        // A short row pads missing trailing cells to the column width.
+        let mut h2: List[Str] = []
+        h2.append("A")
+        h2.append("B")
+        h2.append("C")
+        let mut short: List[List[Str]] = []
+        let mut srow: List[Str] = []
+        srow.append("1")
+        short.append(srow)
+        let small = t.render(h2, short)
+        self.expect(small == "A | B | C\n--+---+--\n1 |   |  \n")
+
+        println("table stdlib suite OK")
+        return 0
+    }
+}

@@ -91,6 +91,7 @@ pub const BUILTIN_CALLS: &[&str] = &[
     "write_file",
     "file_exists",
     "read_line",
+    "list_dir",
     "now_ms",
     "rand_seed",
     "rand_int",

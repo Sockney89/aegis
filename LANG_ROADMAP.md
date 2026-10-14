@@ -888,9 +888,29 @@ Make data code idiomatic instead of loop-and-index.
       `peek_front`/`peek_back`/`is_empty`/`len`, verified by
       `tests/e2e/deque_suite.aegis` in both gates. `List.dedupe()` also lands as
       a native builtin (runtime `aegis_list_dedupe`, first-occurrence order,
-      slot equality) covered by the extended `builtin_suite`. Still open:
-      struct-keyed `Map`, map iteration sugar.
-- [ ] String/format module (pairs with L6), CSV/table, and file/dir listing.
+      slot equality) covered by the extended `builtin_suite`. Map iteration sugar
+      already ships as L8's `loop (k, v) in m` (see `pair_loop_suite.aegis`), so
+      nothing new is needed there.
+      DROPPED (M7): struct-keyed `Map` keys are deliberately not pursued —
+      structs are mutable, so a mutated key would silently invalidate its hash
+      slot. Composite keys are instead expressed as an encoded `String` key
+      (e.g. `str(p.x) + ":" + str(p.y)`), which the Int/Bool/String key support
+      already handles. `hash(x)` (M7) is the building block if a future
+      immutable value type ever warrants it.
+- [~] String/format module (pairs with L6), CSV/table, and file/dir listing.
+      — PARTIAL (M7): `stdlib/csv.aegis` (RFC 4180-subset `Csv.parse`/`Csv.encode`
+      over `List[List[Str]]`) and `stdlib/table.aegis` (`Table.render` fixed-width
+      tables) are self-contained Aegis modules, verified by
+      `tests/e2e/csv_suite.aegis` + `table_suite.aegis` in both gates. `list_dir`
+      lands as a value-level builtin (runtime `aegis_list_dir`, `FindFirstFileA`
+      on Windows / `readdir` on POSIX) returning `Result[List[Str], Str]`,
+      verified by `tests/e2e/listdir_suite.aegis`, with `listdirbad.aegis` as the
+      negative, the `list_dir_builtin_type_checks_and_rejects_bad_args` unit test,
+      and `docs/src/stdlib/csv-table.md` (+ `io.md`). This also fixed a codegen
+      bug: a ref-represented `List` (a list-index result or a match-bound payload)
+      passed as a call argument now recovers its length through `aegis_list_len`
+      instead of assuming the `{len, handle}` struct. The richer L6 string
+      formatter remains on the L-track.
 - [x] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
       — DONE (M7): `hash(x)` is a value-level builtin (runtime `aegis_hash_str`
       / `aegis_hash_int`) computing FNV-1a (64-bit), masked to a non-negative

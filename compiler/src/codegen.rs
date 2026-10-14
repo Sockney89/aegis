@@ -5431,8 +5431,8 @@ block_terminated: false,
                     if matches!(
                         n.as_str(),
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
-                            | "write_file" | "file_exists" | "read_line" | "now_ms"
-                            | "rand_seed" | "rand_int" | "rand_float" | "hash"
+                            | "write_file" | "file_exists" | "read_line" | "list_dir"
+                            | "now_ms" | "rand_seed" | "rand_int" | "rand_float" | "hash"
                     ) {
                         return self.lower_io_builtin(n, args);
                     }
@@ -7203,17 +7203,7 @@ block_terminated: false,
                 continue;
             }
             if let RType::List(_) = &v.1 {
-                let sv = v.0.into_struct_value();
-                let len = self
-                    .builder
-                    .build_extract_value(sv, 0, "arg.len")
-                    .map_err(|e| e.to_string())?;
-                let handle = self
-                    .builder
-                    .build_extract_value(sv, 1, "arg.rt")
-                    .map_err(|e| e.to_string())?;
-                call_args.push(len.into());
-                call_args.push(handle.into());
+                self.push_list_call_arg(&mut call_args, v.0)?;
             } else if let RType::TraitRef(_) = &v.1 {
                 // L3: Trait references are passed as pointers to the { object_ptr, vtable_ptr } struct
                 let trait_ref_ty = self.basic_ty(&v.1)?;
@@ -7359,11 +7349,7 @@ block_terminated: false,
                 continue;
             }
             if let RType::List(_) = &v.1 {
-                let sv = v.0.into_struct_value();
-                let len = self.builder.build_extract_value(sv, 0, "arg.len").map_err(|e| e.to_string())?;
-                let handle = self.builder.build_extract_value(sv, 1, "arg.rt").map_err(|e| e.to_string())?;
-                call_args.push(len.into());
-                call_args.push(handle.into());
+                self.push_list_call_arg(&mut call_args, v.0)?;
             } else {
                 call_args.push(v.0.into());
             }
@@ -8143,6 +8129,40 @@ fn lower_io_builtin(
                 let agg = self.build_result_wrapper(okb, ok_slot, "cannot read file")?;
                 Ok((agg, RType::Result(Box::new(RType::Str), Box::new(RType::Str))))
             }
+            "list_dir" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: list_dir takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (path, pt) = self.lower_expr(&args[0])?;
+                if pt != RType::Str {
+                    return Err(format!("codegen: list_dir path must be a String, got {:?}", pt));
+                }
+                let f = self.ensure_function(
+                    "aegis_list_dir",
+                    vec![ptr.into()],
+                    Some(ptr.into()),
+                )?;
+                let handle = self
+                    .builder
+                    .build_call(f, &[path.into()], "ld.handle")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let handle_i = self
+                    .builder
+                    .build_ptr_to_int(handle, i64t, "ld.slot")
+                    .map_err(|e| e.to_string())?;
+                let okb = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, handle_i, i64t.const_zero(), "ld.ok")
+                    .map_err(|e| e.to_string())?;
+                let agg = self.build_result_wrapper(okb, handle_i, "cannot list directory")?;
+                Ok((agg, RType::Result(Box::new(RType::List(Box::new(RType::Str))), Box::new(RType::Str))))
+            }
             "write_file" => {
                 if args.len() != 2 {
                     return Err(format!(
@@ -8391,6 +8411,55 @@ fn lower_io_builtin(
         agg = self.insert_struct(agg, okb.into(), 0)?.into_struct_value();
         agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
         Ok(agg.into())
+    }
+
+    /// Push a `List` argument onto a call's argument vector. A List crosses as
+    /// two words `(len, handle)`: a by-value List is the `{len, handle}` struct,
+    /// while a ref-represented List (a list index, a match-bound payload, a
+    /// List parameter) is just its handle, so its length is recovered through
+    /// `aegis_list_len`.
+    fn push_list_call_arg(
+        &mut self,
+        call_args: &mut Vec<BasicMetadataValueEnum<'ctx>>,
+        v: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let (len, handle) = match v {
+            BasicValueEnum::StructValue(sv) => {
+                let len = self
+                    .builder
+                    .build_extract_value(sv, 0, "arg.len")
+                    .map_err(|e| e.to_string())?;
+                let handle = self
+                    .builder
+                    .build_extract_value(sv, 1, "arg.rt")
+                    .map_err(|e| e.to_string())?;
+                (len, handle)
+            }
+            BasicValueEnum::PointerValue(p) => {
+                let i64t = self.ctx.i64_type();
+                let pty = self.ctx.ptr_type(AddressSpace::default());
+                let lenf = self.ensure_function(
+                    "aegis_list_len",
+                    vec![pty.into()],
+                    Some(i64t.into()),
+                )?;
+                let len = self
+                    .builder
+                    .build_call(lenf, &[p.into()], "arg.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                (len, p.into())
+            }
+            _ => {
+                return Err(
+                    "codegen: cannot pass a value of type List as a List argument".to_string(),
+                )
+            }
+        };
+        call_args.push(len.into());
+        call_args.push(handle.into());
+        Ok(())
     }
 
     /// Short-circuit lowering for Bool `&&` / `||`: the RHS is evaluated only

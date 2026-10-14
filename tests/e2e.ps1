@@ -199,6 +199,25 @@ if (($ioOut -join ",") -ne "io suite OK") { throw "io.exe unexpected output: $io
 & $compiler (Join-Path $root "tests\e2e\iobad.aegis") --emit-obj (Join-Path $tmp "iobad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "iobad.aegis (read_file arg type) must NOT compile" }
 
+# --- M7 dir listing: list_dir builtin (scratch dir via argv[1], missing via argv[2]) ---
+$ldSuite = Join-Path $root "tests\e2e\listdir_suite.aegis"
+$ldExe = Join-Path $tmp "listdir.exe"
+$ldDir = Join-Path $tmp "listdir_data"
+$ldMissing = Join-Path $ldDir "does_not_exist"
+Remove-Item $ldExe -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $ldDir -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $ldDir | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $ldDir "alpha.txt"), "a", $noBom)
+[System.IO.File]::WriteAllText((Join-Path $ldDir "bravo.txt"), "b", $noBom)
+New-Item -ItemType Directory -Path (Join-Path $ldDir "subdir") | Out-Null
+& $compiler $ldSuite --main Suite::run --emit-exe $ldExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (listdir_suite.aegis) failed" }
+$ldOut = & $ldExe $ldDir $ldMissing
+if ($LASTEXITCODE -ne 0) { throw "listdir.exe failed with exit $LASTEXITCODE" }
+if (($ldOut -join ",") -ne "list_dir suite OK") { throw "listdir.exe unexpected output: $ldOut" }
+& $compiler (Join-Path $root "tests\e2e\listdirbad.aegis") --emit-obj (Join-Path $tmp "listdirbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "listdirbad.aegis (list_dir arg type) must NOT compile" }
+
 # --- M4 time + randomness: seeded PRNG reproducible; now_ms monotonic ---
 $randSuite = Join-Path $root "tests\e2e\rand_suite.aegis"
 $randExe = Join-Path $tmp "rand.exe"
@@ -1110,6 +1129,32 @@ if (($jsonOut -join ",") -ne "json stdlib suite OK") {
 & $compiler (Join-Path $root "tests\e2e\jsonbad.aegis") --emit-obj (Join-Path $tmp "jsonbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "jsonbad.aegis (struct as container element) must NOT compile" }
 
+# --- M7 format stdlib: CSV + fixed-width table (stdlib\csv.aegis, table.aegis) ---
+
+$formatMods = @(
+    @{ Name = "csv";   Stdlib = "stdlib\csv.aegis";   Suite = "tests\e2e\csv_suite.aegis" },
+    @{ Name = "table"; Stdlib = "stdlib\table.aegis"; Suite = "tests\e2e\table_suite.aegis" }
+)
+foreach ($m in $formatMods) {
+    # (a) the module compiles standalone to an object file
+    $std = Join-Path $root $m.Stdlib
+    & $compiler $std --emit-obj (Join-Path $tmp "$($m.Name)_std.o") | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj ($($m.Stdlib)) failed" }
+
+    # (b) module + its self-test suite compile and run green
+    $combo = Join-Path $tmp "$($m.Name)_combined.aegis"
+    [System.IO.File]::WriteAllText($combo, ([System.IO.File]::ReadAllText($std) + "`n" + [System.IO.File]::ReadAllText((Join-Path $root $m.Suite))), $noBom)
+    $exe = Join-Path $tmp "$($m.Name).exe"
+    Remove-Item $exe -ErrorAction SilentlyContinue
+    & $compiler $combo --main Suite::run --emit-exe $exe | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stdlib + $($m.Name)_suite) failed" }
+    $out = & $exe
+    if ($LASTEXITCODE -ne 0) { throw "$($m.Name).exe failed with exit $LASTEXITCODE" }
+    if (($out -join ",") -ne "$($m.Name) stdlib suite OK") {
+        throw "$($m.Name).exe unexpected output: $out"
+    }
+}
+
 # --- I7 SQLite milestone: FFI + vendored amalgamation, single --emit-exe ---
 
 $sqliteExe = Join-Path $tmp "sqlite.exe"
@@ -1184,4 +1229,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table))"

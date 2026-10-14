@@ -31,7 +31,8 @@ aegis://llms-full.txt. List resources to see the exact URIs.
 - [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/contains/index_of/reverse/dedupe/slice/map/filter/fold/sort/join
 - [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections (Stack, Set, Queue, Deque) and Map enumeration
 - [docs/src/stdlib/json.md](docs/src/stdlib/json.md): JSON (RFC 8259): typed parse + serialize over the Json enum stdlib
-- [docs/src/stdlib/io.md](docs/src/stdlib/io.md): File IO & stdin builtins: read_file/write_file/file_exists/read_line
+- [docs/src/stdlib/csv-table.md](docs/src/stdlib/csv-table.md): CSV encode/decode (RFC 4180 subset) and fixed-width table rendering
+- [docs/src/stdlib/io.md](docs/src/stdlib/io.md): File IO & stdin builtins: read_file/write_file/file_exists/read_line/list_dir
 - [docs/src/stdlib/time-rand.md](docs/src/stdlib/time-rand.md): Time & randomness builtins: now_ms and a seeded PRNG
 - [docs/src/stdlib/hashing.md](docs/src/stdlib/hashing.md): Hashing builtin: hash(x) FNV-1a over Int/Bool/String
 - [docs/src/stdlib/net.md](docs/src/stdlib/net.md): Blocking TCP over the runtime socket helpers: init/listen/accept/connect/recv/send, hostname DNS resolution

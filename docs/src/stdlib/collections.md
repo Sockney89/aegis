@@ -167,6 +167,8 @@ An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 
 ## Roadmap
 
-The M7 continuation still calls for richer `Map` keys (struct keys via
-hashing), map iteration sugar, and more stdlib suites wired into CI. See
-[Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+The M7 continuation still calls for JSON pretty-printing and a richer L6 string
+formatter. Struct-keyed maps are deliberately out of scope: structs are
+mutable, so a mutated key would invalidate its hash slot — encode composite
+keys as a `String` instead. See [Roadmap](../roadmap.md) and `LANG_ROADMAP.md`
+in the repo root.

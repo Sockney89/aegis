@@ -450,6 +450,22 @@ fn hash_builtin_type_checks_and_rejects_bad_args() {
 
 
 #[test]
+fn list_dir_builtin_type_checks_and_rejects_bad_args() {
+    let src = "struct S { }\nimpl S { fn f(mut self) {\n  let a = list_dir(\"x\")\n  match a {\n    ok(es) => { let n = es.length() }\n    err(e) => {    }\n  }\n} }";
+    let diags = analyze_full(src);
+    assert!(diags.is_empty(), "list_dir should accept a String path: {:?}", diags);
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { list_dir() } }\n");
+    assert!(diags.iter().any(|(c, m)| c == "type" && m.contains("exactly one")), "{:?}", diags);
+    let diags = analyze("struct S { }\nimpl S { fn f(mut self) { list_dir(42) } }\n");
+    assert!(
+        diags.iter().any(|(c, m)| c == "type" && m.contains("list_dir path must be a String")),
+        "{:?}",
+        diags
+    );
+}
+
+
+#[test]
 fn allows_string_le_ge_and_float_mod() {
     let src = "struct S { }\nimpl S { fn f(mut self) {\n  let a = \"x\" <= \"y\"\n  let b = \"x\" >= \"y\"\n  let c = 1.5 % 2.0\n} }";
     let diags = analyze_full(src);

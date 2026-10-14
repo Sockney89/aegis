@@ -1,0 +1,92 @@
+// M7 format stdlib: render a List[List[Str]] plus a header row as a
+// fixed-width text table. Columns are padded to the widest cell; the header
+// is underlined with dashes. Self-contained over compiler builtins and
+// String/List methods.
+
+struct Table {}
+
+impl Table {
+    // Left-align s into a field of `width` by appending spaces (no-op once
+    // wide enough). Built from `repeat`, so the module stays standalone.
+    fn pad_cell(self, s: Str, width: Int) -> Str {
+        if s.length() >= width {
+            return s
+        }
+        return s + " ".repeat(width - s.length())
+    }
+
+    // Widest cell in column j across the header and every row (rows shorter
+    // than j are ignored).
+    fn col_width(self, headers: List[Str], rows: List[List[Str]], j: Int) -> Int {
+        let mut w = headers[j].length()
+        let mut r = 0
+        while r < rows.length() {
+            let row = rows[r]
+            if j < row.length() {
+                let cell = row[j]
+                if cell.length() > w {
+                    w = cell.length()
+                }
+            }
+            r = r + 1
+        }
+        return w
+    }
+
+    fn header_line(self, headers: List[Str], rows: List[List[Str]]) -> Str {
+        let mut out = ""
+        let mut j = 0
+        while j < headers.length() {
+            if j > 0 {
+                out = out + " | "
+            }
+            out = out + self.pad_cell(headers[j], self.col_width(headers, rows, j))
+            j = j + 1
+        }
+        return out + "\n"
+    }
+
+    fn rule_line(self, headers: List[Str], rows: List[List[Str]]) -> Str {
+        let mut out = ""
+        let mut j = 0
+        while j < headers.length() {
+            if j > 0 {
+                out = out + "-+-"
+            }
+            out = out + "-".repeat(self.col_width(headers, rows, j))
+            j = j + 1
+        }
+        return out + "\n"
+    }
+
+    fn data_line(self, headers: List[Str], rows: List[List[Str]], row: List[Str]) -> Str {
+        let mut out = ""
+        let mut j = 0
+        while j < headers.length() {
+            if j > 0 {
+                out = out + " | "
+            }
+            let width = self.col_width(headers, rows, j)
+            if j < row.length() {
+                out = out + self.pad_cell(row[j], width)
+            } else {
+                out = out + " ".repeat(width)
+            }
+            j = j + 1
+        }
+        return out + "\n"
+    }
+
+    // Render headers + rows as a text table (header, rule, then each row).
+    fn render(self, headers: List[Str], rows: List[List[Str]]) -> Str {
+        let mut out = self.header_line(headers, rows)
+        out = out + self.rule_line(headers, rows)
+        let mut r = 0
+        while r < rows.length() {
+            let row = rows[r]
+            out = out + self.data_line(headers, rows, row)
+            r = r + 1
+        }
+        return out
+    }
+}

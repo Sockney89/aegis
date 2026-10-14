@@ -233,6 +233,22 @@ run_ok run-io "$ioExe" "$ioData"
 echo "ok: io suite"
 must_not_compile iobad "$root/tests/e2e/iobad.aegis" --emit-obj "$tmp/iobad.o"
 
+# --- M7 dir listing: list_dir builtin (scratch dir via argv[1], missing via argv[2]) ---
+
+ldSuite="$root/tests/e2e/listdir_suite.aegis"
+ldExe="$tmp/listdir"
+ldDir="$tmp/listdir_data"
+ldMissing="$ldDir/does_not_exist"
+rm -f "$ldExe"
+rm -rf "$ldDir"
+mkdir -p "$ldDir/subdir"
+printf 'a' >"$ldDir/alpha.txt"
+printf 'b' >"$ldDir/bravo.txt"
+run_ok compile-listdir "$compiler" "$ldSuite" --main Suite::run --emit-exe "$ldExe"
+run_ok run-listdir "$ldExe" "$ldDir" "$ldMissing"
+need_out run-listdir "list_dir suite OK"
+must_not_compile listdirbad "$root/tests/e2e/listdirbad.aegis" --emit-obj "$tmp/listdirbad.o"
+
 # --- M4 time + randomness ---
 
 randSuite="$root/tests/e2e/rand_suite.aegis"
@@ -791,6 +807,19 @@ run_ok run-json "$jsonExe"
 must_not_compile jsonbad "$root/tests/e2e/jsonbad.aegis" --emit-obj "$tmp/jsonbad.o"
 echo "ok: JSON stdlib ok+bad"
 
+# --- M7 format stdlib: CSV + fixed-width table (stdlib/csv.aegis, table.aegis) ---
+
+for mod in csv table; do
+    run_ok "compile-$mod-std" "$compiler" "$root/stdlib/$mod.aegis" --emit-obj "$tmp/${mod}_std.o"
+    cat "$root/stdlib/$mod.aegis" "$root/tests/e2e/${mod}_suite.aegis" >"$tmp/${mod}_combined.aegis"
+    modExe="$tmp/$mod"
+    rm -f "$modExe"
+    run_ok "compile-$mod" "$compiler" "$tmp/${mod}_combined.aegis" --main Suite::run --emit-exe "$modExe"
+    run_ok "run-$mod" "$modExe"
+    [ "$(out_of "run-$mod")" = "$mod stdlib suite OK" ] || die "$mod unexpected output: $(out_of "run-$mod")"
+done
+echo "ok: M7 format stdlib ok (csv+table)"
+
 # --- I7 SQLite milestone: FFI + vendored amalgamation, single --emit-exe ---
 
 sqliteExe="$tmp/sqlite"
@@ -843,4 +872,4 @@ if [ "$wf" != "the: 3,brown: 1,dog: 1,fox: 1,lazy: 1,quick: 1,----,tokens=8 uniq
 fi
 echo "ok: wordfreq"
 
-echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok)"
+echo "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table))"

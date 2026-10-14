@@ -23,6 +23,7 @@
 #include <windows.h>
 #else
 #include <time.h>
+#include <dirent.h>
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1559,6 +1560,61 @@ int64_t *aegis_str_split(const char *s, const char *delim) {
     size_t len = (size_t)(s + strlen(s) - start);
     aegis_list_append(out, (int64_t)str_copy_n(start, len));
     return out;
+}
+
+/* Lists the entry names of a directory (unsorted, `.`/`..` omitted) into a
+ * fresh List[String] of heap strings, or NULL when the directory cannot be
+ * opened. Names are the leaf components, not full paths. */
+int64_t *aegis_list_dir(const char *path) {
+    if (path == NULL) {
+        return NULL;
+    }
+#ifdef _WIN32
+    size_t plen = strlen(path);
+    char *pat = (char *)malloc(plen + 3);
+    if (pat == NULL) {
+        return NULL;
+    }
+    memcpy(pat, path, plen);
+    if (plen > 0 && (path[plen - 1] == '\\' || path[plen - 1] == '/')) {
+        pat[plen] = '*';
+        pat[plen + 1] = '\0';
+    } else {
+        pat[plen] = '\\';
+        pat[plen + 1] = '*';
+        pat[plen + 2] = '\0';
+    }
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    free(pat);
+    if (h == INVALID_HANDLE_VALUE) {
+        return NULL;
+    }
+    int64_t *out = aegis_list_alloc(0);
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) {
+            continue;
+        }
+        aegis_list_append(out, (int64_t)str_copy_n(fd.cFileName, strlen(fd.cFileName)));
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return out;
+#else
+    DIR *d = opendir(path);
+    if (d == NULL) {
+        return NULL;
+    }
+    int64_t *out = aegis_list_alloc(0);
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        aegis_list_append(out, (int64_t)str_copy_n(ent->d_name, strlen(ent->d_name)));
+    }
+    closedir(d);
+    return out;
+#endif
 }
 
 /* String-join over a List[String]: elements are i8* heap strings. */

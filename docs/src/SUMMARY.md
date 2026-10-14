@@ -17,6 +17,7 @@
   - [List operations](stdlib/list.md)
   - [Collections](stdlib/collections.md)
   - [JSON](stdlib/json.md)
+  - [CSV & tables](stdlib/csv-table.md)
   - [File IO & stdin](stdlib/io.md)
   - [Time & randomness](stdlib/time-rand.md)
   - [Hashing](stdlib/hashing.md)
