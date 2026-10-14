@@ -200,6 +200,54 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
       invocation against a real external library (`tests/e2e` extern single-command +
       `-L`/`-l` + `AEGIS_LIBRARY_PATH` gates; `tests/link_cli.rs`).
 
+## X-track - Cross Compilation (Windows/Linux x86_64)
+
+Modeled on rustc: codegen emits target-specific objects for any supported
+triple, the runtime ships as **prebuilt per-target objects** (no C source
+needed at link time, so Aegis can be distributed closed-source), and the final
+link is performed by a target-appropriate linker run on the host. The first
+two supported triples are `x86_64-pc-windows-msvc` (COFF) and
+`x86_64-unknown-linux-gnu` (ELF).
+
+### X1 - Target threading (planned)
+
+- [ ] `--target <triple>` on the CLI; effective target = CLI > `AEGIS_TARGET` env > host triple.
+- [ ] Optional `target` parameter on `aegis_create_session` and `aegis_link_object`
+      (MCP); the session carries its target through streaming, `--emit-obj`, and link.
+- [ ] No behavior change when the target equals the host.
+
+### X2 - Target-aware codegen (planned)
+
+- [ ] `codegen::target_triple()` becomes an *effective* target resolved per compilation;
+      the LLVM module gets `set_triple` + the matching data layout, so object format
+      (COFF/ELF) and ABI decisions follow the requested target, not the host.
+- [ ] Host-conditional ABI branches (e.g. `target_triple().contains("windows")`)
+      keep working against the effective target.
+
+### X3 - Prebuilt runtime distribution (planned)
+
+- [ ] `compiler/runtime/prebuilt/runtime-<triple>.<obj|o>` - the C runtime compiled
+      per target ahead of time (MSVC tools for the MSVC triple, clang/lld in
+      WSL/Linux for the ELF triple). Lets Aegis ship without `runtime.c`.
+- [ ] `tools/build-runtime-objects.ps1` / `tools/build-runtime-objects.sh` build
+      the matrix in each native environment.
+- [ ] Link step selects the prebuilt object for the effective target; falls back to
+      compiling `runtime.c` when no prebuilt object exists (ad-hoc triples still work).
+
+### X4 - Linker selection (planned)
+
+- [ ] Per-target linker pick at `--emit-exe`: `link.exe`/`lld-link` for
+      `-pc-windows-msvc`, `x86_64-w64-mingw32-gcc`/`clang --target=` for
+      `-pc-windows-gnu`, `clang --target=`/`ld.lld` for `-unknown-linux-gnu`;
+      `AEGIS_CC`/explicit overrides always win.
+- [ ] FFI `.c` inputs still compile at link time with the target-aware C driver.
+- [ ] Cross-link smoke: one source -> foreign-triple object + executable on the host
+      (wine/WSL run where available).
+
+- Gate: `examples/hello.aegis` (or equivalent) builds for `x86_64-unknown-linux-gnu`
+      from the Windows host and for `x86_64-pc-windows-msvc` from WSL, using only
+      prebuilt runtime objects and no `runtime.c` at link time.
+
 ## Open Decisions
 
 - Q1 Wire format: JSON AST (default) vs canonical source text chunks

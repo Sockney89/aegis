@@ -97,7 +97,11 @@ The following decisions resolve the open design points of v0.1. They were folded
 7.7 LLVM Backend Constraint
 - Backend via inkwell. inkwell feature flags pin a specific LLVM major version: the installed LLVM runtime and the inkwell feature must match exactly. IR generation, ARC retain/release injection, and the event/actor runtime are all Phase 3 work behind this pin.
 
-7.8 Open Questions
+7.8 Compilation Target
+- A session carries an optional target triple (create_session target=...). It is threaded unchanged through streaming, EoS, object emission, and link, so the streaming path is target-aware end to end. When omitted, the effective target defaults to the host (CLI > AEGIS_TARGET env > host on the batch path).
+- The runtime links from prebuilt per-target objects (not runtime.c), so a session can emit and link for a target without the C source present.
+
+7.9 Open Questions
 - Q1 Wire format: JSON AST (chosen default, per section 7.4) vs canonical source text (more debuggable, reuses the frontend unchanged). Not yet locked.
 - Q2 Formatting strictness at ingestion: reject non-canonical source at stream time, or only enforce at materialization. Default: materialization-only.
 - Q3 The daemon's primary platform (affects WAL file locking and process lifecycle). Assumed Windows for now, matching the build host.

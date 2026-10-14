@@ -121,4 +121,15 @@ done. **S9** (single-command FFI linking) shipped under the I-track as **I7**, a
 **I8** (`--emit-lib`/`--emit-dylib` for hosting) is now done too. S7
 (compiler-as-a-service) remains optional and undecided.
 
+## X-track - Cross compilation (planned)
+
+Modeled on rustc: `--target <triple>` makes codegen emit target-specific objects
+(COFF/ELF per the effective target, CLI > `AEGIS_TARGET` > host), the C runtime
+ships as **prebuilt per-target objects** so Aegis can be distributed without its
+source, and `--emit-exe` runs a target-appropriate linker on the host
+(`link.exe`/`lld-link`, mingw, or `clang --target=`; `AEGIS_CC` overrides). MCP
+sessions carry a target end to end. First pair:
+`x86_64-pc-windows-msvc` + `x86_64-unknown-linux-gnu`. Full milestones X1-X4 live
+in `ROADMAP.md`.
+
 See `LANG_ROADMAP.md` and `ROADMAP.md` for the full catalogues.

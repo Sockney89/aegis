@@ -26,6 +26,10 @@ Agentic Tooling First:
 
 The compiler must have a --json flag. Instead of human-readable ASCII errors, the compiler outputs structured JSON containing the exact AST node ID, the violated constraint, and the suggested LLVM-compatible fix.
 
+Cross Compilation & Distribution:
+
+Modeled on rustc. A `--target <triple>` flag selects the codegen target (effective target = CLI > `AEGIS_TARGET` > host), so emitted objects follow the requested target's format (COFF/ELF) and ABI. The C runtime is distributed as prebuilt per-target objects (no `runtime.c` at link time), so Aegis can ship without source; the final link is run on the host by a target-appropriate linker (`link.exe`/`lld-link`, mingw, or `clang --target=`). First supported pair: x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu.
+
 OpenCode Development Roadmap
 
 OpenCode should approach building Aegis in the following phases. This document should be updated as the architecture evolves.

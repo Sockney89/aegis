@@ -107,3 +107,7 @@ std.Collections (List, Map, Set)
 std.Net (HTTP client/server native implementations)
 
 std.IO (File system operations returning strict Result types)
+
+7. Compilation Targets
+
+Compilation is target-parameterized. `--target <triple>` selects the codegen target (effective target = CLI > `AEGIS_TARGET` env > host), and emitted objects follow that target's format (COFF/ELF) and ABI. The language surface is target-independent; only the runtime ships per target as prebuilt objects so the toolchain can be distributed without its C source. Initially supported: x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu.

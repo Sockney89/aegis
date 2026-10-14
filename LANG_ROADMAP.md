@@ -921,6 +921,25 @@ Make data code idiomatic instead of loop-and-index.
       `docs/src/stdlib/hashing.md`.
 - Gate: a JSON config file is read, queried and rewritten in Aegis end to end.
 
+## X-track - Cross Compilation (toolchain)
+
+The S-track companion for shipping Aegis as a target-parameterized toolchain.
+Full milestones live in `ROADMAP.md` (X1-X4); this entry records the language
+surface implications.
+
+- [ ] `--target <triple>` selects the codegen target; the effective target is
+      CLI > `AEGIS_TARGET` env > host. Emitted objects follow the target's
+      format (COFF/ELF) and ABI; behavior is unchanged when target == host.
+- [ ] The C runtime ships as **prebuilt per-target objects** (no `runtime.c`
+      at link time), so Aegis can be distributed without source. Ad-hoc triples
+      fall back to compiling `runtime.c`.
+- [ ] `--emit-exe` picks a target-appropriate linker on the host
+      (`link.exe`/`lld-link`, mingw, or `clang --target=`); `AEGIS_CC` overrides.
+- [ ] MCP sessions carry a target (`create_session`/`link_object`), so the
+      streaming path is target-aware end to end.
+- Gate: a single source builds a foreign-triple object and executable on the
+      host using only prebuilt runtime objects.
+
 ## Non-goals (identity guardrails)
 
 - No `unsafe`, raw pointers, or manual memory management (ARC + region runtime only)
