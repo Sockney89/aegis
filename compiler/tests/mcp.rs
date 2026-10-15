@@ -162,6 +162,11 @@ fn mcp_surface_tools_and_resources() {
         "create_session must advertise the stdlib preload parameter: {}",
         create
     );
+    assert!(
+        create["inputSchema"]["properties"].get("target").is_some(),
+        "create_session must advertise the compilation target parameter: {}",
+        create
+    );
 
     // Every tool property must carry a valid JSON-Schema type keyword — never
     // a naively array-suffixed tag like "string[]" (the host provider rejects
@@ -203,6 +208,11 @@ fn mcp_surface_tools_and_resources() {
         link["inputSchema"]["properties"]["sources"]["type"],
         json!("array"),
         "link_object sources must be an array schema: {}",
+        link
+    );
+    assert!(
+        link["inputSchema"]["properties"].get("target").is_some(),
+        "link_object must advertise the compilation target parameter: {}",
         link
     );
 
@@ -372,6 +382,72 @@ fn mcp_full_cycle_streams_links_and_runs() {
     assert!(!err, "run must exit 0: {}", r);
     assert!(r.contains("mcp run ok"), "program output is captured: {}", r);
     assert!(r.contains("exit 0"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// X-track: a session's target threads through eos codegen and link_object, so
+// the emitted object and executable are built for the requested triple.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_session_target_threads_to_codegen_and_link() {
+    if std::env::var("AEGIS_CC").is_err() {
+        eprintln!("skipping: set AEGIS_CC to exercise target-aware link");
+        return;
+    }
+    let target = if cfg!(target_os = "windows") {
+        "x86_64-pc-windows-msvc"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
+    let ws = temp_dir("target");
+    let obj = ws.join("app.o");
+    let exe = ws.join("app.exe");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "App::main",
+            "target": target
+        }
+    }));
+    let text = created["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.contains("mcp-1"), "{}", text);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { println(\"mcp target ok\") } }"
+    }));
+    assert!(!err, "{}", r);
+
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "clean EoS: {}", r);
+    assert!(r.contains("\"phase\": \"done\""), "{}", r);
+    assert!(obj.exists(), "object emitted after EoS");
+
+    let (r, err) = m.tool(6, "link_object", json!({
+        "session_id": "mcp-1",
+        "object": "app.o",
+        "exe": "app.exe",
+        "target": target
+    }));
+    assert!(!err, "link must succeed: {}", r);
+    assert!(exe.exists(), "executable linked for the target");
+
+    let (r, err) = m.tool(7, "run_object", json!({"exe": "app.exe"}));
+    assert!(!err && r.contains("mcp target ok"), "target program runs: {}", r);
 
     m.shutdown();
     let _ = m.child.wait();

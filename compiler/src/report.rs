@@ -247,33 +247,26 @@ pub fn find_clang() -> Option<std::path::PathBuf> {
 /// under runtime/prebuilt/runtime-<target>.(obj|o). If none exists, fall back
 /// to compiling runtime.c (env AEGIS_RUNTIME or beside the crate).
 fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
-    // Try prebuilt runtime objects first (X-track).
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut prebuilt_cands: Vec<std::path::PathBuf> = Vec::new();
-    prebuilt_cands.push(manifest_dir.join("runtime").join("prebuilt").join(format!("runtime-{}.obj", target)));
-    prebuilt_cands.push(manifest_dir.join("runtime").join("prebuilt").join(format!("runtime-{}.o", target)));
-    for c in &prebuilt_cands {
-        if c.exists() {
-            return Ok(c.to_path_buf());
-        }
-    }
-    // CWD fallback.
-    let cwd_base = std::path::Path::new(".");
-    prebuilt_cands.clear();
-    prebuilt_cands.push(cwd_base.join("runtime").join("prebuilt").join(format!("runtime-{}.obj", target)));
-    prebuilt_cands.push(cwd_base.join("runtime").join("prebuilt").join(format!("runtime-{}.o", target)));
-    for c in &prebuilt_cands {
-        if c.exists() {
-            return Ok(c.to_path_buf());
-        }
-    }
-    // Fallback to runtime.c source.
+    // An explicit AEGIS_RUNTIME wins: it is the escape hatch for testing a
+    // modified runtime.c against a shipped prebuilt object.
     if let Ok(p) = std::env::var("AEGIS_RUNTIME") {
         let p = std::path::PathBuf::from(p);
         if p.exists() {
             return Ok(p);
         }
     }
+    // Otherwise prefer a prebuilt object for this target (X-track): no C source
+    // needed at link time, so a distributed compiler can ship as a binary.
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for base in [manifest_dir.to_path_buf(), std::path::PathBuf::from(".")] {
+        for ext in ["obj", "o"] {
+            let c = base.join("runtime").join("prebuilt").join(format!("runtime-{}.{}", target, ext));
+            if c.exists() {
+                return Ok(c);
+            }
+        }
+    }
+    // Fallback to compiling runtime.c source.
     let cand = manifest_dir.join("runtime").join("runtime.c");
     if cand.exists() {
         return Ok(cand.to_path_buf());
