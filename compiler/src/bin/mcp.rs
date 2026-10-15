@@ -85,6 +85,8 @@ struct Session {
     wal_root: Option<PathBuf>,
     emit_obj: Option<String>,
     main_spec: Option<String>,
+    /// X-track: effective codegen/link target for this session.
+    target: String,
 }
 
 impl Session {
@@ -92,6 +94,7 @@ impl Session {
         workspace: Option<&Path>,
         emit_obj: Option<String>,
         main_spec: Option<String>,
+        target: String,
     ) -> Session {
         Session {
             sc: stream::StreamCompiler::new(),
@@ -101,6 +104,7 @@ impl Session {
             wal_root: workspace.map(|w| w.to_path_buf()),
             emit_obj,
             main_spec,
+            target,
         }
     }
 
@@ -222,6 +226,7 @@ impl Session {
                     "<mcp>",
                     &[],
                     &[],
+                    &self.target,
                     &mut |s| reports.push(s.to_string()),
                 );
                 let text = reports.join("\n");
@@ -365,9 +370,11 @@ impl Tools {
             }
         });
         let main = a.get("main").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let target = a.get("target").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let target = codegen::resolve_target(target.as_deref());
         let id = format!("mcp-{}", self.next_id);
         self.next_id += 1;
-        let mut sess = Session::new(workspace.as_deref(), emit_obj, main);
+        let mut sess = Session::new(workspace.as_deref(), emit_obj, main, target);
 
         // Reopen: if the workspace has a project C-WAL from a previous session,
         // replay its `chunk` records so an existing program is live immediately
@@ -619,6 +626,9 @@ impl Tools {
             cmd.arg(e);
         }
         cmd.arg("--emit-exe").arg(&exe);
+        if let Some(t) = a.get("target").and_then(|v| v.as_str()) {
+            cmd.arg("--target").arg(t);
+        }
         let out = match cmd.output() {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
@@ -1074,6 +1084,7 @@ fn tool_definitions() -> Vec<serde_json::Value> {
                 ("emit_obj", "string"),
                 ("main", "string"),
                 ("stdlib", "string"),
+                ("target", "string"),
             ],
             &[],
         ),
@@ -1109,8 +1120,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "link_object",
-            "Link a compiled object into an executable: `compiler <object> [extra C sources] --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session). Optional `sources` is an array of .c file paths (FFI helpers) compiled by clang alongside the object and the runtime; relative paths resolve against the session workspace.",
-            &[("object", "string"), ("exe", "string"), ("sources", "string[]")],
+            "Link a compiled object into an executable: `compiler <object> [extra C sources] --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session). Optional `sources` is an array of .c file paths (FFI helpers) compiled by clang alongside the object and the runtime; relative paths resolve against the session workspace. Optional `target` selects the triple (overrides env/host).",
+            &[("object", "string"), ("exe", "string"), ("sources", "string[]"), ("target", "string")],
             &["object", "exe"],
         ),
         tool(

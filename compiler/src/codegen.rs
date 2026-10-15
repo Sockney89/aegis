@@ -39,14 +39,29 @@ fn mangle_name(name: &str) -> String {
         .replace(' ', "_")
 }
 
-/// The target triple emitted objects and the one-shot link are built for.
-/// Follows the build host: COFF on Windows, ELF on Linux.
-pub fn target_triple() -> &'static str {
+/// The build host's target triple: COFF on Windows, ELF on Linux.
+pub fn host_triple() -> &'static str {
     if cfg!(windows) {
         "x86_64-pc-windows-msvc"
     } else {
         "x86_64-unknown-linux-gnu"
     }
+}
+
+/// X-track: resolve the effective target triple for a compilation.
+/// Precedence: explicit CLI/session target > `AEGIS_TARGET` env > host triple.
+pub fn resolve_target(cli: Option<&str>) -> String {
+    if let Some(t) = cli {
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    if let Ok(t) = std::env::var("AEGIS_TARGET") {
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    host_triple().to_string()
 }
 
 pub fn check_backend() -> Result<(String, usize), String> {
@@ -75,10 +90,10 @@ pub fn check_backend() -> Result<(String, usize), String> {
         })?;
 
     let ir = String::from(module.print_to_string().to_string().trim());
-    emit_object(&module).map(|obj| (ir, obj.len()))
+    emit_object(&module, host_triple()).map(|obj| (ir, obj.len()))
 }
 
-fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
+fn emit_object<'ctx>(module: &Module<'ctx>, target: &str) -> Result<Vec<u8>, String> {
     use inkwell::targets::{
         CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetTriple,
     };
@@ -90,13 +105,18 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
     Target::initialize_webassembly(&InitializationConfig::default());
     Target::initialize_bpf(&InitializationConfig::default());
     Target::initialize_nvptx(&InitializationConfig::default());
-    let triple = TargetTriple::create(target_triple());
-    let target = Target::from_triple(&triple)
-        .map_err(|_| String::from("could not find x86_64 target in LLVM"))?;
-    let machine = target
+    let triple = TargetTriple::create(target);
+    let llvm_target = Target::from_triple(&triple)
+        .map_err(|_| format!("could not find LLVM target for triple '{}'", target))?;
+    let cpuid = if target.contains("x86_64") {
+        "x86-64"
+    } else {
+        ""
+    };
+    let machine = llvm_target
         .create_target_machine(
             &triple,
-            "x86-64",
+            cpuid,
             "",
             OptimizationLevel::Default,
             RelocMode::PIC,
@@ -109,18 +129,19 @@ fn emit_object<'ctx>(module: &Module<'ctx>) -> Result<Vec<u8>, String> {
     Ok(obj.as_slice().to_vec())
 }
 
-/// Compile an analyzed program to a native object (COFF/ELF per host triple).
-/// Returns the pretty-printed IR and the object bytes. `dll_mode` marks the
-/// object as destined for a shared library, so `export fn` symbols are tagged
-/// dllexport on Windows (see `declare_export_fns`).
+/// Compile an analyzed program to a native object for `target` (COFF/ELF per
+/// target triple). Returns the pretty-printed IR and the object bytes.
+/// `dll_mode` marks the object as destined for a shared library, so `export fn`
+/// symbols are tagged dllexport on Windows (see `declare_export_fns`).
 pub fn compile<'p>(
     program: &'p Program,
     analyzer: &'p Analyzer,
     main: Option<&str>,
     dll_mode: bool,
+    target: &str,
 ) -> Result<(String, Vec<u8>), String> {
     let context = Context::create();
-    let mut backend = Backend::new(&context, analyzer, dll_mode);
+    let mut backend = Backend::new(&context, analyzer, dll_mode, target);
     if let Some(spec) = main {
         backend.set_main(spec)?;
     }
@@ -142,7 +163,7 @@ pub fn compile<'p>(
             )
         })?;
     let ir = String::from(module.print_to_string().to_string().trim());
-    let obj = emit_object(module)?;
+    let obj = emit_object(module, target)?;
     Ok((ir, obj))
 }
 
@@ -202,6 +223,9 @@ struct Backend<'ctx, 'p> {
     analyzer: &'p Analyzer,
     module: Module<'ctx>,
     builder: Builder<'ctx>,
+    /// X-track: the effective target triple this module is lowered for.
+    /// Host-conditional ABI decisions read this instead of `cfg!(windows)`.
+    target: String,
     layouts: HashMap<String, StructLayout<'ctx>>,
     states: HashMap<String, Vec<String>>,
     gates: HashMap<String, Option<String>>,
@@ -278,9 +302,9 @@ struct Backend<'ctx, 'p> {
 }
 
 impl<'ctx, 'p> Backend<'ctx, 'p> {
-    fn new(ctx: &'ctx Context, analyzer: &'p Analyzer, dll_mode: bool) -> Self {
+    fn new(ctx: &'ctx Context, analyzer: &'p Analyzer, dll_mode: bool, target: &str) -> Self {
         let module = ctx.create_module("aegis_module");
-        module.set_triple(&TargetTriple::create(target_triple()));
+        module.set_triple(&TargetTriple::create(target));
         let builder = ctx.create_builder();
         let unit_ty = ctx.struct_type(&[], false);
         let assert_fail = module.add_function(
@@ -325,6 +349,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             analyzer,
             module,
             builder,
+            target: target.to_string(),
             layouts,
             states,
             gates,
@@ -593,7 +618,7 @@ block_terminated: false,
     fn c_struct_return_sret(&self, name: &str) -> bool {
         match self.analyzer.structs().get(name) {
             Some(s) if s.repr_c => {
-                if target_triple().contains("windows") {
+                if self.target.contains("windows") {
                     s.c_size > 8
                 } else {
                     s.c_size > 16
@@ -727,7 +752,7 @@ block_terminated: false,
                     // <=8-byte structs pass the aggregate itself.
                     RType::Named(n) if self.is_c_struct(n) => {
                         let c = self.analyzer.structs().get(n).cloned().unwrap();
-                        if target_triple().contains("windows") && c.c_size > 8 {
+                        if self.target.contains("windows") && c.c_size > 8 {
                             param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
                         } else {
                             param_tys.push(self.basic_ty(rt)?.into());
@@ -787,7 +812,7 @@ block_terminated: false,
                 Some(rt) => self.basic_ty(rt)?.fn_type(&param_tys, false),
             };
             let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
-            if self.dll_mode && cfg!(windows) {
+            if self.dll_mode && self.target.contains("windows") {
                 fnv.as_global_value().set_dll_storage_class(DLLStorageClass::Export);
             }
             self.export_fn_fns.insert(name.clone(), fnv);
@@ -5981,7 +6006,7 @@ block_terminated: false,
                 RType::Named(n) => {
                     if self.is_c_struct(n) {
                         let c = self.analyzer.structs().get(n).cloned().unwrap();
-                        if target_triple().contains("windows") && c.c_size > 8 {
+                        if self.target.contains("windows") && c.c_size > 8 {
                             // MS x64 passes >8-byte aggregates by reference;
                             // C reads the pointed-to copy (it never aliases an
                             // external by-value slot), so the live slot works.

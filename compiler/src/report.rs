@@ -42,6 +42,12 @@ impl JsonDiag {
     }
 }
 
+/// X-track: does this target triple denote a Windows target? Used for default
+/// artifact extensions and Windows-only link decisions (import libs, WinSock).
+pub fn target_is_windows(target: &str) -> bool {
+    target.contains("windows")
+}
+
 pub fn opt_line(n: usize) -> Option<usize> {
     if n == 0 { None } else { Some(n) }
 }
@@ -283,6 +289,7 @@ fn run_link(
     exe_path: &str,
     inputs: &[std::path::PathBuf],
     link_flags: &[String],
+    target: &str,
 ) -> Result<usize, String> {
     use std::io::Write;
     let cc = find_clang().ok_or_else(|| {
@@ -305,9 +312,9 @@ fn run_link(
             .map_err(|e| format!("link: shim write: {}", e))?;
     }
     let mut cmd = std::process::Command::new(&cc);
-    cmd.arg(format!("--target={}", crate::codegen::target_triple()))
+    cmd.arg(format!("--target={}", target))
         .arg("-fuse-ld=lld");
-    if !cfg!(windows) {
+    if !target_is_windows(target) {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
         cmd.arg("-lm");
     } else {
@@ -348,6 +355,7 @@ pub fn link_exe(
     obj: &[u8],
     link_inputs: &[String],
     link_flags: &[String],
+    target: &str,
 ) -> Result<usize, String> {
     use std::io::Write;
     let nanos = std::time::SystemTime::now()
@@ -364,7 +372,7 @@ pub fn link_exe(
     }
     let mut inputs: Vec<std::path::PathBuf> = vec![obj_path];
     inputs.extend(link_inputs.iter().map(std::path::PathBuf::from));
-    let r = run_link(exe_path, &inputs, link_flags);
+    let r = run_link(exe_path, &inputs, link_flags, target);
     let _ = fs::remove_dir_all(&dir);
     r
 }
@@ -375,9 +383,10 @@ pub fn link_objects(
     exe_path: &str,
     inputs: &[String],
     link_flags: &[String],
+    target: &str,
 ) -> Result<usize, String> {
     let paths: Vec<std::path::PathBuf> = inputs.iter().map(std::path::PathBuf::from).collect();
-    run_link(exe_path, &paths, link_flags)
+    run_link(exe_path, &paths, link_flags, target)
 }
 
 /// Locate llvm-ar, the static archive tool used by `--emit-archive`.
@@ -475,12 +484,12 @@ fn write_import_lib(
     import_lib_path: &str,
     dll_name: &str,
     exports: &[String],
+    triple: &str,
 ) -> Result<(), String> {
     use std::io::Write;
     let dlltool = find_dlltool().ok_or_else(|| {
         "dylib: no llvm-dlltool found (set LLVM_SYS_221_PREFIX/LLVM_DIR, or add llvm-dlltool to PATH)".to_string()
     })?;
-    let triple = crate::codegen::target_triple();
     let machine = if triple.contains("aarch64") || triple.contains("arm64") {
         "arm64"
     } else if triple.contains("x86_64") {
@@ -539,6 +548,7 @@ pub fn link_dylib(
     link_flags: &[String],
     exports: &[String],
     import_lib_path: &str,
+    target: &str,
 ) -> Result<usize, String> {
     use std::io::Write;
     let cc = find_clang().ok_or_else(|| {
@@ -559,10 +569,10 @@ pub fn link_dylib(
         return Err(format!("dylib: obj write: {}", e));
     }
     let mut cmd = std::process::Command::new(&cc);
-    cmd.arg(format!("--target={}", crate::codegen::target_triple()))
+    cmd.arg(format!("--target={}", target))
         .arg("-fuse-ld=lld")
         .arg("-shared");
-    if !cfg!(windows) {
+    if !target_is_windows(target) {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
         cmd.arg("-lm");
     } else {
@@ -590,13 +600,13 @@ pub fn link_dylib(
         ));
     }
     let _ = fs::remove_dir_all(&dir);
-    if cfg!(windows) {
+    if target_is_windows(target) {
         let dll_name = Path::new(dylib_path)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("aegis.dll")
             .to_string();
-        write_import_lib(import_lib_path, &dll_name, exports)?;
+        write_import_lib(import_lib_path, &dll_name, exports, target)?;
     }
     let len = fs::metadata(dylib_path)
         .map_err(|e| format!("dylib: stat {}: {}", dylib_path, e))?
@@ -621,6 +631,7 @@ pub fn finish_analysis(
     input_label: &str,
     link_inputs: &[String],
     link_flags: &[String],
+    target: &str,
     on_report: &mut dyn FnMut(&str),
 ) -> bool {
     // L4: expand generics before semantic analysis. The batch path also does
@@ -674,7 +685,7 @@ pub fn finish_analysis(
     let exe_path: Option<String> = match emit_exe {
         Some(p) if p.is_empty() && !input_label.starts_with('<') => {
             let mut pb = std::path::PathBuf::from(input_label);
-            if cfg!(windows) {
+            if target_is_windows(target) {
                 pb.set_extension("exe");
             }
             Some(pb.display().to_string())
@@ -697,7 +708,7 @@ pub fn finish_analysis(
     let lib_path: Option<String> = match emit_lib {
         Some(p) if p.is_empty() && !input_label.starts_with('<') => {
             let mut pb = std::path::PathBuf::from(input_label);
-            pb.set_extension(if cfg!(windows) { "lib" } else { "a" });
+            pb.set_extension(if target_is_windows(target) { "lib" } else { "a" });
             Some(pb.display().to_string())
         }
         Some(p) if !p.is_empty() => Some(p.clone()),
@@ -709,7 +720,7 @@ pub fn finish_analysis(
     let dylib_path: Option<String> = match emit_dylib {
         Some(p) if p.is_empty() && !input_label.starts_with('<') => {
             let mut pb = std::path::PathBuf::from(input_label);
-            pb.set_extension(if cfg!(windows) { "dll" } else { "so" });
+            pb.set_extension(if target_is_windows(target) { "dll" } else { "so" });
             Some(pb.display().to_string())
         }
         Some(p) if !p.is_empty() => Some(p.clone()),
@@ -734,6 +745,7 @@ pub fn finish_analysis(
         &analyzer,
         main_owned.as_deref(),
         dylib_path.is_some(),
+        target,
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -865,13 +877,13 @@ pub fn finish_analysis(
     // to the DLL so host programs can link against it.
     let dylib_artifact: Option<(String, usize)> = match &dylib_path {
         Some(dp) => {
-            let import_lib = if cfg!(windows) {
+            let import_lib = if target_is_windows(target) {
                 Path::new(dp).with_extension("lib").display().to_string()
             } else {
                 String::new()
             };
             let exports: Vec<String> = analyzer.export_fns().keys().cloned().collect();
-            match link_dylib(dp, &obj, link_inputs, link_flags, &exports, &import_lib) {
+            match link_dylib(dp, &obj, link_inputs, link_flags, &exports, &import_lib, target) {
                 Ok(len) => Some((dp.clone(), len)),
                 Err(e) => {
                     if json_mode {
@@ -903,7 +915,7 @@ pub fn finish_analysis(
 
     // L1: --emit-exe links the object with runtime.c + a generated main shim.
     let exe_artifact: Option<(String, usize)> = match &exe_path {
-        Some(ep) => match link_exe(ep, &obj, link_inputs, link_flags) {
+        Some(ep) => match link_exe(ep, &obj, link_inputs, link_flags, target) {
             Ok(len) => Some((ep.clone(), len)),
             Err(e) => {
                 if json_mode {
@@ -951,7 +963,7 @@ pub fn finish_analysis(
         if let Some((p, len)) = &dylib_artifact {
             eprintln!("Dylib OK: {} ({} bytes)", p, len);
         }
-        if cfg!(windows) && dylib_artifact.is_some() {
+        if target_is_windows(target) && dylib_artifact.is_some() {
             if let Some(dp) = &dylib_path {
                 let imp = Path::new(dp).with_extension("lib");
                 if imp.exists() {

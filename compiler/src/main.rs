@@ -48,6 +48,7 @@ fn main() {
     let mut stream_mode = false;
     let mut verify_mode = false;
     let mut link_flags: Vec<String> = Vec::new();
+    let mut target_opt: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -142,6 +143,29 @@ fn main() {
             }
             "--verify" => {
                 verify_mode = true;
+            }
+            "--target" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    target_opt = Some(args[i].clone());
+                } else {
+                    let msg = "--target requires a triple (e.g. x86_64-unknown-linux-gnu)".to_string();
+                    if json_mode {
+                        print_report(Report {
+                            ok: false,
+                            phase: "cli",
+                            input: "",
+                            diagnostics: vec![JsonDiag::error("cli-error".into(), msg, None, None, None)],
+                            items: None,
+                            checks: None,
+                            artifact: None,
+                            ir: None,
+                        });
+                    } else {
+                        eprintln!("{}", msg);
+                    }
+                    process::exit(1);
+                }
             }
             "--main" => {
                 i += 1;
@@ -265,6 +289,9 @@ fn main() {
         i += 1;
     }
 
+    // X-track: effective target (CLI --target > AEGIS_TARGET env > host).
+    let target = codegen::resolve_target(target_opt.as_deref());
+
     if stream_mode {
         run_stream(
             json_mode,
@@ -272,6 +299,7 @@ fn main() {
             dump_ir,
             main_spec.clone(),
             input_files.first().cloned(),
+            target,
         );
         return;
     }
@@ -380,6 +408,7 @@ fn main() {
                 || dump_ir
                 || fmt_mode
                 || ast_json_mode,
+            &target,
         );
     }
 
@@ -557,6 +586,7 @@ fn main() {
         &primary_file,
         &link_inputs,
         &link_flags,
+        &target,
         &mut |s| print!("{}", s),
     );
     if !ok {
@@ -572,6 +602,7 @@ fn run_stream(
     dump_ir: bool,
     main_spec: Option<String>,
     input_file: Option<String>,
+    target: String,
 ) {
     let mut sc = stream::StreamCompiler::new();
 
@@ -730,6 +761,7 @@ fn run_stream(
         "<stream>",
         &[],
         &[],
+        &target,
         &mut |s| print!("{}", s),
     );
     if !ok {
@@ -757,6 +789,7 @@ fn run_link_mode(
     inputs: &[String],
     link_flags: &[String],
     has_compile_flags: bool,
+    target: &str,
 ) -> ! {
     if has_compile_flags {
         let msg = "link mode (object/archive inputs) cannot combine with source flags \
@@ -788,7 +821,7 @@ fn run_link_mode(
         Some(p) if !p.is_empty() => p.clone(),
         Some(_) => {
             let mut pb = std::path::PathBuf::from(&inputs[0]);
-            if cfg!(windows) {
+            if report::target_is_windows(target) {
                 pb.set_extension("exe");
             }
             pb.display().to_string()
@@ -818,7 +851,7 @@ fn run_link_mode(
             process::exit(1);
         }
     };
-    match report::link_objects(&exe_path, inputs, link_flags) {
+    match report::link_objects(&exe_path, inputs, link_flags, target) {
         Ok(len) => {
             if json_mode {
                 print_report(Report {

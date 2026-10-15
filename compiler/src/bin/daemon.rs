@@ -203,6 +203,7 @@ impl Session {
                     "<daemon>",
                     &[],
                     &[],
+                    &codegen::resolve_target(None),
                     &mut |s| {
                         let _ = conn.send_text(s);
                     },
