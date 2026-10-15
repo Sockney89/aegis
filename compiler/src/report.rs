@@ -243,25 +243,46 @@ pub fn find_clang() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Locate the C runtime source (env AEGIS_RUNTIME, else beside the crate).
-pub fn runtime_source() -> Option<std::path::PathBuf> {
+/// Locate a runtime artifact for the given target. Prefer a prebuilt object
+/// under runtime/prebuilt/runtime-<target>.(obj|o). If none exists, fall back
+/// to compiling runtime.c (env AEGIS_RUNTIME or beside the crate).
+fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
+    // Try prebuilt runtime objects first (X-track).
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut prebuilt_cands: Vec<std::path::PathBuf> = Vec::new();
+    prebuilt_cands.push(manifest_dir.join("runtime").join("prebuilt").join(format!("runtime-{}.obj", target)));
+    prebuilt_cands.push(manifest_dir.join("runtime").join("prebuilt").join(format!("runtime-{}.o", target)));
+    for c in &prebuilt_cands {
+        if c.exists() {
+            return Ok(c.to_path_buf());
+        }
+    }
+    // CWD fallback.
+    let cwd_base = std::path::Path::new(".");
+    prebuilt_cands.clear();
+    prebuilt_cands.push(cwd_base.join("runtime").join("prebuilt").join(format!("runtime-{}.obj", target)));
+    prebuilt_cands.push(cwd_base.join("runtime").join("prebuilt").join(format!("runtime-{}.o", target)));
+    for c in &prebuilt_cands {
+        if c.exists() {
+            return Ok(c.to_path_buf());
+        }
+    }
+    // Fallback to runtime.c source.
     if let Ok(p) = std::env::var("AEGIS_RUNTIME") {
         let p = std::path::PathBuf::from(p);
         if p.exists() {
-            return Some(p);
+            return Ok(p);
         }
     }
-    let cand = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("runtime")
-        .join("runtime.c");
+    let cand = manifest_dir.join("runtime").join("runtime.c");
     if cand.exists() {
-        return Some(cand.to_path_buf());
+        return Ok(cand.to_path_buf());
     }
     let cwd = std::path::Path::new("runtime").join("runtime.c");
     if cwd.exists() {
-        return Some(cwd.to_path_buf());
+        return Ok(cwd.to_path_buf());
     }
-    None
+    Err("runtime: neither prebuilt object nor runtime.c found (set AEGIS_RUNTIME to runtime.c path)".to_string())
 }
 
 const EXE_SHIM: &str = "\
@@ -295,9 +316,7 @@ fn run_link(
     let cc = find_clang().ok_or_else(|| {
         "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
     })?;
-    let runtime = runtime_source().ok_or_else(|| {
-        "link: runtime/runtime.c not found (set AEGIS_RUNTIME to its path)".to_string()
-    })?;
+    let runtime = runtime_artifact(target).map_err(|e| format!("link: {}", e))?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -554,9 +573,7 @@ pub fn link_dylib(
     let cc = find_clang().ok_or_else(|| {
         "link: no C driver found (set AEGIS_CC, install clang, or add it to PATH)".to_string()
     })?;
-    let runtime = runtime_source().ok_or_else(|| {
-        "link: runtime/runtime.c not found (set AEGIS_RUNTIME to its path)".to_string()
-    })?;
+    let runtime = runtime_artifact(target).map_err(|e| format!("link: {}", e))?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
