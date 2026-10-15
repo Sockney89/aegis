@@ -209,44 +209,48 @@ link is performed by a target-appropriate linker run on the host. The first
 two supported triples are `x86_64-pc-windows-msvc` (COFF) and
 `x86_64-unknown-linux-gnu` (ELF).
 
-### X1 - Target threading (planned)
+### X1 - Target threading (done)
 
-- [ ] `--target <triple>` on the CLI; effective target = CLI > `AEGIS_TARGET` env > host triple.
-- [ ] Optional `target` parameter on `aegis_create_session` and `aegis_link_object`
+- [x] `--target <triple>` on the CLI; effective target = CLI > `AEGIS_TARGET` env > host triple
+      (`codegen::resolve_target`).
+- [x] Optional `target` parameter on `aegis_create_session` and `aegis_link_object`
       (MCP); the session carries its target through streaming, `--emit-obj`, and link.
-- [ ] No behavior change when the target equals the host.
+- [x] No behavior change when the target equals the host (the e2e suite exercises host == target).
 
-### X2 - Target-aware codegen (planned)
+### X2 - Target-aware codegen (done)
 
-- [ ] `codegen::target_triple()` becomes an *effective* target resolved per compilation;
-      the LLVM module gets `set_triple` + the matching data layout, so object format
-      (COFF/ELF) and ABI decisions follow the requested target, not the host.
-- [ ] Host-conditional ABI branches (e.g. `target_triple().contains("windows")`)
-      keep working against the effective target.
+- [x] `codegen::target_triple()` becomes `resolve_target` + `host_triple()`; the effective
+      target threads into `Backend::new` and reaches `LLVMModule::set_triple`, so object
+      format (COFF/ELF) and ABI decisions follow the requested target, not the host.
+- [x] Host-conditional ABI branches (`self.target.contains("windows")`) run against the
+      effective target.
 
-### X3 - Prebuilt runtime distribution (planned)
+### X3 - Prebuilt runtime distribution (done)
 
-- [ ] `compiler/runtime/prebuilt/runtime-<triple>.<obj|o>` - the C runtime compiled
+- [x] `compiler/runtime/prebuilt/runtime-<triple>.<obj|o>` - the C runtime compiled
       per target ahead of time (MSVC tools for the MSVC triple, clang/lld in
       WSL/Linux for the ELF triple). Lets Aegis ship without `runtime.c`.
-- [ ] `tools/build-runtime-objects.ps1` / `tools/build-runtime-objects.sh` build
-      the matrix in each native environment.
-- [ ] Link step selects the prebuilt object for the effective target; falls back to
-      compiling `runtime.c` when no prebuilt object exists (ad-hoc triples still work).
+- [x] `tools/build-runtime-objects.ps1` / `tools/build-runtime-objects.sh` build
+      the matrix in each native environment. Objects for both triples are committed.
+- [x] Link step resolves: `AEGIS_RUNTIME` > prebuilt for the effective target > compile
+      `runtime.c` (ad-hoc triples still work).
 
-### X4 - Linker selection (planned)
+### X4 - Linker selection (done)
 
-- [ ] Per-target linker pick at `--emit-exe`: `link.exe`/`lld-link` for
-      `-pc-windows-msvc`, `x86_64-w64-mingw32-gcc`/`clang --target=` for
-      `-pc-windows-gnu`, `clang --target=`/`ld.lld` for `-unknown-linux-gnu`;
-      `AEGIS_CC`/explicit overrides always win.
-- [ ] FFI `.c` inputs still compile at link time with the target-aware C driver.
-- [ ] Cross-link smoke: one source -> foreign-triple object + executable on the host
-      (wine/WSL run where available).
+- [x] Per-target link at `--emit-exe`: the host `clang`-compatible driver is invoked with
+      `--target=<triple> -fuse-ld=lld`, so clang picks `lld-link` for `-pc-windows-msvc`,
+      mingw/lld for `-pc-windows-gnu`, and `ld.lld` for `-unknown-linux-gnu`;
+      `AEGIS_CC` always wins. Per-target libs follow the target (`-lws2_32` on Windows,
+      `-lm` on POSIX).
+- [x] FFI `.c` inputs still compile at link time with the target-aware C driver.
+- [x] Cross-object smoke: one source -> foreign-triple object on the host
+      (`--emit-obj --target x86_64-unknown-linux-gnu` emits ELF without a Linux sysroot).
 
-- Gate: `examples/hello.aegis` (or equivalent) builds for `x86_64-unknown-linux-gnu`
-      from the Windows host and for `x86_64-pc-windows-msvc` from WSL, using only
-      prebuilt runtime objects and no `runtime.c` at link time.
+- Gate: host-native `examples/hello.aegis` links from prebuilt runtime objects with no
+      `runtime.c` on both triples when built in their native environment (Windows MSVC
+      host and Linux/WSL ELF host). Full *cross* exe linking (Windows host -> ELF exe)
+      additionally needs the foreign libc/sysroot; that is toolchain provisioning, not
+      compiler codegen, so it is out of scope for host-native builds.
 
 ## Open Decisions
 

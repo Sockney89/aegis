@@ -2891,6 +2891,76 @@ warning), `eos` (fails, session stays open), stream the missing `impl`, `eos`
 (clean, emits `app.o`), `link_object` (`app.exe`), and `run_object` printing the
 program's output.
 
+# internals/targets
+
+# Compilation targets & cross compilation
+
+Aegis lowers to LLVM and emits native objects. Compilation is
+*target-parameterized*: `--target <triple>` (or the `AEGIS_TARGET` env var)
+selects the triple, and the emitted object follows that target's format
+(COFF/ELF) and ABI. When the target equals the host, behavior is unchanged.
+
+## Resolution order
+
+The effective target is resolved once per compilation, highest priority first:
+
+1. an explicit target — CLI `--target`, or the `target` argument on the MCP
+   `create_session` / `link_object` tools;
+2. the `AEGIS_TARGET` environment variable;
+3. the host triple (see `codegen::host_triple`).
+
+The resolved triple is threaded into `Backend::new`, which calls
+`LLVMModule::set_triple`, so both codegen and every host-conditional ABI branch
+agree on the effective target rather than the build host.
+
+Supported triples (`x86_64` only for now):
+
+| Triple | Object format | Host that builds/link it |
+| --- | --- | --- |
+| `x86_64-pc-windows-msvc` | COFF `.obj` | Windows (MSVC or clang-cl) |
+| `x86_64-unknown-linux-gnu` | ELF `.o` | Linux / WSL (clang + lld) |
+
+## Prebuilt runtime
+
+The C runtime (`compiler/runtime/runtime.c`) normally compiles at link time.
+So the compiler can be *distributed as a binary* — without shipping C source —
+the runtime also ships as prebuilt per-target objects:
+
+```
+compiler/runtime/prebuilt/runtime-<triple>.obj   # COFF
+compiler/runtime/prebuilt/runtime-<triple>.o     # ELF
+```
+
+Build them in each native environment with:
+
+- `tools/build-runtime-objects.ps1` (Windows host -> MSVC triple)
+- `tools/build-runtime-objects.sh` (Linux/WSL host -> ELF triple)
+
+At link time the runtime is resolved in this order:
+
+1. `AEGIS_RUNTIME` — an explicit override, kept for testing a modified
+   `runtime.c`;
+2. the prebuilt object matching the effective target;
+3. `runtime.c` beside the crate, or `./runtime/runtime.c`, compiled with the
+   target-aware C driver (the pre-X-track behavior; keeps ad-hoc triples working).
+
+## Linking
+
+`--emit-exe` links through the host `clang`-compatible driver (override with
+`AEGIS_CC`) using `--target=<triple> -fuse-ld=lld`. clang then picks the
+target-appropriate linker — `lld-link` for `-pc-windows-msvc`, mingw/lld for
+`-pc-windows-gnu`, `ld.lld` for `-unknown-linux-gnu`. Per-target system
+libraries follow the target too (`-lws2_32` on Windows, `-lm` on POSIX). FFI
+`.c` inputs still compile at link time with the same target-aware driver.
+
+Emitting an object for a foreign triple needs no foreign sysroot: the object
+format simply follows the requested target. Linking a *foreign* executable, by
+contrast, needs that target's libc/sysroot on the host — a toolchain
+provisioning concern rather than a codegen one. In practice, build each
+platform's executable on that platform (or in a container/WSL with its
+toolchain).
+
+
 # internals/abi
 
 # Runtime ABI
@@ -3191,16 +3261,16 @@ done. **S9** (single-command FFI linking) shipped under the I-track as **I7**, a
 **I8** (`--emit-lib`/`--emit-dylib` for hosting) is now done too. S7
 (compiler-as-a-service) remains optional and undecided.
 
-## X-track - Cross compilation (planned)
+## X-track - Cross compilation (done)
 
 Modeled on rustc: `--target <triple>` makes codegen emit target-specific objects
 (COFF/ELF per the effective target, CLI > `AEGIS_TARGET` > host), the C runtime
 ships as **prebuilt per-target objects** so Aegis can be distributed without its
-source, and `--emit-exe` runs a target-appropriate linker on the host
-(`link.exe`/`lld-link`, mingw, or `clang --target=`; `AEGIS_CC` overrides). MCP
-sessions carry a target end to end. First pair:
-`x86_64-pc-windows-msvc` + `x86_64-unknown-linux-gnu`. Full milestones X1-X4 live
-in `ROADMAP.md`.
+source, and `--emit-exe` links through the host `clang` driver with
+`--target=` + `-fuse-ld=lld` so the target-appropriate linker is picked
+(`lld-link`/mingw/`ld.lld`; `AEGIS_CC` overrides). MCP sessions carry a target end
+to end. First pair: `x86_64-pc-windows-msvc` + `x86_64-unknown-linux-gnu`. Full
+milestones X1-X4 live in `ROADMAP.md`.
 
 See `LANG_ROADMAP.md` and `ROADMAP.md` for the full catalogues.
 

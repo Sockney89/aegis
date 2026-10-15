@@ -37,6 +37,7 @@ $entries = [ordered]@{
     "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
     "docs/src/internals/streaming.md" = "Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop"
     "docs/src/internals/mcp.md" = "aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration"
+    "docs/src/internals/targets.md" = "Compilation targets & cross compilation: target resolution, prebuilt runtime objects, host linker selection"
     "docs/src/internals/abi.md"  = "Runtime C ABI: containers, strings, closures"
     "docs/src/roadmap.md"        = "L1-L5 feature plan and status"
 }
@@ -94,6 +95,7 @@ aegis://llms-full.txt. List resources to see the exact URIs.
 - [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced
 - [docs/src/internals/streaming.md](docs/src/internals/streaming.md): Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop
 - [docs/src/internals/mcp.md](docs/src/internals/mcp.md): aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration
+- [docs/src/internals/targets.md](docs/src/internals/targets.md): Compilation targets & cross compilation: target resolution, prebuilt runtime objects, host linker selection
 - [docs/src/internals/abi.md](docs/src/internals/abi.md): Runtime C ABI: containers, strings, closures
 
 ## Plan

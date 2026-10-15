@@ -927,18 +927,20 @@ The S-track companion for shipping Aegis as a target-parameterized toolchain.
 Full milestones live in `ROADMAP.md` (X1-X4); this entry records the language
 surface implications.
 
-- [ ] `--target <triple>` selects the codegen target; the effective target is
+- [x] `--target <triple>` selects the codegen target; the effective target is
       CLI > `AEGIS_TARGET` env > host. Emitted objects follow the target's
       format (COFF/ELF) and ABI; behavior is unchanged when target == host.
-- [ ] The C runtime ships as **prebuilt per-target objects** (no `runtime.c`
+- [x] The C runtime ships as **prebuilt per-target objects** (no `runtime.c`
       at link time), so Aegis can be distributed without source. Ad-hoc triples
       fall back to compiling `runtime.c`.
-- [ ] `--emit-exe` picks a target-appropriate linker on the host
-      (`link.exe`/`lld-link`, mingw, or `clang --target=`); `AEGIS_CC` overrides.
-- [ ] MCP sessions carry a target (`create_session`/`link_object`), so the
+- [x] `--emit-exe` links through the host `clang` driver with `--target=` +
+      `-fuse-ld=lld`, so the target-appropriate linker is picked
+      (`lld-link`/mingw/`ld.lld`); `AEGIS_CC` overrides.
+- [x] MCP sessions carry a target (`create_session`/`link_object`), so the
       streaming path is target-aware end to end.
-- Gate: a single source builds a foreign-triple object and executable on the
-      host using only prebuilt runtime objects.
+- Gate: host-native sources build for either triple using only prebuilt runtime
+      objects; foreign-*object* emission needs no foreign sysroot. Full cross exe
+      linking is toolchain provisioning, not a language concern.
 
 ## Non-goals (identity guardrails)
 

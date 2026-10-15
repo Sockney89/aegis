@@ -27,6 +27,7 @@
   - [Pipeline](internals/pipeline.md)
   - [Streaming & the compiler daemon](internals/streaming.md)
   - [aegis-mcp: the compiler as MCP tools](internals/mcp.md)
+  - [Compilation targets & cross compilation](internals/targets.md)
   - [Runtime ABI](internals/abi.md)
 - [Roadmap](roadmap.md)
 - [Backend HTTP roadmap](backend-http-roadmap.md)
