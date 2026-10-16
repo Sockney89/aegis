@@ -20,7 +20,10 @@ constructors and slot-encoded payloads; methods with implicit `self`;
 by a generated `aegis_main` event loop (`--main X::m`); `let`/`let mut`, assignment,
 `if`/`else`, `loop {}`, `loop item in list {}`, `loop i in a..b`, `while`,
 `break`/`continue`, `match` (Int/Bool/String literals, state-variant paths, ok/err/some/
-none destructuring, trailing catch-all binding); short-circuit `&&`/`||`, compound
+none destructuring, trailing catch-all binding); **block scope** (every branch, loop
+body and match arm is its own lexical scope: a block-local `let` does not escape and an
+inner `let` may shadow an outer one, whose binding is restored after the block);
+short-circuit `&&`/`||`, compound
 assignment, `?` propagation; `const` globals; arithmetic/comparison/logical/bitwise
 operators;
 method/field/index access; list/map/struct literals; refcounted containers +

@@ -1719,8 +1719,9 @@ impl Analyzer {
                         }
                     }
                     _ => {
+                        let mut inner = Scope::new(Some(Box::new(scope.clone())));
                         for s in &l.body {
-                            self.check_stmt(s, scope, ret_ty, target, gated);
+                            self.check_stmt(s, &mut inner, ret_ty, target, gated);
                         }
                     }
                 },
@@ -1737,12 +1738,14 @@ impl Analyzer {
                         );
                     }
                 }
+                let mut then_scope = Scope::new(Some(Box::new(scope.clone())));
                 for s in &f.then_body {
-                    self.check_stmt(s, scope, ret_ty, target, gated);
+                    self.check_stmt(s, &mut then_scope, ret_ty, target, gated);
                 }
                 if let Some(e) = &f.else_body {
+                    let mut else_scope = Scope::new(Some(Box::new(scope.clone())));
                     for s in e {
-                        self.check_stmt(s, scope, ret_ty, target, gated);
+                        self.check_stmt(s, &mut else_scope, ret_ty, target, gated);
                     }
                 }
             }

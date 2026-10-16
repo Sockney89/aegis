@@ -2999,3 +2999,75 @@ impl S {
     let diags = analyze(src);
     assert!(diags.is_empty(), "enum list elements accepted: {:?}", diags);
 }
+
+#[test]
+fn rejects_if_branch_let_use_after_the_branch() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(mut self) {
+        if true {
+            let inner: List[Int] = [1, 2]
+            let n = inner.length()
+        }
+        let m = inner.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter()
+            .any(|(c, m)| c == "name" && m.contains("undefined variable 'inner'")),
+        "branch-local let must not leak: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn rejects_loop_body_let_use_after_the_loop() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(mut self) {
+        loop {
+            let inner: List[Int] = [1]
+            let n = inner.length()
+            break
+        }
+        let m = inner.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter()
+            .any(|(c, m)| c == "name" && m.contains("undefined variable 'inner'")),
+        "loop-body let must not leak: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn accepts_block_scoped_shadowing() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(mut self) {
+        let xs: List[Int] = [1, 2]
+        if true {
+            let xs: List[Int] = [1, 2, 3, 4]
+            let n1 = xs.length()
+        }
+        let n2 = xs.length()
+        loop {
+            let ys: List[Int] = [7]
+            let n4 = ys.length()
+            break
+        }
+        let n5 = xs.length()
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(diags.is_empty(), "block-scoped shadowing accepted: {:?}", diags);
+}

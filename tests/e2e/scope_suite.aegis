@@ -1,0 +1,50 @@
+// Block scoping: a `let` declared in an if branch or a plain loop body is
+// visible only inside that block; an inner `let` may shadow an outer one and
+// the outer binding is restored after the block. Also exercises ARC release
+// of branch/loop locals on the fall-through, break, and nested-return paths.
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let xs: List[Int] = [1, 2]
+        if true {
+            let xs: List[Int] = [1, 2, 3, 4]
+            if xs.length() != 4 {
+                return 1
+            }
+        }
+        if xs.length() != 2 {
+            return 1
+        }
+
+        let mut total = 0
+        let mut i = 0
+        loop {
+            let bucket: List[Int] = [i, i + 1]
+            total = total + bucket.length()
+            i = i + 1
+            if i == 3 {
+                break
+            }
+        }
+        if total != 6 {
+            return 1
+        }
+
+        let flag = true
+        if flag {
+            let mut inner: Map[String, Int] = {}
+            inner.insert("a", 1)
+            if inner.length() != 1 {
+                return 1
+            }
+        }
+        if xs.length() != 2 {
+            return 1
+        }
+
+        println("scope suite OK")
+        return 0
+    }
+}

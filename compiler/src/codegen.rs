@@ -187,6 +187,9 @@ struct VarValue<'ctx> {
 struct LoopCtx<'ctx> {
     continue_block: BasicBlock<'ctx>,
     break_block: BasicBlock<'ctx>,
+    /// owned_containers length when the body was entered: break/continue
+    /// release everything declared inside the iteration.
+    owned_base: usize,
 }
 
 /// I3: a declared extern param plus whether the C callee writes through it
@@ -210,6 +213,9 @@ struct FnState<'ctx, 'p> {
     loop_stack: Vec<LoopCtx<'ctx>>,
     alloca_seq: usize,
     owned_containers: Vec<(PointerValue<'ctx>, RType)>,
+    /// compile_stmts nesting depth: 0 inside a function/closure body, >0 in a
+    /// block whose declarations must leave the release set at block exit.
+    stmt_depth: usize,
     cur_ret_rt: Option<RType>,
     cur_ensures: Option<(&'p Expr, String)>,
     closure_mode: bool,
@@ -278,8 +284,11 @@ struct Backend<'ctx, 'p> {
     loop_stack: Vec<LoopCtx<'ctx>>,
     alloca_seq: usize,
     // alloca slots of List/Map locals that own a runtime handle (inited by a
-    // literal). Released exactly once per method exit.
+    // literal). Released at the declaring block's exit or once per method exit.
     owned_containers: Vec<(PointerValue<'ctx>, RType)>,
+    // compile_stmts nesting depth: 0 in a function/closure body, >0 in a block
+    // whose declarations leave the release set when the block ends.
+    stmt_depth: usize,
     // old(expr) address -> (slot, value type)
     old_slots: HashMap<usize, (PointerValue<'ctx>, RType)>,
     cur_ensures: Option<(&'p Expr, String)>,
@@ -383,6 +392,7 @@ block_terminated: false,
             loop_stack: Vec::new(),
             alloca_seq: 0,
             owned_containers: Vec::new(),
+            stmt_depth: 0,
             old_slots: HashMap::new(),
             cur_ensures: None,
             consts: HashMap::new(),
@@ -1597,6 +1607,7 @@ block_terminated: false,
         self.loop_stack.clear();
         self.alloca_seq = 0;
         self.owned_containers.clear();
+        self.stmt_depth = 0;
         self.block_terminated = false;
         self.result_ptr = None;
         self.cur_ret_rt = None;
@@ -1619,6 +1630,7 @@ block_terminated: false,
             loop_stack: self.loop_stack.clone(),
             alloca_seq: self.alloca_seq,
             owned_containers: self.owned_containers.clone(),
+            stmt_depth: self.stmt_depth,
             cur_ret_rt: self.cur_ret_rt.clone(),
             cur_ensures: self.cur_ensures.clone(),
             closure_mode: self.closure_mode,
@@ -1636,6 +1648,7 @@ block_terminated: false,
         self.loop_stack = s.loop_stack;
         self.alloca_seq = s.alloca_seq;
         self.owned_containers = s.owned_containers;
+        self.stmt_depth = s.stmt_depth;
         self.cur_ret_rt = s.cur_ret_rt;
         self.cur_ensures = s.cur_ensures;
         self.closure_mode = s.closure_mode;
@@ -2131,7 +2144,14 @@ block_terminated: false,
     /// Release every owned container local, optionally keeping one slot alive
     /// (e.g. the slot being returned by value).
     fn arc_release_all(&mut self, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
-        let owned: Vec<(PointerValue<'ctx>, RType)> = self.owned_containers.clone();
+        self.release_range(0, skip)
+    }
+
+    /// Release owned container locals from index `base` upward, optionally
+    /// keeping one slot alive (e.g. the slot being returned by value).
+    fn release_range(&mut self, base: usize, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
+        let start = base.min(self.owned_containers.len());
+        let owned: Vec<(PointerValue<'ctx>, RType)> = self.owned_containers[start..].to_vec();
         for (slot, rt) in owned {
             if skip == Some(slot) {
                 continue;
@@ -2156,9 +2176,27 @@ block_terminated: false,
         Ok(())
     }
 
+    /// Close a block scope: release the containers the block declared, unless
+    /// it exited through return/break/continue (those already released or
+    /// handed the values off), then drop the slots from the release set so no
+    /// later path can release a slot its own control flow never initialized.
+    fn release_owned_scope(&mut self, base: usize) -> Result<(), String> {
+        if !self.block_terminated && self.owned_containers.len() > base {
+            self.release_range(base, None)?;
+        }
+        self.owned_containers.truncate(base);
+        Ok(())
+    }
+
     // ----- statements -------------------------------------------------------
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
+        let owned_base = self.owned_containers.len();
+        let nested = self.stmt_depth > 0;
+        self.stmt_depth += 1;
+        if nested {
+            self.scopes.push(HashMap::new());
+        }
         for stmt in stmts {
             match stmt {
                 Stmt::Let(ls) => {
@@ -2317,24 +2355,37 @@ block_terminated: false,
                     let _ = self.lower_expr(e)?;
                 }
                 Stmt::Break => {
-                    let lb = self
+                    let lc = *self
                         .loop_stack
                         .last()
-                        .ok_or("codegen: 'break' outside loop")?
-                        .break_block;
-                    self.builder.build_unconditional_branch(lb).map_err(|e| e.to_string())?;
+                        .ok_or("codegen: 'break' outside loop")?;
+                    if !self.block_terminated {
+                        self.release_range(lc.owned_base, None)?;
+                    }
+                    self.builder
+                        .build_unconditional_branch(lc.break_block)
+                        .map_err(|e| e.to_string())?;
                     self.block_terminated = true;
                 }
                 Stmt::Continue => {
-                    let lb = self
+                    let lc = *self
                         .loop_stack
                         .last()
-                        .ok_or("codegen: 'continue' outside loop")?
-                        .continue_block;
-                    self.builder.build_unconditional_branch(lb).map_err(|e| e.to_string())?;
+                        .ok_or("codegen: 'continue' outside loop")?;
+                    if !self.block_terminated {
+                        self.release_range(lc.owned_base, None)?;
+                    }
+                    self.builder
+                        .build_unconditional_branch(lc.continue_block)
+                        .map_err(|e| e.to_string())?;
                     self.block_terminated = true;
                 }
             }
+        }
+        self.stmt_depth -= 1;
+        if nested {
+            self.release_owned_scope(owned_base)?;
+            self.scopes.pop();
         }
         Ok(())
     }
@@ -2426,6 +2477,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: header,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
         self.move_to(body_b);
         self.compile_stmts(&ls.body)?;
@@ -2516,6 +2568,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         // cond: i < len(runtime)
@@ -2637,6 +2690,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         // cond: opt = _it.next(); some? -> body, none -> exit
@@ -2745,6 +2799,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         self.move_to(cond_b);
@@ -2893,6 +2948,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         // cond: i < len(a) && i < len(b)
@@ -3070,6 +3126,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         // cond: i < len(keys)
@@ -3203,6 +3260,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         self.move_to(cond_b);
@@ -3294,6 +3352,7 @@ block_terminated: false,
         self.loop_stack.push(LoopCtx {
             continue_block: inc_b,
             break_block: exit,
+            owned_base: self.owned_containers.len(),
         });
 
         self.move_to(cond_b);

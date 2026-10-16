@@ -1,0 +1,13 @@
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        loop {
+            let inner: List[Int] = [1]
+            println(str(inner.length()))
+            break
+        }
+        println(str(inner.length()))
+        return 0
+    }
+}

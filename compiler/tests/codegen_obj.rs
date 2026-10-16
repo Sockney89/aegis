@@ -34,6 +34,36 @@ fn host_obj_magic() -> [u8; 2] {
     }
 }
 
+/// Compile `src` with `--ir` and return the pretty-printed module.
+fn ir_for(label: &str, src: &str) -> String {
+    let dir = temp_dir();
+    let file = dir.join(format!("{}.aegis", label));
+    std::fs::write(&file, src).unwrap();
+    let ir = Command::new(compiler())
+        .arg(&file)
+        .arg("--ir")
+        .output()
+        .expect("run compiler");
+    assert!(
+        ir.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+    String::from_utf8_lossy(&ir.stdout).to_string()
+}
+
+/// The single `define` block of `name`, without the functions around it.
+fn fn_ir<'a>(text: &'a str, name: &str) -> &'a str {
+    let at = text
+        .find(&format!("@{}(", name))
+        .unwrap_or_else(|| panic!("{} missing from IR:\n{}", name, text));
+    let start = text[..at].rfind("define ").expect("define before function");
+    match text[start..].find("\ndefine ") {
+        Some(i) => &text[start..start + i + 1],
+        None => &text[start..],
+    }
+}
+
 #[test]
 fn codegen_emits_demo_object_and_ir() {
     let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -139,6 +169,43 @@ fn codegen_emits_arc_retain_and_release() {
 
     let bytes = std::fs::read(&out).expect("read object");
     assert_eq!(&bytes[0..2], &host_obj_magic(), "not a host-native object");
+}
+
+#[test]
+fn codegen_scopes_container_declared_inside_a_block() {
+    let src = "struct App {}\nimpl App {\n  fn pick(self, k: Int) -> Str {\n    if k == 1 {\n      let mut m: Map[String, Int] = {}\n      m.insert(\"a\", 1)\n      return \"deep\"\n    }\n    return \"shallow\"\n  }\n}\n";
+    let text = ir_for("arc_branch", src);
+    let fn_text = fn_ir(&text, "aegis_App_pick");
+    // The branch-local map is released on the branch that created it; the
+    // fall-through return must not touch a slot its path never initialized.
+    let releases = fn_text.matches("call void @aegis_map_release").count();
+    assert_eq!(releases, 1, "expected one map release: {fn_text}");
+}
+
+#[test]
+fn codegen_releases_block_local_container_at_block_exit() {
+    let src = "struct App {}\nimpl App {\n  fn scope(self) -> Int {\n    if true {\n      let xs: List[Int] = [1, 2]\n      println(str(xs.length()))\n    }\n    return 0\n  }\n}\n";
+    let text = ir_for("arc_block", src);
+    let fn_text = fn_ir(&text, "aegis_App_scope");
+    let releases = fn_text.matches("call void @aegis_list_release").count();
+    assert_eq!(
+        releases,
+        1,
+        "expected the block's list released at block exit: {fn_text}"
+    );
+}
+
+#[test]
+fn codegen_releases_loop_locals_on_break_and_fallthrough() {
+    let src = "struct App {}\nimpl App {\n  fn spin(self) -> Int {\n    let mut n = 0\n    loop {\n      let xs: List[Int] = [1, 2]\n      n = n + xs.length()\n      if n > 4 {\n        break\n      }\n    }\n    return n\n  }\n}\n";
+    let text = ir_for("arc_break", src);
+    let fn_text = fn_ir(&text, "aegis_App_spin");
+    let releases = fn_text.matches("call void @aegis_list_release").count();
+    assert_eq!(
+        releases,
+        2,
+        "expected one release on the break path and one at the body end: {fn_text}"
+    );
 }
 
 #[test]

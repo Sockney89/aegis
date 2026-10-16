@@ -24,6 +24,35 @@ idempotent.
 
 Conditions must be `Bool`; a non-`Bool` condition is a type error.
 
+## Block scope
+
+Every block — an `if`/`else` branch, a `loop` body, and a `match` arm — is its
+own scope. A `let` declared inside a block is visible only within that block:
+
+```aegis
+if ready {
+    let batch = [1, 2, 3]
+    println(str(batch.length()))   // ok: 3
+}
+println(str(batch.length()))       // semantic error [name]: undefined variable 'batch'
+```
+
+A block may re-declare (shadow) a name from an enclosing scope. The inner
+binding is used inside the block and the outer binding is restored after it:
+
+```aegis
+let xs = [1, 2]
+if flag {
+    let xs = [1, 2, 3, 4]
+    // xs.length() == 4 here
+}
+// xs.length() == 2 again
+```
+
+Container locals (`List`, `Map`, closures) declared in a block are released at
+the end of that block — and on `break`, `continue`, or `return` out of it — so
+per-iteration allocations inside a loop or branch do not leak.
+
 ## The single loop
 
 There are no `for(i=0;...)` loops. Iteration and repetition use the keyword
