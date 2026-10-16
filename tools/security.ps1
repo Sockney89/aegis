@@ -155,16 +155,24 @@ if (-not (Test-Path -LiteralPath $notice)) {
     if (-not $problems) { Write-Output "  ok       NOTICE matches Cargo.lock" }
 }
 
-function Invoke-Tool($name, $args) {
+function Invoke-Tool($name, $toolArgs) {
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if (-not $cmd) {
         if ($RequireTools) { $problems.Add("required tool missing: $name") }
         else { Write-Output "  SKIP     $name not installed" }
         return
     }
-    Write-Output "  running  $name $args"
-    & $name @args
-    if ($LASTEXITCODE -ne 0) { $problems.Add("$name reported problems") }
+    Write-Output "  running  $name $toolArgs"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $toolOut = & $name @toolArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $toolOut | ForEach-Object { Write-Output ([string]$_) }
+    if ($code -ne 0) { $problems.Add("$name reported problems") }
 }
 
 Write-Output "== cargo-deny =="
