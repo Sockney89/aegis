@@ -266,6 +266,16 @@ if ($LASTEXITCODE -eq 0) { throw "scope_ifbad.aegis (if-branch let used after th
 & $compiler (Join-Path $root "tests\e2e\scope_loopbad.aegis") --emit-obj (Join-Path $tmp "scope_loopbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "scope_loopbad.aegis (loop-body let used after the loop) must NOT compile" }
 
+# --- ARC leak suite (runtime release paths) ---
+$arcLeakSuite = Join-Path $root "tests\e2e\arc_leak_suite.aegis"
+$arcLeakExe = Join-Path $tmp "arc_leak_suite.exe"
+Remove-Item $arcLeakExe -ErrorAction SilentlyContinue
+& $compiler $arcLeakSuite --main Suite::run --emit-exe $arcLeakExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (arc_leak_suite.aegis) failed" }
+$arcLeakOut = & $arcLeakExe
+if ($LASTEXITCODE -ne 0) { throw "arc_leak_suite.exe failed with exit $LASTEXITCODE" }
+if (($arcLeakOut -join ",") -ne "arc leak suite OK") { throw "arc_leak_suite.exe unexpected output: $arcLeakOut" }
+
 # --- M6 flagship: stdlib-spliced text adventure, deterministic argv script ---
 $dunCombo = Join-Path $tmp "dungeon_combined.aegis"
 $dunNoBom = [System.Text.UTF8Encoding]::new($false)
@@ -1243,4 +1253,4 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad, ARC leak suite ok)"

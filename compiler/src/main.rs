@@ -29,6 +29,9 @@ use report::{
 mod frontend_tests;
 
 #[cfg(test)]
+mod fuzz_smoke_tests;
+
+#[cfg(test)]
 mod semantic_tests;
 
 fn main() {

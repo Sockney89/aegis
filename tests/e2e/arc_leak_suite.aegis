@@ -1,0 +1,97 @@
+// ARC leak suite: allocate containers on every control-flow path (branch,
+// loop + break, match arm, nested block) so a missing release in any path is
+// caught by LeakSanitizer/AddressSanitizer under tools\leak.ps1. Self-checked:
+// "arc leak suite OK".
+
+enum Route {
+    A,
+    B,
+    C,
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let mut acc = 0
+
+        let flag = true
+        if flag {
+            let a: List[Int] = [1, 2, 3]
+            acc = acc + a.length()
+        } else {
+            let b: List[Int] = [9, 9]
+            acc = acc + b.length()
+        }
+        if acc != 3 {
+            return 1
+        }
+
+        let mut i = 0
+        loop {
+            let bucket: List[Int] = [i, i + 1, i + 2]
+            acc = acc + bucket.length()
+            i = i + 1
+            if i == 4 {
+                break
+            }
+        }
+        if acc != 15 {
+            return 1
+        }
+
+        let mut j = 0
+        loop {
+            let mut m: Map[String, Int] = {}
+            m.insert("k", j)
+            if m.length() == 1 {
+                acc = acc + 1
+            }
+            j = j + 1
+            if j == 3 {
+                break
+            }
+        }
+        if acc != 18 {
+            return 1
+        }
+
+        let r = Route::B
+        match r {
+            Route::A => {
+                let z: List[Int] = [0]
+                acc = acc + z.length()
+            }
+            Route::B => {
+                let z: List[Int] = [0, 1]
+                acc = acc + z.length()
+            }
+            Route::C => {
+                let z: List[Int] = [0, 1, 2]
+                acc = acc + z.length()
+            }
+        }
+        if acc != 20 {
+            return 1
+        }
+
+        let mut n = 0
+        loop {
+            if n < 5 {
+                let deep: List[Int] = [n, n, n]
+                let inner: List[Int] = [deep.length()]
+                acc = acc + inner.length()
+            }
+            n = n + 1
+            if n == 5 {
+                break
+            }
+        }
+        if acc != 25 {
+            return 1
+        }
+
+        println("arc leak suite OK")
+        return 0
+    }
+}
