@@ -2,6 +2,8 @@
 name = "compiler"
 version = "0.1.0"
 edition = "2024"
+license = "LicenseRef-Proprietary"
+publish = false
 
 [dependencies]
 inkwell = { version = "0.10.0", features = ["llvm22-1"] }

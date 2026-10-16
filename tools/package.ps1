@@ -11,6 +11,7 @@
 #     opencode.sample.json  copy into a project root to use the MCP server
 #     README.txt
 #     register-opencode.ps1
+#     LICENSE, NOTICE  proprietary license + third-party attribution
 #
 # The binaries are self contained (static LLVM + static CRT), and both the MCP
 # server (docs/stdlib/llms) and the compiler (runtime/prebuilt) resolve their
@@ -62,6 +63,8 @@ Copy-Required (Join-Path $root "docs\src") (Join-Path $stage "docs\src")
 Copy-Required (Join-Path $root "llms.txt") (Join-Path $stage "llms.txt")
 Copy-Required (Join-Path $root "llms-full.txt") (Join-Path $stage "llms-full.txt")
 Copy-Required (Join-Path $root "tools\register-opencode.ps1") (Join-Path $stage "register-opencode.ps1")
+Copy-Required (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE")
+Copy-Required (Join-Path $root "NOTICE") (Join-Path $stage "NOTICE")
 
 @"
 Aegis $Version - portable toolchain
@@ -117,6 +120,9 @@ $cc = if ($env:AEGIS_CC) { $env:AEGIS_CC.Replace('\', '/') } else { "C:/LLVM/bin
   }
 }
 "@ | Set-Content -LiteralPath (Join-Path $stage "opencode.sample.json") -Encoding UTF8
+
+& (Join-Path $PSScriptRoot "security.ps1") -StageDir $stage
+if ($LASTEXITCODE -ne 0) { throw "security gate failed for $stage" }
 
 if (-not $SkipZip) {
     $zip = Join-Path $dist "Aegis-$Version.zip"
