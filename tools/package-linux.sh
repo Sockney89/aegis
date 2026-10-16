@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stages the Linux x86_64 distribution and packs it as
+#   dist/assets/aegis-x86_64-unknown-linux-gnu.tar.gz
+# Expects a release build (cargo build --release) in compiler/target/release.
+#
+#   tools/package-linux.sh [VERSION]
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+version="${1:-0.1.0}"
+triple="x86_64-unknown-linux-gnu"
+release="${AEGIS_RELEASE_DIR:-$root/compiler/target/release}"
+stage="${AEGIS_STAGE_DIR:-$root/dist/stage-aegis-linux}"
+out="${AEGIS_OUT_DIR:-$root/dist/assets}"
+
+for b in compiler aegis-daemon aegis-ws aegis-mcp; do
+  [ -x "$release/$b" ] || { echo "missing release binary: $release/$b" >&2; exit 1; }
+done
+for f in "$root/LICENSE" "$root/NOTICE" "$root/llms.txt" "$root/llms-full.txt"; do
+  [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
+done
+
+rm -rf "$stage"
+mkdir -p "$stage/bin" "$stage/runtime" "$stage/docs"
+for b in compiler aegis-daemon aegis-ws aegis-mcp; do
+  cp "$release/$b" "$stage/bin/$b"
+done
+cp -r "$root/compiler/runtime/prebuilt" "$stage/runtime/prebuilt"
+cp -r "$root/stdlib" "$stage/stdlib"
+cp -r "$root/docs/src" "$stage/docs/src"
+cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/NOTICE" "$stage/"
+
+cat > "$stage/README.txt" <<EOF
+Aegis $version - portable toolchain (Linux x86_64)
+
+Layout
+  bin/               compiler, aegis-daemon, aegis-ws, aegis-mcp
+  runtime/prebuilt/  per-target runtime objects linked by the compiler
+  stdlib/            in-Aegis seed modules
+  docs/src, llms*.txt  language corpus (aegis-mcp serves it)
+
+Building executables needs a clang-compatible compiler: set AEGIS_CC, e.g.
+  export AEGIS_CC=/usr/bin/clang
+EOF
+
+mkdir -p "$out"
+tar -czf "$out/aegis-$triple.tar.gz" -C "$stage" .
+echo "wrote $out/aegis-$triple.tar.gz"

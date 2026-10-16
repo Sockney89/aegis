@@ -1,0 +1,53 @@
+# Builds the Windows release assets for one version into dist\assets:
+#   aegis-x86_64-pc-windows-msvc.zip   the toolchain archive (bin/ at the root)
+#   release.json                       version, target, private source commit
+#   aegis-checksums.txt                sha256 of every asset above
+#
+#   & .\tools\make-release.ps1 -Version 0.1.0 [-Build]
+param(
+    [Parameter(Mandatory = $true)][string]$Version,
+    [switch]$Build,
+    [string]$SourceCommit = "",
+    [string]$OutDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+$root  = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$out   = if ($OutDir) { $OutDir } else { Join-Path $root "dist\assets" }
+$stage = Join-Path $root "dist\stage-aegis"
+
+if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+New-Item -ItemType Directory -Path $out -Force | Out-Null
+
+if ($Build) {
+    Push-Location (Join-Path $root "compiler")
+    try {
+        cmd /c "cargo build --release 2>&1"
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+    } finally { Pop-Location }
+}
+
+& (Join-Path $root "tools\package.ps1") -Version $Version -SkipZip -StageDir $stage
+if ($LASTEXITCODE -ne 0) { throw "package.ps1 failed" }
+
+$asset = Join-Path $out "aegis-x86_64-pc-windows-msvc.zip"
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $asset -CompressionLevel Optimal
+
+if (-not $SourceCommit) {
+    $SourceCommit = (& git -C $root rev-parse HEAD).Trim()
+}
+$release = [ordered]@{
+    version = $Version
+    target  = "x86_64-pc-windows-msvc"
+    source  = $SourceCommit
+    built   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+$releaseJson = Join-Path $out "release.json"
+$release | ConvertTo-Json | Set-Content -LiteralPath $releaseJson -Encoding ASCII
+
+$paths = @(Get-ChildItem -LiteralPath $out -File | ForEach-Object { $_.FullName })
+& (Join-Path $root "tools\checksums.ps1") -Paths $paths -Out (Join-Path $out "aegis-checksums.txt")
+
+Write-Output "release assets in $out"
+Get-ChildItem -LiteralPath $out -File | ForEach-Object { "  {0,-42} {1,12} bytes" -f $_.Name, $_.Length }
