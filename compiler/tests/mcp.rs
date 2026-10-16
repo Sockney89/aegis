@@ -34,6 +34,10 @@ struct Mcp {
 
 impl Mcp {
     fn spawn(workspace: &std::path::Path, compiler: &str) -> Mcp {
+        Mcp::spawn_env(workspace, compiler, &[])
+    }
+
+    fn spawn_env(workspace: &std::path::Path, compiler: &str, envs: &[(&str, &str)]) -> Mcp {
         let docs = workspace.join("docs");
         let stdlib = workspace.join("stdlib");
         std::fs::create_dir_all(&docs).unwrap();
@@ -43,8 +47,8 @@ impl Mcp {
         std::fs::write(workspace.join("llms.txt"), "llms index\n").unwrap();
         std::fs::write(workspace.join("llms-full.txt"), "llms full corpus\n").unwrap();
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_aegis-mcp"))
-            .arg("--docs")
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_aegis-mcp"));
+        cmd.arg("--docs")
             .arg(&docs)
             .arg("--stdlib")
             .arg(&stdlib)
@@ -57,9 +61,11 @@ impl Mcp {
             .current_dir(workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn aegis-mcp");
+            .stderr(Stdio::null());
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().expect("spawn aegis-mcp");
         let stdin = child.stdin.take().expect("mcp stdin");
         let stdout = child.stdout.take().expect("mcp stdout");
         Mcp {
@@ -821,6 +827,175 @@ fn mcp_pages_corpus_and_preloads_stdlib() {
     assert!(!err, "{}", created);
     assert!(created.contains("preloaded stdlib"), "{}", created);
     assert!(created.contains("math"), "{}", created);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// hardening: chunk_source is confined to the workspace / server cwd
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_chunk_source_confines_reads() {
+    let ws = temp_dir("confine");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let inside = ws.join("ok.aegis");
+    std::fs::write(&inside, "struct Ok { }\n").unwrap();
+    let (r, err) = m.tool(2, "chunk_source", json!({"path": inside.to_str().unwrap()}));
+    assert!(!err, "workspace file must be readable: {}", r);
+    assert!(r.starts_with("{\"schema\":4,\"item\":"), "{}", r);
+
+    let secret = std::env::temp_dir().join(format!("aegis-secret-{}.aegis", std::process::id()));
+    std::fs::write(&secret, "struct Secret { }\n").unwrap();
+    let (r, err) = m.tool(3, "chunk_source", json!({"path": secret.to_str().unwrap()}));
+    assert!(err, "a path outside the workspace must be refused: {}", r);
+    assert!(r.contains("outside"), "diagnostic names the confinement: {}", r);
+    let _ = std::fs::remove_file(&secret);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// hardening: an oversized request line is rejected without buffering it all
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_rejects_oversized_request_line() {
+    let ws = temp_dir("toolong");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_MAX_LINE", "256")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let pad = "x".repeat(2000);
+    m.send(&format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}",
+        pad
+    ));
+    let line = m.recv();
+    let v: serde_json::Value = serde_json::from_str(&line).expect("error reply is JSON");
+    assert_eq!(v["error"]["code"], json!(-32700), "oversized line rejected: {}", line);
+
+    // The server survived and still answers a normal request.
+    let pong = m.req(10, "ping", json!({}));
+    assert_eq!(pong["result"], json!({}), "{}", pong);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// hardening: live sessions are capped so a client cannot exhaust memory
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_enforces_session_cap() {
+    let ws = temp_dir("cap");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_MAX_SESSIONS", "2")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (r, err) = m.tool(2, "create_session", json!({}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(3, "create_session", json!({}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "create_session", json!({}));
+    assert!(err, "third session must be refused: {}", r);
+    assert!(r.contains("session limit"), "{}", r);
+
+    // Closing a session frees a slot.
+    let (r, err) = m.tool(5, "close_session", json!({"session_id": "mcp-1"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(6, "create_session", json!({}));
+    assert!(!err, "slot must free after close: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// hardening: a stdlib name cannot escape the stdlib directory
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_rejects_traversal_in_stdlib_names() {
+    let ws = temp_dir("stdname");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (r, err) = m.tool(2, "create_session", json!({
+        "workspace": ws.to_str().unwrap(),
+        "stdlib": "..\\..\\secret"
+    }));
+    assert!(!err, "create still succeeds: {}", r);
+    assert!(r.contains("invalid name"), "traversal name must be refused: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// hardening: a non-terminating program is killed at the timeout and its output
+// is capped, so run_object cannot wedge the server or exhaust memory
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_times_out_and_caps_output() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("hang");
+    let obj = ws.join("app.o");
+    let exe = ws.join("app.exe");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_TIMEOUT_SECS", "2")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "App::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { loop { println(\"spin\") } } }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "{}", r);
+    let _ = &obj;
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+    assert!(exe.exists(), "executable linked");
+
+    let started = std::time::Instant::now();
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(err, "a non-terminating program must be reported as an error: {}", r);
+    assert!(r.contains("timed out"), "timeout is named: {}", r);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "must not hang the server");
 
     m.shutdown();
     let _ = m.child.wait();

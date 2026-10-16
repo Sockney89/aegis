@@ -56,9 +56,10 @@ mod wire;
 
 use report::{finish_analysis, opt_col, opt_line, JsonDiag, Report};
 use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::time::{Duration, Instant};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "aegis-mcp";
@@ -68,6 +69,35 @@ const DEFAULT_CORPUS_CHUNK: usize = 8000;
 /// `read_corpus`, so a big corpus cannot silently blow past a client's
 /// tool-output limit.
 const CORPUS_READ_CAP: usize = 12000;
+/// Largest single request line accepted on stdio. A longer line is drained to
+/// its terminator and rejected, so one oversized frame cannot exhaust server
+/// memory. Override with AEGIS_MCP_MAX_LINE.
+const DEFAULT_MAX_LINE: usize = 8 * 1024 * 1024;
+/// Most live sessions a client may hold at once; a create past this is refused
+/// so sessions cannot exhaust memory. Override with AEGIS_MCP_MAX_SESSIONS.
+const DEFAULT_MAX_SESSIONS: usize = 64;
+/// Wall-clock budget for `link_object`/`run_object` subprocesses before they
+/// are killed. Override with AEGIS_MCP_TIMEOUT_SECS.
+const DEFAULT_SUBPROCESS_TIMEOUT_SECS: u64 = 60;
+/// Per-stream captured-output cap; excess bytes are drained and discarded so a
+/// chatty program cannot exhaust server memory and still exits cleanly.
+const SUBPROCESS_OUTPUT_CAP: usize = 1024 * 1024;
+
+fn env_usize(key: &str, default: usize) -> usize {
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(default)
+}
+
+fn env_u64(key: &str, default: u64) -> u64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(default)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -328,6 +358,159 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Captured result of a bounded subprocess run.
+struct RunOut {
+    text: String,
+    code: Option<i32>,
+    timed_out: bool,
+    truncated: bool,
+}
+
+/// Run a command with a wall-clock timeout and a per-stream output cap. Output
+/// past the cap is drained and discarded (so the child can still exit), and a
+/// child that outlives `timeout` is killed. This keeps `link_object` and
+/// `run_object` from wedging the server on a hang or exhausting memory on a
+/// firehose.
+fn run_capped(mut cmd: process::Command, timeout: Duration, cap: usize) -> io::Result<RunOut> {
+    cmd.stdin(process::Stdio::null());
+    cmd.stdout(process::Stdio::piped());
+    cmd.stderr(process::Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let h_out = std::thread::spawn(move || read_capped(stdout, cap));
+    let h_err = std::thread::spawn(move || read_capped(stderr, cap));
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait()? {
+            Some(s) => break s,
+            None => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let s = child.wait()?;
+                    timed_out = true;
+                    break s;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+
+    let (out, out_trunc) = h_out.join().unwrap_or_default();
+    let (err, err_trunc) = h_err.join().unwrap_or_default();
+    let mut text = String::new();
+    text.push_str(&String::from_utf8_lossy(&out));
+    text.push_str(&String::from_utf8_lossy(&err));
+    Ok(RunOut {
+        text,
+        code: status.code(),
+        timed_out,
+        truncated: out_trunc || err_trunc,
+    })
+}
+
+fn format_run(out: &RunOut) -> String {
+    let mut text = out.text.clone();
+    if out.truncated {
+        text.push_str("\n[output truncated]");
+    }
+    if out.timed_out {
+        text.push_str("\n[timed out; process killed]");
+    }
+    if text.trim().is_empty() && !out.timed_out {
+        return format!("ok (exit {})", out.code.unwrap_or(-1));
+    }
+    text.push_str(&format!("exit {}", out.code.unwrap_or(-1)));
+    text
+}
+
+fn read_capped<R: Read>(mut r: R, cap: usize) -> (Vec<u8>, bool) {
+    let mut out: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if out.len() < cap {
+                    let take = n.min(cap - out.len());
+                    out.extend_from_slice(&buf[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (out, truncated)
+}
+
+enum ReadLine {
+    Eof,
+    Line(String),
+    TooLong,
+}
+
+/// Read one newline-terminated line with a hard byte cap. A line past the cap
+/// is drained to its terminator and reported as `TooLong` rather than buffered.
+fn read_capped_line<R: BufRead>(r: &mut R, cap: usize) -> io::Result<ReadLine> {
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let available = r.fill_buf()?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(ReadLine::Eof);
+            }
+            break;
+        }
+        match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => {
+                if buf.len() + pos > cap {
+                    r.consume(pos + 1);
+                    return Ok(ReadLine::TooLong);
+                }
+                buf.extend_from_slice(&available[..pos]);
+                r.consume(pos + 1);
+                break;
+            }
+            None => {
+                if buf.len() + available.len() > cap {
+                    let len = available.len();
+                    r.consume(len);
+                    loop {
+                        let avail = r.fill_buf()?;
+                        if avail.is_empty() {
+                            return Ok(ReadLine::TooLong);
+                        }
+                        match avail.iter().position(|&b| b == b'\n') {
+                            Some(p) => {
+                                r.consume(p + 1);
+                                return Ok(ReadLine::TooLong);
+                            }
+                            None => {
+                                let l = avail.len();
+                                r.consume(l);
+                            }
+                        }
+                    }
+                }
+                let len = available.len();
+                buf.extend_from_slice(available);
+                r.consume(len);
+            }
+        }
+    }
+    match String::from_utf8(buf) {
+        Ok(s) => Ok(ReadLine::Line(s)),
+        Err(_) => Ok(ReadLine::Line(String::new())),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // tool implementations
 // ---------------------------------------------------------------------------
@@ -337,6 +520,8 @@ struct Tools {
     next_id: u64,
     compiler_exe: PathBuf,
     stdlib_dir: PathBuf,
+    max_sessions: usize,
+    timeout: Duration,
 }
 
 impl Tools {
@@ -361,6 +546,15 @@ impl Tools {
         &mut self,
         a: &serde_json::Map<String, serde_json::Value>,
     ) -> (String, bool) {
+        if self.sessions.len() >= self.max_sessions {
+            return (
+                err_text(&format!(
+                    "session limit reached ({}); close a session before opening another",
+                    self.max_sessions
+                )),
+                true,
+            );
+        }
         let workspace = a.get("workspace").and_then(|v| v.as_str()).map(PathBuf::from);
         let emit_obj = a.get("emit_obj").and_then(|v| v.as_str()).map(|s| {
             let p = PathBuf::from(s);
@@ -422,6 +616,10 @@ impl Tools {
                     .collect()
             };
             for name in names {
+                if !valid_module_name(&name) {
+                    missing.push(format!("{} (invalid name)", name));
+                    continue;
+                }
                 let path = self.stdlib_dir.join(format!("{}.aegis", name));
                 match std::fs::read_to_string(&path) {
                     Ok(src) => match parse_items(&src) {
@@ -540,16 +738,30 @@ impl Tools {
     }
 
     fn chunk_source(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
-        let Some(path) = a.get("path").and_then(|v| v.as_str()) else {
+        let Some(path) = self.resolve_path(a, "path") else {
             return (err_text("requires 'path' to a .aegis source file"), true);
         };
-        let src = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(e) => return (err_text(&format!("read {}: {}", path, e)), true),
+        let canonical = match std::fs::canonicalize(&path) {
+            Ok(p) => p,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
         };
+        if !self.path_allowed(&canonical) {
+            return (
+                err_text(&format!(
+                    "path outside the allowed roots (session workspace / server cwd): {}",
+                    path.display()
+                )),
+                true,
+            );
+        }
+        let src = match std::fs::read_to_string(&canonical) {
+            Ok(s) => s,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+        };
+        let shown = path.display().to_string();
         let items = match parse_items(&src) {
             Ok(items) => items,
-            Err(e) => return (err_text(&format!("parse {}: {}", path, e)), true),
+            Err(e) => return (err_text(&format!("parse {}: {}", shown, e)), true),
         };
         match wire::encode_program(&ast::Program { items }) {
             Ok(lines) => (lines.join("\n"), false),
@@ -629,22 +841,11 @@ impl Tools {
         if let Some(t) = a.get("target").and_then(|v| v.as_str()) {
             cmd.arg("--target").arg(t);
         }
-        let out = match cmd.output() {
+        let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
         };
-        let mut text = String::new();
-        if !out.stdout.is_empty() {
-            text.push_str(&String::from_utf8_lossy(&out.stdout));
-        }
-        if !out.stderr.is_empty() {
-            text.push_str(&String::from_utf8_lossy(&out.stderr));
-        }
-        text.push_str(&format!("exit {}", out.status.code().unwrap_or(-1)));
-        if text.trim().is_empty() {
-            text = format!("ok (exit {})", out.status.code().unwrap_or(-1));
-        }
-        (text, !out.status.success())
+        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
     /// Run a linked executable and capture stdout+stderr. `args` is an optional
@@ -669,26 +870,44 @@ impl Tools {
             .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
             .unwrap_or_default();
         let mut cmd = process::Command::new(&exe);
-        cmd.args(&args).stdin(process::Stdio::null());
+        cmd.args(&args);
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
-        let out = match cmd.output() {
+        let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
         };
-        let mut text = String::new();
-        text.push_str(&String::from_utf8_lossy(&out.stdout));
-        if !out.stderr.is_empty() {
-            text.push_str(&String::from_utf8_lossy(&out.stderr));
-        }
-        text.push_str(&format!("exit {}", out.status.code().unwrap_or(-1)));
-        (text, !out.status.success())
+        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
     fn sessions_list(&self) -> (String, bool) {
         let list: Vec<String> = self.sessions.keys().cloned().collect();
         (serde_json::json!({ "sessions": list }).to_string(), false)
+    }
+
+    /// Roots a `chunk_source` read may fall under: the server's working
+    /// directory and every session's declared workspace. Anything canonical
+    /// outside these is refused (arbitrary-file-read containment).
+    fn allowed_roots(&self) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Ok(c) = std::fs::canonicalize(cwd) {
+                roots.push(c);
+            }
+        }
+        for s in self.sessions.values() {
+            if let Some(ws) = &s.workspace {
+                if let Ok(c) = std::fs::canonicalize(ws) {
+                    roots.push(c);
+                }
+            }
+        }
+        roots
+    }
+
+    fn path_allowed(&self, canonical: &Path) -> bool {
+        self.allowed_roots().iter().any(|r| canonical.starts_with(r))
     }
 
     /// Resolve a path argument against the session workspace when it is
@@ -735,6 +954,12 @@ impl Tools {
         }
         p
     }
+}
+
+/// A stdlib module name must be a bare identifier so it cannot escape the
+/// stdlib directory via path separators or `..`.
+fn valid_module_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Seed-module names available under the stdlib directory (`*.aegis` stems).
@@ -1221,6 +1446,8 @@ fn main() {
             next_id: 1,
             compiler_exe,
             stdlib_dir: stdlib.clone(),
+            max_sessions: env_usize("AEGIS_MCP_MAX_SESSIONS", DEFAULT_MAX_SESSIONS),
+            timeout: Duration::from_secs(env_u64("AEGIS_MCP_TIMEOUT_SECS", DEFAULT_SUBPROCESS_TIMEOUT_SECS)),
         },
         resources: Resources {
             docs,
@@ -1230,12 +1457,34 @@ fn main() {
         },
     };
 
+    // Contain panics from the in-process lexer/parser/semantic/codegen so a
+    // hostile input can at worst fail one request, not kill the server.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        eprintln!("aegis-mcp: contained panic in tool handler");
+        default_hook(info);
+    }));
+
+    let max_line = env_usize("AEGIS_MCP_MAX_LINE", DEFAULT_MAX_LINE);
     let stdin = io::stdin();
+    let mut reader = io::BufReader::new(stdin.lock());
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) => l,
+
+    loop {
+        let line = match read_capped_line(&mut reader, max_line) {
+            Ok(ReadLine::Eof) => break,
+            Ok(ReadLine::Line(l)) => l,
+            Ok(ReadLine::TooLong) => {
+                let reply = json_rpc(
+                    &serde_json::Value::Null,
+                    serde_json::Value::Null,
+                    Some((-32700, format!("request line exceeds {} bytes", max_line))),
+                );
+                let _ = writeln!(out, "{}", reply);
+                let _ = out.flush();
+                continue;
+            }
             Err(_) => break,
         };
         if line.trim().is_empty() {
@@ -1258,7 +1507,19 @@ fn main() {
                 continue;
             }
         }
-        if let Some(reply) = server.handle(&msg) {
+        let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.handle(&msg)));
+        let reply = match reply {
+            Ok(r) => r,
+            Err(_) => {
+                let id = msg.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                Some(json_rpc(
+                    &id,
+                    serde_json::Value::Null,
+                    Some((-32603, "internal error: tool handler panicked".to_string())),
+                ))
+            }
+        };
+        if let Some(reply) = reply {
             if let Err(e) = writeln!(out, "{}", reply) {
                 eprintln!("aegis-mcp: write: {}", e);
                 break;
