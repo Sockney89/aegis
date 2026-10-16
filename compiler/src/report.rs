@@ -243,6 +243,24 @@ pub fn find_clang() -> Option<std::path::PathBuf> {
     None
 }
 
+/// Resource roots searched for the runtime, nearest-first. A distributed
+/// compiler ships its runtime next to the executable, so `<exe>/..` and
+/// `<exe>` come before the crate source tree and the current directory.
+fn runtime_roots() -> Vec<std::path::PathBuf> {
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(parent) = dir.parent() {
+                roots.push(parent.to_path_buf());
+            }
+            roots.push(dir.to_path_buf());
+        }
+    }
+    roots.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    roots.push(std::path::PathBuf::from("."));
+    roots
+}
+
 /// Locate a runtime artifact for the given target. Prefer a prebuilt object
 /// under runtime/prebuilt/runtime-<target>.(obj|o). If none exists, fall back
 /// to compiling runtime.c (env AEGIS_RUNTIME or beside the crate).
@@ -255,10 +273,10 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
             return Ok(p);
         }
     }
-    // Otherwise prefer a prebuilt object for this target (X-track): no C source
-    // needed at link time, so a distributed compiler can ship as a binary.
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for base in [manifest_dir.to_path_buf(), std::path::PathBuf::from(".")] {
+    let roots = runtime_roots();
+    // Prefer a prebuilt object for this target (X-track): no C source needed at
+    // link time, so a distributed compiler can ship as a binary.
+    for base in &roots {
         for ext in ["obj", "o"] {
             let c = base.join("runtime").join("prebuilt").join(format!("runtime-{}.{}", target, ext));
             if c.exists() {
@@ -267,13 +285,11 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
         }
     }
     // Fallback to compiling runtime.c source.
-    let cand = manifest_dir.join("runtime").join("runtime.c");
-    if cand.exists() {
-        return Ok(cand.to_path_buf());
-    }
-    let cwd = std::path::Path::new("runtime").join("runtime.c");
-    if cwd.exists() {
-        return Ok(cwd.to_path_buf());
+    for base in &roots {
+        let c = base.join("runtime").join("runtime.c");
+        if c.exists() {
+            return Ok(c);
+        }
     }
     Err("runtime: neither prebuilt object nor runtime.c found (set AEGIS_RUNTIME to runtime.c path)".to_string())
 }

@@ -7,10 +7,11 @@
 #   .\register-opencode.ps1                              # project config: <pwd>\opencode.json
 #   .\register-opencode.ps1 -Config ..\my\opencode.json  # explicit project config
 #   .\register-opencode.ps1 -Global                      # ~/.config/opencode/opencode.json
-#   .\register-opencode.ps1 -Global -Cc C:\LLVM\bin\clang.exe -Runtime C:\aegis\runtime\runtime.c
+#   .\register-opencode.ps1 -Global -Cc C:\LLVM\bin\clang.exe
 #
-# Optional: -Cc / -Runtime fill the server's AEGIS_CC / AEGIS_RUNTIME env so
-# the final link step (--emit-exe, link_object) can build runtime.c.
+# Optional: -Cc fills the server's AEGIS_CC env (the C compiler for the final
+# link step). -Runtime is only needed for a source tree: a packaged distribution
+# links against the bundled runtime/prebuilt/ objects instead.
 
 param(
     [string]$Config = "",
