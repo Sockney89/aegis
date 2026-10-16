@@ -32,7 +32,18 @@ if ($Build) {
 if ($LASTEXITCODE -ne 0) { throw "package.ps1 failed" }
 
 $asset = Join-Path $out "aegis-x86_64-pc-windows-msvc.zip"
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $asset -CompressionLevel Optimal
+Add-Type -AssemblyName System.IO.Compression
+$zipStream = [System.IO.File]::Open($asset, [System.IO.FileMode]::CreateNew)
+$zip = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($f in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+        $rel = $f.FullName.Substring($stage.Length).TrimStart('\', '/').Replace('\', '/')
+        $entry = $zip.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+        $src = [System.IO.File]::OpenRead($f.FullName)
+        $dst = $entry.Open()
+        try { $src.CopyTo($dst) } finally { $dst.Dispose(); $src.Dispose() }
+    }
+} finally { $zip.Dispose(); $zipStream.Dispose() }
 
 if (-not $SourceCommit) {
     $SourceCommit = (& git -C $root rev-parse HEAD).Trim()
