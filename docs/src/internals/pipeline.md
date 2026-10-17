@@ -49,9 +49,12 @@ streaming WebSocket protocol (live unresolved-reference reports, EoS gating,
 sync/rollback snapshots) for IDE-style and agentic integration. See
 [Streaming & the compiler daemon](streaming.md).
 
-## How the source-of-truth doc set is produced
+## How the doc set is produced
 
-- `docs/src/` Markdown is the only docs source.
-- `mdbook build docs` renders the HTML book (`docs/book/`).
-- `tools/gen-llms-txt.ps1` concatenates the same sources into the AI corpus
+- `public-docs/src/` Markdown is the only published docs source; `docs/src/`
+  (this tree) holds contributor-only internals.
+- `mdbook build public-docs` renders the HTML book (`public-docs/book/`).
+- `tools/gen-llms-txt.ps1` concatenates the public sources into the AI corpus
   (`llms.txt` + `llms-full.txt`). No doc content is duplicated by hand.
+- `tools/sync-dist-docs.ps1` mirrors `public-docs/` and the corpora into the
+  public `dist-repo/`.

@@ -29,230 +29,9 @@ both humans and models can hold the entire language in one context window.
 ## Status
 
 Aegis is a working compiler today: you can write structs, contracts, state
-machines, event loops, closures, and higher-order list operations, run them
-locally on the LLVM code generator, and verify them with the self-checked
-suites under `tests/`. See [Quickstart](quickstart.md) to build and run it,
-and [Roadmap](roadmap.md) for where it is heading.
-
-# quickstart
-
-# Quickstart
-
-The compiler lives in `compiler/` as a Rust crate. It generates LLVM IR and
-links against the C runtime in `compiler/runtime/runtime.c`.
-
-## Prerequisites
-
-- Rust (stable) + Cargo
-- LLVM 22 (`LLVM_SYS_221_PREFIX` must point at the LLVM install)
-- A C compiler exposed as `AEGIS_CC` (the runtime is compiled with clang)
-- On Linux: clang + lld + libc dev headers (the emitted targets are
-  `x86_64-pc-windows-msvc`/COFF on Windows and
-  `x86_64-unknown-linux-gnu`/ELF on Linux)
-- `mdbook` for the docs (see [internals/pipeline.md](internals/pipeline.md))
-
-## Build
-
-```sh
-cd compiler
-cargo build --release
-```
-
-## Run your first program
-
-```sh
-cat > hello.aegis <<'EOF'
-struct Greeter { }
-impl Greeter {
-    fn greet(self) {
-        println("hello, aegis")
-    }
-}
-EOF
-
-./target/release/compiler hello.aegis --main Greeter::greet --emit-exe hello
-./hello
-# -> hello, aegis
-```
-
-`--emit-exe` produces a standalone executable (`.exe` suffix is appended on
-Windows). Without an explicit filename the executable is written next to the
-first input file under that file's basename; pass a path (`--emit-exe app.exe`)
-to control it. `--emit-obj` emits an object file, `--ir` prints the LLVM
-IR, and `--fmt` prints the canonical formatted source.
-
-The entry point defaults to the method named `main` (an `impl X { fn main(self) }`)
-and can be overridden with `--main X::y`. `main` may return `Int` (the exit
-code), nothing (exit 0), or `Result[Empty, E]`: `return ok` exits 0, and
-`return err(n)` exits with `n` when the error payload is an `Int` (any other
-payload exits 1), giving CLIs an explicit non-zero exit-code path with `?`
-propagation. There is no `args: List[String]` parameter — programs read
-`argc()` and `arg(i)`, where `arg(0)` is the program path and real arguments
-start at `arg(1)` (see [wordfreq CLI](examples.md) for a full argv-driven
-program).
-
-## Driving the compiler from an agent (MCP)
-
-`aegis-mcp` exposes the same streaming pipeline as MCP tools and resources, so
-an agent host (opencode and other MCP clients) can compile without a shell:
-open a session, stream the source item by item, then link and run. See
-[internals/mcp.md](internals/mcp.md) for the tool list and the
-`create_session` → `stream_source` → `eos` → `link_object` → `run_object` loop.
-
-## Tests
-
-```sh
-cd compiler
-cargo test            # 338 unit/integration tests
-cd ../tests
-powershell -File e2e.ps1   # Windows end-to-end: positive, negative, features, events
-bash e2e.sh            # Linux end-to-end (needs clang + lld)
-```
-
-## Standard library
-
-The "stdlib" has two layers:
-
-1. **Compiler builtins** - methods the compiler lowers directly to LLVM
-   (`String.length`, `String.split/join/trim`, `String.to_upper/to_lower/
-   repeat`, `List.map/filter/fold/sort/append/pop/length/contains/index_of/
-   reverse`, `Map.length/contains/insert`,
-   `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
-2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
-   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`,
-   `String.to_int`; `stack.aegis`: `Stack.push/pop/peek/len`). Each ships with a self-checks
-   suite under `tests/e2e/`.
-
-Seed modules are **not auto-loaded**: to use their methods, list the module
-files among the compiler inputs, e.g.
-`compiler stdlib/mathstr.aegis app.aegis --emit-exe app.exe`. Compiler
-builtins (layer 1) need no file — they are always in scope.
-
-# examples
-
-# Real project: wordfreq CLI
-
-`examples/apps/wordfreq/` is a complete, two-module console application —
-the first "real project" built start-to-finish with the Aegis compiler. It
-exercises the same surface a normal CLI needs: cross-module visibility, a
-`Map[String, Int]` accumulator, `List` iteration, `argc()`/`arg(i)` argv
-parsing, and output formatting by string concatenation (`str(v)` + `+`).
-
-The app was written to run on the compiler as-is. Along the way it surfaced
-two real compiler bugs that are now fixed:
-
-- an empty-map literal in a typed `let` (`let mut taken: Map[String, Bool] = {}`)
-  was silently typed `Map[Any, Any]`, so later `counts[w]` reads type-checked
-  against `Any`; the annotated type is now honored,
-- nested short-circuit conditions (`a || (b && c)`) mis-lowered the join phi
-  so the emitted IR failed LLVM verification; the RHS result is now attributed
-  to the block it is actually produced in.
-
-## Layout
-
-| File                | Role                                                        |
-|---------------------|-------------------------------------------------------------|
-| `lib.aegis`         | `@module wordfreq`; `pub struct Frequencies` + `add` + `order_by_count` |
-| `main.aegis`        | `@module wordfreq_main`; `import @wordfreq`; `App::main` entry (default) |
-| `wordfreq_ref.c`    | C reference with the same algorithm (hash map + selection sort + exact output) |
-
-## Build
-
-One compiler command for the whole project, no hand-written C:
-
-```text
-compiler examples/apps/wordfreq/main.aegis \
-         examples/apps/wordfreq/lib.aegis \
-         --emit-exe examples/apps/wordfreq/wordfreq.exe
-```
-
-The entry point is `App::main`, found automatically as the default entry.
-Running it:
-
-```text
-> wordfreq.exe the quick brown fox the lazy dog the
-the: 3
-brown: 1
-dog: 1
-fox: 1
-lazy: 1
-quick: 1
-----
-tokens=8 unique=6
-```
-
-## Measurements (Windows, x86_64-pc-windows-msvc, LLVM 22)
-
-Debug-compiler build of the whole project (both files, codegen + clang link):
-
-```text
-full project build (--emit-exe):   ~1.2 s
-aegis object file:                 3,564 B   (text 1,434 + data 143)
-```
-
-Executable sizes (static CRT, whole `runtime.c` always linked):
-
-```text
-wordfreq.app (aegis)          172,544 B
-wordfreq_ref.c, clang -O0     148,480 B
-wordfreq_ref.c, clang -O2     150,016 B
-```
-
-The Aegis exe is dominated by a constant floor shared with every `--emit-exe`
-program — hello/fizzbuzz/wordcount are all 171,008 B — from the statically
-linked CRT plus the full runtime compiled at `-O0` and linked without section
-GC. It is currently ~23 KB over the C reference and ~22 KB under the constant
-floor plus app code; closing the gap means opting the runtime compile and the
-object emit into real optimization (there is no LLVM pass pipeline yet — see
-the roadmap).
-
-Runtime performance:
-
-```text
-wordfreq, 1,000-token argv        aegis 13.1 ms | C -O0 12.4 ms | C -O2 12.5 ms
-compute loop, 10 M iterations     aegis 36.2 ms | C -O0 35.1 ms | C -O2 12.3 ms
-```
-
-The CLI is process-startup bound (all three within noise). The compute loop is
-the interesting number: emitted Aegis code runs at clang `-O0` speed — LLVM's
-instruction selection already matches the baseline — and is ~3× off `-O2`,
-which is exactly the optimizer gap the pass pipeline will close. The reference
-is kept in the tree so the numbers can be re-derived.
-
-## Notes on working around today's limits
-
-The v1 closure rule (scalar captures only) means a `sort` comparator cannot
-read the counts map, and index assignment targets are not yet supported, so
-`order_by_count` is an explicit selection-sort over first-seen words
-(`taken: Map[String, Bool]` guards extraction). The app reads via
-`self.counts[w]` and appends into fresh lists — no index writes required.
-
-# Flagship: the dungeon adventure
-
-`examples/dungeon.aegis` is the stress test for the standard library added in
-M1–M5: a deterministic, argv-driven text adventure. The e2e gate splices it
-after `stdlib/mathstr.aegis`, `stdlib/stack.aegis` and `stdlib/set.aegis`, then
-runs a fixed command script:
-
-```text
-compiler <stdlib...> examples/dungeon.aegis --main Dungeon::run --emit-exe dungeon.exe
-dungeon.exe "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look"
-```
-
-A single run exercises a native **state machine** (the treasure gate,
-`Gate @ GateState::Locked` → `Unlocked`), **contracts**
-(`requires self.room == 3` on `attack`), `Map`/`List` builtins, the
-`Stack`/`Set` seed collections (the action history is a `Stack[String]`, visited
-rooms a `Set[Int]`), **string parsing** (`trim` / `to_lower` / `split`), seeded
-**randomness** (combat), and **file IO** (the run summary is written and read
-back). The transcript ends `gold=100 hp=26 rooms=5 steps=9`.
-
-Writing it pinned three language limits worth knowing:
-
-- **`else if` was missing** at the time — command dispatch is a `match` on the
-  verb string (this has since been implemented),
-- struct literals must be single-line (statements are newline-terminated);
-  nested literals are fine as long as the whole literal stays on one line.
+machines, event loops, closures, and higher-order list operations, and compile
+them to native executables. See [Quickstart](quickstart.md) to install Aegis
+and run your first program, and [Roadmap](roadmap.md) for where it is heading.
 
 # language/grammar
 
@@ -485,8 +264,8 @@ aegis app.a --emit-exe app
 `--emit-archive` wraps the emitted object with `llvm-ar rcs` (located via the
 `AEGIS_AR` env, else beside clang). Object and archive files (`*.o`, `*.obj`,
 `*.a`, `*.lib`) can be passed directly to `--emit-exe`: when every input is a
-compiled artifact the compiler skips parsing and links them with the shim and
-`runtime.c` via clang/lld. Like `--emit-exe`, `--emit-archive` resolves the
+compiled artifact the compiler skips parsing and links them with the runtime
+via clang/lld. Like `--emit-exe`, `--emit-archive` resolves the
 entry point from `--main` or the default `impl X { fn main(self) }` method, so
 an archive produced this way links into a running executable.
 
@@ -624,8 +403,7 @@ extern structs; owned containers, non-extern structs, and `mut`/`pub` on fields
 are compile errors. An extern struct passes **by value** as a param, **by
 pointer** through `out name: T` (needed for the `struct stat*` shape), and may be
 returned **by value** (I9; a non-extern struct return is still rejected). See
-[types: C-layout extern structs](../language/types.md#c-layout-extern-structs-i6i9)
-and [abi: C-layout extern structs](../internals/abi.md#c-layout-extern-structs-i6i9).
+[types: C-layout extern structs](types.md#c-layout-extern-structs-i6i9).
 
 An extern parameter typed `fn(A, B) -> R` is a C function pointer, and the
 argument must be a closure literal whose signature matches exactly:
@@ -644,8 +422,7 @@ rejected (the sqlite row-callback shape `fn(Handle[Void], Int, Str, Str)` needs
 `Handle`/`char**` payloads, slated with the struct-ABI work). Each closure
 argument is compiled to a real C-ABI thunk with the declared signature; the
 compiler registers the closure's captured env against the thunk, so the C side
-can invoke it later and the captures stay live (see
-[Callbacks](../internals/abi.md#callbacks-i5)).
+can invoke it later and the captures stay live.
 
 ## Calling Aegis from C (`export fn`)
 
@@ -683,15 +460,14 @@ aegis exports.aegis --emit-dylib aegis.dll       # or libaegis.so on Linux
 ```
 
 `--emit-lib` writes the Aegis object alone, so the host supplies `main` and
-links `runtime.c`:
+links the prebuilt runtime object shipped in `runtime/prebuilt/`:
 
 ```
 clang -c host.c -o host.o
-clang -c runtime.c -o runtime.o
-clang host.o aegis.lib runtime.o -o app
+clang host.o aegis.lib runtime/prebuilt/runtime-x86_64-pc-windows-msvc.obj -o app
 ```
 
-`--emit-dylib` links `runtime.c` into the shared library itself and, on
+`--emit-dylib` links the runtime into the shared library itself and, on
 Windows, writes the matching import library next to it (`aegis.dll` →
 `aegis.lib`), so a host links against the `.lib` and loads the DLL. Neither
 mode invents a default `aegis_main`; pass `--main App::run` explicitly if the
@@ -1460,8 +1236,8 @@ on DomainEvent.Action(payload) {
 }
 ```
 
-The runtime event loop dispatches emitted events to `on` handlers. The e2e
-suites exercise emit/on round-trips (see `tests/e2e.eventloop*.aegis`).
+The runtime event loop dispatches emitted events to `on` handlers; emit/on
+round-trips are exercised by the test suite.
 
 ## Native state machines
 
@@ -1596,7 +1372,7 @@ let m = (-3.9).to_int()  // -3
 
 ## Compiler builtins
 
-These dispatch to `libm` wrappers in `compiler/runtime/runtime.c`, because the
+These dispatch to the runtime's math helpers (like `libm`), because the
 operation has no source-level expression:
 
 | Receiver | Method | Returns | Notes |
@@ -2039,7 +1815,7 @@ An arity mismatch (`impl Stack[Int, String]`) is a compile error.
 The M7 continuation still calls for JSON pretty-printing and a richer L6 string
 formatter. Struct-keyed maps are deliberately out of scope: structs are
 mutable, so a mutated key would invalidate its hash slot — encode composite
-keys as a `String` instead. See [Roadmap](../roadmap.md) and `LANG_ROADMAP.md`
+keys as a `String` instead. See [Roadmap](../roadmap.md).
 in the repo root.
 
 # stdlib/json
@@ -2135,18 +1911,15 @@ let s = jp.to_string(doc)     // "{\"y\":true,\"z\":null,\"s\":\"hi\n\"}"
 
 ## Round-trip
 
-The self-test suite (`tests/e2e/json_suite.aegis`) prints
-`json stdlib suite OK` after splicing `stdlib/json.aegis` ahead of it; it
-exercises parse/stringify round-trips, error paths, and container typed
-accessors. Because a `Map` iterates in hash order, only *same-key-set*
-round-trips are asserted to be deterministic.
+The self-test suite exercises parse/stringify round-trips, error paths, and
+container typed accessors. Because a `Map` iterates in hash order, only
+*same-key-set* round-trips are asserted to be deterministic.
 
 ## Roadmap
 
 The parser intentionally targets the RFC 8259 core. The roadmap calls for
 indentation control in `to_string`, full `\uXXXX` code point decoding, and a
-`parse_file` convenience over the IO stdlib. See
-[Roadmap](../roadmap.md) and `LANG_ROADMAP.md` in the repo root.
+`parse_file` convenience over the IO stdlib. See [Roadmap](../roadmap.md).
 
 # stdlib/csv-table
 
@@ -2154,7 +1927,7 @@ indentation control in `to_string`, full `\uXXXX` code point decoding, and a
 
 `stdlib/csv.aegis` and `stdlib/table.aegis` are self-contained text-formatting
 modules written in Aegis on top of compiler builtins (no C). Both compile
-standalone and are spliced ahead of their self-test suites in the e2e gate.
+standalone and are covered by their self-test suites.
 
 ## CSV (`stdlib/csv.aegis`)
 
@@ -2205,9 +1978,7 @@ so the module stays standalone and does not depend on `stdlib/mathstr.aegis`.
 
 ## Round-trip
 
-The self-test suites (`tests/e2e/csv_suite.aegis`, `tests/e2e/table_suite.aegis`)
-print `csv stdlib suite OK` / `table stdlib suite OK` after splicing the matching
-module ahead of them; they cover quoted fields, CRLF and LF records, the
+The self-test suites exercise quoted fields, CRLF and LF records, the
 trailing-newline rule, blank input, encode round-trips, and table alignment.
 
 
@@ -2215,8 +1986,7 @@ trailing-newline rule, blank input, encode round-trips, and table alignment.
 
 # File IO & stdin
 
-These are value-level compiler builtins (like `print` / `argc`), implemented in
-`compiler/runtime/runtime.c`. Failures are values: `read_file`, `read_line`, and
+These are value-level compiler builtins (like `print` / `argc`). Failures are values: `read_file`, `read_line`, and
 `list_dir` return `Result[String, String]` / `Result[List[String], String]`, and
 `write_file` returns `Result[Int, String]` (bytes written). Files are
 read/written as raw bytes; `read_line` is the only operation that strips a
@@ -2264,9 +2034,8 @@ runtime (`FindFirstFileA` on Windows, `readdir` elsewhere).
 A `match` on a `Result` binds its payload by reference, so a bound `String`
 supports the full string surface. This needed a codegen fix (a match-bound
 payload was treated as an lvalue slot); it is exercised by
-`tests/e2e/io_suite.aegis`, which round-trips a scratch file passed as
-`arg(1)` and checks the `err` path on a missing file. `tests/e2e/listdir_suite.aegis`
-does the same for a scratch directory (`arg(1)`) and a missing path (`arg(2)`).
+The test suite verifies these behaviors against scratch files and directories,
+including the `err` path on a missing file.
 
 The stdlib is not auto-loaded: these IO builtins need no `import`, but
 seed-module methods (for example `String.replace`) require
@@ -2277,8 +2046,7 @@ seed-module methods (for example `String.replace`) require
 
 # Time & randomness
 
-Value-level compiler builtins (like `print` / `argc`) backed by
-`compiler/runtime/runtime.c`.
+Value-level compiler builtins (like `print` / `argc`).
 
 | Function | Returns | Notes |
 | --- | --- | --- |
@@ -2304,18 +2072,17 @@ queue already uses, so it never jumps backwards on a clock adjustment.
 
 Argument types are checked: `rand_int("a", 3)` fails with
 `rand_int bounds must be Ints, got Str`. Verified by
-`tests/e2e/rand_suite.aegis` (reproducibility + range invariants + clock
-monotonicity) and the `randbad.aegis` negative.
+The test suite verifies reproducibility, range invariants, and clock
+monotonicity.
 
 
 # stdlib/hashing
 
 # Hashing
 
-`hash(x)` is a value-level compiler builtin (like `now_ms` / `argc`) backed by
-`compiler/runtime/runtime.c`. It maps a scalar or string to a deterministic,
-non-negative `Int` using FNV-1a (64-bit) — the same family the `Map` uses for
-its string keys.
+`hash(x)` is a value-level compiler builtin (like `now_ms` / `argc`). It maps a
+scalar or string to a deterministic, non-negative `Int` using FNV-1a (64-bit) —
+the same family the `Map` uses for its string keys.
 
 | Function | Returns | Notes |
 | --- | --- | --- |
@@ -2338,20 +2105,17 @@ Properties:
 - **Not cryptographic.** This is a fast content hash for buckets, tables and
   fingerprints, not a password or integrity primitive.
 
-Argument types are checked: `hash([1, 2])` fails with
-`hash argument must be an Int, Bool, or String, got List(Int)`. Verified by the
-`hash` checks in `tests/e2e/builtin_suite.aegis` and the
-`hash_builtin_type_checks_and_rejects_bad_args` unit test.
+Verified by the `hash` checks in the builtin test suites.
 
 
 # stdlib/net
 
 # Net
 
-Minimal blocking TCP for backend servers, over the runtime's WinSock/POSIX helpers
-(`aegis_tcp_*` in `compiler/runtime/runtime.c`). Connections and listeners are
-opaque `Handle[T]` values created by externs; user code only ever passes them
-back to the `Net` methods.
+Minimal blocking TCP for backend servers, over the runtime's socket helpers
+(Windows Winsock / POSIX). Connections and listeners are
+opaque `Handle[T]` values; user code only ever passes them back to the `Net`
+methods.
 
 Aegis has no free functions, so TCP hangs off one instance:
 
@@ -2397,8 +2161,8 @@ dial.
 Everything is synchronous - one connection at a time, no threads. Handles are
 opaque: they must not be stored in containers crossing the FFI boundary, and are
 closed explicitly. `recv` returning `""` is the caller's stop signal (EOF and
-error share the channel). The externs are declared at the top of
-`stdlib/net.aegis`; the module compiles standalone with compiler builtins only.
+error share the channel). The externs are declared in `stdlib/net.aegis`; the module compiles standalone with
+compiler builtins only.
 
 # stdlib/http
 
@@ -2439,7 +2203,7 @@ let rc = http.serve(8080, handler())
 
 `serve_on` splits out the bind so the caller can pick an ephemeral port, read it
 back with `net.port(l)`, and publish it before blocking in `accept` - the shape
-used by `tests/e2e/http_smoke.aegis` for deterministic tests.
+The router is exercised for deterministic behavior.
 
 ## Response headers
 
@@ -2470,708 +2234,244 @@ Single-threaded: one connection is handled to completion before the next
 bind addresses). The stdlib is not auto-loaded: splice `http.aegis` (and
 `net.aegis`) into the compilation ahead of your program.
 
-# internals/pipeline
+# quickstart
 
-# Pipeline
+# Quickstart
 
-The compiler is a Rust crate in `compiler/` with a classic single-pass chain:
+Aegis ships as a self-contained compiler toolchain. You install a prebuilt
+release, point it at a C compiler for the final link step, and compile `.aegis`
+programs to native executables.
 
-```
-source file
-  -> lexer.rs        (tokens; keywords -> single-token kinds)
-  -> parser.rs       (AST: struct/impl/state/on/loop/match/expr/stmt)
-  -> semantic.rs     (symbol resolve, types, contracts, events, struct init)
-  -> codegen.rs      (LLVM IR via inkwell)
-  -> optimize.rs     (IR passes)
-  -> runtime.c       (linked C runtime, compiled with AEGIS_CC)
-  -> obj / exe / ll
-```
+## Install
 
-## Driving the compiler
-
-`compiler` (the main binary) reads a file, parses, runs semantic analysis,
-and lowers to LLVM IR. Flags:
-
-| Flag | Effect |
-| --- | --- |
-| `--fmt` | print canonical formatted source, exit |
-| `--emit-obj FILE` | emit an object file |
-| `--emit-exe FILE` | emit a linked executable (`--main X::y` sets the entry) |
-| `--emit-archive FILE` | wrap the object in a static archive via `llvm-ar rcs` |
-| `--emit-lib FILE` | emit a static library (`.lib`/`.a`) of the `export fn` surface |
-| `--emit-dylib FILE` | link the object + `runtime.c` into a shared library (`.dll`/`.so`) |
-| `--ir` | print LLVM IR |
-| `--main  Struct::method` | choose the entry point |
-| `-l <name>` / `-l<name>` | pass `-l<name>` to the final clang/lld link |
-| `-L <dir>` / `-L<dir>` | add a library search dir for the final link |
-
-The link accepts object/archive/C inputs either alone or mixed with `.aegis`
-sources (mixing needs `--emit-exe`, `--emit-lib`, or `--emit-dylib`);
-`AEGIS_LIBRARY_PATH` dirs are appended as extra `-L` search dirs, and `-l`/`-L`
-apply to `--emit-exe`/`--emit-dylib` only. See
-[Single-command FFI linking](../../language/grammar.md#single-command-ffi-linking)
-and [Calling Aegis from C](../../language/grammar.md#calling-aegis-from-c-export-fn).
-
-`--emit-dylib` on Windows also writes an import library next to the DLL
-(`aegis.dll` → `aegis.lib`) with `llvm-dlltool -m <machine> -d exports.def`,
-because lld cannot link a raw DLL; `LLVM_SYS_221_PREFIX`/`LLVM_DIR` or
-`PATH` locate the tool. `export fn` symbols are emitted verbatim (no `aegis_`
-prefix) with the C calling convention, and carry `dllexport` in dylib mode.
-
-The `aegis-daemon` / `aegis-ws` pair expose the same front-end over the
-streaming WebSocket protocol (live unresolved-reference reports, EoS gating,
-sync/rollback snapshots) for IDE-style and agentic integration. See
-[Streaming & the compiler daemon](streaming.md).
-
-## How the source-of-truth doc set is produced
-
-- `docs/src/` Markdown is the only docs source.
-- `mdbook build docs` renders the HTML book (`docs/book/`).
-- `tools/gen-llms-txt.ps1` concatenates the same sources into the AI corpus
-  (`llms.txt` + `llms-full.txt`). No doc content is duplicated by hand.
-
-# internals/streaming
-
-# Streaming & the compiler daemon
-
-The compiler can be driven two ways: compiling a source **file** (batch), or
-feeding it **wire chunks** one at a time (streaming). Streaming is what powers
-IDE-style and agentic coding flows: a partial program is legal mid-stream,
-missing symbols are reported as live, non-fatal warnings, and end-of-source
-(EoS) promotes whatever is still unresolved to a fatal gate.
-
-## Wire chunks
-
-One wire chunk is one JSON line. `{"schema":4,"item":<top-level item>}` carries
-a single parsed top-level item (a `struct`, `impl`, `state`, `on`, ...). The
-`{"schema":4,"item":null}` line is the **end-of-source (EoS) marker**.
-
-Items are serde-serialized AST nodes; do not hand-author them. A source file is
-split into chunks by the compiler itself:
+**Windows (x64):**
 
 ```powershell
-compiler draft.aegis --ast-json > chunks.jsonl
+irm https://raw.githubusercontent.com/Sockney89/aegis-dist/main/install.ps1 | iex
 ```
 
-`--ast-json` emits one chunk per top-level item. Append the EoS marker when the
-full program has been written.
+**Linux (x86_64):**
 
-## compiler --stream
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sockney89/aegis-dist/main/install.sh | sh
+```
 
-The batch binary also has a streaming harness:
+Both installers download the latest release, verify its SHA-256 checksum, and
+install to a per-user directory (`%LOCALAPPDATA%\Aegis` on Windows, `~/.aegis`
+on Linux), adding the `bin/` to your `PATH`. Pin a version with `-Version 0.1.0`
+(PowerShell) or `--version 0.1.0` (shell). On Windows you can also use Scoop:
+
+```
+scoop bucket add aegis https://github.com/Sockney89/aegis-dist
+scoop install aegis
+```
+
+## Link step: a C compiler
+
+Producing a standalone executable (`--emit-exe`) drives a `clang`-compatible C
+compiler at the final link to build the runtime. Point the compiler at it once:
 
 ```powershell
-compiler --stream --json < chunks.jsonl
-compiler --stream --json --input-file chunks.jsonl --emit-obj app.o
+[Environment]::SetEnvironmentVariable('AEGIS_CC','C:\LLVM\bin\clang.exe','User')
 ```
 
-- one live `stream` report per chunk (unresolved references as warnings),
-- EOF without an explicit EoS marker is treated as EoS (noted on stderr),
-- a clean EoS runs the full compile (`--emit-obj` writes the object),
-- `--emit-exe` is **batch-only**: streaming has no source filename.
-
-The CLI harness is single-shot: an EoS that fails prints the errors and exits 1.
-
-## aegis-daemon
-
-`aegis-daemon` is the long-lived streaming server: one WebSocket connection =
-one isolated compile session, framed as JSON text documents over RFC 6455.
-
-```powershell
-aegis-daemon [--port N] [--workspace DIR] [--emit-obj PATH] [--main S::m]
+```sh
+export AEGIS_CC=/usr/bin/clang
 ```
 
-- default port `8787`; `--port 0` binds an ephemeral port and prints
-  `aegis-daemon listening on 127.0.0.1:PORT` on stdout,
-- `DIR/.aegis/snapshot.json` is where `sync` freezes the session,
-- one connection per session: dropping the connection drops the session state
-  (unless it was synced).
-- `--main S::m` mirrors the batch compiler's entry flag. Without it the emitted
-  object has no `aegis_main` and cannot be linked into an executable later:
-  `compiler app.o --emit-exe app.exe` would fail with `undefined symbol: aegis_main`.
-  Pass it to match the program's default entry (e.g. `--main SumArgs::main`).
+Everything else — emitting objects, printing IR, formatting source — needs no C
+compiler. The Aegis runtime itself is precompiled per target and shipped in
+`runtime/prebuilt/`, so you never build it.
 
-### Protocol
+## Run your first program
 
-Each inbound text frame is one JSON document:
-
-| Frame | Meaning |
-| --- | --- |
-| `{"schema":4,"item":{...}}` | stream one top-level item |
-| `{"schema":4,"item":null}` or `{"verb":"eos"}` | close the stream, run the full analysis |
-| `{"verb":"sync"}` | freeze the session to `DIR/.aegis/snapshot.json` |
-| `{"verb":"rollback"}` | restore the session from that snapshot |
-
-The server answers every request with one report frame:
-
-- after a chunk: a `stream` report (`"ok": true`, no errors; unresolved
-  references come back as warnings and clear the moment the definition chunk
-  arrives),
-- after EoS: either an `eos` report (`"ok": false`, unresolved references as
-  errors — the session **stays live**, so a fix can be streamed and the stream
-  closed again), or the full analysis, finishing with a `done` report
-  (`"ok": true`, `"artifact"` set) followed by a WS close from the server.
-
-A report is a single JSON document:
-
-```json
-{
-  "ok": true,
-  "phase": "done",
-  "input": "<daemon>",
-  "diagnostics": [],
-  "stats": { "items": 3, "checks": 4 },
-  "artifact": { "path": "session\\app.o", "bytes": 340 }
+```sh
+cat > hello.aegis <<'EOF'
+struct Greeter { }
+impl Greeter {
+    fn greet(self) {
+        println("hello, aegis")
+    }
 }
+EOF
+
+compiler hello.aegis --main Greeter::greet --emit-exe hello
+./hello
+# -> hello, aegis
 ```
 
-Diagnostics carry `code`, `severity`, `message`, `line`, `col`, `node`, and an
-optional `suggestedFix`.
+`--emit-exe` produces a standalone executable (`.exe` suffix is appended on
+Windows). Without an explicit filename the executable is written next to the
+first input file under that file's basename; pass a path (`--emit-exe app.exe`)
+to control it. `--emit-obj` emits an object file, `--ir` prints the LLVM IR, and
+`--fmt` prints the canonical formatted source.
 
-The daemon can emit an object file only (`--emit-exe` is batch-only, since the
-session has no source filename). Link the object afterwards:
+The entry point defaults to the method named `main` (an `impl X { fn main(self) }`)
+and can be overridden with `--main X::y`. `main` may return `Int` (the exit
+code), nothing (exit 0), or `Result[Empty, E]`: `return ok` exits 0, and
+`return err(n)` exits with `n` when the error payload is an `Int` (any other
+payload exits 1), giving CLIs an explicit non-zero exit-code path with `?`
+propagation. There is no `args: List[String]` parameter — programs read
+`argc()` and `arg(i)`, where `arg(0)` is the program path and real arguments
+start at `arg(1)` (see [wordfreq CLI](examples.md) for a full argv-driven
+program).
 
-```powershell
-compiler app.o --emit-exe app.exe
-```
+## Driving the compiler from an agent (MCP)
 
-That puts the object through the same linking path AEGIS_CC uses for batch
-builds (link mode takes only `--emit-exe`).
+`aegis-mcp` exposes the same streaming pipeline as MCP tools and resources, so
+an agent host (opencode and other MCP clients) can compile without a shell:
+open a session, stream the source item by item, then link and run. See
+[the MCP reference](stdlib/index.md) for the tool list and the
+`create_session` → `stream_source` → `eos` → `link_object` → `run_object` loop.
 
-## aegis-ws
+## Standard library
 
-`aegis-ws` is the thin WebSocket client for talking to a daemon from a shell:
+The "stdlib" has two layers:
 
-```powershell
-aegis-ws 127.0.0.1:8787 < chunks.jsonl
-aegis-ws 127.0.0.1:8787 chunks.jsonl
-```
+1. **Compiler builtins** - methods the compiler lowers directly to LLVM
+   (`String.length`, `String.split/join/trim`, `String.to_upper/to_lower/
+   repeat`, `List.map/filter/fold/sort/append/pop/length/contains/index_of/
+   reverse`, `Map.length/contains/insert`,
+   `Float.floor/sqrt`). See [stdlib](stdlib/index.md).
+2. **Aegis seed modules** - ordinary `struct`/`impl` code in `stdlib/`
+   (`mathstr.aegis`: `Int.min/max/abs`, `starts_with/ends_with/contains`,
+   `String.to_int`; `stack.aegis`: `Stack.push/pop/peek/len`).
 
-One stdin line = one masked text frame; every report frame the server sends is
-printed to stdout (status goes to stderr). The connection is kept open across
-EoS failures, so a **single** stream can carry a whole authoring cycle:
+Seed modules are **not auto-loaded**: to use their methods, list the module
+files among the compiler inputs, e.g.
+`compiler stdlib/mathstr.aegis app.aegis --emit-exe app.exe`. Compiler
+builtins (layer 1) need no file — they are always in scope.
+
+
+# examples
+
+# Real project: wordfreq CLI
+
+The **wordfreq** project is a complete, two-module console application —
+the first "real project" built start-to-finish with the Aegis compiler. It
+exercises the same surface a normal CLI needs: cross-module visibility, a
+`Map[String, Int]` accumulator, `List` iteration, `argc()`/`arg(i)` argv
+parsing, and output formatting by string concatenation (`str(v)` + `+`).
+
+The app was written to run on the compiler as-is. Along the way it surfaced
+two real compiler bugs that are now fixed:
+
+- an empty-map literal in a typed `let` (`let mut taken: Map[String, Bool] = {}`)
+  was silently typed `Map[Any, Any]`, so later `counts[w]` reads type-checked
+  against `Any`; the annotated type is now honored,
+- nested short-circuit conditions (`a || (b && c)`) mis-lowered the join phi
+  so the emitted IR failed LLVM verification; the RHS result is now attributed
+  to the block it is actually produced in.
+
+## Layout
+
+| File                | Role                                                        |
+|---------------------|-------------------------------------------------------------|
+| `lib.aegis`         | `@module wordfreq`; `pub struct Frequencies` + `add` + `order_by_count` |
+| `main.aegis`        | `@module wordfreq_main`; `import @wordfreq`; `App::main` entry (default) |
+| `wordfreq_ref.c`    | a C reference with the same algorithm, for size/speed comparison |
+
+## Build
+
+One compiler command for the whole project, no hand-written C:
 
 ```text
-draft chunks ... { "schema":4, "item": null }   # EoS fails: list of the missing
-fix chunks ..... { "schema":4, "item": null }   # EoS compiles, object written
+compiler main.aegis lib.aegis --emit-exe wordfreq.exe
 ```
 
-`aegis-ws` exits when the server closes (successful EoS) or after it closes the
-connection itself when stdin ends.
+The entry point is `App::main`, found automatically as the default entry.
+Running it:
 
-## Writing a program through the daemon
-
-End to end (PowerShell):
-
-```powershell
-# 1. draft the program
-@'
-struct Program { argc: Int }
-impl Program {
-  fn all(self) -> Int { return self.size() }
-}
-'@ | Set-Content draft.aegis
-
-# 2. split it into wire chunks
-compiler draft.aegis --ast-json > part1.jsonl
-
-# 3. start an isolated session on an ephemeral port
-Start-Process aegis-daemon -ArgumentList "--port","0","--workspace","session","--emit-obj","app.o" `
-  -RedirectStandardOutput daemon.out -RedirectStandardError daemon.err -NoNewWindow
-$addr = (Get-Content daemon.out | Select-Object -First 1).Trim() -replace '.*listening on *',''
-
-# 4. stream the draft, hit EoS, stream the missing impl, EoS again
-@'
-impl Program { fn size(self) -> Int { return 42 } }
-'@ | Set-Content fix.aegis
-compiler fix.aegis --ast-json > fix.jsonl
-
-(Get-Content part1.jsonl; '{"schema":4,"item":null}'; Get-Content fix.jsonl; '{"schema":4,"item":null}') |
-  aegis-ws $addr
-
-# 5. link the object and run
-compiler app.o --emit-exe app.exe
-.\app.exe
+```text
+> wordfreq.exe the quick brown fox the lazy dog the
+the: 3
+brown: 1
+dog: 1
+fox: 1
+lazy: 1
+quick: 1
+----
+tokens=8 unique=6
 ```
 
-The live transcript shows the unresolved `Program.size()` warning mid-stream,
-the failed EoS ("referenced but never defined"), and finally the `done` report
-once `size()` arrives — all inside one client connection.
+## Measurements (Windows, x86_64-pc-windows-msvc)
 
-# internals/mcp
+A whole-project build (both files, codegen + link):
 
-# aegis-mcp: the compiler as MCP tools & resources
-
-`aegis-mcp` is a Model Context Protocol server that exposes the streaming
-compiler to AI coding agents. Where `aegis-daemon` is a network service for
-shell clients, `aegis-mcp` runs **in-process, on stdio**: an agent host such as
-opencode spawns it, makes JSON-RPC calls, and gets back tool results and spec
-documents. Sessions live inside the server process and persist across calls.
-
-```
-opencode (agent)  <--stdio JSON-RPC 2.0-->  aegis-mcp  (in-process StreamCompiler sessions)
-                      tools, resources
+```text
+full project build (--emit-exe):   ~1.2 s
+aegis object file:                 3,564 B   (text 1,434 + data 143)
 ```
 
-## Running it
+Executable sizes (static CRT, runtime always linked):
 
-```powershell
-aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compiler EXE]
+```text
+wordfreq.app (aegis)          172,544 B
+wordfreq_ref.c, clang -O0     148,480 B
+wordfreq_ref.c, clang -O2     150,016 B
 ```
 
-- `--docs`/`--stdlib`/`--llms`/`--llms-full` point the **resource** surface at
-  the language corpus. When a flag is omitted, the server resolves that path
-  relative to its own executable (an installed layout of
-  `<root>/bin/aegis-mcp.exe` with `<root>/docs/src`, `<root>/stdlib` and
-  `<root>/llms*` next to it works with **no flags**), then falls back to the
-  working directory. Pass absolute paths to point anywhere explicitly.
-- `--compiler` locates the batch compiler used by `link_object`; default: the
-  `compiler` binary next to `aegis-mcp`. `link_object` also needs `AEGIS_CC`
-  and `AEGIS_RUNTIME` in the server environment.
+The Aegis exe is dominated by a constant floor shared with every `--emit-exe`
+program — hello/fizzbuzz/wordcount are all 171,008 B — from the statically
+linked CRT plus the full runtime compiled at `-O0` and linked without section
+GC. It is currently ~23 KB over the C reference and ~22 KB under the constant
+floor plus app code; closing the gap means opting the runtime compile and the
+object emit into real optimization (an ongoing area — see the roadmap).
 
-## Distributing & installing
+Runtime performance:
 
-`tools/package.ps1` stamps the whole toolchain into a relocatable
-`dist/Aegis-<version>.zip`:
-
-```powershell
-& .\tools\package.ps1 [-Build] [-Version 0.1.0]
+```text
+wordfreq, 1,000-token argv        aegis 13.1 ms | C -O0 12.4 ms | C -O2 12.5 ms
+compute loop, 10 M iterations     aegis 36.2 ms | C -O0 35.1 ms | C -O2 12.3 ms
 ```
 
-The bundle is a folder that works from anywhere — `bin/` (all four binaries),
-`runtime/runtime.c`, `stdlib/`, `docs/src/`, `llms.txt`, `llms-full.txt`,
-`README.txt` and `register-opencode.ps1`. The binaries statically embed LLVM
-and the CRT, so there is nothing else to install; the only external
-requirement, clang for the final `--emit-exe` link, is selected through
-`AEGIS_CC`.
+The CLI is process-startup bound (all three within noise). The compute loop is
+the interesting number: emitted Aegis code runs at clang `-O0` speed — LLVM's
+instruction selection already matches the baseline — and is ~3× off `-O2`,
+which is exactly the optimizer gap the pass pipeline will close. The reference
+is kept in the tree so the numbers can be re-derived.
 
-`register-opencode.ps1` wires the installed server into opencode with the
-minimal command (the server self-discovers its corpus), per project or
-globally:
+## Notes on working around today's limits
 
-```powershell
-.\register-opencode.ps1                          # <pwd>\opencode.json
-.\register-opencode.ps1 -Global                  # ~/.config/opencode/opencode.json
-.\register-opencode.ps1 -Global -Cc C:\LLVM\bin\clang.exe -Runtime C:\aegis\runtime\runtime.c
+The v1 closure rule (scalar captures only) means a `sort` comparator cannot
+read the counts map, and index assignment targets are not yet supported, so
+`order_by_count` is an explicit selection-sort over first-seen words
+(`taken: Map[String, Bool]` guards extraction). The app reads via
+`self.counts[w]` and appends into fresh lists — no index writes required.
+
+# Flagship: the dungeon adventure
+
+`examples/dungeon.aegis` is the flagship stress test for the standard library:
+a deterministic, argv-driven text adventure. Compiled alongside the seed
+modules (`stdlib/mathstr.aegis`, `stdlib/stack.aegis`, `stdlib/set.aegis`), it
+runs a fixed command script:
+
+```text
+compiler stdlib/mathstr.aegis stdlib/stack.aegis stdlib/set.aegis \
+         examples/dungeon.aegis --main Dungeon::run --emit-exe dungeon.exe
+dungeon.exe "go north" "go north" "take" "go south" "go east" "attack" "go north" "open" "look"
 ```
 
-## Transport & protocol
-
-One JSON document per line on stdin, one JSON document per line on stdout
-(newline-delimited JSON-RPC 2.0; no HTTP or WebSocket framing).
-
-Lifecycle: `initialize` (server advertises `tools` + `resources` capabilities),
-`notifications/initialized`, then `tools/*`, `resources/*`, `ping` calls;
-`shutdown` request, then the `exit` notification or stdin EOF. The server never
-initiates messages, so a client can talk lockstep — write a request, read one
-response.
-
-Unknown methods answer JSON-RPC `-32601`; malformed tool input answers
-`-32602`; a failed tool call still returns a `result` whose `content` text is
-the report and whose `isError` is `true`.
-
-## Tools
-
-Tool names are advertised unqualified (`create_session`, `stream_source`, ...).
-Hosts may namespace them under the server name: opencode, for instance, exposes
-`aegis_create_session`, `aegis_stream_source`, `aegis_eos`, `aegis_link_object`,
-`aegis_run_object`, and so on.
-
-| Tool | Purpose |
-| --- | --- |
-| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |
-| `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
-| `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
-| `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
-| `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
-| `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |
-| `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
-| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed); with `session_id`, a relative `exe` resolves against the workspace and runs there |
-| `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
-| `close_session` | drop the session |
-
-A session behaves exactly like a daemon connection: streaming a chunk that
-references a missing symbol returns a live `stream` report with a warning that
-clears the moment the defining chunk arrives; `eos` with unresolved references
-returns `"ok": false` and keeps the session open so the fix can be streamed and
-the stream re-closed. Generic structs/methods are monomorphized at `eos`
-(matching the batch pipeline), so `Box[Int]` streamed over MCP resolves
-correctly. `link_object` emits the executable with the same batch
-linking path as the CLI (`compiler app.o --emit-exe app.exe`); extra `.c` FFI
-sources are passed to the linker and compiled with the runtime. The `sources`
-parameter tolerates a JSON array or a JSON-encoded string (some hosts
-serialize array params as strings); each path resolves against the session
-workspace. Any other shape (e.g. a `{"item": ...}` wrapper) is rejected with
-an explicit error rather than silently dropped, so a mistyped FFI source
-cannot masquerade as undefined symbols at link time. Without `create_session`'s
-`main`, the object has no `aegis_main`
-and will not link.
-
-`stream_source` accepts raw Aegis for a single top-level item
-(`struct`, `impl`, `state`, `on`, ...); pass multiple items separately. Raw
-wire chunks (`{"schema":4,"item":...}`) from a `chunk_source` call or a file
-can be streamed too, since the wire schema is shared.
-
-### Stdlib preload
-
-Seed modules are not auto-loaded. Pass `stdlib` to `create_session` to have the
-server stream their items into the session up front: a comma-separated list
-(`"mathstr,stack"`) or `"all"`. The session note reports what was loaded
-(`preloaded stdlib [mathstr, stack]`), so a streaming agent gets
-`String.is_digit`, `Stack`, `Set` and `Queue` without streaming the module by
-hand.
-
-### Project reopen (C-WAL quick load)
-
-Every top-level item streamed through `stream_source`/`stream_item` is written
-to the project C-WAL (`<workspace>/.aegis/wal.log`, the S2 write-ahead log) as a
-`chunk` record carrying its S3 wire encoding, fsync'd before the item is taken
-in. Opening a session on a workspace that already has a WAL replays those
-records first, so an existing program is live immediately — its items are in the
-session, its symbol table is populated, and only *new* changes need streaming.
-The session note reports `reopened from wal (N items)`.
-
-- **Stdlib is not part of the WAL.** Preloads are re-applied from disk per
-  session, so a crash mid-preload can never duplicate items in the log.
-- **`rollback` compacts the WAL.** Restoring a snapshot rewrites the log
-  atomically (`Wal::rewrite`, tmp+rename, fresh monotonic tx ids) to exactly the
-  restored item set, so a rolled-back chunk never resurrects on the next reopen.
-- A session closed without `eos` still leaves its chunks durable in the WAL;
-  nothing needs re-streaming to reopen it.
-
-### Corpus paging
-
-`resources/read` caps a body at 12 KB and appends a pointer to `read_corpus`
-when it truncates. The full corpus (`aegis://llms-full.txt`) is ~65 KB and
-should be paged: `read_corpus` takes `offset` and an optional `length` (default
-window 8 KB) and returns a header line
-`[corpus <uri> bytes <a>..<b> of <total> | next_offset=<b>]` (or `| end`),
-followed by the text. Read `aegis://llms.txt` for the table of contents, then
-either per-page docs (`aegis://docs/<path>`) or a paged `llms-full.txt`.
-
-## Resources
-
-The language corpus is served as read-only resources so a fresh agent session
-can bootstrap by reading the specs instead of needing them copied into place:
-
-| URI | Content |
-| --- | --- |
-| `aegis://docs/<relpath>` | markdown pages from `docs/src` (e.g. `aegis://docs/language/types.md`) |
-| `aegis://stdlib/<relpath>` | stdlib sources from `stdlib` |
-| `aegis://llms.txt` | the corpus TOC |
-| `aegis://llms-full.txt` | the entire corpus in one document |
-
-`resources/read` resolves paths against the configured roots and rejects paths
-that escape them.
-
-## Registering with opencode
-
-Add to the project's `opencode.json` (prefixed with the repo root — the server
-needs absolute paths for the corpus):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "aegis": {
-      "type": "local",
-      "command": ["compiler\\target\\release\\aegis-mcp.exe", "--docs", "C:\\opencode\\aegis\\docs\\src", "--stdlib", "C:\\opencode\\aegis\\stdlib", "--llms", "C:\\opencode\\aegis\\llms.txt", "--llms-full", "C:\\opencode\\aegis\\llms-full.txt"],
-      "enabled": true,
-      "environment": {
-        "AEGIS_CC": "C:\\LLVM\\bin\\clang.exe",
-        "AEGIS_RUNTIME": "C:\\opencode\\aegis\\compiler\\runtime\\runtime.c"
-      }
-    }
-  }
-}
-```
-
-opencode reads MCP config once at startup — restart the editor/session after
-editing the file.
-
-## Authoring flow through the agent
-
-1. `resources/read aegis://llms.txt` for the table of contents, then read the
-   parts you need — per-page `aegis://docs/*`, or `read_corpus` to page
-   `llms-full.txt` (it is too large for one read).
-2. `create_session` with a workspace, `emit_obj` (`main` if the program has a
-   non-top-level entry), and `stdlib` when the program uses seed methods. Use
-   relative paths; the server resolves them against the workspace.
-3. `stream_source` each chunk with live reports; fix the warnings by streaming
-   the missing implementations.
-4. `eos` — if it fails, stream the fix and `eos` again in the **same** session.
-5. `link_object` the emitted object, then `run_object` the executable — the
-   compile → link → run loop stays inside MCP, so a confined agent never needs
-   a shell.
-
-## Sandboxed / relocatable operation
-
-With a packaged layout (`bin/aegis-mcp.exe` beside `docs/src`, `stdlib`,
-`llms*` and `runtime/runtime.c`) the server resolves its corpus from its own
-path, so an agent can work in a scratch directory with **no Aegis sources
-visible**. The compiler runs in-process inside the server and the produced
-executable is launched by `run_object`, so the only thing the agent needs is
-the MCP server — no shell and no repo checkout.
-
-That path is validated end to end: from an empty workspace, read
-`aegis://llms-full.txt`, `create_session`, stream a `struct` + an `impl` that
-calls a method defined in a later chunk (a live `unresolved method 'App.greet()'`
-warning), `eos` (fails, session stays open), stream the missing `impl`, `eos`
-(clean, emits `app.o`), `link_object` (`app.exe`), and `run_object` printing the
-program's output.
-
-# internals/targets
-
-# Compilation targets & cross compilation
-
-Aegis lowers to LLVM and emits native objects. Compilation is
-*target-parameterized*: `--target <triple>` (or the `AEGIS_TARGET` env var)
-selects the triple, and the emitted object follows that target's format
-(COFF/ELF) and ABI. When the target equals the host, behavior is unchanged.
-
-## Resolution order
-
-The effective target is resolved once per compilation, highest priority first:
-
-1. an explicit target — CLI `--target`, or the `target` argument on the MCP
-   `create_session` / `link_object` tools;
-2. the `AEGIS_TARGET` environment variable;
-3. the host triple (see `codegen::host_triple`).
-
-The resolved triple is threaded into `Backend::new`, which calls
-`LLVMModule::set_triple`, so both codegen and every host-conditional ABI branch
-agree on the effective target rather than the build host.
-
-Supported triples (`x86_64` only for now):
-
-| Triple | Object format | Host that builds/link it |
-| --- | --- | --- |
-| `x86_64-pc-windows-msvc` | COFF `.obj` | Windows (MSVC or clang-cl) |
-| `x86_64-unknown-linux-gnu` | ELF `.o` | Linux / WSL (clang + lld) |
-
-## Prebuilt runtime
-
-The C runtime (`compiler/runtime/runtime.c`) normally compiles at link time.
-So the compiler can be *distributed as a binary* — without shipping C source —
-the runtime also ships as prebuilt per-target objects:
-
-```
-compiler/runtime/prebuilt/runtime-<triple>.obj   # COFF
-compiler/runtime/prebuilt/runtime-<triple>.o     # ELF
-```
-
-Build them in each native environment with:
-
-- `tools/build-runtime-objects.ps1` (Windows host -> MSVC triple)
-- `tools/build-runtime-objects.sh` (Linux/WSL host -> ELF triple)
-
-At link time the runtime is resolved in this order:
-
-1. `AEGIS_RUNTIME` — an explicit override, kept for testing a modified
-   `runtime.c`;
-2. the prebuilt object matching the effective target;
-3. `runtime.c` beside the crate, or `./runtime/runtime.c`, compiled with the
-   target-aware C driver (the pre-X-track behavior; keeps ad-hoc triples working).
-
-## Linking
-
-`--emit-exe` links through the host `clang`-compatible driver (override with
-`AEGIS_CC`) using `--target=<triple> -fuse-ld=lld`. clang then picks the
-target-appropriate linker — `lld-link` for `-pc-windows-msvc`, mingw/lld for
-`-pc-windows-gnu`, `ld.lld` for `-unknown-linux-gnu`. Per-target system
-libraries follow the target too (`-lws2_32` on Windows, `-lm` on POSIX). FFI
-`.c` inputs still compile at link time with the same target-aware driver.
-
-Emitting an object for a foreign triple needs no foreign sysroot: the object
-format simply follows the requested target. Linking a *foreign* executable, by
-contrast, needs that target's libc/sysroot on the host — a toolchain
-provisioning concern rather than a codegen one. In practice, build each
-platform's executable on that platform (or in a container/WSL with its
-toolchain).
-
-
-# internals/abi
-
-# Runtime ABI
-
-The C runtime (`compiler/runtime/runtime.c`) provides storage management and
-the operations too far from source to be worth generating inline.
-
-## Containers
-
-A `List[T]` value is a two-field struct:
-
-```c
-struct aegis_list {
-    int64_t len;      // logical length
-    int64_t cap;      // allocated capacity
-    int64_t *data;    // element slots (i64 for scalars, pointers for refs)
-    int64_t rc;       // reference count
-};
-```
-
-The Aegis value is `{ i64 len, ptr handle }`. The compiler keeps the length
-mirror in the value struct so `length()` is a load, not a call; mutating ops
-resynchronize it (`list_resync`). The handle is a pointer to the struct above.
-
-| Helper | Signature | Role |
-| --- | --- | --- |
-| `aegis_list_alloc(cap)` | -> i64 ptr | new list |
-| `aegis_list_append(list, v)` | -> i64 | grow + store, return len |
-| `aegis_list_pop(list)` | -> i64 | truncate + return last element |
-| `aegis_list_len(list)` | -> i64 | authoritative length |
-| `aegis_list_get/set` | (list, idx) | element access |
-| `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
-
-## String / list / map allocation helpers (L3c)
-
-Modifying or allocating strings needs C-level work:
-
-| Helper | Signature | Role |
-| --- | --- | --- |
-| `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
-| `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
-| `aegis_list_join(list, sep)` | -> char* | join elements into a string |
-| `aegis_str_to_upper(str)` | -> char* | ASCII uppercase copy |
-| `aegis_str_to_lower(str)` | -> char* | ASCII lowercase copy |
-| `aegis_str_repeat(str, n)` | -> char* | repeated string (fresh) |
-| `aegis_list_contains(list, v)` | -> i64 0/1 | membership probe |
-| `aegis_list_index_of(list, v)` | -> i64 | first match index, -1 absent |
-| `aegis_list_reverse(list)` | -> list handle | fresh reversed copy |
-
-`aegis_str_split` reuses the container helpers (`aegis_list_alloc(0)` +
-`aegis_list_append`), and the compiler wraps the returned handle back into an
-Aegis list value with `aegis_list_len` + `make_list_value`.
-
-## Closures (L3a)
-
-Closures are `i64(i64 env, args...) -> i64` function pointers paired with a
-heap environment slot block. Environments are capture-by-value and scalar
-only; the runtime retains/releases them for the closure's lifetime, and the
-compiler emits saved/stored body closures so the environment is restored
-around every indirect call.
-## Opaque handles (I2)
-
-A `Handle[Tag]` needs nothing from the runtime: it is a bare LLVM `ptr`, and
-`null` is LLVM's null pointer. `==` / `!=` lower to `icmp eq`/`icmp ne` on the
-two pointers, so identity comparison is a single instruction with no runtime
-call. There is deliberately no refcount, no free, and no destructor path: a
-handle is only as valid as the C library that issued it, and freeing it is a
-call into that library (`fclose`, `sqlite3_close`) like any other extern call.
-
-A pointer handle still rides the i64 *slot* ABI when it is stored in a
-container, exactly like `Str`: `to_slot64` is a `ptrtoint` and `from_slot64`
-an `inttoptr`, so a `List[Handle[Db]]` round-trips without widening shims.
-
-## Out params (I3)
-
-An extern out param `out name: T` is declared in the module as a plain pointer
-argument (`ptr`); the C callee sees `T*`. At the call site the compiler emits an
-`alloca` of `basic_ty(T)` (a pointer for `Handle`/`Str`, the I1 width for
-scalars), zero-invisible — it passes the allocation's address and, after the
-call, `define_var(name, slot, T, is_ref: false)` binds the local to that slot.
-Reads of `name` are ordinary loads from the slot, and a later `name = x` is an
-ordinary store (out locals are mutable). The `is_ref: false` slot means the i64
-container path (`to_slot64`/`from_slot64`) applies if an out value is stored in
-a `List`, with no widening shim needed.
-
-## C-string marshaling (I4)
-
-The runtime already models a string as a NUL-terminated heap buffer (`i8*`),
-so the outbound half of the boundary is zero-copy: `Str` params hand C the
-pointer directly. Inbound, codegen wraps every `-> Str` extern result and every
-`out name: Str` readback: `load the raw char*`, `call aegis_str_from_cstr`
-(`strlen` + `malloc` + copy, NULL maps to the empty string), and use the copy
-as the Str value — storing it back into the out slot so the bound local reads
-the snapshot. The intrinsic declarations `aegis_str_cstr`/`aegis_str_from_cstr`
-are exempt from the wrap (`is_str_marshal_intrinsic`), so calling them never
-double-copies. Because strings are never freed (there is no string `free`
-path in the runtime), the snapshot is as durable as any other string produced
-by `aegis_str_cat` / `aegis_str_of_int`.
-
-## Callbacks (I5)
-
-An extern signature declaring a param of type `fn(A, B) -> R` describes a C
-function pointer with that exact C signature (`void` when `R` is `Empty`; the
-cb signature only admits C-scalar and `Str` params — no containers, no
-`Handle[Tag]`). Codegen lowers each closure argument at an extern call site in
-two pieces:
-
-1. **The closure itself** (`aegis.lambda.N`) — the normal L3 slot-function
-   `i64 @aegis.lambda.N(i64 %env, i64 %a, ...)`, plus its env block whose slot 0
-   stores the fn pointer.
-2. **The thunk** (`aegis.cb.N`) — a real C-ABI function
-   `{ret_ty} @aegis.cb.N({c_param_ty} %0, ...)` whose body:
-   - looks its *own code address* up in the callback registry
-     (`call ptr @aegis_registry_get(ptr @aegis.cb.N)`) to recover the env;
-   - loads the closure fn pointer from env slot 0
-     (`call i64 @aegis_env_get(ptr %cb.env, i64 0)`);
-   - converts each C argument into an i64 slot (`cb_arg_to_slot` — bitcast for
-     Float/Bool/sized widths, no-op for Int, `aegis_str_from_cstr` + slot for
-     Str) and, when the slot fn returns a value, converts the slot result back
-     (`cb_slot_to_ret` — bitcast to the C return type);
-
-   then `inttoptr`s the slot fn to `i64(i64, i64, ...)` and calls it
-   indirectly, returning the marshaled result (a `void` thunk calls and `ret`s
-   nothing).
-
-The callsite that owns the closure records the pairing
-(`call void @aegis_registry_set(ptr @aegis.cb.N, ptr %cb.env)`) right before
-the extern call and passes the thunk address where C expects the callback. The
-registry is a fixed 256-slot runtime table (runtime.c, next to `aegis_env_set`),
-keyed by thunk address, and entries are never removed: an env block stays
-retrievable for the whole program, so the C side may invoke the callback after
-the calling statement has returned (e.g. a UDF or a callback that only fires
-during a later call), and the captures it closes over are still live. Per-call
-sites create fresh thunk+closure pairs, so a callback registered in a loop
-captures per-iteration state correctly.
-
-## C-layout extern structs (I6/I9)
-
-`extern struct Name { f: T, ... }` is a `repr(C)`-equivalent: the C compiler
-owns layout, Aegis never reorders or pads fields. Semantic analysis computes a
-`c_size`/`c_align` per struct from the field set (scalars, `Handle[Tag]`, nested
-extern structs) and rejects anything C cannot represent as raw data — owned
-containers, Aegis structs, and `mut`/`pub` fields. A C-layout struct may be
-returned by value (I9); a non-extern Aegis struct return is rejected.
-
-Codegen declares each extern fn's struct params behind the host C ABI
-(`codegen::is_c_struct`):
-
-- **Windows x64 (COFF):** clang passes aggregates ≤8 bytes by value and anything
-  larger **by reference**, so a >8-byte struct param is declared `ptr` and the
-  callsite passes a pointer. A struct-typed local is an aggregate; the callsite
-  passes that pointer directly when it already has one (a local/field backing
-  def), or does `alloca` + `store` a literal copy and passes the alloca.
-- **SysV (ELF):** up-to-16-byte aggregates pass by value, so the param is a
-  `{ i64, i64 }`-style aggregate `param_ty`. The callsite builds a `StructValue`
-  for literals or `load`s from the local's `PointerValue`.
-- **`out name: T`** is `T*` on every target — the `ptr` param is the address of
-  the fresh slot (I3), the C callee writes through it, and field reads pull from
-  the backing store. `nil`/`null` `Handle[Tag]` fields ride as `i64 0`.
-
-Struct **returns** by value (I9) mirror the param rules. When the aggregate does
-not fit the target's register-return rule (**>8 bytes on Windows x64**, **>16 on
-SysV**) the C callee returns through the hidden struct-return pointer, which the
-front-end reproduces explicitly: the extern fn is declared `void` with a leading
-`ptr` param, and the callsite allocates a slot in its entry block, passes the
-slot's address as the first argument, and loads the aggregate back out. Smaller
-aggregates return in registers and are bound directly; either way the result is
-an ordinary struct value.
-
-The IR snapshot asserts the param split literally (`declare i64 @pnt_sum(ptr,
-ptr)` win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links
-`struct_host.c` so a clang-compiled host and the Aegis side agree on the same
-structs (`struct stat`-shaped `Stats`, handle-chain `Node`, nested `Box`,
-register- and sret-sized returns via `pnt_make`/`box_make`/`stats_make`).
+A single run exercises a native **state machine** (the treasure gate,
+`Gate @ GateState::Locked` → `Unlocked`), **contracts**
+(`requires self.room == 3` on `attack`), `Map`/`List` builtins, the
+`Stack`/`Set` seed collections (the action history is a `Stack[String]`, visited
+rooms a `Set[Int]`), **string parsing** (`trim` / `to_lower` / `split`), seeded
+**randomness** (combat), and **file IO** (the run summary is written and read
+back). The transcript ends `gold=100 hp=26 rooms=5 steps=9`.
+
+Writing it pinned three language limits worth knowing:
+
+- **`else if` was missing** at the time — command dispatch is a `match` on the
+  verb string (this has since been implemented),
+- struct literals must be single-line (statements are newline-terminated);
+  nested literals are fine as long as the whole literal stays on one line.
 
 # roadmap
 
 # Roadmap
 
-The authoritative plan lives in `LANG_ROADMAP.md` (language surface, the L/M tracks)
-and `ROADMAP.md` (project/toolchain, the S-track) at the repo root. This page
-summarizes the feature axis only.
+This page summarizes the language feature axis and current status.
 
 ## L1 - Observable programs (done)
 
@@ -3269,7 +2569,7 @@ sources with C/objects/archives.
   object/archive/C inputs and `-l`/`-L` (with `AEGIS_LIBRARY_PATH` as extra `-L`).
 - **I8** Aegis as a callable C library — done: `export fn` entry points over scalar
   params, `--emit-lib` (static `.lib`/`.a`) and `--emit-dylib` (`.dll` + import lib on
-  Windows, `.so` on Linux, with `runtime.c` linked in).
+  Windows, `.so` on Linux, with the runtime linked in).
 - **I9** C-struct returns by value — done: an `extern "C"` fn may return an `extern
   struct` (registers when it fits, else the hidden struct-return pointer), closing the
   I6 deferral; a non-extern Aegis struct return is still rejected.
@@ -3293,13 +2593,10 @@ done. **S9** (single-command FFI linking) shipped under the I-track as **I7**, a
 ## X-track - Cross compilation (done)
 
 Modeled on rustc: `--target <triple>` makes codegen emit target-specific objects
-(COFF/ELF per the effective target, CLI > `AEGIS_TARGET` > host), the C runtime
+(COFF/ELF per the effective target, CLI > `AEGIS_TARGET` > host), the runtime
 ships as **prebuilt per-target objects** so Aegis can be distributed without its
 source, and `--emit-exe` links through the host `clang` driver with
 `--target=` + `-fuse-ld=lld` so the target-appropriate linker is picked
 (`lld-link`/mingw/`ld.lld`; `AEGIS_CC` overrides). MCP sessions carry a target end
-to end. First pair: `x86_64-pc-windows-msvc` + `x86_64-unknown-linux-gnu`. Full
-milestones X1-X4 live in `ROADMAP.md`.
-
-See `LANG_ROADMAP.md` and `ROADMAP.md` for the full catalogues.
+to end. First pair: `x86_64-pc-windows-msvc` + `x86_64-unknown-linux-gnu`.
 

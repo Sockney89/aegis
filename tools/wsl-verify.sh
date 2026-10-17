@@ -27,7 +27,7 @@ tar -C "$src" \
     --exclude=./compiler/.cargo \
     --exclude=./.git \
     --exclude=./dist \
-    --exclude=./docs/book \
+    --exclude=./public-docs/book \
     -cf - . | tar -C "$work" -xf -
 
 exec bash "$work/tools/linux-verify.sh"

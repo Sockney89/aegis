@@ -59,7 +59,7 @@ foreach ($b in $bins) {
 
 Copy-Required (Join-Path $root "compiler\runtime\prebuilt") (Join-Path $stage "runtime\prebuilt")
 Copy-Required (Join-Path $root "stdlib") (Join-Path $stage "stdlib")
-Copy-Required (Join-Path $root "docs\src") (Join-Path $stage "docs\src")
+Copy-Required (Join-Path $root "public-docs\src") (Join-Path $stage "docs\src")
 Copy-Required (Join-Path $root "llms.txt") (Join-Path $stage "llms.txt")
 Copy-Required (Join-Path $root "llms-full.txt") (Join-Path $stage "llms-full.txt")
 Copy-Required (Join-Path $root "tools\register-opencode.ps1") (Join-Path $stage "register-opencode.ps1")

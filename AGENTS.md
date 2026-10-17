@@ -92,7 +92,8 @@ Follow this order when adding a language feature:
    self-checked `tests/e2e/*_suite.aegis` that prints a "suite OK" banner.
 8. **Formatter sample** in `compiler/tests/formatter.rs` (`clean=true` if the
    fixture compiles standalone).
-9. Update `LANG_ROADMAP.md` and the docs (`docs/src/`).
+9. Update `LANG_ROADMAP.md` and the docs (`public-docs/src/` for user-facing
+   pages; `docs/src/internals/` only for internals).
 
 After anything: `cargo test` (must stay green with zero warnings) and
 `& .\e2e.ps1` (must end with the `E2E PASSED` line), or `bash tests/e2e.sh`
@@ -113,13 +114,22 @@ on Linux.
 
 ## Documentation
 
-The docs are generated from a single source of truth (`docs/src/`):
+The docs are split into two trees:
 
-- `mdbook build docs` produces the HTML book at `docs/book/`.
-- `tools/gen-llms-txt.ps1` merges `docs/src/` into `llms.txt` +
-  `llms-full.txt` at the repo root for AI consumption.
-- After changing docs or the stdlib surface, run the generator and commit the
-  refreshed corpus.
+- `public-docs/` - user-facing docs (language reference, stdlib, install).
+  This is the only tree that ships: it is mirrored into the public
+  `aegis-dist` repo by `tools/sync-dist-docs.ps1` and packaged into every
+  release.
+- `docs/` - private compiler-internals notes (`docs/src/internals/`), for
+  contributors only. Never published.
+
+- `tools/gen-llms-txt.ps1` builds `llms.txt` + `llms-full.txt` at the repo
+  root from `public-docs/src/` (never `docs/`).
+- `mdbook build public-docs` renders the HTML book at `public-docs/book/`.
+- After changing public docs or the stdlib surface, run the generator and the
+  sync script, then commit the refreshed corpus and mirror.
+- Never put user-facing content under `docs/`, and never let a source-build or
+  compiler-internals reference into `public-docs/`.
 
 ## Where things live
 

@@ -28,7 +28,7 @@ for b in compiler aegis-daemon aegis-ws aegis-mcp; do
 done
 cp -r "$root/compiler/runtime/prebuilt" "$stage/runtime/prebuilt"
 cp -r "$root/stdlib" "$stage/stdlib"
-cp -r "$root/docs/src" "$stage/docs/src"
+cp -r "$root/public-docs/src" "$stage/docs/src"
 cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/NOTICE" "$stage/"
 
 cat > "$stage/README.txt" <<EOF

@@ -1,123 +1,86 @@
-# Generates the AI-readable corpus at the repo root from the single source of
-# truth under docs/src/:
-#   llms.txt        - the linked index (llmstxt.org convention)
-#   llms-full.txt   - the same corpus concatenated into one file
+# Generates the AI-readable corpus at the repo root from the PUBLIC documentation
+# under public-docs/src/ (the only docs that ship publicly):
+#   llms.txt       - the linked index (llmstxt.org convention)
+#   llms-full.txt  - the same pages concatenated into one file
 #
-# Run from the repo root:  powershell -File tools/gen-llms-txt.ps1
-# The output files must be committed whenever docs/src/ or the stdlib changes.
+# Internal pages under docs/ are never included. Run from anywhere:
+#   powershell -File tools/gen-llms-txt.ps1
+# The outputs must be regenerated whenever public-docs/src/ or stdlib/ changes.
 
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root "docs\src"
+$src  = Join-Path $root "public-docs\src"
 $utf8 = [Text.UTF8Encoding]::new($false)
 
-# (relative path -> one-line description) for the llms.txt index.
-$entries = [ordered]@{
-    "docs/src/introduction.md"   = "What Aegis is, its design principles, and current status"
-    "docs/src/quickstart.md"     = "Prerequisites, building the compiler, hello world, tests"
-    "docs/src/examples.md"       = "Real projects: the two-module wordfreq CLI and the dungeon-adventure flagship, with measured sizes"
-    "docs/src/language/grammar.md" = "Keyword set, top-level items, generics, receivers, diagnostics"
-    "docs/src/language/types.md" = "Value types, the container ABI, memory and aliasing rules"
-    "docs/src/language/control-flow.md" = "if/else if, the single loop, match, errors-as-values"
-    "docs/src/language/contracts.md" = "requires/ensures/old and runtime contract checking"
-    "docs/src/language/events.md" = "Actor-model emit/on and native state machines"
-    "docs/src/language/closures.md" = "Lambda syntax, capture rules, higher-order list methods"
-    "docs/src/stdlib/math.md"    = "Int/Float math builtins and the mathstr.aegis seed"
-    "docs/src/stdlib/string.md"  = "String builtins: length, trim, split, join, case/repeat, interpolation"
-    "docs/src/stdlib/list.md"    = "List operations: append/pop/contains/index_of/reverse/dedupe/slice/map/filter/fold/sort/join"
-    "docs/src/stdlib/collections.md" = "In-Aegis collections (Stack, Set, Queue, Deque) and Map enumeration"
-    "docs/src/stdlib/json.md" = "JSON (RFC 8259): typed parse + serialize over the Json enum stdlib"
-    "docs/src/stdlib/csv-table.md" = "CSV encode/decode (RFC 4180 subset) and fixed-width table rendering"
-    "docs/src/stdlib/io.md"      = "File IO & stdin builtins: read_file/write_file/file_exists/read_line/list_dir"
-    "docs/src/stdlib/time-rand.md" = "Time & randomness builtins: now_ms and a seeded PRNG"
-    "docs/src/stdlib/hashing.md" = "Hashing builtin: hash(x) FNV-1a over Int/Bool/String"
-    "docs/src/stdlib/net.md"    = "Blocking TCP over the runtime socket helpers: init/listen/accept/connect/recv/send, hostname DNS resolution"
-    "docs/src/stdlib/http.md"   = "Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing"
-    "docs/src/internals/pipeline.md" = "Compiler pipeline, CLI flags, how the docs are produced"
-    "docs/src/internals/streaming.md" = "Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop"
-    "docs/src/internals/mcp.md" = "aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration"
-    "docs/src/internals/targets.md" = "Compilation targets & cross compilation: target resolution, prebuilt runtime objects, host linker selection"
-    "docs/src/internals/abi.md"  = "Runtime C ABI: containers, strings, closures"
-    "docs/src/roadmap.md"        = "L1-L5 feature plan and status"
+# Ordered pages: Section groups the index; Path is relative to public-docs/src.
+$pages = @(
+    [pscustomobject]@{ Section = "Overview"; Path = "introduction.md"; Summary = "What Aegis is, its design principles, and current status" }
+
+    [pscustomobject]@{ Section = "Language"; Path = "language/grammar.md"; Summary = "Keyword set, top-level items, generics, receivers, diagnostics" }
+    [pscustomobject]@{ Section = "Language"; Path = "language/types.md"; Summary = "Value types, the container ABI, memory and aliasing rules" }
+    [pscustomobject]@{ Section = "Language"; Path = "language/control-flow.md"; Summary = "if/else if, the single loop, match, errors-as-values" }
+    [pscustomobject]@{ Section = "Language"; Path = "language/contracts.md"; Summary = "requires/ensures/old and runtime contract checking" }
+    [pscustomobject]@{ Section = "Language"; Path = "language/events.md"; Summary = "Actor-model emit/on and native state machines" }
+    [pscustomobject]@{ Section = "Language"; Path = "language/closures.md"; Summary = "Lambda syntax, capture rules, higher-order list methods" }
+
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/math.md"; Summary="Int/Float math builtins and the mathstr.aegis seed" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/string.md"; Summary="String builtins: length, trim, split, join, case/repeat, interpolation" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/list.md"; Summary="List operations: append/pop/contains/index_of/reverse/dedupe/slice/map/filter/fold/sort/join" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/collections.md"; Summary="In-Aegis collections (Stack, Set, Queue, Deque) and Map enumeration" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/json.md"; Summary="JSON (RFC 8259): typed parse + serialize over the Json enum stdlib" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/csv-table.md"; Summary="CSV encode/decode (RFC 4180 subset) and fixed-width table rendering" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/io.md"; Summary="File IO & stdin builtins: read_file/write_file/file_exists/read_line/list_dir" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/time-rand.md"; Summary="Time & randomness builtins: now_ms and a seeded PRNG" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/hashing.md"; Summary="Hashing builtin: hash(x) FNV-1a over Int/Bool/String" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/http.md"; Summary="Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing" }
+    [pscustomobject]@{ Section = "Using Aegis"; Path = "quickstart.md"; Summary="Install Aegis (Windows or Linux), hello world, building executables" }
+    [pscustomobject]@{ Section = "Using Aegis"; Path = "examples.md"; Summary="Real projects: the wordfreq CLI and the dungeon-adventure flagship" }
+    [pscustomobject]@{ Section = "Plan"; Path = "roadmap.md"; Summary="Language feature plan and status" }
+)
+
+foreach ($page in $pages) {
+    if (-not (Test-Path -LiteralPath (Join-Path $src ($page.Path -replace '/', '\')))) {
+        throw "corpus page missing from public-docs/src: $($page.Path)"
+    }
 }
 
-$linkLines = foreach ($rel in $entries.Keys) {
-    "- [$rel]($rel): $($entries[$rel])"
+$index = New-Object System.Text.StringBuilder
+[void]$index.AppendLine("# Aegis")
+[void]$index.AppendLine("")
+[void]$index.AppendLine("> Aegis is a contract-aware, event-driven systems language: stack-by-default")
+[void]$index.AppendLine("> memory with implicit ARC escape, errors as values, first-class design-by-")
+[void]$index.AppendLine("> contract and state machines, actor-model events, and a deliberately tiny")
+[void]$index.AppendLine("> grammar that fits comfortably in an LLM context window.")
+[void]$index.AppendLine("")
+[void]$index.AppendLine("The Markdown below is the public reference. It renders as the human-readable")
+[void]$index.AppendLine("book and as the AI corpus you are reading.")
+[void]$index.AppendLine("")
+[void]$index.AppendLine("Served over MCP, each page is also a resource: aegis://docs/<path>, where <path>")
+[void]$index.AppendLine("is the link target below (for example aegis://docs/language/types.md). Seed")
+[void]$index.AppendLine("sources are aegis://stdlib/<path>. Also available: aegis://llms.txt and")
+[void]$index.AppendLine("aegis://llms-full.txt.")
+$current = ""
+foreach ($page in $pages) {
+    if ($page.Section -ne $current) {
+        $current = $page.Section
+        [void]$index.AppendLine("")
+        [void]$index.AppendLine("## $current")
+    }
+    [void]$index.AppendLine("- [$($page.Path)]($($page.Path)): $($page.Summary)")
 }
+[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index.ToString(), $utf8)
 
-$index = @"
-# Aegis
-
-> Aegis is a contract-aware, event-driven systems language: stack-by-default
-> memory with implicit ARC escape, errors as values, first-class design-by-
-> contract and state machines, actor-model events, and a deliberately tiny
-> grammar that fits comfortably in an LLM context window.
-
-The authoritative Markdown below is the single source of truth. It renders as
-a human-readable book and as the AI corpus you are reading. Companion
-planning docs: LANG_ROADMAP.md (language surface) and ROADMAP.md (toolchain).
-
-Served over MCP, each page above is also a resource: drop the leading
-docs/src/ from the link and prefix aegis://docs/, so
-docs/src/language/types.md is aegis://docs/language/types.md (not
-aegis://docs/src/language/types.md). Seed sources under stdlib/ are
-aegis://stdlib/<path>. Also available: aegis://llms.txt and
-aegis://llms-full.txt. List resources to see the exact URIs.
-
-## Language
-- [docs/src/introduction.md](docs/src/introduction.md): What Aegis is, its design principles, and current status
-- [docs/src/language/grammar.md](docs/src/language/grammar.md): Keyword set, top-level items, generics, receivers, diagnostics
-- [docs/src/language/types.md](docs/src/language/types.md): Value types, the container ABI, memory and aliasing rules
-- [docs/src/language/control-flow.md](docs/src/language/control-flow.md): if/else if, the single loop, match, errors-as-values
-- [docs/src/language/contracts.md](docs/src/language/contracts.md): requires/ensures/old and runtime contract checking
-- [docs/src/language/events.md](docs/src/language/events.md): Actor-model emit/on and native state machines
-- [docs/src/language/closures.md](docs/src/language/closures.md): Lambda syntax, capture rules, higher-order list methods
-
-## Standard library
-- [docs/src/stdlib/math.md](docs/src/stdlib/math.md): Int/Float math builtins and the mathstr.aegis seed
-- [docs/src/stdlib/string.md](docs/src/stdlib/string.md): String builtins: length, trim, split, join, case/repeat, interpolation
-- [docs/src/stdlib/list.md](docs/src/stdlib/list.md): List operations: append/pop/contains/index_of/reverse/dedupe/slice/map/filter/fold/sort/join
-- [docs/src/stdlib/collections.md](docs/src/stdlib/collections.md): In-Aegis collections (Stack, Set, Queue, Deque) and Map enumeration
-- [docs/src/stdlib/json.md](docs/src/stdlib/json.md): JSON (RFC 8259): typed parse + serialize over the Json enum stdlib
-- [docs/src/stdlib/csv-table.md](docs/src/stdlib/csv-table.md): CSV encode/decode (RFC 4180 subset) and fixed-width table rendering
-- [docs/src/stdlib/io.md](docs/src/stdlib/io.md): File IO & stdin builtins: read_file/write_file/file_exists/read_line/list_dir
-- [docs/src/stdlib/time-rand.md](docs/src/stdlib/time-rand.md): Time & randomness builtins: now_ms and a seeded PRNG
-- [docs/src/stdlib/hashing.md](docs/src/stdlib/hashing.md): Hashing builtin: hash(x) FNV-1a over Int/Bool/String
-- [docs/src/stdlib/net.md](docs/src/stdlib/net.md): Blocking TCP over the runtime socket helpers: init/listen/accept/connect/recv/send, hostname DNS resolution
-- [docs/src/stdlib/http.md](docs/src/stdlib/http.md): Minimal HTTP/1.1 server: custom response headers + JSON content-type, serve_on + serve accept loop, plain-code routing
-
-## Using Aegis
-- [docs/src/quickstart.md](docs/src/quickstart.md): Prerequisites, building the compiler, hello world, tests
-- [docs/src/examples.md](docs/src/examples.md): Real projects: the wordfreq CLI and the dungeon-adventure flagship, with measured sizes
-
-## Compiler internals
-- [docs/src/internals/pipeline.md](docs/src/internals/pipeline.md): Compiler pipeline, CLI flags, how the docs are produced
-- [docs/src/internals/streaming.md](docs/src/internals/streaming.md): Streaming & the daemon: wire chunks, aegis-daemon WS protocol, aegis-ws client, live repair loop
-- [docs/src/internals/mcp.md](docs/src/internals/mcp.md): aegis-mcp: the compiler exposed as MCP tools & resources, opencode registration
-- [docs/src/internals/targets.md](docs/src/internals/targets.md): Compilation targets & cross compilation: target resolution, prebuilt runtime objects, host linker selection
-- [docs/src/internals/abi.md](docs/src/internals/abi.md): Runtime C ABI: containers, strings, closures
-
-## Plan
-- [docs/src/roadmap.md](docs/src/roadmap.md): L1-L5 feature plan and status
-"@
-
-[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index, $utf8)
-
-# llms-full.txt: the concatenated corpus. Keep stable ordering, one file per
-# section, with the same relative path as a heading so a model can map a chunk
-# back to its source.
 $full = New-Object System.Text.StringBuilder
-
-foreach ($rel in $entries.Keys) {
-    $path = Join-Path $root ($rel -replace '/', '\')
-    $label = $rel -replace 'docs/src/', '' -replace '\.md$', ''
-    $null = $full.AppendLine("")
-    $null = $full.AppendLine("# " + $label)
-    $null = $full.AppendLine("")
-    $null = $full.AppendLine([IO.File]::ReadAllText($path))
+foreach ($page in $pages) {
+    $path  = Join-Path $src ($page.Path -replace '/', '\')
+    $label = $page.Path -replace '\.md$', ''
+    [void]$full.AppendLine("")
+    [void]$full.AppendLine("# " + $label)
+    [void]$full.AppendLine("")
+    [void]$full.AppendLine([IO.File]::ReadAllText($path))
 }
-
 [IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $full.ToString(), $utf8)
 
-Write-Output "wrote llms.txt + llms-full.txt ($($entries.Count) files)"
+Write-Output "wrote llms.txt + llms-full.txt ($($pages.Count) pages)"
