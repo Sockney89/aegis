@@ -1,0 +1,19 @@
+@module string_tips
+
+struct Tips {}
+
+impl Tips {
+    fn main(self) -> Int {
+        let name = "world"
+        println("hello {name}")
+        
+        let n = 42
+        println("value={n:05d}")
+        println("pi={3.14159:.2f}")
+        
+        // escape braces
+        println("literal \{n\}")
+        
+        return 0
+    }
+}
