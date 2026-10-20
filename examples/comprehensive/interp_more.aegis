@@ -1,0 +1,32 @@
+@module interp_advanced
+
+struct Adv {}
+
+impl Adv {
+    fn fmt(self) -> Int {
+        let name = "Aegis"
+        let ver = 1
+        let score = 98.765
+        
+        // basic interpolation
+        println("Hello {name}, v{ver}")
+        // with format
+        println("Score: {score:.1f}")
+        println("Padded: {ver:03d}")
+        println("Right: {name:>10}")
+        
+        // expressions
+        println("Sum: {1 + 2 * 3}")
+        println("Len: {name.length()}")
+        
+        // escaped braces
+        println("Use {{ and }} like \{name\}")
+        
+        return 0
+    }
+
+    fn main(self) -> Int {
+        self.fmt()
+        return 0
+    }
+}
