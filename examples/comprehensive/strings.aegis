@@ -1,0 +1,21 @@
+@module strings_ex
+
+struct Strings {}
+
+impl Strings {
+    fn main(self) -> Int {
+        let s = "  hello world  "
+        let t = s.trim()
+        println(t)
+        println(t.to_upper())
+        println(t.to_lower())
+        println(t.starts_with("he"))
+        println(t.ends_with("ld"))
+        println(t.contains("lo"))
+        println(str(t.index_of("lo")))
+        let parts = "a,b,c".split(",")
+        println(str(parts.join("|")))
+        println("hi".repeat(3))
+        return 0
+    }
+}

@@ -1,0 +1,21 @@
+@module json_ex
+
+struct JsonEx {}
+
+impl JsonEx {
+    fn main(self) -> Int {
+        let s = "{\"name\":\"aegis\",\"count\":42}"
+        let j = Json.parse(s)
+        match j {
+            ok(v) => {
+                println(v.get("name").as_string())
+                println(str(v.get("count").as_int()))
+            }
+            err(e) => println(e)
+        }
+        let m = {"x": 1, "y": 2}
+        let out = Json.stringify(m)
+        println(out)
+        return 0
+    }
+}

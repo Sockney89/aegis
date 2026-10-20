@@ -1,0 +1,28 @@
+@module events_ex
+
+struct Counter {
+    mut n: Int
+}
+
+struct Start { }
+struct Tick { amount: Int }
+
+impl Counter {
+    fn main(mut self) {
+        self.n = 0
+        emit Start()
+    }
+
+    on Start() {
+        emit Tick(1)
+    }
+
+    on Tick(amount: Int) {
+        self.n = self.n + amount
+        if self.n < 3 {
+            emit Tick(1)
+        } else {
+            println(str(self.n))
+        }
+    }
+}

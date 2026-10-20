@@ -1,0 +1,45 @@
+@module advanced
+
+struct Counter {
+    mut count: Int
+}
+
+impl Counter {
+    fn inc(mut self) -> Int {
+        self.count = self.count + 1
+        return self.count
+    }
+}
+
+struct Advanced {}
+
+impl Advanced {
+    fn map_fn(self, x: Int) -> Int {
+        return x * 2
+    }
+
+    fn is_even(self, x: Int) -> Bool {
+        return x % 2 == 0
+    }
+
+    fn sum(self, acc: Int, x: Int) -> Int {
+        return acc + x
+    }
+
+    fn main(self) -> Int {
+        let xs = [1, 2, 3, 4, 5]
+        let ys = xs.map(|x| x * 2)
+        let evens = xs.filter(|x| x % 2 == 0)
+        let total = xs.fold(0, |a, b| a + b)
+        
+        println(str(ys.length()))
+        println(str(evens.length()))
+        println(str(total))
+        
+        let c = Counter { count: 0 }
+        println(str(c.inc()))
+        println(str(c.inc()))
+        
+        return 0
+    }
+}

@@ -1,0 +1,92 @@
+@module showcase
+
+state Mode { Idle, Running, Done }
+
+struct Config {
+    name: String,
+    count: Int,
+    enabled: Bool,
+    mut value: Float
+}
+
+struct Showcase {
+    mut mode: Mode,
+    mut items: List[String],
+    mut scores: Map[String, Int],
+    mut config: Config
+}
+
+impl Config {
+    fn new(name: String) -> Config {
+        return Config { name: name, count: 0, enabled: true, value: 1.0 }
+    }
+}
+
+impl Showcase {
+    fn new() -> Showcase {
+        return Showcase {
+            mode: Mode::Idle,
+            items: [],
+            scores: {},
+            config: Config::new("demo")
+        }
+    }
+
+    fn main(self) -> Int {
+        let mut s = Showcase::new()
+        s.greet()
+        s.test_loops()
+        s.test_collections()
+        s.test_strings()
+        s.test_match()
+        s.test_state()
+        println("showcase ok")
+        return 0
+    }
+
+    fn greet(self) {
+        println("hello from " + self.config.name)
+    }
+
+    fn test_loops(mut self) {
+        loop i in 0..3 {
+            self.items.append(str(i))
+        }
+        while self.config.count < 2 {
+            self.config.count = self.config.count + 1
+        }
+    }
+
+    fn test_collections(mut self) {
+        self.scores.insert("a", 1)
+        self.scores.insert("b", 2)
+        if self.scores.contains("a") {
+            println("has a")
+        }
+    }
+
+    fn test_strings(mut self) {
+        let s = "hello world"
+        println(s.length())
+        println(s[0])
+        let parts = s.split(" ")
+        println(parts.length())
+    }
+
+    fn test_match(self) {
+        let x = 5
+        match x {
+            1 => println("one")
+            2 | 3 => println("two-three")
+            _ => println("other")
+        }
+    }
+
+    fn test_state(mut self) {
+        self.mode = Mode::Running
+        match self.mode {
+            Mode::Running => println("running")
+            _ => {}
+        }
+    }
+}

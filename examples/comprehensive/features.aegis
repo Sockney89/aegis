@@ -1,0 +1,58 @@
+@module features
+
+struct Person {
+    name: String,
+    age: Int
+}
+
+impl Person {
+    fn greet(self) {
+        println("hi " + self.name)
+    }
+}
+
+struct Box[T] {
+    value: T
+}
+
+impl Box[T] {
+    fn get(self) -> T {
+        return self.value
+    }
+}
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty
+}
+
+struct Features {}
+
+impl Features {
+    fn main(self) -> Int {
+        let p = Person { name: "alice", age: 30 }
+        p.greet()
+        
+        let b = Box[Int] { value: 42 }
+        println(str(b.get()))
+        
+        let c = Shape::Circle(2.5)
+        let a = Shape::Rect(1.0, 2.0)
+        let e = Shape::Empty
+        
+        match c {
+            Shape::Circle(r) if r > 1.0 => println("big circle")
+            Shape::Circle(r) => println("small")
+            Shape::Rect(w, h) => println(str(w + h))
+            Shape::Empty => println("empty")
+        }
+        
+        match a {
+            Shape::Circle(r) | Shape::Rect(_, _) => println("has area")
+            Shape::Empty => println("empty")
+        }
+        
+        return 0
+    }
+}

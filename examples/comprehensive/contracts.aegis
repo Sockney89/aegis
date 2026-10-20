@@ -1,0 +1,31 @@
+@module contracts_ex
+
+struct Account {
+    mut balance: Int
+}
+
+impl Account {
+    requires amount > 0
+    ensures self.balance == old(self.balance) + amount
+    fn deposit(mut self, amount: Int) {
+        self.balance = self.balance + amount
+    }
+
+    requires amount > 0 and amount <= self.balance
+    ensures self.balance == old(self.balance) - amount
+    fn withdraw(mut self, amount: Int) {
+        self.balance = self.balance - amount
+    }
+}
+
+struct Contracts {}
+
+impl Contracts {
+    fn main(self) -> Int {
+        let mut a = Account { balance: 100 }
+        a.deposit(50)
+        a.withdraw(30)
+        println(str(a.balance))
+        return 0
+    }
+}

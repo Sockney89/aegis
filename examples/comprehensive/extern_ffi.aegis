@@ -1,0 +1,16 @@
+@module interop
+
+extern \"C\" fn puts(s: String) -> i32
+
+extern \"C\" fn abs(n: i32) -> i32
+
+struct Interop {}
+
+impl Interop {
+    fn main(self) -> Int {
+        puts("from C")
+        let x: i32 = -5
+        println(str(abs(x).to_int()))
+        return 0
+    }
+}

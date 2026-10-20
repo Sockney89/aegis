@@ -1,0 +1,33 @@
+@module errors
+
+struct Errors {}
+
+impl Errors {
+    fn divide(self, a: Int, b: Int) -> Result[Int, String] {
+        if b == 0 {
+            return err("division by zero")
+        }
+        return ok(a / b)
+    }
+
+    fn try_div(self, a: Int, b: Int) -> Result[Int, String] {
+        let v = self.divide(a, b)?
+        return ok(v * 2)
+    }
+
+    fn main(self) -> Int {
+        match self.divide(10, 2) {
+            ok(v) => println(str(v))
+            err(e) => println(e)
+        }
+        match self.divide(10, 0) {
+            ok(v) => println(str(v))
+            err(e) => println("err")
+        }
+        match self.try_div(10, 2) {
+            ok(v) => println(str(v))
+            err(e) => println(e)
+        }
+        return 0
+    }
+}
