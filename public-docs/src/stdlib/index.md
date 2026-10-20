@@ -19,3 +19,16 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 - [JSON](json.md)
 - [File IO & stdin](io.md)
 - [Time & randomness](time-rand.md)
+## Seed modules vs builtins (provenance)
+
+| Capability | Layer | Notes |
+|---|---|---|
+| String.length(), indexing s[i], concatenation +, equality/comparison | Builtin | Core string operations |
+| List.length(), xs[i], .append(v), .pop(), .contains(x), .index_of(x), .reverse(), .slice(a,b), .dedupe() | Builtin | Lowered to runtime helpers |
+| Map.length(), m[k], .contains(k), .insert(k,v), .remove(k), .get_or(k,d), .keys(), .values() | Builtin | Open-addressing runtime |
+| Int.to_float(), Float.to_int(), Float.round()/ceil()/trunc()/pow/sin/cos/tan/log/log10/exp() | Builtin | libm-backed |
+| Int.pow(Int), Float.format(digits), Int.pad(width) | Seed/impl (stdlib or sealed impl) | See notes per API |
+| String.split/delim?, 	rim(), join(sep) (List[Str]), 	o_upper()/to_lower(), epeat(n), substring(), eplace(), index_of/contains variants, char predicates, pad_left/right() | Seed module (stdlib/mathstr.aegis) | Must be included as input |
+| Collections: Stack[T], Set[T], Queue[T], Deque[T] | Seed modules (stdlib/stack.aegis, set.aegis, queue.aegis, deque.aegis) | Generic templates, include as inputs |
+| JSON parsing/serialization | Seed module (stdlib/json.aegis) | Pure Aegis |
+| CSV/Table helpers | Seed modules (stdlib/csv.aegis, 	able.aegis) | Pure Aegis |

@@ -268,3 +268,41 @@ two supported triples are `x86_64-pc-windows-msvc` (COFF) and
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
 
 See `DEPENDENCIES.md` for full environment reproduction.
+## Hot Restart & Reload (In Progress)
+
+Goal: enable fast reload of Aegis programs without killing the host process (agent-driven dev loop). Execution model is subprocess-only today; no dlopen/LoadLibrary/JIT. Direct symbol calls, ARC + leaked heap, global runtime state require careful design.
+
+### Phase H1 - Supervised Runner (planned)
+- [ ] egis-runner / supervised execution wrapper: spawn compiled exe, track PID, capture logs, restart on signal/request
+- [ ] Reload protocol over MCP/WS (or file trigger): \"reload\" command that builds + restarts supervised process
+- [ ] State snapshot hooks (optional): expose checkpoint API for session state preservation
+
+### Phase H2 - Reload Protocol (planned)
+- [ ] Build pipeline integration: compile changed sources, link, produce new artifact, swap in supervised runner
+- [ ] Graceful shutdown: drain in-flight requests/events where possible, timeout-based termination
+- [ ] Versioning: track artifact hash, report running version to MCP/daemon
+
+### Phase H3 - Advanced (Linux-first, research)
+- [ ] In-process swap (if indirection layer added): consider function pointer tables, careful quiesce points
+- [ ] Windows restart fallback remains primary path (DLL unload semantics hostile)
+
+## Docs & Agent UX (Feedback-Driven)
+
+From rel-test feedback; prioritize discoverability and bridging stdlib/runtime boundaries.
+
+### MCP / Corpus Discovery
+- [ ] Expose resource index in MCP: ensure esources/list is discoverable and document exact egis:// URIs in public-docs/src/tooling.md
+- [ ] Add \"list resources\" example and note initialization requirement
+
+### Stdlib Provenance
+- [ ] Add seed-modules vs builtins table in public-docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)
+- [ ] Document when seed modules must be included (e.g. index_of on String/List in certain contexts)
+
+### Language & Interop Docs
+- [ ] Document string interpolation brace escaping (\{/\}), multiline boolean expressions constraints
+- [ ] Document JSON Unicode/NUL boundary: \\u0000 accepted by parser but not safe across C APIs (SQLite) - validation guidance
+- [ ] Add SQLite FFI example under examples/ (prepared statements, integer widths, error handling) with cross-links
+
+### HTTP/UX
+- [ ] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
+- [ ] Add starter template / build task notes for web services

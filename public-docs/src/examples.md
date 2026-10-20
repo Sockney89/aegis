@@ -119,3 +119,7 @@ Writing it pinned three language limits worth knowing:
   verb string (this has since been implemented),
 - struct literals must be single-line (statements are newline-terminated);
   nested literals are fine as long as the whole literal stays on one line.
+## SQLite FFI (example)
+
+See examples/ffi for a minimal SQLite FFI example using extern "C", prepared statements, integer widths, and error handling. The example includes a C helper and notes for Windows (winsqlite3.dll).
+

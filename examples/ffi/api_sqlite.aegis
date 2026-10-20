@@ -1,0 +1,217 @@
+extern "C" fn todo_db_open(path: Str) -> Int
+extern "C" fn todo_db_error() -> Str
+extern "C" fn todo_list_json() -> Str
+extern "C" fn todo_create(title: Str, title_length: Int) -> Str
+extern "C" fn todo_set_done(id: Int, done: Int) -> Str
+extern "C" fn todo_delete(id: Int) -> Int
+
+struct TodoApp {}
+
+impl TodoApp {
+    fn error(self, status: Int, message: Str) -> Response {
+        let http = Http {}
+        let json = JsonParser {}
+        let body = "\{\"error\":" + json.quote(message) + "\}"
+        let response = Response { status: status, headers: {}, body: body }
+        return http.with_header(response, "Content-Type", "application/json; charset=utf-8")
+    }
+
+    fn parse_id(self, value: Str) -> Int {
+        if value == "" {
+            return -1
+        }
+        let mut id = 0
+        loop c in value {
+            if c < "0" || c > "9" {
+                return -1
+            }
+            let digits = "0123456789"
+            let mut digit = -1
+            loop i in 0..10 {
+                if digits[i] == c {
+                    digit = i
+                }
+            }
+            if digit < 0 {
+                return -1
+            }
+            id = id * 10 + digit
+        }
+        return id
+    }
+
+    fn has_nul(self, value: Str) -> Bool {
+        loop c in value {
+            if c == "\0" {
+                return true
+            }
+        }
+        return false
+    }
+
+    fn has_nul_escape(self, value: Str) -> Bool {
+        let mut i = 0
+        while i < value.length() {
+            if value[i] == "\\" && i + 1 < value.length() {
+                if value[i + 1] == "\\" {
+                    i = i + 2
+                } else if value[i + 1] == "u" && i + 5 < value.length() && value[i + 2] == "0" && value[i + 3] == "0" && value[i + 4] == "0" && value[i + 5] == "0" {
+                    return true
+                } else {
+                    i = i + 2
+                }
+            } else {
+                i = i + 1
+            }
+        }
+        return false
+    }
+
+    fn route(self, req: Request) -> Response {
+        let http = Http {}
+        let json = JsonParser {}
+
+        if req.method == "GET" && req.path == "/" {
+            match read_file("index.html") {
+                ok(page) => {
+                    return http.with_header(http.respond_ok(page), "Content-Type", "text/html; charset=utf-8")
+                }
+                err(reason) => {
+                    return self.error(500, reason)
+                }
+            }
+        }
+
+        if req.method == "GET" && req.path == "/api/todos" {
+            let body = todo_list_json()
+            if body == "" {
+                return self.error(500, todo_db_error())
+            }
+            return http.respond_json(body)
+        }
+
+        if req.method == "POST" && req.path == "/api/todos" {
+            if self.has_nul_escape(req.body) {
+                return self.error(400, "title cannot contain NUL")
+            }
+            match json.parse(req.body) {
+                ok(document) => {
+                    match json.get(document, "title") {
+                        some(value) => {
+                            match json.as_str(value) {
+                                some(title) => {
+                                    if self.has_nul(title) {
+                                        return self.error(400, "title cannot contain NUL")
+                                    }
+                                    let clean_title = title.trim()
+                                    if clean_title == "" || clean_title.length() > 200 {
+                                        return self.error(400, "title must contain 1 to 200 UTF-8 bytes")
+                                    }
+                                    let body = todo_create(clean_title, clean_title.length())
+                                    if body == "" {
+                                        return self.error(500, todo_db_error())
+                                    }
+                                    return http.respond_json(body)
+                                }
+                                none => {
+                                    return self.error(400, "title must be a string")
+                                }
+                            }
+                        }
+                        none => {
+                            return self.error(400, "title is required")
+                        }
+                    }
+                }
+                err(reason) => {
+                    return self.error(400, reason)
+                }
+            }
+        }
+
+        if req.method == "PATCH" {
+            let parts = req.path.split("/")
+            if parts.length() == 4 && parts[1] == "api" && parts[2] == "todos" {
+                let id = self.parse_id(parts[3])
+                if id <= 0 {
+                    return self.error(400, "todo id must be a positive integer")
+                }
+                match json.parse(req.body) {
+                    ok(document) => {
+                        match json.get(document, "done") {
+                            some(value) => {
+                                match json.as_bool(value) {
+                                    some(done) => {
+                                        let mut done_int = 0
+                                        if done {
+                                            done_int = 1
+                                        }
+                                        let body = todo_set_done(id, done_int)
+                                        if body == "" {
+                                            return self.error(500, todo_db_error())
+                                        }
+                                        if body == "null" {
+                                            return self.error(404, "todo not found")
+                                        }
+                                        return http.respond_json(body)
+                                    }
+                                    none => {
+                                        return self.error(400, "done must be a boolean")
+                                    }
+                                }
+                            }
+                            none => {
+                                return self.error(400, "done is required")
+                            }
+                        }
+                    }
+                    err(reason) => {
+                        return self.error(400, reason)
+                    }
+                }
+            }
+        }
+
+        if req.method == "DELETE" {
+            let parts = req.path.split("/")
+            if parts.length() == 4 && parts[1] == "api" && parts[2] == "todos" {
+                let id = self.parse_id(parts[3])
+                if id <= 0 {
+                    return self.error(400, "todo id must be a positive integer")
+                }
+                let deleted = todo_delete(id)
+                if deleted < 0 {
+                    return self.error(500, todo_db_error())
+                }
+                if deleted == 0 {
+                    return self.error(404, "todo not found")
+                }
+                return http.respond_json("\{\"deleted\":true\}")
+            }
+        }
+
+        return http.respond_404()
+    }
+
+    fn handler(self) -> fn(Request) -> Response {
+        return |req: Request| -> Response {
+            let app = TodoApp {}
+            return app.route(req)
+        }
+    }
+
+    fn main(self) -> Int {
+        if todo_db_open("todos.db") != 0 {
+            println("SQLite startup failed: " + todo_db_error())
+            return 1
+        }
+        let http = Http {}
+        println("Todo app listening at http://127.0.0.1:8080")
+        let status = http.serve(8080, self.handler())
+        if status != 0 {
+            println("HTTP server failed with code " + str(status))
+            return status
+        }
+        return 0
+    }
+}
