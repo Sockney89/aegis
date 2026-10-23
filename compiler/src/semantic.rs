@@ -3228,9 +3228,7 @@ impl Analyzer {
                 .map(|m| (m.ret_ty.clone().unwrap_or(RType::Empty), m.clone()))
         });
         if let Some((ret, mi)) = found {
-            if matches!(&base_ty, RType::Int | RType::Float | RType::Str) {
-                self.check_impl_args(&mi, &arg_tys);
-            }
+            self.check_impl_args(&mi, &arg_tys);
             if let RType::Named(sname) = &base_ty {
                 self.gate_struct_visibility(sname);
             }
@@ -3291,10 +3289,22 @@ impl Analyzer {
             .unwrap_or(RType::Empty)
     }
 
-    /// For methods declared on sealed builtin types, verify each non-lambda
-    /// argument's checked type against the parameter annotation (struct impls
-    /// still resolve by name only — a pre-existing laxity kept for scope).
+    /// Verify a method call's argument count and types against the method's
+    /// own parameter list (the receiver is params[0]).
     fn check_impl_args(&mut self, m: &MethodInfo, arg_tys: &[Option<RType>]) {
+        let expected = m.params.len().saturating_sub(1);
+        if arg_tys.len() != expected {
+            self.err_at(
+                "type",
+                format!(
+                    "method '{}' expects {} argument(s), got {}",
+                    m.name,
+                    expected,
+                    arg_tys.len()
+                ),
+            );
+            return;
+        }
         for (i, p) in m.params.iter().skip(1).enumerate() {
             let arg_ty = match arg_tys.get(i).and_then(|t| t.clone()) {
                 Some(t) => t,

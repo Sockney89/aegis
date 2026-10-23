@@ -369,8 +369,8 @@ fn codegen_snapshots_extern_struct_abi() {
     // I6: an `extern struct` is laid out by C, not the Aegis formatter, and it
     // crosses the extern boundary BY VALUE as a caller-passed aggregate. On
     // win64 (COFF) clang passes aggregates >8 bytes by reference, so the
-    // candidate is a `ptr`; on SysV up-to-16-byte aggregates pass by value and
-    // the IR shows `{ i64, i64 }`. `out name: T` is a `ptr` on both, written
+    // candidate is a `ptr`; on SysV the aggregate is named (`%aegis.Point`),
+    // and LLVM lowers it per the ABI. `out name: T` is a `ptr` on both, written
     // by the C callee. I9 adds struct returns: a small aggregate returns in
     // registers, a large one through a hidden struct-return pointer passed as
     // the first arg (declared `{}`-returning, like the existing void case).
@@ -419,20 +419,35 @@ fn codegen_snapshots_extern_struct_abi() {
         String::from_utf8_lossy(&ir.stderr)
     );
     let text = String::from_utf8_lossy(&ir.stdout);
+    // the extern struct keeps the C layout: two i64s for Point
+    assert!(
+        text.contains("%aegis.Point = type { i64, i64 }"),
+        "Point layout mismatch:\n{}",
+        text
+    );
     let byref = cfg!(windows);
-    let pnt_sum_ty = if byref { "ptr, ptr" } else { "{ i64, i64 }, { i64, i64 }" };
+    let pnt_sum_ty = if byref { "ptr, ptr" } else { "%aegis.Point, %aegis.Point" };
     assert!(
         text.contains(&format!("declare i64 @pnt_sum({pnt_sum_ty})")),
         "pnt_sum ABI mismatch:\n{}",
         text
     );
-    let box_area_ty = if byref { "ptr" } else { "{ i64, i64, i64, i64 }" };
+    // I9: box_area (32B) exceeds the SysV 16-byte memory threshold, so it
+    // crosses as a typed `byval` pointer there; win64 passes >8B by reference.
+    let box_area_ty = if byref { "ptr" } else { "ptr byval(%aegis.Box)" };
     assert!(
         text.contains(&format!("declare i64 @box_area({box_area_ty})")),
         "box_area ABI mismatch:\n{}",
         text
     );
-    let node_scale_ty = if byref { "ptr, i64" } else { "{ i64, i64 }, i64" };
+    if !byref {
+        assert!(
+            text.contains("call i64 @box_area(ptr byval(%aegis.Box)"),
+            "box_area call must pass a byval pointer:\n{}",
+            text
+        );
+    }
+    let node_scale_ty = if byref { "ptr, i64" } else { "%aegis.Node, i64" };
     assert!(
         text.contains(&format!("declare i64 @node_scale({node_scale_ty})")),
         "node_scale ABI mismatch:\n{}",
@@ -448,7 +463,7 @@ fn codegen_snapshots_extern_struct_abi() {
     let pnt_make_decl = if byref {
         "declare {} @pnt_make(ptr, i64, i64)"
     } else {
-        "declare { i64, i64 } @pnt_make(i64, i64)"
+        "declare %aegis.Point @pnt_make(i64, i64)"
     };
     assert!(text.contains(pnt_make_decl), "pnt_make return ABI mismatch:\n{}", text);
     // I9: box_make (32B) exceeds both thresholds, so it always uses the hidden
@@ -456,7 +471,7 @@ fn codegen_snapshots_extern_struct_abi() {
     let box_make_decl = if byref {
         "declare {} @box_make(ptr, ptr, i64, i64)"
     } else {
-        "declare {} @box_make(ptr, { i64, i64 }, i64, i64)"
+        "declare {} @box_make(ptr, %aegis.Point, i64, i64)"
     };
     assert!(text.contains(box_make_decl), "box_make return ABI mismatch:\n{}", text);
     let bytes = std::fs::read(&out).expect("read object");

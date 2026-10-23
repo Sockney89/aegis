@@ -2,3 +2,11 @@
 # stray CR breaks parsing. The rest of the tree keeps the host default, so
 # Windows checkouts still get CRLF for e.g. PowerShell scripts.
 *.sh text eol=lf
+
+# The generated AI corpus is written with LF on every host by
+# tools/gen-llms-txt.ps1; pin it so a Windows checkout cannot re-add CRLF and
+# turn every regeneration into a whole-file diff.
+llms.txt text eol=lf
+llms-full.txt text eol=lf
+dist-repo/llms.txt text eol=lf
+dist-repo/llms-full.txt text eol=lf

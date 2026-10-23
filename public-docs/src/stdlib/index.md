@@ -18,6 +18,7 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 - [Collections](collections.md)
 - [JSON](json.md)
 - [File IO & stdin](io.md)
+- [OS & processes](os.md)
 - [Time & randomness](time-rand.md)
 ## Seed modules vs builtins (provenance)
 
@@ -31,4 +32,5 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 | String.split/delim?, 	rim(), join(sep) (List[Str]), 	o_upper()/to_lower(), epeat(n), substring(), eplace(), index_of/contains variants, char predicates, pad_left/right() | Seed module (stdlib/mathstr.aegis) | Must be included as input |
 | Collections: Stack[T], Set[T], Queue[T], Deque[T] | Seed modules (stdlib/stack.aegis, set.aegis, queue.aegis, deque.aegis) | Generic templates, include as inputs |
 | JSON parsing/serialization | Seed module (stdlib/json.aegis) | Pure Aegis |
+| OS access: env, cwd, mkdir/rmdir/remove/rename/copy, stat, pid/time, exec/shell | Seed module (stdlib/os.aegis) | Thin wrapper over the runtime's `aegis_os_*` helpers (Win32 + POSIX) |
 | CSV/Table helpers | Seed modules (stdlib/csv.aegis, 	able.aegis) | Pure Aegis |

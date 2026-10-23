@@ -1,0 +1,18 @@
+// L8 negative: the os package is ordinary Aegis, so the compiler's own type
+// rules apply. `Os.mkdir` takes a String path; an Int argument must be
+// rejected by semantic analysis.
+//
+// Compiled together with stdlib\os.aegis (the extern lives there).
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let os = Os {}
+        match os.mkdir(42) {
+            ok(v) => {}
+            err(e) => {}
+        }
+        return 0
+    }
+}

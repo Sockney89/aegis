@@ -17,6 +17,21 @@
 #include <stdint.h>
 #include <math.h>
 #include <errno.h>
+#include <time.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#include <sys/stat.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <poll.h>
+#include <fcntl.h>
+#endif
 
 /* L5: Timer support - platform-specific includes */
 #ifdef _WIN32
@@ -1901,4 +1916,662 @@ void aegis_tcp_close_listener(void *listener) {
     aegis_sock *k = (aegis_sock *)listener;
     if (k == NULL || !k->is_listener) return;
     aegis_sock_close(k);
+}
+/* ------------------------------------------------------------------ */
+/* OS layer: environment, working directory, filesystem mutations,     */
+/* process control. Cross-platform (Win32 / POSIX).                    */
+/* ------------------------------------------------------------------ */
+
+const char *aegis_os_env_get(const char *name) {
+    if (name == NULL) return "";
+    const char *v = getenv(name);
+    if (v == NULL) return "";
+    return v;
+}
+
+int64_t aegis_os_env_set(const char *name, const char *value) {
+    if (name == NULL || value == NULL) return -1;
+#ifdef _WIN32
+    return _putenv_s(name, value) == 0 ? 0 : -1;
+#else
+    return setenv(name, value, 1) == 0 ? 0 : -1;
+#endif
+}
+
+int64_t aegis_os_env_unset(const char *name) {
+    if (name == NULL) return -1;
+#ifdef _WIN32
+    return _putenv_s(name, "") == 0 ? 0 : -1;
+#else
+    return unsetenv(name) == 0 ? 0 : -1;
+#endif
+}
+
+int64_t aegis_os_getcwd(char **out) {
+    if (out == NULL) return 0;
+    char buf[4096];
+#ifdef _WIN32
+    if (_getcwd(buf, (int)sizeof(buf)) == NULL) return 0;
+#else
+    if (getcwd(buf, sizeof(buf)) == NULL) return 0;
+#endif
+    *out = str_copy_n(buf, strlen(buf));
+    return 1;
+}
+
+int64_t aegis_os_chdir(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    return _chdir(path) == 0 ? 0 : -1;
+#else
+    return chdir(path) == 0 ? 0 : -1;
+#endif
+}
+
+int64_t aegis_os_mkdir(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    if (_mkdir(path) == 0) return 0;
+#else
+    if (mkdir(path, 0755) == 0) return 0;
+#endif
+    return -1;
+}
+
+int64_t aegis_os_rmdir(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    if (_rmdir(path) == 0) return 0;
+#else
+    if (rmdir(path) == 0) return 0;
+#endif
+    return -1;
+}
+
+int64_t aegis_os_remove(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    if (_unlink(path) == 0) return 0;
+#else
+    if (unlink(path) == 0) return 0;
+#endif
+    return -1;
+}
+
+int64_t aegis_os_rename(const char *oldp, const char *newp) {
+    if (oldp == NULL || newp == NULL) return -1;
+    if (rename(oldp, newp) == 0) return 0;
+    return -1;
+}
+
+int64_t aegis_os_copy_file(const char *src, const char *dst) {
+    if (src == NULL || dst == NULL) return -1;
+    FILE *in = fopen(src, "rb");
+    if (in == NULL) return -1;
+    FILE *out = fopen(dst, "wb");
+    if (out == NULL) { fclose(in); return -1; }
+    char buf[8192];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    fclose(out);
+    return ok ? 0 : -1;
+}
+
+int64_t aegis_os_is_dir(const char *path) {
+    if (path == NULL) return 0;
+#ifdef _WIN32
+    struct _stat st;
+    if (_stat(path, &st) != 0) return 0;
+    return (st.st_mode & _S_IFDIR) ? 1 : 0;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    return S_ISDIR(st.st_mode) ? 1 : 0;
+#endif
+}
+
+int64_t aegis_os_is_file(const char *path) {
+    if (path == NULL) return 0;
+#ifdef _WIN32
+    struct _stat st;
+    if (_stat(path, &st) != 0) return 0;
+    return (st.st_mode & _S_IFREG) ? 1 : 0;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    return S_ISREG(st.st_mode) ? 1 : 0;
+#endif
+}
+
+int64_t aegis_os_file_size(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    struct _stat st;
+    if (_stat(path, &st) != 0) return -1;
+    return (int64_t)st.st_size;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    return (int64_t)st.st_size;
+#endif
+}
+
+int64_t aegis_os_file_mtime(const char *path) {
+    if (path == NULL) return -1;
+#ifdef _WIN32
+    struct _stat st;
+    if (_stat(path, &st) != 0) return -1;
+    return (int64_t)st.st_mtime;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    return (int64_t)st.st_mtime;
+#endif
+}
+
+int64_t aegis_os_getpid(void) {
+#ifdef _WIN32
+    return (int64_t)GetCurrentProcessId();
+#else
+    return (int64_t)getpid();
+#endif
+}
+
+int64_t aegis_os_unix_time(void) {
+    return (int64_t)time(NULL);
+}
+
+const char *aegis_os_path_separator(void) {
+#ifdef _WIN32
+    return "\\";
+#else
+    return "/";
+#endif
+}
+
+/* ------------------------------------------------------------------ */
+/* Process execution: run a program, optionally capturing its output.  */
+/* ------------------------------------------------------------------ */
+
+#define AEGIS_OS_EXEC_MAX_CAPTURE (1024u * 1024u)
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} os_buf;
+
+static void os_buf_free(os_buf *b) {
+    if (b->data != NULL) free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+}
+
+static int os_buf_append(os_buf *b, const char *src, size_t n) {
+    if (b->len + n > AEGIS_OS_EXEC_MAX_CAPTURE) {
+        if (b->len >= AEGIS_OS_EXEC_MAX_CAPTURE) return 0;
+        n = AEGIS_OS_EXEC_MAX_CAPTURE - b->len;
+    }
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 4096;
+        while (cap < b->len + n + 1) cap *= 2;
+        char *p = (char *)realloc(b->data, cap);
+        if (p == NULL) return -1;
+        b->data = p;
+        b->cap = cap;
+    }
+    if (n > 0) memcpy(b->data + b->len, src, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return 0;
+}
+
+static char *g_exec_stdout = NULL;
+static char *g_exec_stderr = NULL;
+static char *g_exec_error = NULL;
+
+static void os_exec_reset(void) {
+    if (g_exec_stdout != NULL) { free(g_exec_stdout); g_exec_stdout = NULL; }
+    if (g_exec_stderr != NULL) { free(g_exec_stderr); g_exec_stderr = NULL; }
+    if (g_exec_error != NULL) { free(g_exec_error); g_exec_error = NULL; }
+}
+
+static void os_exec_set(char **slot, const char *data, size_t len) {
+    if (*slot != NULL) { free(*slot); *slot = NULL; }
+    *slot = (char *)malloc(len + 1);
+    if (*slot == NULL) { *slot = str_copy_n("", 0); return; }
+    if (len > 0) memcpy(*slot, data, len);
+    (*slot)[len] = '\0';
+}
+
+static void os_exec_set_error(const char *msg) {
+    if (g_exec_error != NULL) { free(g_exec_error); g_exec_error = NULL; }
+    g_exec_error = str_copy_n(msg != NULL ? msg : "", msg != NULL ? strlen(msg) : 0);
+}
+
+const char *aegis_os_exec_stdout(void) {
+    return g_exec_stdout != NULL ? g_exec_stdout : "";
+}
+
+const char *aegis_os_exec_stderr(void) {
+    return g_exec_stderr != NULL ? g_exec_stderr : "";
+}
+
+const char *aegis_os_exec_error(void) {
+    return g_exec_error != NULL ? g_exec_error : "";
+}
+
+/* Splits a newline-separated argument blob into a NULL-terminated argv. The
+ * program name is argv[0]; empty lines are dropped. An argument therefore
+ * cannot contain a newline. */
+static char **os_split_args(const char *program, const char *blob, int *out_n) {
+    /* slots = program + one segment per '\n'-delimited piece + the NULL
+     * terminator. A blob splits into count('\n') + 1 pieces, so the argv needs
+     * count('\n') + 3 entries at most. */
+    size_t slots = 3;
+    if (blob != NULL) {
+        for (const char *p = blob; *p != '\0'; p++) {
+            if (*p == '\n') slots++;
+        }
+    }
+    char **argv = (char **)calloc(slots, sizeof(char *));
+    if (argv == NULL) return NULL;
+    argv[0] = str_copy_n(program != NULL ? program : "", program != NULL ? strlen(program) : 0);
+    int n = 1;
+    if (blob != NULL) {
+        const char *start = blob;
+        for (const char *p = blob;; p++) {
+            if (*p == '\n' || *p == '\0') {
+                if (p > start) {
+                    argv[n] = str_copy_n(start, (size_t)(p - start));
+                    n++;
+                }
+                if (*p == '\0') break;
+                start = p + 1;
+            }
+        }
+    }
+    argv[n] = NULL;
+    if (out_n != NULL) *out_n = n;
+    return argv;
+}
+
+static void os_free_argv(char **argv) {
+    if (argv == NULL) return;
+    for (int i = 0; argv[i] != NULL; i++) free(argv[i]);
+    free(argv);
+}
+
+#ifdef _WIN32
+
+/* MSVCRT command-line quoting: an argument is left bare unless it is empty
+ * or contains a space, a tab, or a quote. A quoted argument wraps the text in
+ * double quotes, doubles the backslash runs that precede a quote or end the
+ * argument, and escapes the quotes themselves. */
+static char *os_win_quote(const char *arg) {
+    size_t n = strlen(arg);
+    int needs_quote = n == 0 || strchr(arg, ' ') != NULL || strchr(arg, '\t') != NULL
+                      || strchr(arg, '"') != NULL;
+    if (!needs_quote) return str_copy_n(arg, n);
+    char *out = (char *)malloc(n * 2 + 3);
+    if (out == NULL) return NULL;
+    size_t k = 0;
+    out[k++] = '"';
+    size_t slashes = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = arg[i];
+        if (c == '\\') { slashes++; continue; }
+        if (c == '"') {
+            for (size_t j = 0; j < slashes * 2 + 1; j++) out[k++] = '\\';
+            out[k++] = '"';
+            slashes = 0;
+            continue;
+        }
+        for (size_t j = 0; j < slashes; j++) out[k++] = '\\';
+        slashes = 0;
+        out[k++] = c;
+    }
+    for (size_t j = 0; j < slashes * 2; j++) out[k++] = '\\';
+    out[k++] = '"';
+    out[k] = '\0';
+    return out;
+}
+
+static char *os_win_build_cmdline(char **argv) {
+    size_t cap = 256;
+    for (int i = 0; argv[i] != NULL; i++) cap += strlen(argv[i]) * 2 + 4;
+    char *cmd = (char *)malloc(cap);
+    if (cmd == NULL) return NULL;
+    size_t k = 0;
+    for (int i = 0; argv[i] != NULL; i++) {
+        if (i > 0) cmd[k++] = ' ';
+        char *q = os_win_quote(argv[i]);
+        if (q == NULL) { free(cmd); return NULL; }
+        size_t ql = strlen(q);
+        memcpy(cmd + k, q, ql);
+        k += ql;
+        free(q);
+    }
+    cmd[k] = '\0';
+    return cmd;
+}
+
+/* CreateProcessA does not honour PATH for a bare lpApplicationName, so the
+ * program is resolved here: an explicit path is used as-is, a bare name is
+ * looked up in the working directory and then in each PATH entry. */
+static char *os_win_find_program(const char *program) {
+    if (program == NULL || program[0] == '\0') return NULL;
+    if (strchr(program, '/') != NULL || strchr(program, '\\') != NULL) {
+        if (GetFileAttributesA(program) == INVALID_FILE_ATTRIBUTES) return NULL;
+        return str_copy_n(program, strlen(program));
+    }
+    if (GetFileAttributesA(program) != INVALID_FILE_ATTRIBUTES) {
+        return str_copy_n(program, strlen(program));
+    }
+    const char *path = getenv("Path");
+    if (path == NULL) path = getenv("PATH");
+    if (path == NULL) return NULL;
+    const char *p = path;
+    while (*p != '\0') {
+        const char *sep = p;
+        while (*sep != '\0' && *sep != ';') sep++;
+        size_t dlen = (size_t)(sep - p);
+        if (dlen > 0 && dlen < 4000) {
+            char cand[4096];
+            snprintf(cand, sizeof(cand), "%.*s\\%s", (int)dlen, p, program);
+            if (GetFileAttributesA(cand) != INVALID_FILE_ATTRIBUTES) {
+                return str_copy_n(cand, strlen(cand));
+            }
+        }
+        if (*sep == '\0') break;
+        p = sep + 1;
+    }
+    return NULL;
+}
+
+static int64_t os_run_argv(char **argv, int64_t capture) {
+    if (argv == NULL || argv[0] == NULL) { os_exec_set_error("no program to run"); return -1; }
+    char *cmdline = os_win_build_cmdline(argv);
+    if (cmdline == NULL) { os_exec_set_error("out of memory"); return -1; }
+
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+
+    HANDLE rOut = NULL, wOut = NULL, rErr = NULL, wErr = NULL;
+    if (capture) {
+        if (!CreatePipe(&rOut, &wOut, &sa, 0) || !CreatePipe(&rErr, &wErr, &sa, 0)) {
+            os_exec_set_error("could not create a pipe for the child process");
+            free(cmdline);
+            return -1;
+        }
+        SetHandleInformation(rOut, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(rErr, HANDLE_FLAG_INHERIT, 0);
+    }
+
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+
+    if (capture) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = wOut;
+        si.hStdError = wErr;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    }
+
+    char *resolved = os_win_find_program(argv[0]);
+    BOOL ok = CreateProcessA(resolved, cmdline, NULL, NULL, capture ? TRUE : FALSE,
+                             CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    free(cmdline);
+    if (resolved != NULL) free(resolved);
+    if (!ok) {
+        if (capture) {
+            CloseHandle(rOut); CloseHandle(wOut);
+            CloseHandle(rErr); CloseHandle(wErr);
+        }
+        char detail[128];
+        snprintf(detail, sizeof(detail), "could not start the program (error %lu)", (unsigned long)GetLastError());
+        os_exec_set_error(detail);
+        return -1;
+    }
+    if (capture) {
+        CloseHandle(wOut);
+        CloseHandle(wErr);
+    }
+
+    int64_t status = 0;
+    if (capture) {
+        os_buf out_buf;
+        os_buf err_buf;
+        memset(&out_buf, 0, sizeof(out_buf));
+        memset(&err_buf, 0, sizeof(err_buf));
+        HANDLE handles[2];
+        os_buf *bufs[2];
+        handles[0] = rOut;
+        handles[1] = rErr;
+        bufs[0] = &out_buf;
+        bufs[1] = &err_buf;
+        int open_count = 2;
+        while (open_count > 0) {
+            DWORD avail = 0;
+            for (int i = 0; i < 2; i++) {
+                if (handles[i] == NULL) continue;
+                if (!PeekNamedPipe(handles[i], NULL, 0, NULL, &avail, NULL)) {
+                    CloseHandle(handles[i]);
+                    handles[i] = NULL;
+                    open_count--;
+                    continue;
+                }
+                if (avail > 0) {
+                    char tmp[4096];
+                    DWORD to_read = avail < sizeof(tmp) ? avail : (DWORD)sizeof(tmp);
+                    DWORD got = 0;
+                    if (ReadFile(handles[i], tmp, to_read, &got, NULL) && got > 0) {
+                        os_buf_append(bufs[i], tmp, (size_t)got);
+                    }
+                    continue;
+                }
+            }
+            if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) {
+                Sleep(1);
+                continue;
+            }
+            for (int i = 0; i < 2; i++) {
+                if (handles[i] == NULL) continue;
+                for (;;) {
+                    DWORD avail = 0;
+                    if (!PeekNamedPipe(handles[i], NULL, 0, NULL, &avail, NULL)) break;
+                    if (avail == 0) break;
+                    char tmp[4096];
+                    DWORD to_read = avail < sizeof(tmp) ? avail : (DWORD)sizeof(tmp);
+                    DWORD got = 0;
+                    if (!ReadFile(handles[i], tmp, to_read, &got, NULL) || got == 0) break;
+                    os_buf_append(bufs[i], tmp, (size_t)got);
+                }
+                CloseHandle(handles[i]);
+                handles[i] = NULL;
+                open_count--;
+            }
+        }
+        os_exec_set(&g_exec_stdout, out_buf.data != NULL ? out_buf.data : "", out_buf.len);
+        os_exec_set(&g_exec_stderr, err_buf.data != NULL ? err_buf.data : "", err_buf.len);
+        os_buf_free(&out_buf);
+        os_buf_free(&err_buf);
+    }
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    if (GetExitCodeProcess(pi.hProcess, &code)) status = (int64_t)code;
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return status;
+}
+
+#else /* POSIX */
+
+static int64_t os_run_argv(char **argv, int64_t capture) {
+    if (argv == NULL || argv[0] == NULL) { os_exec_set_error("no program to run"); return -1; }
+
+    int outp[2] = {-1, -1};
+    int errp[2] = {-1, -1};
+    // The child reports an exec failure (ENOENT/EACCES) back through this pipe
+    // instead of relying on the parent observing a closed capture pipe, which
+    // races with the child's own exit. The close-on-exec flag makes the write
+    // end disappear atomically on a successful exec.
+    int errpipe[2] = {-1, -1};
+    if (capture) {
+        if (pipe(outp) != 0 || pipe(errp) != 0 || pipe(errpipe) != 0) {
+            os_exec_set_error("could not create a pipe for the child process");
+            if (outp[0] >= 0) { close(outp[0]); close(outp[1]); }
+            if (errp[0] >= 0) { close(errp[0]); close(errp[1]); }
+            if (errpipe[0] >= 0) { close(errpipe[0]); close(errpipe[1]); }
+            return -1;
+        }
+        fcntl(errpipe[1], F_SETFD, FD_CLOEXEC);
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        os_exec_set_error("could not fork a child process");
+        if (capture) {
+            close(outp[0]); close(outp[1]); close(errp[0]); close(errp[1]);
+            close(errpipe[0]); close(errpipe[1]);
+        }
+        return -1;
+    }
+    if (pid == 0) {
+        if (capture) {
+            dup2(outp[1], 1);
+            dup2(errp[1], 2);
+            close(outp[0]); close(outp[1]);
+            close(errp[0]); close(errp[1]);
+            close(errpipe[0]);
+        }
+        execvp(argv[0], argv);
+        if (capture) {
+            int e = errno;
+            (void)!write(errpipe[1], &e, sizeof(e));
+        }
+        _exit(127);
+    }
+
+    if (capture) {
+        close(outp[1]);
+        close(errp[1]);
+    }
+    close(errpipe[1]);
+
+    // Read the whole capture pipe set while watching for the exec-error report.
+    // If the child wrote an errno, exec never happened: report it as a spawn
+    // error instead of a process exit.
+    int spawn_errno = 0;
+    if (capture) {
+        os_buf out_buf;
+        os_buf err_buf;
+        memset(&out_buf, 0, sizeof(out_buf));
+        memset(&err_buf, 0, sizeof(err_buf));
+        struct pollfd fds[3];
+        fds[0].fd = outp[0];
+        fds[1].fd = errp[0];
+        fds[2].fd = errpipe[0];
+        fds[0].events = fds[1].events = fds[2].events = POLLIN;
+        int open_count = 3;
+        while (open_count > 0) {
+            for (int i = 0; i < 3; i++) {
+                if (fds[i].fd < 0) continue;
+                fds[i].revents = 0;
+            }
+            int rc = poll(fds, 3, 100);
+            if (rc < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            for (int i = 0; i < 3; i++) {
+                if (fds[i].fd < 0) continue;
+                if (fds[i].revents == 0) continue;
+                char tmp[4096];
+                ssize_t got = read(fds[i].fd, tmp, sizeof(tmp));
+                if (got > 0) {
+                    if (i == 0) os_buf_append(&out_buf, tmp, (size_t)got);
+                    else if (i == 1) os_buf_append(&err_buf, tmp, (size_t)got);
+                    else if ((size_t)got >= sizeof(spawn_errno)) memcpy(&spawn_errno, tmp, sizeof(spawn_errno));
+                } else if (got == 0) {
+                    close(fds[i].fd);
+                    fds[i].fd = -1;
+                    open_count--;
+                }
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            if (fds[i].fd >= 0) close(fds[i].fd);
+        }
+        os_exec_set(&g_exec_stdout, out_buf.data != NULL ? out_buf.data : "", out_buf.len);
+        os_exec_set(&g_exec_stderr, err_buf.data != NULL ? err_buf.data : "", err_buf.len);
+        os_buf_free(&out_buf);
+        os_buf_free(&err_buf);
+    } else {
+        close(errpipe[0]);
+    }
+
+    int wstatus = 0;
+    while (waitpid(pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) { os_exec_set_error("could not wait for the child process"); return -1; }
+    }
+    if (spawn_errno != 0) {
+        os_exec_set_error(strerror(spawn_errno));
+        return -1;
+    }
+    if (WIFEXITED(wstatus)) return (int64_t)WEXITSTATUS(wstatus);
+    if (WIFSIGNALED(wstatus)) return 128 + (int64_t)WTERMSIG(wstatus);
+    return -1;
+}
+
+#endif
+
+int64_t aegis_os_exec(const char *program, const char *args_blob, int64_t capture) {
+    os_exec_reset();
+    int n = 0;
+    char **argv = os_split_args(program, args_blob, &n);
+    (void)n;
+    if (argv == NULL) { os_exec_set_error("out of memory"); return -1; }
+    int64_t status = os_run_argv(argv, capture);
+    os_free_argv(argv);
+    return status;
+}
+
+int64_t aegis_os_shell(const char *command, int64_t capture) {
+    os_exec_reset();
+    if (command == NULL) { os_exec_set_error("no command to run"); return -1; }
+    char **argv = NULL;
+#ifdef _WIN32
+    argv = (char **)calloc(4, sizeof(char *));
+    if (argv != NULL) {
+        argv[0] = str_copy_n("cmd.exe", 7);
+        argv[1] = str_copy_n("/c", 2);
+        argv[2] = str_copy_n(command, strlen(command));
+        argv[3] = NULL;
+    }
+#else
+    argv = (char **)calloc(4, sizeof(char *));
+    if (argv != NULL) {
+        argv[0] = str_copy_n("/bin/sh", 7);
+        argv[1] = str_copy_n("-c", 2);
+        argv[2] = str_copy_n(command, strlen(command));
+        argv[3] = NULL;
+    }
+#endif
+    if (argv == NULL) { os_exec_set_error("out of memory"); return -1; }
+    int64_t status = os_run_argv(argv, capture);
+    os_free_argv(argv);
+    return status;
 }

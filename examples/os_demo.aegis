@@ -1,0 +1,81 @@
+// os demo: a short tour of the os seed module against a scratch directory.
+// Run it as: os_demo <scratch-dir>
+
+struct Demo {}
+
+impl Demo {
+    fn main(self) -> Int {
+        let os = Os {}
+        let dir = arg(1)
+        let file = dir + "/note.txt"
+        let copy = dir + "/note.copy"
+
+        match os.mkdir(dir) {
+            ok(v) => {}
+            err(e) => {
+                println("mkdir: " + e)
+                return 1
+            }
+        }
+
+        match write_file(file, "aegis os demo\n") {
+            ok(n) => { println("wrote " + str(n) + " bytes") }
+            err(e) => {
+                println("write: " + e)
+                return 1
+            }
+        }
+
+        println("is_file=" + str(os.is_file(file)))
+        println("is_dir=" + str(os.is_dir(dir)))
+
+        match os.file_size(file) {
+            ok(n) => { println("size=" + str(n)) }
+            err(e) => { println("size: " + e) }
+        }
+
+        match os.copy(file, copy) {
+            ok(v) => {}
+            err(e) => {
+                println("copy: " + e)
+                return 1
+            }
+        }
+        println("copied=" + str(os.is_file(copy)))
+
+        match os.set_env("AEGIS_OS_DEMO", "on") {
+            ok(v) => {}
+            err(e) => { println("set_env: " + e) }
+        }
+        println("env=" + os.env("AEGIS_OS_DEMO"))
+
+        match os.cwd() {
+            ok(here) => { println("cwd_is_empty=" + str(here == "")) }
+            err(e) => { println("cwd: " + e) }
+        }
+
+        match os.shell("echo from-shell") {
+            ok(out) => { println("shell=" + out.stdout.trim()) }
+            err(e) => { println("shell: " + e) }
+        }
+
+        println("separator=" + os.separator())
+
+        match os.remove(file) {
+            ok(v) => {}
+            err(e) => { println("remove: " + e) }
+        }
+        match os.remove(copy) {
+            ok(v) => {}
+            err(e) => { println("remove: " + e) }
+        }
+        match os.rmdir(dir) {
+            ok(v) => {}
+            err(e) => { println("rmdir: " + e) }
+        }
+        println("removed=" + str(!os.is_dir(dir)))
+
+        println("os demo ok")
+        return 0
+    }
+}

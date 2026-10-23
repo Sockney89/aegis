@@ -303,12 +303,17 @@ fn host_links_against_emit_lib_and_calls_exports() {
     let runtime_obj = cc_obj_path(&dir, &cc, "aegis_runtime", &runtime);
 
     let exe = dir.join(if cfg!(windows) { "host.exe" } else { "host" });
-    let link = Command::new(&cc)
-        .args([format!("--target={}", host_triple()), "-fuse-ld=lld".into()])
+    let mut link = Command::new(&cc);
+    link.args([format!("--target={}", host_triple()), "-fuse-ld=lld".into()])
         .arg(&host)
         .arg(&archive)
         .arg(&helper)
-        .arg(&runtime_obj)
+        .arg(&runtime_obj);
+    if !cfg!(windows) {
+        // the runtime's math helpers (floor/sqrt) live in libm on POSIX
+        link.arg("-lm");
+    }
+    let link = link
         .arg("-o")
         .arg(&exe)
         .output()

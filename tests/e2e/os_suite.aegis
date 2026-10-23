@@ -1,0 +1,189 @@
+// A self-checking suite for the os stdlib module.
+// The harness passes a scratch directory via argv[1]; the suite creates and
+// removes everything under it.
+
+struct Suite {
+    mut failures: Int
+}
+
+impl Suite {
+    fn check(mut self, label: Str, cond: Bool) -> Empty {
+        if !cond {
+            self.failures = self.failures + 1
+            println("os suite FAIL: " + label)
+        }
+    }
+
+    fn run(self) -> Int {
+        let os = Os {}
+        let dir = arg(1)
+        let file = dir + "/data.txt"
+        let copy = dir + "/copy.txt"
+        let moved = dir + "/renamed.txt"
+
+        match os.set_env("AEGIS_OS_TEST", "hello") {
+            ok(v) => {}
+            err(e) => {
+                println("set_env failed: " + e)
+                return 1
+            }
+        }
+        self.check("env round trip", os.env("AEGIS_OS_TEST") == "hello")
+        self.check("has_env", os.has_env("AEGIS_OS_TEST"))
+        self.check("unset env reads empty", os.env("AEGIS_DEFINITELY_NOT_SET_12345") == "")
+
+        match os.cwd() {
+            ok(c) => { self.check("cwd is not empty", c != "") }
+            err(e) => {
+                println("cwd failed: " + e)
+                return 1
+            }
+        }
+
+        match os.mkdir(dir) {
+            ok(v) => {}
+            err(e) => {
+                println("mkdir failed: " + e)
+                return 1
+            }
+        }
+        self.check("is_dir after mkdir", os.is_dir(dir))
+
+        match write_file(file, "payload") {
+            ok(n) => { self.check("write_file byte count", n == 7) }
+            err(e) => {
+                println("write failed: " + e)
+                return 1
+            }
+        }
+        self.check("is_file", os.is_file(file))
+        self.check("is_dir on a file is false", !os.is_dir(file))
+
+        match os.file_size(file) {
+            ok(n) => { self.check("file_size", n == 7) }
+            err(e) => {
+                println("size failed: " + e)
+                return 1
+            }
+        }
+
+        match os.modified_at(file) {
+            ok(t) => { self.check("modified_at", t > 1600000000) }
+            err(e) => {
+                println("mtime failed: " + e)
+                return 1
+            }
+        }
+
+        match os.copy(file, copy) {
+            ok(v) => {}
+            err(e) => {
+                println("copy failed: " + e)
+                return 1
+            }
+        }
+        self.check("copy produced a file", os.is_file(copy))
+
+        match os.rename(copy, moved) {
+            ok(v) => {}
+            err(e) => {
+                println("rename failed: " + e)
+                return 1
+            }
+        }
+        self.check("rename removed the source", !os.is_file(copy))
+        self.check("rename produced the target", os.is_file(moved))
+
+        self.check("pid is positive", os.pid() > 0)
+        self.check("unix_time is sane", os.unix_time() > 1600000000)
+        let sep = os.separator()
+        self.check("separator", sep == "/" || sep == "\\")
+
+        // A missing program is an error, not a crash.
+        match os.exec("aegis_no_such_program_12345", []) {
+            ok(o) => {
+                println("exec of a missing program should fail")
+                return 1
+            }
+            err(e) => {
+                self.check("missing program reports an error", e.length() > 0)
+            }
+        }
+
+        // The shell round-trips a line of text.
+        match os.shell("echo aegis-os-suite") {
+            ok(o) => {
+                self.check("shell exit status", o.status == 0)
+                self.check("shell stdout", o.stdout.trim() == "aegis-os-suite")
+            }
+            err(e) => {
+                println("shell failed: " + e)
+                return 1
+            }
+        }
+
+        // exec runs a program with an argument list and captures its output.
+        let sep = os.separator()
+        let mut prog = "cmd.exe"
+        let mut prog_args = ["/c", "echo", "aegis-os-exec"]
+        if sep == "/" {
+            prog = "sh"
+            prog_args = ["-c", "echo aegis-os-exec"]
+        }
+        match os.exec(prog, prog_args) {
+            ok(o) => {
+                self.check("exec exit status", o.status == 0)
+                self.check("exec stdout", o.stdout.trim() == "aegis-os-exec")
+            }
+            err(e) => {
+                println("exec failed: " + e)
+                return 1
+            }
+        }
+
+        // A program that exits non-zero reports its status, not an error.
+        let mut failing = ["/c", "exit 3"]
+        if sep == "/" {
+            failing = ["-c", "exit 3"]
+        }
+        match os.exec(prog, failing) {
+            ok(o) => {
+                self.check("exec reports a non-zero status", o.status == 3)
+            }
+            err(e) => {
+                println("exec of a failing program should not be an error: " + e)
+                return 1
+            }
+        }
+
+        match os.remove(file) {
+            ok(v) => {}
+            err(e) => {
+                println("remove failed: " + e)
+                return 1
+            }
+        }
+        match os.remove(moved) {
+            ok(v) => {}
+            err(e) => {
+                println("remove failed: " + e)
+                return 1
+            }
+        }
+        match os.rmdir(dir) {
+            ok(v) => {}
+            err(e) => {
+                println("rmdir failed: " + e)
+                return 1
+            }
+        }
+        self.check("rmdir removed the directory", !os.is_dir(dir))
+
+        if self.failures > 0 {
+            println("os suite FAILED with " + str(self.failures) + " failed checks")
+            return 1
+        }
+        println("os suite OK")
+        return 0
+    }
+}

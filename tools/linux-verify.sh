@@ -30,6 +30,7 @@ if [ -z "${LLVM_PREFIX:-}" ]; then
     fi
 fi
 
+export LLVM_PREFIX
 export LLVM_SYS_221_PREFIX="$LLVM_PREFIX"
 export AEGIS_CC="${AEGIS_CC:-$LLVM_PREFIX/bin/clang}"
 export CLANG="${CLANG:-$AEGIS_CC}"

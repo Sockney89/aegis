@@ -685,6 +685,35 @@ echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
 must_not_compile httpbad "$netFile" "$httpFile" "$root/tests/e2e/httpbad.aegis" --emit-obj "$tmp/httpbad.o"
 echo "ok: httpbad rejected (handler type)"
 
+# --- L8 stdlib os: environment, filesystem, metadata, process execution ---
+
+osFile="$root/stdlib/os.aegis"
+
+# (a) the os module compiles standalone
+run_ok compile-os "$compiler" "$osFile" --emit-obj "$tmp/os_std.o"
+
+# (b) os + its self-test suite run green against a scratch directory
+osExe="$tmp/os_suite"
+osScratch="$tmp/os_scratch"
+rm -f "$osExe"
+rm -rf "$osScratch"
+run_ok compile-os-suite "$compiler" "$osFile" "$root/tests/e2e/os_suite.aegis" --main Suite::run --emit-exe "$osExe"
+run_ok run-os-suite "$osExe" "$osScratch"
+[ "$(out_of run-os-suite)" = "os suite OK" ] || die "os_suite unexpected output: $(out_of run-os-suite)"
+
+# (c) negative: an Int path argument
+must_not_compile osbad "$osFile" "$root/tests/e2e/osbad.aegis" --emit-obj "$tmp/osbad.o"
+
+# (d) the shipped example runs green
+osDemoExe="$tmp/os_demo"
+osDemoScratch="$tmp/os_demo_scratch"
+rm -f "$osDemoExe"
+rm -rf "$osDemoScratch"
+run_ok compile-os-demo "$compiler" "$osFile" "$root/examples/os_demo.aegis" --main Demo::main --emit-exe "$osDemoExe"
+run_ok run-os-demo "$osDemoExe" "$osDemoScratch"
+need_output_contains run-os-demo "os demo ok"
+echo "ok: os suite + osbad rejected (mkdir arg type) + os_demo example"
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 timerExe="$tmp/timer"

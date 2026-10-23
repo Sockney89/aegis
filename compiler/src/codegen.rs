@@ -15,11 +15,12 @@
 
 use crate::ast::{BinaryOp, Expr, ExportFnDef, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
 use crate::semantic::{Analyzer, FieldInfo, RType, NULL_TAG};
+use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
+use inkwell::types::{AnyType, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
     AggregateValue, AggregateValueEnum, BasicMetadataValueEnum, BasicValueEnum, FunctionValue,
     IntValue, PointerValue, StructValue,
@@ -638,6 +639,38 @@ block_terminated: false,
         }
     }
 
+    /// I9: whether a C-layout struct passed *by value* is a memory-class
+    /// aggregate on the target ABI. SysV routes aggregates larger than 16
+    /// bytes through memory, so the parameter must be lowered as a `byval`
+    /// pointer (LLVM then copies it into the outgoing argument area, exactly
+    /// like clang does). Win64 instead passes anything larger than 8 bytes by
+    /// reference, which needs no attribute.
+    fn c_struct_param_byval(&self, name: &str) -> bool {
+        match self.analyzer.structs().get(name) {
+            Some(s) if s.repr_c => !self.target.contains("windows") && s.c_size > 16,
+            _ => false,
+        }
+    }
+
+    /// I9: the typed `byval` attribute for a C-layout struct, marking the
+    /// pointer parameter as "the callee receives a copy of this aggregate".
+    fn byval_attribute(&self, sname: &str) -> Result<Attribute, String> {
+        let kind = Attribute::get_named_enum_kind_id("byval");
+        if kind == 0 {
+            return Err("codegen: LLVM does not know the 'byval' attribute".to_string());
+        }
+        let ty = match self.basic_ty(&RType::Named(sname.to_string()))? {
+            BasicTypeEnum::StructType(st) => st,
+            other => {
+                return Err(format!(
+                    "codegen: '{}' is not a C-layout struct type ({:?})",
+                    sname, other
+                ))
+            }
+        };
+        Ok(self.ctx.create_type_attribute(kind, ty.as_any_type_enum()))
+    }
+
     fn discriminant(&self, state: &str, variant: &str) -> Result<i64, String> {
         let vars = self
             .states
@@ -743,6 +776,9 @@ block_terminated: false,
     fn declare_extern_fns(&mut self, analyzer: &Analyzer) -> Result<(), String> {
         for (name, info) in analyzer.extern_fns() {
             let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+            // I9: params that must carry the typed `byval` attribute, with
+            // their LLVM parameter index.
+            let mut byval_params: Vec<(usize, String)> = Vec::new();
             for p in &info.params {
                 let rt = &p.ty;
                 if p.is_out {
@@ -762,7 +798,12 @@ block_terminated: false,
                     // <=8-byte structs pass the aggregate itself.
                     RType::Named(n) if self.is_c_struct(n) => {
                         let c = self.analyzer.structs().get(n).cloned().unwrap();
-                        if self.target.contains("windows") && c.c_size > 8 {
+                        if self.c_struct_param_byval(n) {
+                            // SysV memory class: the callee reads the aggregate
+                            // from the stack, so the param is a `byval` pointer.
+                            byval_params.push((param_tys.len(), n.clone()));
+                            param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
+                        } else if self.target.contains("windows") && c.c_size > 8 {
                             param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
                         } else {
                             param_tys.push(self.basic_ty(rt)?.into());
@@ -789,6 +830,10 @@ block_terminated: false,
             };
             let fn_ty = ret_ty.fn_type(&param_tys, false);
             let fnv = self.module.add_function(name, fn_ty, Some(Linkage::External));
+            for (idx, sname) in &byval_params {
+                let attr = self.byval_attribute(sname)?;
+                fnv.add_attribute(AttributeLoc::Param(*idx as u32), attr);
+            }
             self.extern_fn_fns.insert(name.clone(), fnv);
             self.extern_fn_returns.insert(name.clone(), info.ret_ty.clone());
             self.extern_fn_params.insert(
@@ -5973,6 +6018,9 @@ block_terminated: false,
         let mut arg_types: Vec<RType> = Vec::new();
         let declared_params = self.extern_fn_params.get(name).cloned().unwrap_or_default();
         let mut out_slots: Vec<(String, PointerValue<'ctx>, RType)> = Vec::new();
+        // I9: call arguments that must carry the typed `byval` attribute,
+        // with their index in `call_args`.
+        let mut byval_args: Vec<(usize, String)> = Vec::new();
 
         // I9: a C struct returned by value that the platform ABI returns via a
         // hidden pointer — allocate the return slot up front and pass its
@@ -6065,24 +6113,55 @@ block_terminated: false,
                 RType::Named(n) => {
                     if self.is_c_struct(n) {
                         let c = self.analyzer.structs().get(n).cloned().unwrap();
-                        if self.target.contains("windows") && c.c_size > 8 {
-                            // MS x64 passes >8-byte aggregates by reference;
-                            // C reads the pointed-to copy (it never aliases an
-                            // external by-value slot), so the live slot works.
-                            let ptr = match v {
-                                BasicValueEnum::PointerValue(p) => p,
-                                sv => {
-                                    let p = self
-                                        .builder
-                                        .build_alloca(self.basic_ty(&rt)?, "cstruct.byref")
-                                        .map_err(|e| e.to_string())?;
-                                    self.builder
-                                        .build_store(p, sv)
-                                        .map_err(|e| e.to_string())?;
-                                    p
+                        if self.c_struct_param_byval(n) {
+                            // SysV memory class: the aggregate is copied into
+                            // the outgoing argument area, so the call passes a
+                            // pointer to a private copy of the struct.
+                            let sty = self.basic_ty(&rt)?;
+                            let sv = match v {
+                                BasicValueEnum::StructValue(sv) => sv,
+                                BasicValueEnum::PointerValue(p) => self
+                                    .builder
+                                    .build_load(sty, p, "cstruct.load")
+                                    .map_err(|e| e.to_string())?
+                                    .into_struct_value(),
+                                other => {
+                                    return Err(format!(
+                                        "codegen: cannot pass {:?} as a C struct by value",
+                                        other
+                                    ))
                                 }
                             };
-                            call_args.push(ptr.into());
+                            let slot = self.entry_alloca(sty, "cstruct.byval")?;
+                            self.builder
+                                .build_store(slot, sv)
+                                .map_err(|e| e.to_string())?;
+                            byval_args.push((call_args.len(), n.clone()));
+                            call_args.push(slot.into());
+                        } else if self.target.contains("windows") && c.c_size > 8 {
+                            // MS x64 passes >8-byte aggregates by reference;
+                            // C hands the callee a private copy, so the call
+                            // passes a pointer to a snapshot of the struct.
+                            let sty = self.basic_ty(&rt)?;
+                            let sv = match v {
+                                BasicValueEnum::StructValue(sv) => sv,
+                                BasicValueEnum::PointerValue(p) => self
+                                    .builder
+                                    .build_load(sty, p, "cstruct.load")
+                                    .map_err(|e| e.to_string())?
+                                    .into_struct_value(),
+                                other => {
+                                    return Err(format!(
+                                        "codegen: cannot pass {:?} as a C struct by value",
+                                        other
+                                    ))
+                                }
+                            };
+                            let slot = self.entry_alloca(sty, "cstruct.byref")?;
+                            self.builder
+                                .build_store(slot, sv)
+                                .map_err(|e| e.to_string())?;
+                            call_args.push(slot.into());
                         } else {
                             // I6: C-layout structs cross by value — the
                             // aggregate itself; a ref-bound local is loaded
@@ -6124,12 +6203,22 @@ block_terminated: false,
         }
         
         // I9: the hidden struct-return slot is passed as the first argument.
+        let had_sret = sret_slot.is_some();
         if let Some(slot) = sret_slot {
             call_args.insert(0, slot.into());
         }
 
         let call = self.builder.build_call(fnv, &call_args, "extern_call")
             .map_err(|e| e.to_string())?;
+
+        // I9: memory-class aggregates are passed as `byval` pointers; the
+        // attribute shifts the argument index when a hidden return slot was
+        // prepended.
+        let arg_shift = u32::from(had_sret);
+        for (idx, sname) in &byval_args {
+            let attr = self.byval_attribute(sname)?;
+            call.add_attribute(AttributeLoc::Param(*idx as u32 + arg_shift), attr);
+        }
 
         // I3+I4: bind each out local to its slot now that the callee has
         // written through it, marshaling an out-Str readback into an owned
@@ -7901,11 +7990,29 @@ block_terminated: false,
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
-            // A struct value or nested wrapper is boxed (entry alloca) and the
-            // pointer is the slot.
+            // A struct value is heap-boxed so the box outlives the source
+            // frame: a slot is read back long after the builder returns (a
+            // Result/Option payload, a container element, an event argument),
+            // and a stack alloca would dangle once the frame is gone.
             (RType::Named(n), BasicValueEnum::StructValue(sv)) => {
                 let sty = self.struct_ty(n)?;
-                let box_ptr = self.entry_alloca(sty.into(), "box")?;
+                let size = sty.size_of().unwrap_or_else(|| i64t.const_zero());
+                let box_f = self.ensure_function(
+                    "aegis_box_alloc",
+                    vec![i64t.into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let raw = self
+                    .builder
+                    .build_call(box_f, &[size.into()], "box")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let box_ptr = self
+                    .builder
+                    .build_pointer_cast(raw, self.ctx.ptr_type(AddressSpace::default()), "sbox")
+                    .map_err(|e| e.to_string())?;
                 self.builder.build_store(box_ptr, sv).map_err(|e| e.to_string())?;
                 self.builder
                     .build_ptr_to_int(box_ptr, i64t, "slot")

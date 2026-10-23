@@ -948,6 +948,45 @@ if (($httpOut -join ",") -ne "http smoke OK") {
 & $compiler $netFile $httpFile (Join-Path $root "tests\e2e\httpbad.aegis") --emit-obj (Join-Path $tmp "httpbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "httpbad.aegis (wrong handler type) must NOT compile" }
 
+# --- L8 stdlib os: environment, filesystem, metadata, process execution ---
+
+$osFile = Join-Path $root "stdlib\os.aegis"
+
+# (a) the os module compiles standalone to an object file
+$osStdObj = Join-Path $tmp "os_std.o"
+& $compiler $osFile --emit-obj $osStdObj | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\os.aegis) failed" }
+
+# (b) os + its self-test suite run green against a scratch directory
+$osExe = Join-Path $tmp "os_suite.exe"
+$osScratch = Join-Path $tmp "os_scratch"
+Remove-Item $osExe -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $osScratch -ErrorAction SilentlyContinue
+& $compiler $osFile (Join-Path $root "tests\e2e\os_suite.aegis") --main Suite::run --emit-exe $osExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (os + os_suite) failed" }
+$osOut = & $osExe $osScratch
+if ($LASTEXITCODE -ne 0) { throw "os_suite.exe failed with exit $LASTEXITCODE" }
+if (($osOut -join ",") -ne "os suite OK") {
+    throw "os_suite.exe unexpected output: $osOut"
+}
+
+# (c) negative: an Int path argument must NOT compile
+& $compiler $osFile (Join-Path $root "tests\e2e\osbad.aegis") --emit-obj (Join-Path $tmp "osbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "osbad.aegis (mkdir arg type) must NOT compile" }
+
+# (d) the shipped example runs green
+$osDemoExe = Join-Path $tmp "os_demo.exe"
+$osDemoScratch = Join-Path $tmp "os_demo_scratch"
+Remove-Item $osDemoExe -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $osDemoScratch -ErrorAction SilentlyContinue
+& $compiler $osFile (Join-Path $root "examples\os_demo.aegis") --main Demo::main --emit-exe $osDemoExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (examples\os_demo.aegis) failed" }
+$osDemoOut = & $osDemoExe $osDemoScratch
+if ($LASTEXITCODE -ne 0) { throw "os_demo.exe failed with exit $LASTEXITCODE" }
+if (($osDemoOut -join ",") -notmatch "os demo ok") {
+    throw "os_demo.exe unexpected output: $osDemoOut"
+}
+
 # --- L5a timers: scheduled events with 'after' keyword ---
 
 $timerExe = Join-Path $tmp "timer.exe"

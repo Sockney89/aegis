@@ -31,6 +31,7 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/json.md"; Summary="JSON (RFC 8259): typed parse + serialize over the Json enum stdlib" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/csv-table.md"; Summary="CSV encode/decode (RFC 4180 subset) and fixed-width table rendering" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/io.md"; Summary="File IO & stdin builtins: read_file/write_file/file_exists/read_line/list_dir" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/os.md"; Summary="OS seed module: env/cwd, filesystem (mkdir/rmdir/remove/rename/copy/stat), pid/time, exec & shell" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/time-rand.md"; Summary="Time & randomness builtins: now_ms and a seeded PRNG" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/hashing.md"; Summary="Hashing builtin: hash(x) FNV-1a over Int/Bool/String" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
@@ -70,7 +71,7 @@ foreach ($page in $pages) {
     }
     [void]$index.AppendLine("- [$($page.Path)]($($page.Path)): $($page.Summary)")
 }
-[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index.ToString(), $utf8)
+[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index.ToString().Replace("`r`n", "`n"), $utf8)
 
 $full = New-Object System.Text.StringBuilder
 foreach ($page in $pages) {
@@ -81,6 +82,6 @@ foreach ($page in $pages) {
     [void]$full.AppendLine("")
     [void]$full.AppendLine([IO.File]::ReadAllText($path))
 }
-[IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $full.ToString(), $utf8)
+[IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $full.ToString().Replace("`r`n", "`n"), $utf8)
 
 Write-Output "wrote llms.txt + llms-full.txt ($($pages.Count) pages)"
