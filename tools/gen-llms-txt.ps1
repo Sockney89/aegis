@@ -37,6 +37,7 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/http.md"; Summary="Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing" }
     [pscustomobject]@{ Section = "Using Aegis"; Path = "quickstart.md"; Summary="Install Aegis (Windows or Linux), hello world, building executables" }
+    [pscustomobject]@{ Section = "Using Aegis"; Path = "tooling.md"; Summary="The aegis CLI: aegis init registers the MCP server with opencode/Claude/Cursor/VS Code/Windsurf/Codex" }
     [pscustomobject]@{ Section = "Using Aegis"; Path = "examples.md"; Summary="Real projects: the wordfreq CLI and the dungeon-adventure flagship" }
     [pscustomobject]@{ Section = "Plan"; Path = "roadmap.md"; Summary="Language feature plan and status" }
 )

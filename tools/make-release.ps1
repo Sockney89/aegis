@@ -1,13 +1,13 @@
 # Builds the Windows release assets for one version into dist\assets:
 #   aegis-x86_64-pc-windows-msvc.zip   the toolchain archive (bin/ at the root)
-#   release.json                       version, target, private source commit
+#   release.json                       version, target, build time
 #   aegis-checksums.txt                sha256 of every asset above
 #
 #   & .\tools\make-release.ps1 -Version 0.1.0 [-Build]
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$Build,
-    [string]$SourceCommit = "",
+    [switch]$SkipSmoke,
     [string]$OutDir = ""
 )
 
@@ -45,13 +45,9 @@ try {
     }
 } finally { $zip.Dispose(); $zipStream.Dispose() }
 
-if (-not $SourceCommit) {
-    $SourceCommit = (& git -C $root rev-parse HEAD).Trim()
-}
 $release = [ordered]@{
     version = $Version
     target  = "x86_64-pc-windows-msvc"
-    source  = $SourceCommit
     built   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 }
 $releaseJson = Join-Path $out "release.json"
@@ -62,3 +58,9 @@ $paths = @(Get-ChildItem -LiteralPath $out -File | ForEach-Object { $_.FullName 
 
 Write-Output "release assets in $out"
 Get-ChildItem -LiteralPath $out -File | ForEach-Object { "  {0,-42} {1,12} bytes" -f $_.Name, $_.Length }
+
+if (-not $SkipSmoke) {
+    Write-Output "== package-smoke.ps1 =="
+    & (Join-Path $root "tools\package-smoke.ps1") -AssetsDir $out
+    if ($LASTEXITCODE -ne 0) { throw "package-smoke.ps1 failed" }
+}

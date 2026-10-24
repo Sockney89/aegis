@@ -14,7 +14,7 @@ release="${AEGIS_RELEASE_DIR:-$root/compiler/target/release}"
 stage="${AEGIS_STAGE_DIR:-$root/dist/stage-aegis-linux}"
 out="${AEGIS_OUT_DIR:-$root/dist/assets}"
 
-for b in compiler aegis-daemon aegis-ws aegis-mcp; do
+for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
   [ -x "$release/$b" ] || { echo "missing release binary: $release/$b" >&2; exit 1; }
 done
 for f in "$root/LICENSE" "$root/NOTICE" "$root/llms.txt" "$root/llms-full.txt"; do
@@ -23,7 +23,7 @@ done
 
 rm -rf "$stage"
 mkdir -p "$stage/bin" "$stage/runtime" "$stage/docs"
-for b in compiler aegis-daemon aegis-ws aegis-mcp; do
+for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
   cp "$release/$b" "$stage/bin/$b"
 done
 cp -r "$root/compiler/runtime/prebuilt" "$stage/runtime/prebuilt"
@@ -35,15 +35,40 @@ cat > "$stage/README.txt" <<EOF
 Aegis $version - portable toolchain (Linux x86_64)
 
 Layout
-  bin/               compiler, aegis-daemon, aegis-ws, aegis-mcp
+  bin/               aegis (front-end: init/mcp/daemon/ws + compiler),
+                     compiler, aegis-daemon, aegis-ws, aegis-mcp
   runtime/prebuilt/  per-target runtime objects linked by the compiler
   stdlib/            in-Aegis seed modules
   docs/src, llms*.txt  language corpus (aegis-mcp serves it)
 
 Building executables needs a clang-compatible compiler: set AEGIS_CC, e.g.
   export AEGIS_CC=/usr/bin/clang
+
+Register the MCP server with your agent host (opencode, Claude Code, Cursor,
+VS Code, Windsurf, Codex):
+  aegis init --tool opencode
 EOF
 
 mkdir -p "$out"
 tar -czf "$out/aegis-$triple.tar.gz" -C "$stage" .
 echo "wrote $out/aegis-$triple.tar.gz"
+
+if [ "${AEGIS_SKIP_CHECKSUMS:-0}" != "1" ]; then
+  sums="$out/aegis-checksums.txt"
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash="$(sha256sum "$out/aegis-$triple.tar.gz" | awk '{print $1}')"
+  else
+    hash="$(shasum -a 256 "$out/aegis-$triple.tar.gz" | awk '{print $1}')"
+  fi
+  tmp="$sums.tmp"
+  [ -f "$sums" ] && grep -v "aegis-$triple.tar.gz\$" "$sums" > "$tmp" || : > "$tmp"
+  printf '%s  aegis-%s.tar.gz\n' "$hash" "$triple" >> "$tmp"
+  sort -o "$sums" "$tmp"
+  rm -f "$tmp"
+  echo "updated $sums"
+fi
+
+if [ "${AEGIS_SKIP_SMOKE:-0}" != "1" ]; then
+  echo "== package-smoke.sh =="
+  bash "$root/tools/package-smoke.sh" --assets "$out" || { echo "package-linux: FAILED (package-smoke.sh)" >&2; exit 1; }
+fi

@@ -139,9 +139,12 @@ The docs are split into two trees:
   `aegis-mat` (stream materializer), `aegis-daemon` (WS streaming server,
   `docs/src/internals/streaming.md`), `aegis-ws` (its thin WS client),
   `aegis-mcp` (MCP stdio server exposing sessions + specs;
-  `docs/src/internals/mcp.md`). Their integration tests live in
-  `compiler/tests/` (`daemon.rs`, `wsclient.rs`, `mcp.rs`, `stream.rs`,
-  `materialize.rs`, `link_cli.rs`, `emit_lib.rs`).
+  `docs/src/internals/mcp.md`), and `aegis` (toolchain front-end: `init` writes
+  an MCP registration for opencode/Claude/Cursor/VS Code/Windsurf/Codex, other
+  subcommands exec the sibling binaries or forward to the compiler; config
+  writers live in `compiler/src/cliconfig.rs`). Their integration tests live in
+  `compiler/tests/` (`daemon.rs`, `wsclient.rs`, `mcp.rs`, `cli_init.rs`,
+  `stream.rs`, `materialize.rs`, `link_cli.rs`, `emit_lib.rs`).
 - `compiler/runtime/runtime.c` - the C runtime (containers, string helpers,
   env blocks, math).
 - `stdlib/` - Aegis seed modules (`mathstr.aegis`, `stack.aegis`, `set.aegis`,

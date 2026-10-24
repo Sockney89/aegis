@@ -21,5 +21,6 @@ $dir = Split-Path -Parent $Out
 if ($dir -and -not (Test-Path -LiteralPath $dir)) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 }
-Set-Content -LiteralPath $Out -Value $lines -Encoding ASCII
+$content = ($lines -join "`n") + "`n"
+[IO.File]::WriteAllText($Out, $content, [Text.Encoding]::ASCII)
 Write-Output "wrote $Out ($($lines.Count) file(s))"

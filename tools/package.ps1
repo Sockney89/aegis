@@ -49,7 +49,7 @@ function Copy-Required($src, $dst) {
     Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
 }
 
-$bins = @("compiler", "aegis-daemon", "aegis-ws", "aegis-mcp")
+$bins = @("aegis", "compiler", "aegis-daemon", "aegis-ws", "aegis-mcp")
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 
@@ -70,8 +70,9 @@ Copy-Required (Join-Path $root "NOTICE") (Join-Path $stage "NOTICE")
 Aegis $Version - portable toolchain
 
 Layout
-  bin/            compiler, aegis-daemon (WS streaming server), aegis-ws (its
-                  thin client), aegis-mcp (MCP stdio server for AI agents)
+  bin/            aegis (front-end: init/mcp/daemon/ws + compiler), compiler,
+                  aegis-daemon (WS streaming server), aegis-ws (its thin
+                  client), aegis-mcp (MCP stdio server for AI agents)
   runtime/prebuilt/  runtime-<triple>.obj|o - the C runtime, prebuilt per target.
                   The compiler links against these, so no C source ships and the
                   toolchain stays closed-source.
@@ -92,14 +93,11 @@ Quick start (batch)
   bin\compiler.exe hello.aegis --emit-exe hello.exe
   .\hello.exe
 
-Quick start (agentic / opencode)
-  Copy opencode.sample.json into your project root as opencode.json, then
-  restart opencode; the aegis tools and resources appear automatically. Or run
-  register-opencode.ps1 to wire it up for you:
-    .\register-opencode.ps1                          # project config in the
-                                                     # current directory
-    .\register-opencode.ps1 -Global                  # every project on this
-                                                     # machine (no admin)
+Quick start (agentic)
+  Register the MCP server with your agent host (opencode, Claude Code, Cursor,
+  VS Code, Windsurf, Codex) from your project root:
+    aegis init --tool opencode    # or claude/cursor/vscode/windsurf/codex/all
+  Then restart the host. register-opencode.ps1 remains for opencode-only setups:
     .\register-opencode.ps1 -Cc C:\LLVM\bin\clang.exe
 "@ | Set-Content -LiteralPath (Join-Path $stage "README.txt") -Encoding ASCII
 

@@ -5,6 +5,7 @@ aegis_failed.ll
 /compiler/src/bin/*.o
 /compiler/.cargo/config.toml
 /public-docs/book/
+/docs/book/
 /dist/
 /.opencode/
 /opencode.json

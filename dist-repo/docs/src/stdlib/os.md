@@ -1,7 +1,7 @@
 # OS & processes
 
 The `os` module is a seed module (`stdlib/os.aegis`): a thin, safe wrapper over
-the runtime's `aegis_os_*` helpers, implemented for both Win32 and POSIX. Like
+the platform's file, environment, and process APIs. Like
 the other seed modules it is **not auto-loaded** — list `stdlib/os.aegis` among
 the compiler inputs.
 
@@ -78,14 +78,14 @@ match os.shell("echo hello | tr a-z A-Z") {
 }
 ```
 
-`args` is a `List[Str]`; the module joins it into a newline-separated blob for
-the runtime. **An argument may not contain a newline**, and empty arguments are
+`args` is a `List[Str]`; the module joins it into a newline-separated blob.
+**An argument may not contain a newline**, and empty arguments are
 dropped. Each captured stream is capped at 1 MiB.
 
 ## Paths
 
 The separator is **not** abstracted (the same rule as `read_file`): pass
-`"C:/tmp/a"` on Windows and `"/tmp/a"` on POSIX. When a program needs to build a
+`"C:/tmp/a"` on Windows and `"/tmp/a"` on Linux. When a program needs to build a
 path at runtime, use `os.separator()`.
 
 ## Example
