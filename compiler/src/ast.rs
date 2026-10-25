@@ -512,11 +512,54 @@ pub enum LambdaBody {
 /// they are never treated as free in the outer closure (nested lambdas are
 /// rejected by the checker in v1 anyway).
 pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
+    fn bind_pattern(e: &Expr, bound: &mut std::collections::HashSet<String>) {
+        match e {
+            Expr::Ident(n) => {
+                if n != "_" {
+                    if let Some(c) = n.chars().next() {
+                        if c.is_lowercase() {
+                            bound.insert(n.clone());
+                        }
+                    }
+                }
+            }
+            Expr::Call(_, args) => {
+                for a in args {
+                    bind_pattern(a, bound);
+                }
+            }
+            Expr::Field(_, _) => {}
+            Expr::Index(b, i) => {
+                bind_pattern(b, bound);
+                bind_pattern(i, bound);
+            }
+            Expr::List(items) => {
+                for it in items {
+                    bind_pattern(it, bound);
+                }
+            }
+            Expr::Some(e) | Expr::Ok(e) | Expr::Err(e) => {
+                if let Some(inner) = e {
+                    bind_pattern(inner, bound);
+                }
+            }
+            _ => {}
+        }
+    }
     fn bind_stmts(stmts: &[Stmt], bound: &mut std::collections::HashSet<String>) {
         for s in stmts {
             match s {
                 Stmt::Let(l) => {
                     bound.insert(l.name.clone());
+                }
+                Stmt::Match(m) => {
+                    for arm in &m.arms {
+                        bind_pattern(&arm.pattern, bound);
+                        for p in &arm.or_patterns {
+                            bind_pattern(p, bound);
+                        }
+                        bind_stmts(&arm.body, bound);
+                    }
                 }
                 Stmt::Assign(_) | Stmt::Return(..) | Stmt::Emit(_) => {}
                 Stmt::On(o) => {
@@ -541,16 +584,7 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                         bind_stmts(eb, bound);
                     }
                 }
-                Stmt::Match(ms) => {
-                    for arm in &ms.arms {
-                        for p in arm.all_patterns() {
-                            if let Expr::Ident(n) = p {
-                                bound.insert(n.clone());
-                            }
-                        }
-                        bind_stmts(&arm.body, bound);
-                    }
-                }
+
                 Stmt::Expr(..) | Stmt::Transition(_) | Stmt::Break | Stmt::Continue => {}
             }
         }
