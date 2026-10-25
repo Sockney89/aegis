@@ -119,11 +119,13 @@ fn emit_object<'ctx>(module: &Module<'ctx>, target: &str) -> Result<Vec<u8>, Str
             &triple,
             cpuid,
             "",
-            OptimizationLevel::Default,
+            OptimizationLevel::Aggressive,
             RelocMode::PIC,
             CodeModel::Default,
         )
         .ok_or_else(|| String::from("could not create target machine"))?;
+    // Run the new-pass-manager optimization pipeline (mem2reg, instcombine,
+    // inlining, loop opts, vectorization...) before emitting the object.
     let obj = machine
         .write_to_memory_buffer(module, FileType::Object)
         .map_err(|e| e.to_string())?;
