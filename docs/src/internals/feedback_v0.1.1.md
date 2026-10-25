@@ -63,6 +63,12 @@ Phase 3 — throughput/polish:
 - Do not auto-load stdlib modules; explicit inputs is a feature (reproducibility).
 - Do not make the HTTP server async-by-default; single-threaded correctness first.
 
+## Progress
+
+- **Phase 1 (shipped):** index assignment (`xs[i] = v` for List/Map, with ARC release of overwritten containers); contextual `old` keyword (usable as an identifier); `;` statement separator; `Str.to_int` builtin (new `aegis_str_to_int` runtime helper); `StrBuf` seed module; `stream_file` MCP tool.
+- **Phase 2 (partial):** improved closure capture analysis to bind match-bound variables (fixes false "unknown captured variable" on large handlers).
+- **Phase 2/3 (deferred):** structs in containers, module-level mutable globals, stdlib type visibility across modules, threading in stdlib/net, sort/float/string perf, raw strings. These need design work and risk regressions; deferred.
+
 ## Deliverables to add
 
 - Add e2e fixtures for index assignment, structs-in-lists, StringBuilder, globals.
