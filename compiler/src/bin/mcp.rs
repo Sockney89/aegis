@@ -531,6 +531,7 @@ impl Tools {
             "close_session" => self.close_session(args),
             "stream_item" => self.stream_item(args),
             "stream_source" => self.stream_source(args),
+            "stream_file" => self.stream_file(args),
             "eos" => self.eos(args),
             "sync" => self.tool_sync(args),
             "rollback" => self.tool_rollback(args),
@@ -701,6 +702,27 @@ impl Tools {
                 err_text(&format!("expected exactly one top-level item, got {}", items.len())),
                 true,
             ),
+            Err(e) => (err_text(&format!("parse: {}", e)), true),
+        }
+    }
+
+    fn stream_file(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let id = a.get("session_id").and_then(|v| v.as_str());
+        let src = a.get("source").and_then(|v| v.as_str());
+        let (Some(id), Some(src)) = (id, src) else {
+            return (err_text("requires 'session_id' and 'source'"), true);
+        };
+        let Some(sess) = self.sessions.get_mut(id) else {
+            return (err_text(&format!("no such session '{}'", id)), true);
+        };
+        match parse_items(src) {
+            Ok(items) => {
+                let mut reports = Vec::new();
+                for it in &items {
+                    reports.push(sess.ingest(it));
+                }
+                (serde_json::json!({ "ok": true, "count": items.len(), "reports": reports }).to_string(), false)
+            }
             Err(e) => (err_text(&format!("parse: {}", e)), true),
         }
     }
@@ -1316,6 +1338,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         tool(
             "stream_source",
             "Stream ONE top-level item of Aegis source (a struct, impl, state/case, module tag...) into a session. It must be exactly one item. Returns the live stream report: unresolved references appear as warnings and clear the moment their defining chunk arrives.",
+            &[("session_id", "string"), ("source", "string")],
+            &["session_id", "source"],
+        ),
+        tool(
+            "stream_file",
+            "Stream an ENTIRE .aegis source (possibly multiple top-level items) into a session. Parses all items and ingests them in order, returning a per-item report. Prefer this over stream_source for whole files; stream_source remains for single items.",
             &[("session_id", "string"), ("source", "string")],
             &["session_id", "source"],
         ),

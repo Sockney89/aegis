@@ -83,7 +83,6 @@ impl Parser {
             TokenKind::Const => "const",
             TokenKind::Requires => "requires",
             TokenKind::Ensures => "ensures",
-            TokenKind::Old => "old",
             TokenKind::Emit => "emit",
             TokenKind::On => "on",
             TokenKind::Return => "return",
@@ -131,7 +130,7 @@ impl Parser {
     }
 
     fn expect_stmt_end(&mut self) -> Result<(), ParseError> {
-        if self.advance_if(&TokenKind::Newline) {
+        if self.advance_if(&TokenKind::Newline) || self.advance_if(&TokenKind::Semicolon) {
             Ok(())
         } else if self.check(&TokenKind::RBrace) || self.check(&TokenKind::Eof) {
             Ok(())
@@ -1378,7 +1377,7 @@ impl Parser {
                 | TokenKind::Minus
                 | TokenKind::Not
                 | TokenKind::Tilde
-                | TokenKind::Old
+
                 | TokenKind::Ok
                 | TokenKind::Err
                 | TokenKind::Some
@@ -1454,11 +1453,6 @@ impl Parser {
                 let e = self.parse_expr()?;
                 self.expect(&TokenKind::RParen)?;
                 Ok(Expr::TraitRef(Box::new(e), trait_name))
-            }
-            TokenKind::Old => {
-                self.advance();
-                let e = self.parse_unary()?;
-                Ok(Expr::Old(Box::new(e)))
             }
             TokenKind::Ok => {
                 self.advance();
@@ -1671,6 +1665,18 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                // Contextual keyword: `old(expr)` is the design-by-contract
+                // previous-value form, valid inside `ensures`. Everywhere else
+                // `old` is an ordinary identifier.
+                if name == "old"
+                    && self.pos < self.tokens.len()
+                    && matches!(self.tokens[self.pos].kind, TokenKind::LParen)
+                {
+                    self.advance(); // consume '('
+                    let e = self.parse_unary()?;
+                    self.expect(&TokenKind::RParen)?;
+                    return Ok(Expr::Old(Box::new(e)));
+                }
                 // I3: `out name` — a call-site out argument. Context-sensitive:
                 // an ident `out` directly followed by an ident is the marker
                 // (`return out`, `out = x`, `out.method()` all stay idents).

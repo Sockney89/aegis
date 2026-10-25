@@ -16,7 +16,6 @@ pub enum TokenKind {
     Const,
     Requires,
     Ensures,
-    Old,
     Emit,
     On,
     Return,

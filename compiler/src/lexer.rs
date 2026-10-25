@@ -325,7 +325,8 @@ impl<'a> Lexer<'a> {
             "const" => TokenKind::Const,
             "requires" => TokenKind::Requires,
             "ensures" => TokenKind::Ensures,
-            "old" => TokenKind::Old,
+            // "old" is contextual: only special inside `ensures(...)`. Treat as
+            // a normal identifier everywhere else so it can be used as a name.
             "emit" => TokenKind::Emit,
             "on" => TokenKind::On,
             "return" => TokenKind::Return,

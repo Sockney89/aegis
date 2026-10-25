@@ -2300,6 +2300,93 @@ block_terminated: false,
                     self.define_var(&ls.name, slot, rt, false);
                 }
                 Stmt::Assign(a) => {
+                    if let Expr::Index(base, idx) = &a.target {
+                        // index assignment: xs[i] = v  /  m[k] = v
+                        let (bv, bt) = self.lower_expr(base)?;
+                        let runtime_ptr = match bv {
+                            BasicValueEnum::PointerValue(p) => p,
+                            _ => {
+                                let slot = self.entry_alloca(bv.get_type(), "_ix")?;
+                                self.builder.build_store(slot, bv).map_err(|e| e.to_string())?;
+                                let st = self.builder.build_load(bv.get_type(), slot, "ix.l").map_err(|e| e.to_string())?;
+                                self.builder.build_extract_value(st.into_struct_value(), 1, "ix.rt").map_err(|e| e.to_string())?.into_pointer_value()
+                            }
+                        };
+                        let (iv, irt) = self.lower_expr(idx)?;
+                        if irt != RType::Int {
+                            // allow non-int keys for maps: coerce via map_key_slot path below only for list;
+                            // for maps we re-derive below. Here just require Int for lists.
+                        }
+                        let (v0, vt) = self.lower_expr(&a.value)?;
+                        let v = (self.value_expr(v0, &vt)?, vt);
+                        if Self::container_ty(&v.1) {
+                            self.arc_retain_value(v.0, &v.1)?;
+                        }
+                        let slot = self.to_slot64(v.0, &v.1)?;
+                        match &bt {
+                            RType::List(elem_rt) => {
+                                if irt != RType::Int {
+                                    return Err(String::from("codegen: list index must be an Int"));
+                                }
+                                if Self::container_ty(elem_rt) {
+                                    let fget = self.ensure_function(
+                                        "aegis_list_get",
+                                        vec![self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.i64_type().into()],
+                                        Some(self.ctx.i64_type().into()),
+                                    )?;
+                                    let old_slot = self.builder.build_call(fget, &[runtime_ptr.into(), iv.into()], "list.get.old").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                                    let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+                                    let old_ptr = self.builder.build_int_to_ptr(old_slot.into_int_value(), ptr_ty, "old.ptr").map_err(|e| e.to_string())?;
+                                    let frel = self.container_release_fn(elem_rt)?;
+                                    self.builder.build_call(frel, &[old_ptr.into()], "").map_err(|e| e.to_string())?;
+                                }
+                                let f = self.ensure_function(
+                                    "aegis_list_set",
+                                    vec![
+                                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                                        self.ctx.i64_type().into(),
+                                        self.ctx.i64_type().into(),
+                                    ],
+                                    None,
+                                )?;
+                                self.builder.build_call(f, &[runtime_ptr.into(), iv.into(), slot.into()], "list.set").map_err(|e| e.to_string())?;
+                            }
+                            RType::Map(_, v_rt) => {
+                                let (kind, a, b, _) = self.map_key_slot(idx)?;
+                                if Self::container_ty(v_rt) {
+                                    let fget = self.ensure_function(
+                                        "aegis_map_get",
+                                        vec![
+                                            self.ctx.ptr_type(AddressSpace::default()).into(),
+                                            kind.get_type().into(),
+                                            a.get_type().into(),
+                                            b.get_type().into(),
+                                        ],
+                                        Some(self.ctx.i64_type().into()),
+                                    )?;
+                                    let old_slot = self.builder.build_call(fget, &[runtime_ptr.into(), kind.into(), a.into(), b.into()], "map.get.old").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                                    let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+                                    let old_ptr = self.builder.build_int_to_ptr(old_slot.into_int_value(), ptr_ty, "old.ptr").map_err(|e| e.to_string())?;
+                                    let frel = self.container_release_fn(v_rt)?;
+                                    self.builder.build_call(frel, &[old_ptr.into()], "").map_err(|e| e.to_string())?;
+                                }
+                                let f = self.ensure_function(
+                                    "aegis_map_set",
+                                    vec![
+                                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                                        kind.get_type().into(),
+                                        a.get_type().into(),
+                                        b.get_type().into(),
+                                        self.ctx.i64_type().into(),
+                                    ],
+                                    Some(self.ctx.i64_type().into()),
+                                )?;
+                                self.builder.build_call(f, &[runtime_ptr.into(), kind.into(), a.into(), b.into(), slot.into()], "map.set").map_err(|e| e.to_string())?;
+                            }
+                            _ => return Err(format!("codegen: '{}' is not an assignable target", describe_expr(&a.target))),
+                        }
+                        continue;
+                    }
                     let (ptr, _t) = self.lower_lvalue(&a.target)?;
                     if let Some(owned_rt) = self
                         .owned_containers
@@ -6777,6 +6864,23 @@ block_terminated: false,
                     agg,
                     RType::Result(Box::new(RType::Float), Box::new(RType::Str)),
                 ));
+            }
+            (RType::Str, "to_int") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
+                let out = self.builder.build_alloca(self.ctx.i64_type(), "ti.out").map_err(|e| e.to_string())?;
+                let f = self.ensure_function("aegis_str_to_int", vec![self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.ptr_type(AddressSpace::default()).into()], Some(self.ctx.i64_type().into()))?;
+                let ok = self.builder.build_call(f, &[p.into(), out.into()], "ti.ok").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic().into_int_value();
+                let okb = self.builder.build_int_compare(inkwell::IntPredicate::NE, ok, self.ctx.i64_type().const_zero(), "ti.okb").map_err(|e| e.to_string())?;
+                let ok_slot = self.builder.build_load(self.ctx.i64_type(), out, "ti.v").map_err(|e| e.to_string())?.into_int_value();
+                let err_s = self.string_ptr("invalid int");
+                let err_slot = self.builder.build_ptr_to_int(err_s, self.ctx.i64_type(), "ti.err").map_err(|e| e.to_string())?;
+                let slot = self.builder.build_select::<inkwell::values::IntValue<'ctx>, inkwell::values::IntValue<'ctx>>(okb, ok_slot, err_slot, "ti.slot").map_err(|e| e.to_string())?;
+                let wrapper = self.ctx.struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self.insert_struct(agg, okb.into(), 0)?.into_struct_value();
+                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
+                let agg: BasicValueEnum<'ctx> = agg.into();
+                return Ok((agg, RType::Result(Box::new(RType::Int), Box::new(RType::Str))));
             }
             (RType::List(_), "length") => {
                 let lv = self

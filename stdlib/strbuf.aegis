@@ -1,0 +1,32 @@
+// L3c stdlib seed â€” string builder. Wraps a List[Str] and joins on demand,
+// so repeated appends are O(n) total instead of O(n^2) (string `+` in a loop
+// rebuilds the whole string each iteration).
+//
+// Usage:
+//   let mut b = StrBuf {}
+//   b.append("hello")
+//   b.append(" world")
+//   println(b.to_string())
+
+struct StrBuf {
+    mut parts: List[String]
+}
+
+impl StrBuf {
+    fn new(self) -> StrBuf {
+        let mut b = StrBuf { parts: [] }
+        return b
+    }
+
+    fn append(mut self, s: String) {
+        self.parts.append(s)
+    }
+
+    fn to_string(self) -> String {
+        return self.parts.join("")
+    }
+
+    fn len(self) -> Int {
+        return self.parts.length()
+    }
+}

@@ -2184,7 +2184,33 @@ impl Analyzer {
                     }
                 }
             }
-            Expr::Index(_, _) => Some(RType::Any),
+            Expr::Index(base, idx) => {
+                let base_ty = match self.check_expr_inner(base, scope) {
+                    Some(t) => t,
+                    None => return None,
+                };
+                let idx_ty = self.check_expr_inner(idx, scope);
+                match base_ty {
+                    RType::List(elem) => {
+                        if let Some(RType::Int) = idx_ty {
+                        } else if idx_ty.is_some() {
+                            self.err_at("type", "list index must be an Int");
+                        }
+                        Some(*elem)
+                    }
+                    RType::Map(_, v) => {
+                        if let Some(it) = idx_ty {
+                            // best-effort: accept any key type the map declares
+                            let _ = it;
+                        }
+                        Some(*v)
+                    }
+                    _ => {
+                        self.err_at("type", "index assignment target must be a List or Map");
+                        None
+                    }
+                }
+            },
             _ => {
                 self.err_at("mutability", "invalid assignment target");
                 None
@@ -3355,6 +3381,9 @@ impl Analyzer {
             // helper; the ok payload is a Float and the err payload a String.
             (RType::Str, "to_float") if args.is_empty() => {
                 Some(RType::Result(Box::new(RType::Float), Box::new(RType::Str)))
+            }
+            (RType::Str, "to_int") if args.is_empty() => {
+                Some(RType::Result(Box::new(RType::Int), Box::new(RType::Str)))
             }
             // L3b: floor/sqrt cannot be expressed in Aegis (no pow/round base
             // op), so they are compiler builtins — everything else in the math

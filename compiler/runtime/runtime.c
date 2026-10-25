@@ -1410,6 +1410,31 @@ int64_t aegis_str_to_float(const char *s, double *out) {
     return 1;
 }
 
+/* String.to_int parser. Full-consumption integer parse (optional leading
+ * sign, then digits only). Returns 1 on success (int written to *out) and
+ * 0 on failure. Rejects empty input, non-digit characters, and overflow. */
+int64_t aegis_str_to_int(const char *s, int64_t *out) {
+    if (!s || !out) return 0;
+    const char *p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p == '\0') return 0;
+    int neg = 0;
+    if (*p == '+' || *p == '-') { neg = (*p == '-'); p++; }
+    if (*p < '0' || *p > '9') return 0;
+    errno = 0;
+    char *end = NULL;
+    unsigned long long v = strtoull(p, &end, 10);
+    if (end == p) return 0;
+    while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r') end++;
+    if (*end != '\0') return 0;
+    if (errno == ERANGE) return 0;
+    /* overflow check for signed range */
+    if (!neg && v > ((1ULL << 63) - 1)) return 0;
+    if (neg && v > (1ULL << 63)) return 0;
+    *out = neg ? -(int64_t)v : (int64_t)v;
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 /* M3 file IO + stdin. Strings are malloc'd C strings like the rest of */
 /* the runtime; each helper reports success/failure via its return.    */
