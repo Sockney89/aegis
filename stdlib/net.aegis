@@ -1,7 +1,6 @@
-// M5 net: minimal blocking TCP over the runtime's WinSock/POSIX helpers.
+// M5 net: blocking TCP/UDP over the runtime's WinSock/POSIX helpers.
 // Handles are opaque (I2): created by the externs, never dereferenced here.
-// Every constructor returns Handle[T] directly; `null` is the failure value,
-// which keeps the Option wrapper out of the FFI surface.
+// Every constructor returns Handle[T] directly; `null` is the failure value.
 
 extern "C" fn aegis_tcp_init() -> Int
 extern "C" fn aegis_tcp_listen(host: Str, port: Int) -> Handle[TcpListener]
@@ -13,8 +12,28 @@ extern "C" fn aegis_tcp_send(conn: Handle[TcpConn], data: Str) -> Int
 extern "C" fn aegis_tcp_close_conn(conn: Handle[TcpConn])
 extern "C" fn aegis_tcp_close_listener(listener: Handle[TcpListener])
 
-// Namespace struct: Aegis has no free functions, so TCP hangs off one
-// instance (`let net = Net {}`).
+// Socket options, readiness, addressing, shutdown (Phase A).
+extern "C" fn aegis_tcp_set_nonblocking(conn: Handle[TcpConn], mode: Int) -> Int
+extern "C" fn aegis_tcp_listener_set_nonblocking(listener: Handle[TcpListener], mode: Int) -> Int
+extern "C" fn aegis_tcp_set_timeout(conn: Handle[TcpConn], recv_ms: Int, send_ms: Int) -> Int
+extern "C" fn aegis_tcp_listener_set_timeout(listener: Handle[TcpListener], recv_ms: Int, send_ms: Int) -> Int
+extern "C" fn aegis_tcp_poll(conn: Handle[TcpConn], events: Int, timeout_ms: Int) -> Int
+extern "C" fn aegis_tcp_listener_poll(listener: Handle[TcpListener], events: Int, timeout_ms: Int) -> Int
+extern "C" fn aegis_tcp_peer_name(conn: Handle[TcpConn], out host: Str, out port: Int) -> Int
+extern "C" fn aegis_tcp_shutdown(conn: Handle[TcpConn], how: Int) -> Int
+
+// UDP (Phase B).
+extern "C" fn aegis_udp_socket() -> Handle[UdpSocket]
+extern "C" fn aegis_udp_bind(sock: Handle[UdpSocket], host: Str, port: Int) -> Int
+extern "C" fn aegis_udp_sendto(sock: Handle[UdpSocket], data: Str, host: Str, port: Int) -> Int
+extern "C" fn aegis_udp_recvfrom(sock: Handle[UdpSocket], max: Int, out host: Str, out port: Int) -> Str
+extern "C" fn aegis_udp_set_nonblocking(sock: Handle[UdpSocket], mode: Int) -> Int
+extern "C" fn aegis_udp_set_timeout(sock: Handle[UdpSocket], recv_ms: Int, send_ms: Int) -> Int
+extern "C" fn aegis_udp_poll(sock: Handle[UdpSocket], events: Int, timeout_ms: Int) -> Int
+extern "C" fn aegis_udp_close(sock: Handle[UdpSocket])
+
+struct UdpPacket { data: Str, host: Str, port: Int }
+
 struct Net {}
 
 impl Net {
@@ -22,7 +41,6 @@ impl Net {
         return aegis_tcp_init()
     }
 
-    // port 0 = ephemeral; read the real port back with .port().
     fn listen(self, host: Str, port: Int) -> Handle[TcpListener] {
         return aegis_tcp_listen(host, port)
     }
@@ -39,12 +57,10 @@ impl Net {
         return aegis_tcp_accept(listener)
     }
 
-    // "" means EOF or error - the caller's read loop stops either way.
     fn recv(self, conn: Handle[TcpConn], max: Int) -> Str {
         return aegis_tcp_recv(conn, max)
     }
 
-    // bytes written; a short count (or -1) means the peer went away.
     fn send(self, conn: Handle[TcpConn], data: Str) -> Int {
         return aegis_tcp_send(conn, data)
     }
@@ -55,5 +71,90 @@ impl Net {
 
     fn close_listener(self, listener: Handle[TcpListener]) {
         aegis_tcp_close_listener(listener)
+    }
+
+    // --- socket options / readiness / addressing ---
+    fn set_nonblocking(self, conn: Handle[TcpConn], mode: Bool) -> Int {
+        let mut m = 0
+        if mode { m = 1 }
+        return aegis_tcp_set_nonblocking(conn, m)
+    }
+
+    fn listener_set_nonblocking(self, listener: Handle[TcpListener], mode: Bool) -> Int {
+        let mut m = 0
+        if mode { m = 1 }
+        return aegis_tcp_listener_set_nonblocking(listener, m)
+    }
+
+    fn set_timeout(self, conn: Handle[TcpConn], recv_ms: Int, send_ms: Int) -> Int {
+        return aegis_tcp_set_timeout(conn, recv_ms, send_ms)
+    }
+
+    fn listener_set_timeout(self, listener: Handle[TcpListener], recv_ms: Int, send_ms: Int) -> Int {
+        return aegis_tcp_listener_set_timeout(listener, recv_ms, send_ms)
+    }
+
+    fn poll(self, conn: Handle[TcpConn], events: Int, timeout_ms: Int) -> Int {
+        return aegis_tcp_poll(conn, events, timeout_ms)
+    }
+
+    fn listener_poll(self, listener: Handle[TcpListener], events: Int, timeout_ms: Int) -> Int {
+        return aegis_tcp_listener_poll(listener, events, timeout_ms)
+    }
+
+    fn peer_host(self, conn: Handle[TcpConn]) -> Str {
+        let rc = aegis_tcp_peer_name(conn, out h, out p)
+        if rc != 0 {
+            return ""
+        }
+        return h
+    }
+
+    fn peer_port(self, conn: Handle[TcpConn]) -> Int {
+        let rc = aegis_tcp_peer_name(conn, out h, out p)
+        if rc != 0 {
+            return -1
+        }
+        return p
+    }
+
+    fn shutdown(self, conn: Handle[TcpConn], how: Int) -> Int {
+        return aegis_tcp_shutdown(conn, how)
+    }
+
+    // --- UDP ---
+    fn udp_socket(self) -> Handle[UdpSocket] {
+        return aegis_udp_socket()
+    }
+
+    fn udp_bind(self, sock: Handle[UdpSocket], host: Str, port: Int) -> Int {
+        return aegis_udp_bind(sock, host, port)
+    }
+
+    fn udp_sendto(self, sock: Handle[UdpSocket], data: Str, host: Str, port: Int) -> Int {
+        return aegis_udp_sendto(sock, data, host, port)
+    }
+
+    fn udp_recvfrom(self, sock: Handle[UdpSocket], max: Int) -> UdpPacket {
+        let data = aegis_udp_recvfrom(sock, max, out h, out p)
+        return UdpPacket { data: data, host: h, port: p }
+    }
+
+    fn udp_set_nonblocking(self, sock: Handle[UdpSocket], mode: Bool) -> Int {
+        let mut m = 0
+        if mode { m = 1 }
+        return aegis_udp_set_nonblocking(sock, m)
+    }
+
+    fn udp_set_timeout(self, sock: Handle[UdpSocket], recv_ms: Int, send_ms: Int) -> Int {
+        return aegis_udp_set_timeout(sock, recv_ms, send_ms)
+    }
+
+    fn udp_poll(self, sock: Handle[UdpSocket], events: Int, timeout_ms: Int) -> Int {
+        return aegis_udp_poll(sock, events, timeout_ms)
+    }
+
+    fn udp_close(self, sock: Handle[UdpSocket]) {
+        aegis_udp_close(sock)
     }
 }

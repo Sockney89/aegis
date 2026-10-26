@@ -1709,6 +1709,7 @@ typedef struct {
     char *buf;
     size_t cap;
     int is_listener;
+    int is_udp;
 } aegis_sock;
 
 static int g_wsa_init = 0;
@@ -1740,6 +1741,7 @@ typedef struct {
     char *buf;
     size_t cap;
     int is_listener;
+    int is_udp;
 } aegis_sock;
 
 static void aegis_sock_close(aegis_sock *k) {
@@ -1942,6 +1944,392 @@ void aegis_tcp_close_listener(void *listener) {
     if (k == NULL || !k->is_listener) return;
     aegis_sock_close(k);
 }
+
+/* Socket options, readiness and addressing (Phase A). */
+int64_t aegis_tcp_set_nonblocking(void *sock, int64_t mode) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL) return -1;
+#ifdef _WIN32
+    u_long m = mode ? 1UL : 0UL;
+    if (ioctlsocket(k->s, FIONBIO, &m) != 0) return -1;
+#else
+    int flags = fcntl(k->fd, F_GETFL, 0);
+    if (flags < 0) return -1;
+    if (mode) flags |= O_NONBLOCK; else flags &= ~O_NONBLOCK;
+    if (fcntl(k->fd, F_SETFL, flags) != 0) return -1;
+#endif
+    return 0;
+}
+
+int64_t aegis_tcp_set_timeout(void *sock, int64_t recv_ms, int64_t send_ms) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL) return -1;
+#ifdef _WIN32
+    DWORD r = (DWORD)(recv_ms < 0 ? 0 : recv_ms);
+    DWORD s = (DWORD)(send_ms < 0 ? 0 : send_ms);
+    if (setsockopt(k->s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&r, sizeof(r)) != 0) return -1;
+    if (setsockopt(k->s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&s, sizeof(s)) != 0) return -1;
+#else
+    struct timeval rtv, stv;
+    rtv.tv_sec = recv_ms / 1000; rtv.tv_usec = (recv_ms % 1000) * 1000;
+    stv.tv_sec = send_ms / 1000; stv.tv_usec = (send_ms % 1000) * 1000;
+    if (setsockopt(k->fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv)) != 0) return -1;
+    if (setsockopt(k->fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv)) != 0) return -1;
+#endif
+    return 0;
+}
+
+int64_t aegis_tcp_poll(void *sock, int64_t events, int64_t timeout_ms) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL) return -1;
+#ifdef _WIN32
+    fd_set rfds, wfds, efds;
+    FD_ZERO(&rfds); FD_ZERO(&wfds); FD_ZERO(&efds);
+    if (events & 1) FD_SET(k->s, &rfds);
+    if (events & 2) FD_SET(k->s, &wfds);
+    FD_SET(k->s, &efds);
+    struct timeval tv, *ptv = NULL;
+    if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; ptv = &tv; }
+    int n = select(0, &rfds, &wfds, &efds, ptv);
+    if (n < 0) return -1;
+    int64_t ready = 0;
+    if (FD_ISSET(k->s, &rfds)) ready |= 1;
+    if (FD_ISSET(k->s, &wfds)) ready |= 2;
+    if (FD_ISSET(k->s, &efds)) ready |= 4;
+    return ready;
+#else
+    struct pollfd pfd;
+    pfd.fd = k->fd;
+    pfd.events = 0;
+    if (events & 1) pfd.events |= POLLIN;
+    if (events & 2) pfd.events |= POLLOUT;
+    pfd.revents = 0;
+    int n = poll(&pfd, 1, (int)(timeout_ms < 0 ? -1 : timeout_ms));
+    if (n < 0) return -1;
+    int64_t ready = 0;
+    if (pfd.revents & POLLIN) ready |= 1;
+    if (pfd.revents & POLLOUT) ready |= 2;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ready |= 4;
+    return ready;
+#endif
+}
+
+int64_t aegis_tcp_peer_name(void *sock, char **out_host, int64_t *out_port) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL) return -1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+#ifdef _WIN32
+    int alen = (int)sizeof(addr);
+    if (getpeername(k->s, (struct sockaddr *)&addr, &alen) != 0) return -1;
+#else
+    socklen_t alen = (socklen_t)sizeof(addr);
+    if (getpeername(k->fd, (struct sockaddr *)&addr, &alen) != 0) return -1;
+#endif
+    char buf[64];
+    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == NULL) return -1;
+    if (out_host) *out_host = str_copy_n(buf, strlen(buf));
+    if (out_port) *out_port = (int64_t)ntohs(addr.sin_port);
+    return 0;
+}
+
+int64_t aegis_tcp_shutdown(void *sock, int64_t how) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL) return -1;
+    int h = (how == 0) ? 0 : (how == 1 ? 1 : 2);
+#ifdef _WIN32
+    int wh = (h == 0) ? SD_RECEIVE : (h == 1 ? SD_SEND : SD_BOTH);
+    return shutdown(k->s, wh) == 0 ? 0 : -1;
+#else
+    int wh = (h == 0) ? SHUT_RD : (h == 1 ? SHUT_WR : SHUT_RDWR);
+    return shutdown(k->fd, wh) == 0 ? 0 : -1;
+#endif
+}
+
+/* Thin listener-typed wrappers so Aegis's Handle[TcpListener] can call the
+ * same socket helpers without an unsafe cast. */
+int64_t aegis_tcp_listener_set_nonblocking(void *sock, int64_t mode) { return aegis_tcp_set_nonblocking(sock, mode); }
+int64_t aegis_tcp_listener_set_timeout(void *sock, int64_t recv_ms, int64_t send_ms) { return aegis_tcp_set_timeout(sock, recv_ms, send_ms); }
+int64_t aegis_tcp_listener_poll(void *sock, int64_t events, int64_t timeout_ms) { return aegis_tcp_poll(sock, events, timeout_ms); }
+
+/* UDP (Phase B). */
+void *aegis_udp_socket(void) {
+#ifdef _WIN32
+    if (aegis_tcp_ensure_wsa() != 0) return NULL;
+#endif
+    aegis_sock *k = aegis_sock_new(0);
+    if (k == NULL) return NULL;
+#ifdef _WIN32
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
+    k->s = s;
+#else
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) { aegis_sock_close(k); return NULL; }
+    k->fd = fd;
+#endif
+    k->is_udp = 1;
+    return k;
+}
+
+int64_t aegis_udp_bind(void *sock, const char *host, int64_t port) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL || !k->is_udp) return -1;
+    struct sockaddr_in addr;
+    if (aegis_tcp_resolve(host, port, &addr) != 0) return -1;
+#ifdef _WIN32
+    if (bind(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) return -1;
+#else
+    if (bind(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) return -1;
+#endif
+    return 0;
+}
+
+int64_t aegis_udp_sendto(void *sock, const char *data, const char *host, int64_t port) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL || !k->is_udp || data == NULL) return -1;
+    struct sockaddr_in addr;
+    if (aegis_tcp_resolve(host, port, &addr) != 0) return -1;
+    int64_t len = (int64_t)strlen(data);
+    if (len == 0) return 0;
+#ifdef _WIN32
+    int n = sendto(k->s, data, (int)len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    return n == SOCKET_ERROR ? -1 : (int64_t)n;
+#else
+    ssize_t n = sendto(k->fd, data, (size_t)len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    return n < 0 ? -1 : (int64_t)n;
+#endif
+}
+
+int64_t aegis_udp_set_nonblocking(void *sock, int64_t mode) { return aegis_tcp_set_nonblocking(sock, mode); }
+int64_t aegis_udp_set_timeout(void *sock, int64_t recv_ms, int64_t send_ms) { return aegis_tcp_set_timeout(sock, recv_ms, send_ms); }
+int64_t aegis_udp_poll(void *sock, int64_t events, int64_t timeout_ms) { return aegis_tcp_poll(sock, events, timeout_ms); }
+void aegis_udp_close(void *sock) { aegis_sock *k = (aegis_sock *)sock; if (k == NULL || !k->is_udp) return; aegis_sock_close(k); }
+
+char *aegis_udp_recvfrom(void *sock, int64_t max, char **out_host, int64_t *out_port) {
+    aegis_sock *k = (aegis_sock *)sock;
+    if (k == NULL || !k->is_udp || max <= 0) return str_copy_n("", 0);
+    if (k->cap < (size_t)max + 1) {
+        char *nb = (char *)realloc(k->buf, (size_t)max + 1);
+        if (nb == NULL) return str_copy_n("", 0);
+        k->buf = nb; k->cap = (size_t)max + 1;
+    }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    socklen_t alen = sizeof(addr);
+#ifdef _WIN32
+    int n = recvfrom(k->s, k->buf, (int)max, 0, (struct sockaddr *)&addr, (int *)&alen);
+#else
+    ssize_t n = recvfrom(k->fd, k->buf, (size_t)max, 0, (struct sockaddr *)&addr, &alen);
+#endif
+    if (n <= 0) return str_copy_n("", 0);
+    char buf[64];
+    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == NULL) buf[0] = '\0';
+    if (out_host) *out_host = str_copy_n(buf, strlen(buf));
+    if (out_port) *out_port = (int64_t)ntohs(addr.sin_port);
+    return str_copy_n(k->buf, (size_t)n);
+}
+
+/* ------------------------------------------------------------------ */
+/* WebSocket helpers (Phase D). SHA-1 + base64 for the handshake, plus */
+/* minimal (unmasked server / masked client) frame read/write.          */
+/* ------------------------------------------------------------------ */
+typedef struct { uint32_t state[5]; uint64_t count; unsigned char buffer[64]; } aegis_sha1_ctx;
+
+static void aegis_sha1_init(aegis_sha1_ctx *c) {
+    c->state[0]=0x67452301; c->state[1]=0xEFCDAB89; c->state[2]=0x98BADCFE;
+    c->state[3]=0x10325476; c->state[4]=0xC3D2E1F0; c->count=0;
+}
+
+static void aegis_sha1_transform(aegis_sha1_ctx *c, const unsigned char *data) {
+    uint32_t a,b,cc,d,e,w[80],t;
+    int i;
+    for (i=0;i<16;i++) w[i]=(uint32_t)data[i*4]<<24 | (uint32_t)data[i*4+1]<<16 | (uint32_t)data[i*4+2]<<8 | (uint32_t)data[i*4+3];
+    for (i=16;i<80;i++){ t=w[i-3]^w[i-8]^w[i-14]^w[i-16]; w[i]=(t<<1)|(t>>31); }
+    a=c->state[0]; b=c->state[1]; cc=c->state[2]; d=c->state[3]; e=c->state[4];
+    for (i=0;i<80;i++){
+        if (i<20) t=((b&cc)|((~b)&d))+0x5A827999;
+        else if (i<40) t=(b^cc^d)+0x6ED9EBA1;
+        else if (i<60) t=((b&cc)|(b&d)|(cc&d))+0x8F1BBCDC;
+        else t=(b^cc^d)+0xCA62C1D6;
+        t+=((a<<5)|(a>>27))+e+w[i];
+        e=d; d=cc; cc=(b<<30)|(b>>2); b=a; a=t;
+    }
+    c->state[0]+=a; c->state[1]+=b; c->state[2]+=cc; c->state[3]+=d; c->state[4]+=e;
+}
+
+static void aegis_sha1_update(aegis_sha1_ctx *c, const unsigned char *data, size_t len) {
+    size_t i;
+    for (i=0;i<len;i++){
+        c->buffer[c->count % 64] = data[i];
+        c->count++;
+        if (c->count % 64 == 0) aegis_sha1_transform(c, c->buffer);
+    }
+}
+
+static void aegis_sha1_final(aegis_sha1_ctx *c, unsigned char digest[20]) {
+    uint64_t bits = c->count * 8;
+    size_t idx = c->count % 64;
+    c->buffer[idx++] = 0x80;
+    if (idx > 56) {
+        while (idx < 64) c->buffer[idx++] = 0;
+        aegis_sha1_transform(c, c->buffer);
+        idx = 0;
+    }
+    while (idx < 56) c->buffer[idx++] = 0;
+    for (int i=7;i>=0;i--) c->buffer[idx++] = (unsigned char)((bits >> (i*8)) & 0xFF);
+    aegis_sha1_transform(c, c->buffer);
+    for (int i=0;i<5;i++){
+        digest[i*4]=(unsigned char)((c->state[i]>>24)&0xFF);
+        digest[i*4+1]=(unsigned char)((c->state[i]>>16)&0xFF);
+        digest[i*4+2]=(unsigned char)((c->state[i]>>8)&0xFF);
+        digest[i*4+3]=(unsigned char)(c->state[i]&0xFF);
+    }
+}
+
+static const char *aegis_b64enc(const unsigned char *in, size_t len) {
+    static const char t[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t outlen = ((len+2)/3)*4;
+    char *out = (char *)malloc(outlen+1);
+    if (!out) return "";
+    size_t i,j=0;
+    for (i=0;i<len;i+=3){
+        uint32_t v = (uint32_t)in[i]<<16;
+        if (i+1<len) v |= (uint32_t)in[i+1]<<8;
+        if (i+2<len) v |= (uint32_t)in[i+2];
+        out[j++]=t[(v>>18)&63];
+        out[j++]=t[(v>>12)&63];
+        out[j++]= (i+1<len) ? t[(v>>6)&63] : '=';
+        out[j++]= (i+2<len) ? t[v&63] : '=';
+    }
+    out[outlen]='\0';
+    return out;
+}
+
+char *aegis_ws_accept_key(const char *key) {
+    if (key == NULL) key = "";
+    const char *guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    aegis_sha1_ctx c;
+    aegis_sha1_init(&c);
+    aegis_sha1_update(&c, (const unsigned char *)key, strlen(key));
+    aegis_sha1_update(&c, (const unsigned char *)guid, strlen(guid));
+    unsigned char digest[20];
+    aegis_sha1_final(&c, digest);
+    return (char *)aegis_b64enc(digest, 20);
+}
+
+int64_t aegis_ws_send_text(void *conn, const char *text) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || text == NULL) return -1;
+    size_t len = strlen(text);
+    /* build frame in a buffer */
+    size_t cap = len + 16;
+    unsigned char *buf = (unsigned char *)malloc(cap);
+    if (!buf) return -1;
+    size_t pos = 0;
+    buf[pos++] = 0x81; /* FIN + text */
+    if (len < 126) {
+        buf[pos++] = (unsigned char)len;
+    } else if (len < 65536) {
+        buf[pos++] = 126;
+        buf[pos++] = (unsigned char)((len>>8)&0xFF);
+        buf[pos++] = (unsigned char)(len&0xFF);
+    } else {
+        free(buf); return -1;
+    }
+    memcpy(buf+pos, text, len);
+    pos += len;
+    /* send all */
+    int64_t sent = 0;
+    while (sent < (int64_t)pos) {
+#ifdef _WIN32
+        int n = send(k->s, (const char *)buf + sent, (int)(pos - sent), 0);
+        if (n == SOCKET_ERROR || n == 0) { free(buf); return sent > 0 ? sent : -1; }
+#else
+#ifdef MSG_NOSIGNAL
+        ssize_t n = send(k->fd, buf + sent, pos - sent, MSG_NOSIGNAL);
+#else
+        ssize_t n = send(k->fd, buf + sent, pos - sent, 0);
+#endif
+        if (n <= 0) { free(buf); return sent > 0 ? sent : -1; }
+#endif
+        sent += n;
+    }
+    free(buf);
+    return sent;
+}
+
+/* Read one (possibly fragmented? no) text frame and return its payload. */
+char *aegis_ws_recv_text(void *conn, int64_t max) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || max <= 0) return str_copy_n("", 0);
+    unsigned char hdr[2];
+    /* read 2-byte header */
+    int got = 0;
+    while (got < 2) {
+#ifdef _WIN32
+        int n = recv(k->s, (char *)hdr + got, 2 - got, 0);
+#else
+        ssize_t n = recv(k->fd, hdr + got, 2 - got, 0);
+#endif
+        if (n <= 0) return str_copy_n("", 0);
+        got += (int)n;
+    }
+    int opcode = hdr[0] & 0x0F;
+    int masked = (hdr[1] & 0x80) != 0;
+    uint64_t plen = hdr[1] & 0x7F;
+    if (plen == 126) {
+        unsigned char ext[2];
+        got = 0;
+        while (got < 2) {
+#ifdef _WIN32
+            int n = recv(k->s, (char *)ext + got, 2 - got, 0);
+#else
+            ssize_t n = recv(k->fd, ext + got, 2 - got, 0);
+#endif
+            if (n <= 0) return str_copy_n("", 0);
+            got += (int)n;
+        }
+        plen = ((uint64_t)ext[0] << 8) | ext[1];
+    } else if (plen == 127) {
+        /* not supported for v1 */
+        return str_copy_n("", 0);
+    }
+    unsigned char mask[4];
+    if (masked) {
+        got = 0;
+        while (got < 4) {
+#ifdef _WIN32
+            int n = recv(k->s, (char *)mask + got, 4 - got, 0);
+#else
+            ssize_t n = recv(k->fd, mask + got, 4 - got, 0);
+#endif
+            if (n <= 0) return str_copy_n("", 0);
+            got += (int)n;
+        }
+    }
+    if (plen > (uint64_t)max) plen = (uint64_t)max;
+    char *payload = (char *)malloc((size_t)plen + 1);
+    if (!payload) return str_copy_n("", 0);
+    size_t total = 0;
+    while (total < plen) {
+#ifdef _WIN32
+        int n = recv(k->s, payload + total, (int)(plen - total), 0);
+#else
+        ssize_t n = recv(k->fd, payload + total, plen - total, 0);
+#endif
+        if (n <= 0) { free(payload); return str_copy_n("", 0); }
+        total += (size_t)n;
+    }
+    if (masked) {
+        for (size_t i=0;i<plen;i++) payload[i] ^= mask[i % 4];
+    }
+    payload[plen] = '\0';
+    /* handle close */
+    if (opcode == 8) { free(payload); return str_copy_n("", 0); }
+    return str_copy_n(payload, (size_t)plen);
+}
+
 /* ------------------------------------------------------------------ */
 /* OS layer: environment, working directory, filesystem mutations,     */
 /* process control. Cross-platform (Win32 / POSIX).                    */

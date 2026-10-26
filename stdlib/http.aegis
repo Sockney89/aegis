@@ -17,7 +17,11 @@
 // Only compiler builtins are used here (split/slice/join/length), so this
 // module compiles without splicing mathstr.aegis in front of it.
 
-struct Request { method: Str, path: Str, headers: Map[Str, Str], body: Str }
+extern "C" fn aegis_ws_accept_key(key: Str) -> Str
+extern "C" fn aegis_ws_send_text(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
+
+struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
 
 struct Http {}
@@ -139,6 +143,16 @@ impl Http {
         return 0
     }
 
+    fn substring(self, s: Str, start: Int, end: Int) -> Str {
+        let mut parts: List[Str] = []
+        let mut i = start
+        while i < end && i < s.length() {
+            parts.append(s[i])
+            i = i + 1
+        }
+        return parts.join("")
+    }
+
     fn take(self, s: Str, n: Int) -> Str {
         let mut parts: List[Str] = []
         loop i in 0..n {
@@ -193,7 +207,7 @@ impl Http {
     // struct inside Option[...] across a return, so the empty sentinel is the
     // error channel rather than `none`.
     fn parse_request(self, raw: Str) -> Request {
-        let bad = Request { method: "", path: "", headers: {}, body: "" }
+        let bad = Request { method: "", path: "", params: {}, headers: {}, body: "", query: {} }
         let parts = raw.split("\r\n\r\n")
         if parts.length() < 2 {
             return bad
@@ -211,7 +225,80 @@ impl Http {
         let headers = self.parse_headers(rest)
         let tail = parts.slice(1, parts.length())
         let body = tail.join("\r\n\r\n")
-        return Request { method: fields[0], path: fields[1], headers: headers, body: body }
+        let params: Map[Str, Str] = {}
+        let query = self.parse_query(fields[1])
+        let path = self.strip_query(fields[1])
+        return Request { method: fields[0], path: path, params: params, headers: headers, body: body, query: query }
+    }
+
+    fn strip_query(self, raw_path: Str) -> Str {
+        let parts = raw_path.split("?")
+        return parts[0]
+    }
+
+    fn parse_query(self, raw_path: Str) -> Map[Str, Str] {
+        let mut m: Map[Str, Str] = {}
+        let parts = raw_path.split("?")
+        if parts.length() < 2 {
+            return m
+        }
+        let qs = parts[1]
+        let pairs = qs.split("&")
+        let mut i = 0
+        while i < pairs.length() {
+            let kv = pairs[i].split("=")
+            if kv.length() >= 1 {
+                let key = kv[0]
+                let mut val = ""
+                if kv.length() >= 2 {
+                    let vparts = kv.slice(1, kv.length())
+                    val = vparts.join("=")
+                }
+                m.insert(key, val)
+            }
+            i = i + 1
+        }
+        return m
+    }
+
+    fn parse_cookies(self, req: Request) -> Map[Str, Str] {
+        let mut m: Map[Str, Str] = {}
+        if !req.headers.contains("Cookie") {
+            return m
+        }
+        let raw = req.headers["Cookie"]
+        let parts = raw.split(";")
+        let mut i = 0
+        while i < parts.length() {
+            let kv = parts[i].trim().split("=")
+            if kv.length() >= 2 {
+                let vparts2 = kv.slice(1, kv.length())
+                m.insert(kv[0].trim(), vparts2.join("=").trim())
+            }
+            i = i + 1
+        }
+        return m
+    }
+
+    fn parse_form(self, body: Str) -> Map[Str, Str] {
+        // application/x-www-form-urlencoded
+        let mut m: Map[Str, Str] = {}
+        let pairs = body.split("&")
+        let mut i = 0
+        while i < pairs.length() {
+            let kv = pairs[i].split("=")
+            if kv.length() >= 1 && kv[0] != "" {
+                let key = kv[0]
+                let mut val = ""
+                if kv.length() >= 2 {
+                    let vparts = kv.slice(1, kv.length())
+                    val = vparts.join("=")
+                }
+                m.insert(key, val)
+            }
+            i = i + 1
+        }
+        return m
     }
 
     fn is_valid(self, req: Request) -> Bool {
@@ -219,6 +306,9 @@ impl Http {
     }
 
     fn status_phrase(self, status: Int) -> Str {
+        if status == 101 {
+            return "Switching Protocols"
+        }
         if status == 200 {
             return "OK"
         }
@@ -232,21 +322,213 @@ impl Http {
     }
 
     fn response_text(self, r: Response) -> Str {
+        return self.response_text_ex(r, false)
+    }
+
+    fn response_text_ex(self, r: Response, keep_alive: Bool) -> Str {
         let phrase = self.status_phrase(r.status)
         let n = r.body.length()
         let mut head = "HTTP/1.1 {r.status} {phrase}\r\n"
         let mut has_ct = false
+        let mut has_conn = false
         loop (k, v) in r.headers {
             if self.ci_eq(k, "content-type") {
                 has_ct = true
+            }
+            if self.ci_eq(k, "connection") {
+                has_conn = true
             }
             head = head + k + ": " + v + "\r\n"
         }
         if !has_ct {
             head = head + "Content-Type: text/plain; charset=utf-8\r\n"
         }
-        head = head + "Content-Length: {n}\r\nConnection: close\r\n\r\n{r.body}"
+        if !has_conn {
+            if keep_alive {
+                head = head + "Connection: keep-alive\r\n"
+            } else {
+                head = head + "Connection: close\r\n"
+            }
+        }
+        head = head + "Content-Length: {n}\r\n\r\n{r.body}"
         return head
+    }
+
+    fn parse_status_code(self, line: Str) -> Int {
+        let parts = line.split(" ")
+        if parts.length() < 2 {
+            return 0
+        }
+        return self.parse_uint(parts[1])
+    }
+
+    fn parse_response(self, raw: Str) -> Response {
+        let bad = Response { status: 0, headers: {}, body: "" }
+        let parts = raw.split("\\r\\n\\r\\n")
+        if parts.length() < 1 {
+            return bad
+        }
+        let head = parts[0]
+        let mut body = ""
+        if parts.length() >= 2 {
+            let body_parts = parts.slice(1, parts.length())
+            body = body_parts.join("\\r\\n\\r\\n")
+        }
+        let lines = head.split("\\r\\n")
+        if lines.length() == 0 {
+            return bad
+        }
+        let status = self.parse_status_code(lines[0])
+        let rest = lines.slice(1, lines.length())
+        let headers = self.parse_headers(rest)
+        return Response { status: status, headers: headers, body: body }
+    }
+
+    fn client_request(self, method: Str, host: Str, port: Int, path: Str, body: Str) -> Response {
+        let net = Net {}
+        if net.init() != 0 {
+            return Response { status: 0, headers: {}, body: "net init failed" }
+        }
+        let conn = net.connect(host, port)
+        if conn == null {
+            return Response { status: 0, headers: {}, body: "connect failed" }
+        }
+        let n = body.length()
+        let req_text = method + " " + path + " HTTP/1.1\\r\\nHost: " + host + "\\r\\nConnection: close\\r\\nContent-Length: " + str(n) + "\\r\\n\\r\\n" + body
+        net.send(conn, req_text)
+        let raw = self.read_request(net, conn)
+        net.close_conn(conn)
+        if raw == "" {
+            return Response { status: 0, headers: {}, body: "empty response" }
+        }
+        return self.parse_response(raw)
+    }
+
+    fn client_get(self, host: Str, port: Int, path: Str) -> Response {
+        return self.client_request("GET", host, port, path, "")
+    }
+
+    fn client_post(self, host: Str, port: Int, path: Str, body: Str) -> Response {
+        return self.client_request("POST", host, port, path, body)
+    }
+
+    // Simple path-parameter matching: "/users/{id}" matches "/users/42"
+    // and fills params["id"] = "42".
+    fn match_path(self, pattern: Str, actual: Str) -> Map[Str, Str] {
+        let mut params: Map[Str, Str] = {}
+        let pparts = pattern.split("/")
+        let apart = actual.split("/")
+        if pparts.length() != apart.length() {
+            return params
+        }
+        let mut matched = true
+        let mut i = 0
+        while i < pparts.length() {
+            let pp = pparts[i]
+            let aa = apart[i]
+            if pp.length() > 2 && pp[0] == "\{" && pp[pp.length() - 1] == "\}" {
+                let name = self.substring(pp, 1, pp.length() - 1)
+                params.insert(name, aa)
+            } else if pp != aa {
+                matched = false
+            }
+            i = i + 1
+        }
+        if !matched {
+            let mut empty: Map[Str, Str] = {}
+            return empty
+        }
+        return params
+    }
+
+    fn query_get(self, req: Request, key: Str) -> Str {
+        if req.query.contains(key) {
+            return req.query[key]
+        }
+        return ""
+    }
+
+    fn cookie_get(self, req: Request, name: Str) -> Str {
+        let cookies = self.parse_cookies(req)
+        if cookies.contains(name) {
+            return cookies[name]
+        }
+        return ""
+    }
+
+    fn form_get(self, req: Request, name: Str) -> Str {
+        let form = self.parse_form(req.body)
+        if form.contains(name) {
+            return form[name]
+        }
+        return ""
+    }
+
+    fn static_file(self, path: Str) -> Response {
+        match read_file(path) {
+            ok(text) => { return self.respond_ok(text) }
+            err(e) => { return self.respond_404() }
+        }
+    }
+
+    fn sse_event(self, event: Str, data: Str) -> Str {
+        let mut out = ""
+        if event != "" {
+            out = out + "event: " + event + "\\r\\n"
+        }
+        out = out + "data: " + data + "\\r\\n\\r\\n"
+        return out
+    }
+
+    fn path_matches(self, pattern: Str, actual: Str) -> Bool {
+        let pparts = pattern.split("/")
+        let apart = actual.split("/")
+        if pparts.length() != apart.length() {
+            return false
+        }
+        let mut i = 0
+        while i < pparts.length() {
+            let pp = pparts[i]
+            if !(pp.length() > 2 && pp[0] == "\{" && pp[pp.length() - 1] == "\}") {
+                if pp != apart[i] {
+                    return false
+                }
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+
+    fn ws_is_upgrade(self, req: Request) -> Bool {
+        if req.headers.contains("Upgrade") {
+            return self.ci_eq(req.headers["Upgrade"].trim(), "websocket")
+        }
+        return false
+    }
+
+    fn ws_accept(self, req: Request) -> Str {
+        if req.headers.contains("Sec-WebSocket-Key") {
+            return aegis_ws_accept_key(req.headers["Sec-WebSocket-Key"].trim())
+        }
+        return ""
+    }
+
+    fn ws_upgrade_response(self, req: Request) -> Response {
+        let accept = self.ws_accept(req)
+        let mut r = Response { status: 101, headers: {}, body: "" }
+        r = self.with_header(r, "Upgrade", "websocket")
+        r = self.with_header(r, "Connection", "Upgrade")
+        r = self.with_header(r, "Sec-WebSocket-Accept", accept)
+        return r
+    }
+
+    fn ws_send(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_text(conn, text)
+    }
+
+    fn ws_recv(self, conn: Handle[TcpConn], max: Int) -> Str {
+        return aegis_ws_recv_text(conn, max)
     }
 
     // Answer exactly one connection on a listener the caller already bound,
@@ -259,19 +541,28 @@ impl Http {
             net.close_listener(l)
             return 3
         }
-        let raw = self.read_request(net, conn)
-        if raw == "" {
-            net.close_conn(conn)
-            net.close_listener(l)
-            return 4
-        }
         let mut sent = 0
-        let req = self.parse_request(raw)
-        if self.is_valid(req) {
+        loop {
+            let raw = self.read_request(net, conn)
+            if raw == "" {
+                break
+            }
+            let req = self.parse_request(raw)
+            if !self.is_valid(req) {
+                sent = net.send(conn, self.response_text(self.respond_400()))
+                break
+            }
             let resp = handler(req)
-            sent = net.send(conn, self.response_text(resp))
-        } else {
-            sent = net.send(conn, self.response_text(self.respond_400()))
+            let mut keep = false
+            if req.headers.contains("Connection") {
+                if self.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
+                    keep = true
+                }
+            }
+            sent = net.send(conn, self.response_text_ex(resp, keep))
+            if !keep {
+                break
+            }
         }
         net.close_conn(conn)
         net.close_listener(l)
@@ -297,21 +588,62 @@ impl Http {
             if conn == null {
                 break
             }
-            let raw = self.read_request(net, conn)
-            if raw == "" {
-                net.close_conn(conn)
-            } else {
-                let req = self.parse_request(raw)
-                if self.is_valid(req) {
-                    let resp = handler(req)
-                    net.send(conn, self.response_text(resp))
-                } else {
-                    net.send(conn, self.response_text(self.respond_400()))
+            loop {
+                let raw = self.read_request(net, conn)
+                if raw == "" {
+                    break
                 }
-                net.close_conn(conn)
+                let req = self.parse_request(raw)
+                if !self.is_valid(req) {
+                    net.send(conn, self.response_text(self.respond_400()))
+                    break
+                }
+                let resp = handler(req)
+                let mut keep = true
+                if req.headers.contains("Connection") {
+                    if self.ci_eq(req.headers["Connection"].trim(), "close") {
+                        keep = false
+                    }
+                }
+                net.send(conn, self.response_text_ex(resp, keep))
+                if !keep {
+                    break
+                }
             }
+            net.close_conn(conn)
         }
         net.close_listener(l)
         return 0
+    }
+}
+
+struct HttpRouter { mut methods: List[Str], mut paths: List[Str], mut handlers: List[fn(Request) -> Response] }
+
+impl HttpRouter {
+    fn new(self) -> HttpRouter {
+        return HttpRouter { methods: [], paths: [], handlers: [] }
+    }
+
+    fn add(mut self, method: Str, path: Str, handler: fn(Request) -> Response) {
+        self.methods.append(method)
+        self.paths.append(path)
+        self.handlers.append(handler)
+    }
+
+    fn handle(self, req: Request) -> Response {
+        let h = Http {}
+        let mut i = 0
+        while i < self.methods.length() {
+            if self.methods[i] == req.method && h.path_matches(self.paths[i], req.path) {
+                let params = h.match_path(self.paths[i], req.path)
+                let mut req2 = req
+                req2.params = params
+                let hs = self.handlers
+                let handler = hs[i]
+                return handler(req2)
+            }
+            i = i + 1
+        }
+        return h.respond_404()
     }
 }
