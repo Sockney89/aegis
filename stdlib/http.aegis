@@ -140,11 +140,11 @@ impl Http {
     }
 
     fn take(self, s: Str, n: Int) -> Str {
-        let mut out = ""
+        let mut parts: List[Str] = []
         loop i in 0..n {
-            out = out + s[i]
+            parts.append(s[i])
         }
-        return out
+        return parts.join("")
     }
 
     fn read_request(self, net: Net, conn: Handle[TcpConn]) -> Str {

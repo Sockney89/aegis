@@ -183,13 +183,13 @@ impl String {
 
     requires start >= 0 && end >= start && end <= self.length()
     fn substring(self, start: Int, end: Int) -> String {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut i = start
         while i < end {
-            out = out + self[i]
+            parts.append(self[i])
             i = i + 1
         }
-        return out
+        return parts.join("")
     }
 
     fn replace(self, from: String, to: String) -> String {
@@ -198,18 +198,18 @@ impl String {
             return self
         }
         let n = self.length()
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut i = 0
         while i < n {
             if i + m <= n && self.substring(i, i + m) == from {
-                out = out + to
+                parts.append(to)
                 i = i + m
             } else {
-                out = out + self[i]
+                parts.append(self[i])
                 i = i + 1
             }
         }
-        return out
+        return parts.join("")
     }
 
     fn is_digit(self) -> Bool {
@@ -234,22 +234,24 @@ impl String {
     }
 
     fn pad_left(self, width: Int, fill: String) -> String {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut need = width - self.length()
         while need > 0 {
-            out = out + fill
+            parts.append(fill)
             need = need - 1
         }
-        return out + self
+        parts.append(self)
+        return parts.join("")
     }
 
     fn pad_right(self, width: Int, fill: String) -> String {
-        let mut out = self
+        let mut parts: List[Str] = []
+        parts.append(self)
         let mut need = width - self.length()
         while need > 0 {
-            out = out + fill
+            parts.append(fill)
             need = need - 1
         }
-        return out
+        return parts.join("")
     }
 }

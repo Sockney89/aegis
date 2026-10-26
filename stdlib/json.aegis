@@ -39,13 +39,13 @@ impl Jbuf {
     }
 
     fn slice(self, a: Int, b: Int) -> String {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut k = a
         while k < b && k < self.src.length() {
-            out = out + self.src[k]
+            parts.append(self.src[k])
             k = k + 1
         }
-        return out
+        return parts.join("")
     }
 
     fn is_digit(self, c: String) -> Bool {
@@ -128,39 +128,39 @@ impl Jbuf {
 
     fn string_raw(mut self) -> Result[String, Str] {
         self.i = self.i + 1
-        let mut out = ""
+        let mut parts: List[Str] = []
         while self.i < self.src.length() {
             let c = self.peek()
             if c == "\"" {
                 self.i = self.i + 1
-                return ok(out)
+                return ok(parts.join(""))
             }
             if c == "\\" {
                 self.i = self.i + 1
                 let e = self.peek()
                 self.i = self.i + 1
                 if e == "\"" {
-                    out = out + "\""
+                    parts.append("\"")
                 } else if e == "\\" {
-                    out = out + "\\"
+                    parts.append("\\")
                 } else if e == "/" {
-                    out = out + "/"
+                    parts.append("/")
                 } else if e == "n" {
-                    out = out + "\n"
+                    parts.append("\n")
                 } else if e == "t" {
-                    out = out + "\t"
+                    parts.append("\t")
                 } else if e == "r" {
-                    out = out + "\r"
+                    parts.append("\r")
                 } else if e == "u" {
                     match self.unicode_escape() {
-                        ok(s) => { out = out + s }
+                        ok(s) => { parts.append(s) }
                         err(m) => { return err(m) }
                     }
                 } else {
                     return err("invalid escape '\\" + e + "'")
                 }
             } else {
-                out = out + c
+                parts.append(c)
                 self.i = self.i + 1
             }
         }
@@ -418,26 +418,28 @@ impl JsonParser {
     }
 
     fn quote(self, s: String) -> String {
-        let mut out = "\""
+        let mut parts: List[Str] = []
+        parts.append("\"")
         let mut i = 0
         while i < s.length() {
             let c = s[i]
             if c == "\"" {
-                out = out + "\\\""
+                parts.append("\\\"")
             } else if c == "\\" {
-                out = out + "\\\\"
+                parts.append("\\\\")
             } else if c == "\n" {
-                out = out + "\\n"
+                parts.append("\\n")
             } else if c == "\t" {
-                out = out + "\\t"
+                parts.append("\\t")
             } else if c == "\r" {
-                out = out + "\\r"
+                parts.append("\\r")
             } else {
-                out = out + c
+                parts.append(c)
             }
             i = i + 1
         }
-        return out + "\""
+        parts.append("\"")
+        return parts.join("")
     }
 
     fn to_string(self, j: Json) -> String {
@@ -452,28 +454,34 @@ impl JsonParser {
             Json::Num(f) => { return str(f) }
             Json::Str(s) => { return self.quote(s) }
             Json::Arr(xs) => {
-                let mut out = "["
+                let mut parts: List[Str] = []
+                parts.append("[")
                 let mut n = 0
                 loop item in xs {
                     if n > 0 {
-                        out = out + ","
+                        parts.append(",")
                     }
-                    out = out + self.to_string(item)
+                    parts.append(self.to_string(item))
                     n = n + 1
                 }
-                return out + "]"
+                parts.append("]")
+                return parts.join("")
             }
             Json::Obj(m) => {
-                let mut out = "\{"
+                let mut parts: List[Str] = []
+                parts.append("\{")
                 let mut n = 0
                 loop (key, v) in m {
                     if n > 0 {
-                        out = out + ","
+                        parts.append(",")
                     }
-                    out = out + self.quote(key) + ":" + self.to_string(v)
+                    parts.append(self.quote(key))
+                    parts.append(":")
+                    parts.append(self.to_string(v))
                     n = n + 1
                 }
-                return out + "\}"
+                parts.append("\}")
+                return parts.join("")
             }
         }
     }

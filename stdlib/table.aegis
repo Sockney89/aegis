@@ -34,59 +34,102 @@ impl Table {
     }
 
     fn header_line(self, headers: List[Str], rows: List[List[Str]]) -> Str {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut j = 0
         while j < headers.length() {
             if j > 0 {
-                out = out + " | "
+                parts.append(" | ")
             }
-            out = out + self.pad_cell(headers[j], self.col_width(headers, rows, j))
+            parts.append(self.pad_cell(headers[j], self.col_width(headers, rows, j)))
             j = j + 1
         }
-        return out + "\n"
+        parts.append("\n")
+        return parts.join("")
     }
 
     fn rule_line(self, headers: List[Str], rows: List[List[Str]]) -> Str {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut j = 0
         while j < headers.length() {
             if j > 0 {
-                out = out + "-+-"
+                parts.append("-+-")
             }
-            out = out + "-".repeat(self.col_width(headers, rows, j))
+            parts.append("-".repeat(self.col_width(headers, rows, j)))
             j = j + 1
         }
-        return out + "\n"
+        parts.append("\n")
+        return parts.join("")
     }
 
     fn data_line(self, headers: List[Str], rows: List[List[Str]], row: List[Str]) -> Str {
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut j = 0
         while j < headers.length() {
             if j > 0 {
-                out = out + " | "
+                parts.append(" | ")
             }
             let width = self.col_width(headers, rows, j)
             if j < row.length() {
-                out = out + self.pad_cell(row[j], width)
+                parts.append(self.pad_cell(row[j], width))
             } else {
-                out = out + " ".repeat(width)
+                parts.append(" ".repeat(width))
             }
             j = j + 1
         }
-        return out + "\n"
+        parts.append("\n")
+        return parts.join("")
     }
 
     // Render headers + rows as a text table (header, rule, then each row).
+    // Column widths are computed once here instead of per cell/per row.
     fn render(self, headers: List[Str], rows: List[List[Str]]) -> Str {
-        let mut out = self.header_line(headers, rows)
-        out = out + self.rule_line(headers, rows)
+        let mut widths: List[Int] = []
+        let mut j = 0
+        while j < headers.length() {
+            widths.append(self.col_width(headers, rows, j))
+            j = j + 1
+        }
+
+        let mut parts: List[Str] = []
+
+        j = 0
+        while j < headers.length() {
+            if j > 0 {
+                parts.append(" | ")
+            }
+            parts.append(self.pad_cell(headers[j], widths[j]))
+            j = j + 1
+        }
+        parts.append("\n")
+
+        j = 0
+        while j < headers.length() {
+            if j > 0 {
+                parts.append("-+-")
+            }
+            parts.append("-".repeat(widths[j]))
+            j = j + 1
+        }
+        parts.append("\n")
+
         let mut r = 0
         while r < rows.length() {
             let row = rows[r]
-            out = out + self.data_line(headers, rows, row)
+            j = 0
+            while j < headers.length() {
+                if j > 0 {
+                    parts.append(" | ")
+                }
+                if j < row.length() {
+                    parts.append(self.pad_cell(row[j], widths[j]))
+                } else {
+                    parts.append(" ".repeat(widths[j]))
+                }
+                j = j + 1
+            }
+            parts.append("\n")
             r = r + 1
         }
-        return out
+        return parts.join("")
     }
 }
