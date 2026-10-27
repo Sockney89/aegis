@@ -967,6 +967,12 @@ surface implications.
       `tests/e2e.ps1` and `tests/e2e.sh` (verified HTTPS exchange + wrong-root
       rejection)
 
+## Tooling (MCP)
+
+- [x] MCP create_session gained a `reset` flag to discard stale `.aegis/wal.log`/snapshot
+- [x] MCP stream_file accepts a `path` to read source from disk
+- [ ] Match as an expression (currently statement-only) for ergonomic extraction
+
 ## Non-goals (identity guardrails)
 
 - No `unsafe`, raw pointers, or manual memory management (ARC + region runtime only)
