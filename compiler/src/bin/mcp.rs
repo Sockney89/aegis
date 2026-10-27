@@ -557,6 +557,13 @@ impl Tools {
             );
         }
         let workspace = a.get("workspace").and_then(|v| v.as_str()).map(PathBuf::from);
+        let reset = a.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
+        if reset {
+            if let Some(ws) = &workspace {
+                let _ = std::fs::remove_file(ws.join(".aegis").join("wal.log"));
+                let _ = std::fs::remove_file(ws.join(".aegis").join("snapshot.json"));
+            }
+        }
         let emit_obj = a.get("emit_obj").and_then(|v| v.as_str()).map(|s| {
             let p = PathBuf::from(s);
             match (&workspace, p.is_absolute()) {
@@ -708,14 +715,21 @@ impl Tools {
 
     fn stream_file(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
         let id = a.get("session_id").and_then(|v| v.as_str());
-        let src = a.get("source").and_then(|v| v.as_str());
+        let src = if let Some(p) = a.get("path").and_then(|v| v.as_str()) {
+            match std::fs::read_to_string(p) {
+                Ok(s) => Some(s),
+                Err(e) => return (err_text(&format!("cannot read '{}': {}", p, e)), true),
+            }
+        } else {
+            a.get("source").and_then(|v| v.as_str()).map(|s| s.to_string())
+        };
         let (Some(id), Some(src)) = (id, src) else {
-            return (err_text("requires 'session_id' and 'source'"), true);
+            return (err_text("requires 'session_id' and 'source' (or 'path')"), true);
         };
         let Some(sess) = self.sessions.get_mut(id) else {
             return (err_text(&format!("no such session '{}'", id)), true);
         };
-        match parse_items(src) {
+        match parse_items(&src) {
             Ok(items) => {
                 let mut reports = Vec::new();
                 for it in &items {
@@ -1325,13 +1339,14 @@ fn tool_definitions() -> Vec<serde_json::Value> {
     vec![
         tool(
             "create_session",
-            "Open an isolated, live compile session. Stream top-level items into it and get per-item semantic feedback BEFORE full compilation. Optional `stdlib` preloads seed modules (a comma-separated list like \"mathstr,stack\", or \"all\"). Returned session_id is used by stream_source/eos/sync/rollback.",
+            "Open an isolated, live compile session. Stream top-level items into it and get per-item semantic feedback BEFORE full compilation. Optional `stdlib` preloads seed modules (a comma-separated list like \"mathstr,stack\", or \"all\"). Pass `reset: true` to discard any stale `.aegis/wal.log`/snapshot from a previous session in the workspace. Returned session_id is used by stream_source/eos/sync/rollback.",
             &[
                 ("workspace", "string"),
                 ("emit_obj", "string"),
                 ("main", "string"),
                 ("stdlib", "string"),
                 ("target", "string"),
+                ("reset", "boolean"),
             ],
             &[],
         ),
@@ -1343,9 +1358,9 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "stream_file",
-            "Stream an ENTIRE .aegis source (possibly multiple top-level items) into a session. Parses all items and ingests them in order, returning a per-item report. Prefer this over stream_source for whole files; stream_source remains for single items.",
-            &[("session_id", "string"), ("source", "string")],
-            &["session_id", "source"],
+            "Stream an ENTIRE .aegis source (possibly multiple top-level items) into a session. Parses all items and ingests them in order, returning a per-item report. Prefer this over stream_source for whole files; stream_source remains for single items. Pass `path` to read the file from disk instead of `source`.",
+            &[("session_id", "string"), ("source", "string"), ("path", "string")],
+            &["session_id"],
         ),
         tool(
             "chunk_source",
