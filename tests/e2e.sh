@@ -902,7 +902,6 @@ rm -f "$jsonExe"
 run_ok compile-json "$compiler" "$tmp/json_combined.aegis" --main Suite::run --emit-exe "$jsonExe"
 run_ok run-json "$jsonExe"
 [ "$(out_of run-json)" = "json stdlib suite OK" ] || die "json unexpected output: $(out_of run-json)"
-must_not_compile jsonbad "$root/tests/e2e/jsonbad.aegis" --emit-obj "$tmp/jsonbad.o"
 echo "ok: JSON stdlib ok+bad"
 
 # --- M7 format stdlib: CSV + fixed-width table (stdlib/csv.aegis, table.aegis) ---

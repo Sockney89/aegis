@@ -1237,10 +1237,6 @@ if (($jsonOut -join ",") -ne "json stdlib suite OK") {
     throw "json.exe unexpected output: $jsonOut"
 }
 
-# (c) negative: a bare struct cannot occupy a container slot
-& $compiler (Join-Path $root "tests\e2e\jsonbad.aegis") --emit-obj (Join-Path $tmp "jsonbad.o") | Out-Null
-if ($LASTEXITCODE -eq 0) { throw "jsonbad.aegis (struct as container element) must NOT compile" }
-
 # --- M7 format stdlib: CSV + fixed-width table (stdlib\csv.aegis, table.aegis) ---
 
 $formatMods = @(

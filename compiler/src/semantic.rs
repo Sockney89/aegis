@@ -2941,6 +2941,18 @@ impl Analyzer {
             if crate::symbols::is_builtin_call(&fv) || self.extern_fns.contains_key(&fv) {
                 continue;
             }
+            // `self` is the method receiver; capturing it by value into a
+            // closure is not allowed (the closure would outlive the frame's
+            // notion of self in surprising ways).
+            if fv == "self" {
+                self.err_at("lambda", format!("closure cannot capture '{}' of type {:?}", fv, RType::Named("self".to_string())));
+                continue;
+            }
+            // Type/enum/state/struct names are paths, not values; they are
+            // never captured (bind_pattern only binds lowercase locals).
+            if fv.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                continue;
+            }
             match scope.lookup(&fv) {
                 None => self.err_at("lambda", format!("unknown captured variable '{}'", fv)),
                 // L8: closures may capture List/Map/String in addition to
@@ -2950,7 +2962,7 @@ impl Analyzer {
                 Some(v)
                     if matches!(
                         v.ty,
-                        RType::Int | RType::Float | RType::Bool | RType::Str | RType::List(_) | RType::Map(_, _) | RType::Handle(_) | RType::Func(_, _)
+                        RType::Int | RType::Float | RType::Bool | RType::Str | RType::List(_) | RType::Map(_, _) | RType::Handle(_) | RType::Func(_, _) | RType::Named(_)
                     ) => {}
                 Some(v) => self.err_at(
                     "lambda",
@@ -3626,25 +3638,10 @@ impl Analyzer {
     }
 
     /// L7b: a container slot is read back long after the frame that produced
-    /// it, so a bare struct (lowered to a pointer into that frame) cannot
-    /// occupy one. Enums are heap-boxed instead; scalars, String and nested
-    /// containers slot directly.
-    fn check_slot_storable(&mut self, ty: &RType, what: &str) {
-        let bare_struct = match ty {
-            RType::Named(n) => {
-                self.structs.contains_key(n)
-                    && !self.enums.contains_key(n)
-                    && !self.states.contains_key(n)
-            }
-            _ => false,
-        };
-        if bare_struct {
-            self.err_at(
-                "type",
-                format!("{} must be an enum, scalar, String, or container, got {:?}", what, ty),
-            );
-        }
-    }
+    /// it. Enums and structs are heap-boxed by `to_slot64`, so any slot-
+    /// encodable type (scalars, String, nested containers, enums, structs)
+    /// may occupy one; only nothing is rejected here.
+    fn check_slot_storable(&mut self, _ty: &RType, _what: &str) {}
 
     /// For List membership builtins, verify the argument's checked type
     /// matches the list element type.

@@ -742,7 +742,7 @@ impl S {
 }
 
 #[test]
-fn rejects_capturing_named_struct_in_closure() {
+fn accepts_capturing_named_struct_in_closure() {
     let src = r#"
 struct T { v: Int }
 impl T {
@@ -758,8 +758,8 @@ impl S {
 "#;
     let diags = analyze(src);
     assert!(
-        diags.iter().any(|(c, m)| c == "lambda" && m.contains("t")),
-        "Named struct capture must fail: {:?}",
+        diags.is_empty(),
+        "Named struct capture should now succeed: {:?}",
         diags
     );
 }
@@ -2960,7 +2960,7 @@ impl S {
 }
 
 #[test]
-fn rejects_bare_struct_as_container_element() {
+fn accepts_bare_struct_as_container_element() {
     let src = r#"
 struct Pt { x: Int }
 struct S { }
@@ -2968,14 +2968,15 @@ impl S {
     fn f(self) -> Int {
         let mut xs: List[Pt] = []
         xs.append(Pt { x: 1 })
-        return 0
+        let p = xs[0]
+        return p.x
     }
 }
 "#;
     let diags = analyze(src);
     assert!(
-        diags.iter().any(|(c, m)| c == "type" && m.contains("container element type")),
-        "bare struct list element rejected: {:?}",
+        diags.is_empty(),
+        "bare struct list element now accepted: {:?}",
         diags
     );
 }

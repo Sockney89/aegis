@@ -4512,6 +4512,8 @@ block_terminated: false,
         let mut free = lam.free_vars();
         free.retain(|n| {
             !(crate::symbols::is_builtin_call(n) || self.extern_fn_fns.contains_key(n))
+                && !n.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+                && n != "self"
         });
         let mut cap_tys: Vec<(String, RType)> = Vec::new();
         for n in &free {
@@ -4533,6 +4535,7 @@ block_terminated: false,
                     | RType::Map(_, _)
                     | RType::Handle(_)
                     | RType::Func(_, _)
+                    | RType::Named(_)
             ) {
                 return Err(format!(
                     "codegen: closure cannot capture '{}' of type {:?} (v1: scalars + List/Map/String/handle/closure)",
@@ -4744,6 +4747,7 @@ block_terminated: false,
                 continue;
             }
             let val = self.from_slot64(slotv, t)?;
+            let val = self.value_expr(val, t)?;
             let ty = self.basic_ty(t)?;
             let slot = self.entry_alloca(ty, n)?;
             self.builder.build_store(slot, val).map_err(|e| e.to_string())?;

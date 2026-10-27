@@ -75,6 +75,35 @@ let http = Http {}
 let r = http.client_get_tls("127.0.0.1", port, "localhost", "ca.pem", "/hello")
 ```
 
+## Stateful handlers, path patterns and serving notes
+
+A handler is a closure, so state that must survive between requests lives in a
+captured container rather than a scalar local:
+
+```aegis
+let mut counts: Map[Str, Int] = {}
+let handler = |req: Request| -> Response {
+    let c = counts.get_or(req.path, 0) + 1
+    counts.insert(req.path, c)
+    return Http {}.respond_ok(str(c))
+}
+```
+
+Since 0.1.0, closures may capture named structs and enum constructors in
+addition to scalars, strings, handles and containers, so a parsed `JsonParser`
+or a `Json::Num`/`Json::Str` variant can be referenced inside a handler without
+instantiating it on every request. Capturing `self` (the method receiver) is
+still rejected.
+
+Route patterns such as `"/contacts/{id}"` contain literal braces, but Aegis
+interpolates `{...}` inside string literals, so escape them: `"/contacts/\{id\}"`.
+`path_matches` and `match_path` (and `HttpRouter`) work on the escaped form.
+
+`serve`/`serve_tls` handle one connection to completion before the next
+`accept`. They suit a minimal API or a smoke test; production servers that
+need concurrency should run behind a separate process or a future threaded
+runtime.
+
 ## Constraints
 
 Single-threaded: one connection is handled to completion before the next

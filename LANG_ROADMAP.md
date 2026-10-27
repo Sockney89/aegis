@@ -958,6 +958,11 @@ surface implications.
       and hostname mismatches are reported through `tls_last_error()`; the
       negotiated version is exposed via `tls_version()`; TLS is transparent to
       `recv`/`send`/`close`/`poll`, so `http.aegis` works unchanged over TLS.
+- [x] Containers may hold named structs (`List[Contact]`, `Map[Int, Contact]`):
+      structs are heap-boxed on slot in/out, consistent with the enum boxing
+      policy (boxes are intentionally never freed).
+- [x] Closures may capture named structs and enum constructors in addition to
+      scalars/strings/handles/containers; capturing `self` remains rejected.
 - Gate: `tests/e2e/tls_server.aegis` + `tests/e2e/tls_client.aegis` in both
       `tests/e2e.ps1` and `tests/e2e.sh` (verified HTTPS exchange + wrong-root
       rejection)

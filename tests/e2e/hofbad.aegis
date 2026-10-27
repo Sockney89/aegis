@@ -1,16 +1,11 @@
-// L3/L8 negative: closures cannot capture `self` or a Named struct
-// (scalars + List/Map/String are allowed since L8).
-struct Inner { v: Int }
+// L3/L8 negative: closures cannot capture `self`
+// (scalars + List/Map/String + Named structs are allowed since L8).
 
-impl Inner {
-    fn get(self) -> Int { return self.v }
-}
-
-struct Bad { }
+struct Bad { field: Int }
 
 impl Bad {
-    fn run(self, inner: Inner) -> Int {
-        let g = |x: Int| inner.get() + x
+    fn run(mut self) -> Int {
+        let g = |x: Int| self.field + x
         return g(1)
     }
 }
