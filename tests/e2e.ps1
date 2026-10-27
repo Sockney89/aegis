@@ -948,6 +948,55 @@ if (($httpOut -join ",") -ne "http smoke OK") {
 & $compiler $netFile $httpFile (Join-Path $root "tests\e2e\httpbad.aegis") --emit-obj (Join-Path $tmp "httpbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "httpbad.aegis (wrong handler type) must NOT compile" }
 
+# --- TLS (Phase F): ephemeral TLS listener, wrong-root rejection, verified GET ---
+# Two processes: the server publishes its ephemeral port through a file, the
+# client rejects an unrelated CA, then performs one verified HTTPS exchange.
+
+$tlsDir = Join-Path $root "tests\e2e\tls"
+$tlsServerExe = Join-Path $tmp "tls_server.exe"
+$tlsClientExe = Join-Path $tmp "tls_client.exe"
+$tlsScratch = Join-Path $tmp "tls_scratch"
+Remove-Item $tlsServerExe, $tlsClientExe -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $tlsScratch -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $tlsScratch | Out-Null
+
+& $compiler $netFile $httpFile (Join-Path $root "tests\e2e\tls_server.aegis") --main Suite::run --emit-exe $tlsServerExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + tls_server) failed" }
+& $compiler $netFile $httpFile (Join-Path $root "tests\e2e\tls_client.aegis") --main Suite::run --emit-exe $tlsClientExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + tls_client) failed" }
+
+$tlsPortFile = Join-Path $tlsScratch "port.txt"
+$tlsOut = Join-Path $tlsScratch "server.out"
+$tlsErr = Join-Path $tlsScratch "server.err"
+$tlsServer = Start-Process -FilePath $tlsServerExe `
+    -ArgumentList @($tlsPortFile, (Join-Path $tlsDir "localhost.pfx"), (Join-Path $tlsDir "localhost.pfx")) `
+    -RedirectStandardOutput $tlsOut -RedirectStandardError $tlsErr -PassThru
+$tlsDeadline = (Get-Date).AddSeconds(20)
+while (-not (Test-Path $tlsPortFile) -and -not $tlsServer.HasExited -and (Get-Date) -lt $tlsDeadline) {
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path $tlsPortFile)) {
+    if (-not $tlsServer.HasExited) { $tlsServer.Kill() }
+    throw "tls_server.exe did not publish a port (see $tlsOut and $tlsErr)"
+}
+
+$tlsClientOut = & $tlsClientExe $tlsPortFile (Join-Path $tlsDir "localhost-ca.pem") (Join-Path $tlsDir "other-ca.pem")
+$tlsClientCode = $LASTEXITCODE
+if (-not $tlsServer.WaitForExit(20000)) {
+    $tlsServer.Kill()
+    throw "tls_server.exe did not exit after serving"
+}
+$tlsServer.WaitForExit()
+$tlsServer.Refresh()
+$tlsServerCode = $tlsServer.ExitCode
+if ($null -eq $tlsServerCode) { $tlsServerCode = 0 }
+if ($tlsClientCode -ne 0) { throw "tls_client.exe failed with exit $tlsClientCode : $tlsClientOut" }
+if (($tlsClientOut -join ",") -ne "tls client OK") { throw "tls_client.exe unexpected output: $tlsClientOut" }
+if ($tlsServerCode -ne 0) { throw "tls_server.exe failed with exit $tlsServerCode" }
+$tlsServerOut = Get-Content $tlsOut -ErrorAction SilentlyContinue
+if (($tlsServerOut -join ",") -ne "tls server OK") { throw "tls_server.exe unexpected output: $tlsServerOut" }
+
+
 # --- L8 stdlib os: environment, filesystem, metadata, process execution ---
 
 $osFile = Join-Path $root "stdlib\os.aegis"

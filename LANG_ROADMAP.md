@@ -945,6 +945,23 @@ surface implications.
       objects; foreign-*object* emission needs no foreign sysroot. Full cross exe
       linking is toolchain provisioning, not a language concern.
 
+## Networking (M5)
+
+- [x] Blocking TCP/UDP, socket options, polling, timeouts, peer names, shutdown
+- [x] HTTP/1.1 server: router + path params, keep-alive, query/cookies/forms,
+      static files, SSE, WebSocket handshake/frames
+- [x] HTTP client (`client_request`/`client_get`/`client_post`)
+- [x] TLS/HTTPS end to end (Phase F): `Net.connect_tls` / `connect_tls_insecure` /
+      `listen_tls`, `Http.client_get_tls` / `client_post_tls` / `serve_tls` /
+      `serve_on_tls`; SChannel on Windows (PKCS#12 bundle) + dlopen-loaded
+      OpenSSL 1.1/3.x on POSIX; verified against a committed test CA; wrong-root
+      and hostname mismatches are reported through `tls_last_error()`; the
+      negotiated version is exposed via `tls_version()`; TLS is transparent to
+      `recv`/`send`/`close`/`poll`, so `http.aegis` works unchanged over TLS.
+- Gate: `tests/e2e/tls_server.aegis` + `tests/e2e/tls_client.aegis` in both
+      `tests/e2e.ps1` and `tests/e2e.sh` (verified HTTPS exchange + wrong-root
+      rejection)
+
 ## Non-goals (identity guardrails)
 
 - No `unsafe`, raw pointers, or manual memory management (ARC + region runtime only)

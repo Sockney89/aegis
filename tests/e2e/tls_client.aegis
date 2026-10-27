@@ -1,0 +1,90 @@
+// TLS client fixture for the e2e gate.
+// argv[1] = port file, argv[2] = trusted CA PEM, argv[3] = unrelated CA PEM.
+// Checks that a wrong root is rejected with a reported error, that the
+// negotiated version is exposed, and that a verified HTTPS exchange works.
+
+struct Suite {
+    mut failures: Int
+}
+
+impl Suite {
+    fn check(mut self, label: Str, cond: Bool) {
+        if !cond {
+            self.failures = self.failures + 1
+            println("tls client FAIL: " + label)
+        }
+    }
+
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        let parts = hay.split(needle)
+        return parts.length() > 1
+    }
+
+    fn run(self) -> Int {
+        let net = Net {}
+        let http = Http {}
+        if net.init() != 0 {
+            println("tls client failed: init")
+            return 1
+        }
+        if !net.tls_available() {
+            println("tls client failed: backend unavailable: " + net.tls_last_error())
+            return 2
+        }
+
+        let port_file = arg(1)
+        let ca = arg(2)
+        let other = arg(3)
+        let mut port = -1
+        match read_file(port_file) {
+            ok(s) => {
+                match s.trim().to_int() {
+                    ok(n) => { port = n }
+                    err(e) => {
+                        println("tls client failed: bad port: " + e)
+                        return 3
+                    }
+                }
+            }
+            err(e) => {
+                println("tls client failed: port file: " + e)
+                return 3
+            }
+        }
+        if port <= 0 {
+            println("tls client failed: bad port")
+            return 3
+        }
+
+        let bad = net.connect_tls("127.0.0.1", port, "localhost", other)
+        self.check("wrong root rejected", bad == null)
+        self.check("rejection reported", net.tls_last_error() != "")
+
+        let plain = net.connect_tls_insecure("127.0.0.1", port, "localhost")
+        self.check("insecure connect", plain != null)
+        if plain != null {
+            self.check("tls version reported", self.has(net.tls_version(plain), "TLS"))
+            let req = "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            net.send(plain, req)
+            let raw = http.read_request(net, plain)
+            net.close_conn(plain)
+            let resp = http.parse_response(raw)
+            self.check("insecure status 200", resp.status == 200)
+            self.check("insecure body", resp.body == "tls hello")
+        }
+
+        let got = http.client_get_tls("127.0.0.1", port, "localhost", ca, "/hello")
+        if got.status != 200 {
+            println("tls client FAIL: verified status " + str(got.status) + ": " + got.body)
+        }
+        self.check("verified status 200", got.status == 200)
+        self.check("verified body", got.body == "tls hello")
+
+        if self.failures > 0 {
+            println("tls client failed (" + str(self.failures) + ")")
+            return 4
+        }
+        println("tls client OK")
+        return 0
+    }
+}

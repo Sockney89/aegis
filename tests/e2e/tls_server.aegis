@@ -1,0 +1,81 @@
+// TLS server fixture for the e2e gate.
+// argv[1] = port file, argv[2] = certificate, argv[3] = key.
+// Binds an ephemeral TLS port, publishes it, then answers two HTTP requests
+// and exits. A wrong-root client connection is expected to fail its handshake
+// and is retried rather than counted.
+
+struct Handler { }
+
+impl Handler {
+    fn reply(self, req: Request) -> Response {
+        let http = Http {}
+        return http.respond_ok("tls hello")
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let net = Net {}
+        let http = Http {}
+        if net.init() != 0 {
+            println("tls server failed: init")
+            return 1
+        }
+        let port_file = arg(1)
+        let cert = arg(2)
+        let key = arg(3)
+
+        let bogus = net.listen_tls("127.0.0.1", 0, "", "")
+        if bogus != null {
+            println("tls server failed: empty certificate path accepted")
+            return 2
+        }
+
+        let l = net.listen_tls("127.0.0.1", 0, cert, key)
+        if l == null {
+            println("tls server failed: listen_tls: " + net.tls_last_error())
+            return 3
+        }
+        let port = net.port(l)
+        if port <= 0 {
+            println("tls server failed: port")
+            return 4
+        }
+        match write_file(port_file, str(port)) {
+            ok(n) => { }
+            err(e) => {
+                println("tls server failed: port file: " + e)
+                return 5
+            }
+        }
+
+        let h = Handler { }
+        let mut served = 0
+        let mut attempts = 0
+        while served < 2 && attempts < 10 {
+            attempts = attempts + 1
+            let conn = net.accept(l)
+            if conn == null {
+                continue
+            }
+            let raw = http.read_request(net, conn)
+            if raw != "" {
+                let req = http.parse_request(raw)
+                let resp = h.reply(req)
+                if net.send(conn, http.response_text(resp)) > 0 {
+                    served = served + 1
+                }
+            }
+            net.close_conn(conn)
+        }
+        net.close_listener(l)
+        if served < 2 {
+            println("tls server failed: served " + str(served))
+            return 6
+        }
+        println("tls server OK")
+        return 0
+    }
+}

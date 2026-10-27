@@ -49,5 +49,44 @@ dial.
 Everything is synchronous - one connection at a time, no threads. Handles are
 opaque: they must not be stored in containers crossing the FFI boundary, and are
 closed explicitly. `recv` returning `""` is the caller's stop signal (EOF and
-error share the channel). The externs are declared in `stdlib/net.aegis`; the module compiles standalone with
-compiler builtins only.
+error share the channel). ## TLS / HTTPS
+
+A TLS connection is still an `aegis_sock` underneath, so `recv`, `send`,
+`close_conn`, `poll` and `peer_name` route through the session unchanged:
+every helper written against plain TCP (including `http.aegis`) works over TLS
+without modification.
+
+```aegis
+let net = Net {}
+if net.init() != 0 { /* ... */ }
+if !net.tls_available() {
+    println("TLS unavailable: " + net.tls_last_error())
+}
+let l = net.listen_tls("127.0.0.1", 0, "server.pem", "server-key.pem")
+let port = net.port(l)
+let conn = net.connect_tls("127.0.0.1", port, "localhost", "ca.pem")
+println("negotiated: " + net.tls_version(conn))
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `tls_available()` | `Bool` | `true` when a backend is usable (SChannel on Windows; OpenSSL 1.1/3.x on POSIX) |
+| `tls_last_error()` | `Str` | last TLS error message, empty when nothing failed |
+| `tls_version(conn)` | `Str` | `"TLSv1.2"` etc. for a live connection |
+| `connect_tls(host, port, server_name, ca_path)` | `Handle[TcpConn]` | verified client; `""` `ca_path` uses the system trust store; `null` on failure |
+| `connect_tls_insecure(host, port, server_name)` | `Handle[TcpConn]` | no certificate or hostname verification (tests only) |
+| `listen_tls(host, port, cert_path, key_path)` | `Handle[TcpListener]` | TLS listener; accepted connections are handshaken before `accept` returns |
+
+Notes:
+
+- `server_name` drives SNI and hostname verification, so it may differ from
+  the dial address (`connect_tls("127.0.0.1", port, "localhost", ca)`).
+- On POSIX the backend is `libssl`/`libcrypto` 1.1 or 3.x, loaded with
+  `dlopen` on first use: a plain-TCP program never gains a link-time `libssl`
+  dependency. TLS 1.2 is the floor (`SSL_CTX_ctrl(..., 123, 0x0303)`).
+- On Windows the backend is SChannel + Crypt32; the server certificate must
+  be a PKCS#12 bundle (`.pfx`) and `key_path` is ignored.
+- `ca_path == ""` means system roots. A separate `connect_tls_insecure` exists
+  for tests and local pinning; do not use it in production code.
+- A wrong root or hostname mismatch makes `connect_tls` return `null` and
+  stores the reason in `tls_last_error()`.

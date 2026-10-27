@@ -9,6 +9,10 @@
  * derived from this file so host links (tests, emit_lib) do not have to
  * name the library themselves. */
 #pragma comment(lib, "ws2_32.lib")
+/* SChannel + Crypt32 back the TLS helpers; carry the directives into every
+ * object derived from this file as well. */
+#pragma comment(lib, "secur32.lib")
+#pragma comment(lib, "crypt32.lib")
 #endif
 
 #include <stdio.h>
@@ -1703,13 +1707,19 @@ char *aegis_list_join(int64_t *list, const char *sep) {
 /* never leaks into the ABI.                                            */
 /* ------------------------------------------------------------------ */
 
+typedef struct aegis_sock aegis_sock;
+static void aegis_tls_dispose(aegis_sock *k);
+
 #ifdef _WIN32
-typedef struct {
+typedef struct aegis_sock {
     SOCKET s;
     char *buf;
     size_t cap;
     int is_listener;
     int is_udp;
+    void *tls;
+    void *tls_ctx;
+    int owns_tls_ctx;
 } aegis_sock;
 
 static int g_wsa_init = 0;
@@ -1724,6 +1734,7 @@ static int aegis_tcp_ensure_wsa(void) {
 
 static void aegis_sock_close(aegis_sock *k) {
     if (k == NULL) return;
+    aegis_tls_dispose(k);
     if (k->s != INVALID_SOCKET) closesocket(k->s);
     free(k->buf);
     free(k);
@@ -1736,16 +1747,20 @@ static void aegis_sock_close(aegis_sock *k) {
 #include <netdb.h>
 #include <unistd.h>
 
-typedef struct {
+typedef struct aegis_sock {
     int fd;
     char *buf;
     size_t cap;
     int is_listener;
     int is_udp;
+    void *tls;
+    void *tls_ctx;
+    int owns_tls_ctx;
 } aegis_sock;
 
 static void aegis_sock_close(aegis_sock *k) {
     if (k == NULL) return;
+    aegis_tls_dispose(k);
     if (k->fd >= 0) close(k->fd);
     free(k->buf);
     free(k);
@@ -1795,12 +1810,1039 @@ static int aegis_tcp_resolve(const char *host, int64_t port, struct sockaddr_in 
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* TLS / HTTPS (Phase F).                                              */
+/*                                                                     */
+/* A TLS connection is still an aegis_sock: recv/send/close/poll route */
+/* through the session, so every helper that speaks over a             */
+/* Handle[TcpConn] (http.aegis included) works unchanged.              */
+/*                                                                     */
+/*   Windows: SChannel (secur32) + Crypt32. Server credentials come    */
+/*            from a PKCS#12 bundle (.pfx/.p12) carrying cert + key.   */
+/*   POSIX:   OpenSSL 1.1/3.x, resolved with dlopen on first use, so a */
+/*            plain-TCP program never gains a link-time libssl edge.   */
+/* ------------------------------------------------------------------ */
+
+static char g_tls_err[256];
+
+static void tls_set_error(const char *msg) {
+    snprintf(g_tls_err, sizeof(g_tls_err), "%s", msg == NULL ? "" : msg);
+}
+
+static void tls_set_error_code(const char *msg, unsigned long code) {
+    if (code == 0) {
+        tls_set_error(msg);
+    } else {
+        snprintf(g_tls_err, sizeof(g_tls_err), "%s (0x%08lx)", msg, code);
+    }
+}
+
+/* Windows only: PEM/PKCS#12 bundles are read whole. */
+#ifdef _WIN32
+static unsigned char *tls_read_file(const char *path, size_t *out_len) {
+    if (path == NULL || path[0] == '\0') {
+        tls_set_error("tls: no certificate path");
+        return NULL;
+    }
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        snprintf(g_tls_err, sizeof(g_tls_err), "tls: cannot open %s", path);
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        tls_set_error("tls: cannot seek certificate file");
+        return NULL;
+    }
+    long n = ftell(f);
+    if (n <= 0) {
+        fclose(f);
+        tls_set_error("tls: certificate file is empty");
+        return NULL;
+    }
+    rewind(f);
+    unsigned char *buf = (unsigned char *)malloc((size_t)n);
+    if (buf == NULL) {
+        fclose(f);
+        tls_set_error("tls: out of memory");
+        return NULL;
+    }
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        fclose(f);
+        tls_set_error("tls: cannot read certificate file");
+        return NULL;
+    }
+    fclose(f);
+    *out_len = (size_t)n;
+    return buf;
+}
+#endif
+
+#ifdef _WIN32
+#define SECURITY_WIN32
+#include <security.h>
+#include <schannel.h>
+#include <wincrypt.h>
+
+typedef struct {
+    CredHandle cred;
+    int have_cred;
+    HCERTSTORE store;
+    PCCERT_CONTEXT cert;
+} aegis_tls_ctx;
+
+typedef struct {
+    CtxtHandle ctx;
+    int have_ctx;
+    SecPkgContext_StreamSizes sizes;
+    unsigned char *in;
+    size_t in_len;
+    size_t in_cap;
+    unsigned char *plain;
+    size_t plain_len;
+    size_t plain_pos;
+    unsigned char *wbuf;
+    size_t wcap;
+    char version[24];
+} aegis_tls_conn;
+
+static void tls_ctx_release(void *opaque) {
+    aegis_tls_ctx *c = (aegis_tls_ctx *)opaque;
+    if (c == NULL) return;
+    if (c->have_cred) FreeCredentialsHandle(&c->cred);
+    if (c->cert != NULL) CertFreeCertificateContext(c->cert);
+    if (c->store != NULL) CertCloseStore(c->store, 0);
+    free(c);
+}
+
+/* A CA file may hold a chain: import every PEM CERTIFICATE block. */
+static HCERTSTORE tls_win_load_roots(const char *path) {
+    size_t len = 0;
+    char *raw = (char *)tls_read_file(path, &len);
+    if (raw == NULL) return NULL;
+    HCERTSTORE store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    if (store == NULL) {
+        free(raw);
+        tls_set_error_code("tls: cannot create certificate store", GetLastError());
+        return NULL;
+    }
+    int added = 0;
+    const char *p = raw;
+    const char *end_all = raw + len;
+    static const char *begin_tag = "-----BEGIN CERTIFICATE-----";
+    static const char *end_tag = "-----END CERTIFICATE-----";
+    while (p < end_all) {
+        const char *b = strstr(p, begin_tag);
+        if (b == NULL) break;
+        const char *e = strstr(b, end_tag);
+        if (e == NULL) break;
+        e += strlen(end_tag);
+        DWORD der_len = 0;
+        if (CryptStringToBinaryA(b, (DWORD)(e - b), CRYPT_STRING_BASE64HEADER, NULL, &der_len, NULL, NULL) && der_len > 0) {
+            BYTE *der = (BYTE *)malloc(der_len);
+            if (der != NULL &&
+                CryptStringToBinaryA(b, (DWORD)(e - b), CRYPT_STRING_BASE64HEADER, der, &der_len, NULL, NULL)) {
+                PCCERT_CONTEXT cert = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, der, der_len);
+                if (cert != NULL) {
+                    CertAddCertificateContextToStore(store, cert, CERT_STORE_ADD_ALWAYS, NULL);
+                    CertFreeCertificateContext(cert);
+                    added++;
+                }
+            }
+            free(der);
+        }
+        p = e;
+    }
+    free(raw);
+    if (added == 0) {
+        CertCloseStore(store, 0);
+        tls_set_error("tls: no certificates in CA file");
+        return NULL;
+    }
+    return store;
+}
+
+static aegis_tls_ctx *tls_ctx_new_client(const char *ca_path, int insecure) {
+    aegis_tls_ctx *c = (aegis_tls_ctx *)calloc(1, sizeof(aegis_tls_ctx));
+    if (c == NULL) {
+        tls_set_error("tls: out of memory");
+        return NULL;
+    }
+    SCHANNEL_CRED sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    sc.dwFlags = SCH_USE_STRONG_CRYPTO;
+    sc.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT;
+    TimeStamp expiry;
+    SECURITY_STATUS ss = AcquireCredentialsHandleA(NULL, (SEC_CHAR *)UNISP_NAME_A, SECPKG_CRED_OUTBOUND,
+                                                  NULL, &sc, NULL, NULL, &c->cred, &expiry);
+    if (ss != SEC_E_OK) {
+        tls_set_error_code("tls: AcquireCredentialsHandle failed", (unsigned long)ss);
+        free(c);
+        return NULL;
+    }
+    c->have_cred = 1;
+    if (!insecure && ca_path != NULL && ca_path[0] != '\0') {
+        c->store = tls_win_load_roots(ca_path);
+        if (c->store == NULL) {
+            tls_ctx_release(c);
+            return NULL;
+        }
+    }
+    return c;
+}
+
+static aegis_tls_ctx *tls_ctx_new_server(const char *cert_path, const char *key_path) {
+    (void)key_path;
+    size_t len = 0;
+    unsigned char *raw = tls_read_file(cert_path, &len);
+    if (raw == NULL) return NULL;
+    CRYPT_DATA_BLOB blob;
+    blob.cbData = (DWORD)len;
+    blob.pbData = raw;
+    /* PKCS12_NO_PERSIST_KEY yields an ephemeral key that SChannel refuses
+     * (SEC_E_NO_CREDENTIALS), so the bundle is imported into the user's key
+     * store. Repeated imports of the same bundle reuse that key. */
+    HCERTSTORE store = PFXImportCertStore(&blob, L"", PKCS12_ALWAYS_CNG_KSP);
+    if (store == NULL) store = PFXImportCertStore(&blob, NULL, PKCS12_ALWAYS_CNG_KSP);
+    if (store == NULL) store = PFXImportCertStore(&blob, L"", 0);
+    free(raw);
+    if (store == NULL) {
+        tls_set_error("tls: cannot import PKCS#12 bundle (on Windows cert_path must be a .pfx)");
+        return NULL;
+    }
+    PCCERT_CONTEXT cert = NULL;
+    PCCERT_CONTEXT it = NULL;
+    while ((it = CertEnumCertificatesInStore(store, it)) != NULL) {
+        DWORD need = 0;
+        if (CertGetCertificateContextProperty(it, CERT_KEY_PROV_INFO_PROP_ID, NULL, &need) ||
+            CertGetCertificateContextProperty(it, CERT_KEY_CONTEXT_PROP_ID, NULL, &need)) {
+            cert = CertDuplicateCertificateContext(it);
+            break;
+        }
+    }
+    if (cert == NULL) {
+        cert = CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                                          0, CERT_FIND_ANY, NULL, NULL);
+    }
+    if (cert == NULL) {
+        CertCloseStore(store, 0);
+        tls_set_error("tls: no certificate in PKCS#12 bundle");
+        return NULL;
+    }
+    aegis_tls_ctx *c = (aegis_tls_ctx *)calloc(1, sizeof(aegis_tls_ctx));
+    if (c == NULL) {
+        CertFreeCertificateContext(cert);
+        CertCloseStore(store, 0);
+        tls_set_error("tls: out of memory");
+        return NULL;
+    }
+    c->store = store;
+    c->cert = cert;
+    SCHANNEL_CRED sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    sc.dwFlags = SCH_USE_STRONG_CRYPTO;
+    sc.grbitEnabledProtocols = SP_PROT_TLS1_2_SERVER;
+    sc.paCred = &c->cert;
+    sc.cCreds = 1;
+    TimeStamp expiry;
+    SECURITY_STATUS ss = AcquireCredentialsHandleA(NULL, (SEC_CHAR *)UNISP_NAME_A, SECPKG_CRED_INBOUND,
+                                                  NULL, &sc, NULL, NULL, &c->cred, &expiry);
+    if (ss != SEC_E_OK) {
+        tls_set_error_code("tls: AcquireCredentialsHandle failed", (unsigned long)ss);
+        tls_ctx_release(c);
+        return NULL;
+    }
+    c->have_cred = 1;
+    return c;
+}
+
+/* Raw transport I/O: never recurses through aegis_tcp_send/recv. */
+static int tls_sock_write(aegis_sock *k, const void *buf, size_t len) {
+    const char *p = (const char *)buf;
+    size_t sent = 0;
+    while (sent < len) {
+        int n = send(k->s, p + sent, (int)(len - sent), 0);
+        if (n == SOCKET_ERROR || n == 0) return -1;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int tls_sock_read(aegis_sock *k, void *buf, size_t len) {
+    return recv(k->s, (char *)buf, (int)len, 0);
+}
+
+static int tls_buf_reserve(aegis_tls_conn *t, size_t need) {
+    if (t->in_cap >= need) return 0;
+    size_t cap = t->in_cap == 0 ? 4096 : t->in_cap;
+    while (cap < need) cap *= 2;
+    unsigned char *nb = (unsigned char *)realloc(t->in, cap);
+    if (nb == NULL) {
+        tls_set_error("tls: out of memory");
+        return -1;
+    }
+    t->in = nb;
+    t->in_cap = cap;
+    return 0;
+}
+
+/* Append more encrypted bytes. 0 on success, -1 on EOF/error. */
+static int tls_win_fill(aegis_sock *k, aegis_tls_conn *t) {
+    if (tls_buf_reserve(t, t->in_len + 4096) != 0) return -1;
+    int n = tls_sock_read(k, t->in + t->in_len, t->in_cap - t->in_len);
+    if (n <= 0) return -1;
+    t->in_len += (size_t)n;
+    return 0;
+}
+
+static void tls_win_version(aegis_tls_conn *t) {
+    SecPkgContext_ConnectionInfo ci;
+    memset(&ci, 0, sizeof(ci));
+    t->version[0] = '\0';
+    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_CONNECTION_INFO, &ci) != SEC_E_OK) return;
+    if (ci.dwProtocol == SP_PROT_TLS1_2) {
+        snprintf(t->version, sizeof(t->version), "TLSv1.2");
+    } else if (ci.dwProtocol == SP_PROT_TLS1_1) {
+        snprintf(t->version, sizeof(t->version), "TLSv1.1");
+    } else if (ci.dwProtocol == SP_PROT_TLS1_0) {
+        snprintf(t->version, sizeof(t->version), "TLSv1.0");
+    } else {
+        snprintf(t->version, sizeof(t->version), "TLS");
+    }
+}
+
+/* Manual chain + hostname validation against the configured roots. */
+static int tls_win_verify(CtxtHandle *ctx, const char *name, HCERTSTORE extra) {
+    PCCERT_CONTEXT remote = NULL;
+    if (QueryContextAttributesA(ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &remote) != SEC_E_OK || remote == NULL) {
+        tls_set_error("tls: no peer certificate");
+        return -1;
+    }
+    CERT_CHAIN_PARA cp;
+    memset(&cp, 0, sizeof(cp));
+    cp.cbSize = sizeof(cp);
+    /* A caller-supplied CA bundle becomes the exclusive root store: without
+     * this the chain engine still demands the root be in the machine store
+     * and reports CERT_E_UNTRUSTEDROOT. */
+    CERT_CHAIN_ENGINE_CONFIG cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.cbSize = sizeof(cfg);
+    HCERTCHAINENGINE engine = NULL;
+    if (extra != NULL) {
+        cfg.hExclusiveRoot = extra;
+        cfg.dwFlags = CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE;
+        if (!CertCreateCertificateChainEngine(&cfg, &engine)) {
+            tls_set_error_code("tls: cannot create chain engine", GetLastError());
+            CertFreeCertificateContext(remote);
+            return -1;
+        }
+    }
+    PCCERT_CHAIN_CONTEXT chain = NULL;
+    if (!CertGetCertificateChain(engine, remote, NULL, extra, &cp, 0, NULL, &chain)) {
+        tls_set_error_code("tls: certificate chain build failed", GetLastError());
+        if (engine != NULL) CertFreeCertificateChainEngine(engine);
+        CertFreeCertificateContext(remote);
+        return -1;
+    }
+    SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl;
+    memset(&ssl, 0, sizeof(ssl));
+    ssl.cbSize = sizeof(ssl);
+    ssl.dwAuthType = AUTHTYPE_SERVER;
+    WCHAR wname[256];
+    wname[0] = L'\0';
+    if (name != NULL && name[0] != '\0') {
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, (int)(sizeof(wname) / sizeof(wname[0])));
+    }
+    ssl.pwszServerName = wname;
+    CERT_CHAIN_POLICY_PARA p;
+    memset(&p, 0, sizeof(p));
+    p.cbSize = sizeof(p);
+    p.pvExtraPolicyPara = &ssl;
+    CERT_CHAIN_POLICY_STATUS st;
+    memset(&st, 0, sizeof(st));
+    st.cbSize = sizeof(st);
+    BOOL ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &p, &st);
+    int rc = 0;
+    if (!ok || st.dwError != 0) {
+        tls_set_error_code("tls: certificate verification failed", ok ? (unsigned long)st.dwError : GetLastError());
+        rc = -1;
+    }
+    CertFreeCertificateChain(chain);
+    if (engine != NULL) CertFreeCertificateChainEngine(engine);
+    CertFreeCertificateContext(remote);
+    return rc;
+}
+
+static int tls_client_open(aegis_sock *k, const char *server_name, const char *ca_path, int insecure) {
+    aegis_tls_ctx *c = tls_ctx_new_client(ca_path, insecure);
+    if (c == NULL) return -1;
+    aegis_tls_conn *t = (aegis_tls_conn *)calloc(1, sizeof(aegis_tls_conn));
+    if (t == NULL) {
+        tls_ctx_release(c);
+        tls_set_error("tls: out of memory");
+        return -1;
+    }
+    DWORD flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT | ISC_REQ_CONFIDENTIALITY |
+                  ISC_REQ_EXTENDED_ERROR | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_STREAM |
+                  ISC_REQ_MANUAL_CRED_VALIDATION;
+    DWORD attrs = 0;
+    TimeStamp expiry;
+    SecBuffer out;
+    SecBufferDesc outd;
+    out.BufferType = SECBUFFER_TOKEN;
+    out.cbBuffer = 0;
+    out.pvBuffer = NULL;
+    outd.ulVersion = SECBUFFER_VERSION;
+    outd.cBuffers = 1;
+    outd.pBuffers = &out;
+
+    SECURITY_STATUS ss = InitializeSecurityContextA(&c->cred, NULL, (SEC_CHAR *)server_name, flags, 0,
+                                                    SECURITY_NATIVE_DREP, NULL, 0, &t->ctx, &outd,
+                                                    &attrs, &expiry);
+    if (ss != SEC_I_CONTINUE_NEEDED && ss != SEC_E_OK) {
+        tls_set_error_code("tls: handshake start failed", (unsigned long)ss);
+        free(t);
+        tls_ctx_release(c);
+        return -1;
+    }
+    t->have_ctx = 1;
+    if (out.cbBuffer != 0 && out.pvBuffer != NULL) {
+        int rc = tls_sock_write(k, out.pvBuffer, out.cbBuffer);
+        FreeContextBuffer(out.pvBuffer);
+        out.pvBuffer = NULL;
+        if (rc != 0) {
+            tls_set_error("tls: handshake send failed");
+            aegis_tls_dispose(k);
+            return -1;
+        }
+    }
+
+    while (ss != SEC_E_OK) {
+        while (t->in_len == 0) {
+            if (tls_win_fill(k, t) != 0) {
+                tls_set_error("tls: connection closed during handshake");
+                goto fail;
+            }
+        }
+        SecBuffer inb[2];
+        inb[0].BufferType = SECBUFFER_TOKEN;
+        inb[0].cbBuffer = (unsigned long)t->in_len;
+        inb[0].pvBuffer = t->in;
+        inb[1].BufferType = SECBUFFER_EMPTY;
+        inb[1].cbBuffer = 0;
+        inb[1].pvBuffer = NULL;
+        SecBufferDesc ind;
+        ind.ulVersion = SECBUFFER_VERSION;
+        ind.cBuffers = 2;
+        ind.pBuffers = inb;
+        out.BufferType = SECBUFFER_TOKEN;
+        out.cbBuffer = 0;
+        out.pvBuffer = NULL;
+        ss = InitializeSecurityContextA(&c->cred, &t->ctx, (SEC_CHAR *)server_name, flags, 0,
+                                        SECURITY_NATIVE_DREP, &ind, 0, NULL, &outd, &attrs, &expiry);
+        if (out.cbBuffer != 0 && out.pvBuffer != NULL) {
+            int rc = tls_sock_write(k, out.pvBuffer, out.cbBuffer);
+            FreeContextBuffer(out.pvBuffer);
+            out.pvBuffer = NULL;
+            if (rc != 0) {
+                tls_set_error("tls: handshake send failed");
+                goto fail;
+            }
+        }
+        size_t extra = inb[1].BufferType == SECBUFFER_EXTRA ? (size_t)inb[1].cbBuffer : 0;
+        if (extra > 0 && extra <= t->in_len) {
+            memmove(t->in, t->in + (t->in_len - extra), extra);
+            t->in_len = extra;
+        } else {
+            t->in_len = 0;
+        }
+        if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+            if (tls_win_fill(k, t) != 0) {
+                tls_set_error("tls: connection closed during handshake");
+                goto fail;
+            }
+            continue;
+        }
+        if (ss != SEC_E_OK && ss != SEC_I_CONTINUE_NEEDED) {
+            tls_set_error_code("tls: handshake failed", (unsigned long)ss);
+            goto fail;
+        }
+    }
+
+    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sizes) != SEC_E_OK) {
+        tls_set_error("tls: cannot query stream sizes");
+        goto fail;
+    }
+    if (!insecure && tls_win_verify(&t->ctx, server_name, c->store) != 0) goto fail;
+    tls_win_version(t);
+    k->tls_ctx = c;
+    k->owns_tls_ctx = 1;
+    k->tls = t;
+    return 0;
+
+fail:
+    k->tls = t;
+    aegis_tls_dispose(k);
+    return -1;
+}
+
+static int tls_server_open(aegis_sock *k) {
+    aegis_tls_ctx *c = (aegis_tls_ctx *)k->tls_ctx;
+    if (c == NULL) return -1;
+    aegis_tls_conn *t = (aegis_tls_conn *)calloc(1, sizeof(aegis_tls_conn));
+    if (t == NULL) {
+        tls_set_error("tls: out of memory");
+        return -1;
+    }
+    k->tls = t;
+    DWORD flags = ASC_REQ_SEQUENCE_DETECT | ASC_REQ_REPLAY_DETECT | ASC_REQ_CONFIDENTIALITY |
+                  ASC_REQ_EXTENDED_ERROR | ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_STREAM;
+    DWORD attrs = 0;
+    TimeStamp expiry;
+    SECURITY_STATUS ss = SEC_E_INCOMPLETE_MESSAGE;
+    SecBuffer out;
+    SecBufferDesc outd;
+    while (ss != SEC_E_OK) {
+        while (t->in_len == 0) {
+            if (tls_win_fill(k, t) != 0) {
+                tls_set_error("tls: connection closed during handshake");
+                goto fail;
+            }
+        }
+        SecBuffer inb[2];
+        inb[0].BufferType = SECBUFFER_TOKEN;
+        inb[0].cbBuffer = (unsigned long)t->in_len;
+        inb[0].pvBuffer = t->in;
+        inb[1].BufferType = SECBUFFER_EMPTY;
+        inb[1].cbBuffer = 0;
+        inb[1].pvBuffer = NULL;
+        SecBufferDesc ind;
+        ind.ulVersion = SECBUFFER_VERSION;
+        ind.cBuffers = 2;
+        ind.pBuffers = inb;
+        out.BufferType = SECBUFFER_TOKEN;
+        out.cbBuffer = 0;
+        out.pvBuffer = NULL;
+        outd.ulVersion = SECBUFFER_VERSION;
+        outd.cBuffers = 1;
+        outd.pBuffers = &out;
+        ss = AcceptSecurityContext(&c->cred, t->have_ctx ? &t->ctx : NULL, &ind, flags, SECURITY_NATIVE_DREP,
+                                   t->have_ctx ? NULL : &t->ctx, &outd, &attrs, &expiry);
+        t->have_ctx = 1;
+        if (out.cbBuffer != 0 && out.pvBuffer != NULL) {
+            int rc = tls_sock_write(k, out.pvBuffer, out.cbBuffer);
+            FreeContextBuffer(out.pvBuffer);
+            out.pvBuffer = NULL;
+            if (rc != 0) {
+                tls_set_error("tls: handshake send failed");
+                goto fail;
+            }
+        }
+        size_t extra = inb[1].BufferType == SECBUFFER_EXTRA ? (size_t)inb[1].cbBuffer : 0;
+        if (extra > 0 && extra <= t->in_len) {
+            memmove(t->in, t->in + (t->in_len - extra), extra);
+            t->in_len = extra;
+        } else {
+            t->in_len = 0;
+        }
+        if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+            if (tls_win_fill(k, t) != 0) {
+                tls_set_error("tls: connection closed during handshake");
+                goto fail;
+            }
+            continue;
+        }
+        if (ss != SEC_E_OK && ss != SEC_I_CONTINUE_NEEDED) {
+            tls_set_error_code("tls: handshake failed", (unsigned long)ss);
+            goto fail;
+        }
+    }
+    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sizes) != SEC_E_OK) {
+        tls_set_error("tls: cannot query stream sizes");
+        goto fail;
+    }
+    tls_win_version(t);
+    return 0;
+
+fail:
+    aegis_tls_dispose(k);
+    return -1;
+}
+
+static int tls_session_read(aegis_sock *k, char *buf, size_t len) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL || len == 0) return -1;
+    if (t->plain_pos < t->plain_len) {
+        size_t n = t->plain_len - t->plain_pos;
+        if (n > len) n = len;
+        memcpy(buf, t->plain + t->plain_pos, n);
+        t->plain_pos += n;
+        return (int)n;
+    }
+    for (;;) {
+        if (t->in_len < 5) {
+            if (tls_win_fill(k, t) != 0) return -1;
+            continue;
+        }
+        SecBuffer bufs[4];
+        bufs[0].BufferType = SECBUFFER_DATA;
+        bufs[0].cbBuffer = (unsigned long)t->in_len;
+        bufs[0].pvBuffer = t->in;
+        for (int i = 1; i < 4; i++) {
+            bufs[i].BufferType = SECBUFFER_EMPTY;
+            bufs[i].cbBuffer = 0;
+            bufs[i].pvBuffer = NULL;
+        }
+        SecBufferDesc d;
+        d.ulVersion = SECBUFFER_VERSION;
+        d.cBuffers = 4;
+        d.pBuffers = bufs;
+        SECURITY_STATUS ss = DecryptMessage(&t->ctx, &d, 0, NULL);
+        if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+            if (tls_win_fill(k, t) != 0) return -1;
+            continue;
+        }
+        if (ss == SEC_I_CONTEXT_EXPIRED) return 0;
+        if (ss == SEC_I_RENEGOTIATE) {
+            tls_set_error("tls: renegotiation is not supported");
+            return -1;
+        }
+        if (ss != SEC_E_OK) {
+            tls_set_error_code("tls: decrypt failed", (unsigned long)ss);
+            return -1;
+        }
+        unsigned char *data = NULL;
+        size_t dlen = 0;
+        size_t extra = 0;
+        for (int i = 0; i < 4; i++) {
+            if (bufs[i].BufferType == SECBUFFER_DATA && data == NULL) {
+                data = (unsigned char *)bufs[i].pvBuffer;
+                dlen = (size_t)bufs[i].cbBuffer;
+            } else if (bufs[i].BufferType == SECBUFFER_EXTRA) {
+                extra = (size_t)bufs[i].cbBuffer;
+            }
+        }
+        if (extra > 0 && extra <= t->in_len) {
+            memmove(t->in, t->in + (t->in_len - extra), extra);
+            t->in_len = extra;
+        } else {
+            t->in_len = 0;
+        }
+        if (dlen == 0) continue;
+        size_t n = dlen < len ? dlen : len;
+        memcpy(buf, data, n);
+        if (dlen > n) {
+            size_t rem = dlen - n;
+            if (t->plain == NULL) {
+                t->plain = (unsigned char *)malloc(t->sizes.cbMaximumMessage);
+                if (t->plain == NULL) {
+                    tls_set_error("tls: out of memory");
+                    return -1;
+                }
+            }
+            memcpy(t->plain, data + n, rem);
+            t->plain_pos = 0;
+            t->plain_len = rem;
+        }
+        return (int)n;
+    }
+}
+
+static int tls_session_write(aegis_sock *k, const char *data, size_t len) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL) return -1;
+    size_t total = 0;
+    size_t max = (size_t)t->sizes.cbMaximumMessage;
+    if (max == 0) max = 16 * 1024;
+    while (total < len) {
+        size_t chunk = len - total;
+        if (chunk > max) chunk = max;
+        size_t need = (size_t)t->sizes.cbHeader + chunk + (size_t)t->sizes.cbTrailer;
+        if (t->wcap < need) {
+            unsigned char *nb = (unsigned char *)realloc(t->wbuf, need);
+            if (nb == NULL) {
+                tls_set_error("tls: out of memory");
+                return total > 0 ? (int)total : -1;
+            }
+            t->wbuf = nb;
+            t->wcap = need;
+        }
+        memcpy(t->wbuf + t->sizes.cbHeader, data + total, chunk);
+        SecBuffer bufs[4];
+        bufs[0].BufferType = SECBUFFER_STREAM_HEADER;
+        bufs[0].cbBuffer = t->sizes.cbHeader;
+        bufs[0].pvBuffer = t->wbuf;
+        bufs[1].BufferType = SECBUFFER_DATA;
+        bufs[1].cbBuffer = (unsigned long)chunk;
+        bufs[1].pvBuffer = t->wbuf + t->sizes.cbHeader;
+        bufs[2].BufferType = SECBUFFER_STREAM_TRAILER;
+        bufs[2].cbBuffer = t->sizes.cbTrailer;
+        bufs[2].pvBuffer = t->wbuf + t->sizes.cbHeader + chunk;
+        bufs[3].BufferType = SECBUFFER_EMPTY;
+        bufs[3].cbBuffer = 0;
+        bufs[3].pvBuffer = NULL;
+        SecBufferDesc d;
+        d.ulVersion = SECBUFFER_VERSION;
+        d.cBuffers = 4;
+        d.pBuffers = bufs;
+        SECURITY_STATUS ss = EncryptMessage(&t->ctx, 0, &d, 0);
+        if (ss != SEC_E_OK) {
+            tls_set_error_code("tls: encrypt failed", (unsigned long)ss);
+            return total > 0 ? (int)total : -1;
+        }
+        size_t frame = (size_t)bufs[0].cbBuffer + (size_t)bufs[1].cbBuffer + (size_t)bufs[2].cbBuffer;
+        if (tls_sock_write(k, t->wbuf, frame) != 0) {
+            tls_set_error("tls: send failed");
+            return total > 0 ? (int)total : -1;
+        }
+        total += chunk;
+    }
+    return (int)total;
+}
+
+static int tls_session_pending(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    return t != NULL && t->plain_pos < t->plain_len;
+}
+
+static const char *tls_session_version(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    return t == NULL ? "" : t->version;
+}
+
+static void tls_session_close(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL) return;
+    if (t->have_ctx) DeleteSecurityContext(&t->ctx);
+    free(t->in);
+    free(t->plain);
+    free(t->wbuf);
+    free(t);
+}
+
+static int tls_backend_ready(void) {
+    return 1;
+}
+
+#else
+#include <dlfcn.h>
+
+typedef struct {
+    const void *(*TLS_client_method)(void);
+    const void *(*TLS_server_method)(void);
+    void *(*SSL_CTX_new)(const void *);
+    void (*SSL_CTX_free)(void *);
+    int (*SSL_CTX_ctrl)(void *, int, long, void *);
+    void (*SSL_CTX_set_verify)(void *, int, void *);
+    int (*SSL_CTX_load_verify_locations)(void *, const char *, const char *);
+    int (*SSL_CTX_set_default_verify_paths)(void *);
+    int (*SSL_CTX_use_certificate_chain_file)(void *, const char *);
+    int (*SSL_CTX_use_PrivateKey_file)(void *, const char *, int);
+    int (*SSL_CTX_check_private_key)(const void *);
+    void *(*SSL_new)(void *);
+    void (*SSL_free)(void *);
+    int (*SSL_set_fd)(void *, int);
+    int (*SSL_ctrl)(void *, int, long, void *);
+    int (*SSL_set1_host)(void *, const char *);
+    int (*SSL_connect)(void *);
+    int (*SSL_accept)(void *);
+    int (*SSL_read)(void *, void *, int);
+    int (*SSL_write)(void *, const void *, int);
+    int (*SSL_shutdown)(void *);
+    int (*SSL_get_error)(const void *, int);
+    int (*SSL_pending)(const void *);
+    long (*SSL_get_verify_result)(const void *);
+    const char *(*SSL_get_version)(const void *);
+    unsigned long (*ERR_get_error)(void);
+    void (*ERR_error_string_n)(unsigned long, char *, size_t);
+} aegis_ssl_api;
+
+typedef struct {
+    void *ssl;
+} aegis_tls_conn;
+
+static aegis_ssl_api g_ssl;
+static int g_ssl_state = 0;
+
+static void tls_ssl_error(const char *what) {
+    unsigned long e = g_ssl.ERR_get_error();
+    if (e != 0) {
+        char buf[256];
+        g_ssl.ERR_error_string_n(e, buf, sizeof(buf));
+        snprintf(g_tls_err, sizeof(g_tls_err), "%s: %s", what, buf);
+        while (g_ssl.ERR_get_error() != 0) { }
+    } else {
+        tls_set_error(what);
+    }
+}
+
+static int tls_backend_ready(void) {
+    if (g_ssl_state > 0) return 1;
+    if (g_ssl_state < 0) return 0;
+    void *ssl = dlopen("libssl.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (ssl == NULL) ssl = dlopen("libssl.so.1.1", RTLD_NOW | RTLD_LOCAL);
+    if (ssl == NULL) ssl = dlopen("libssl.so", RTLD_NOW | RTLD_LOCAL);
+    void *crypto = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (crypto == NULL) crypto = dlopen("libcrypto.so.1.1", RTLD_NOW | RTLD_LOCAL);
+    if (crypto == NULL) crypto = dlopen("libcrypto.so", RTLD_NOW | RTLD_LOCAL);
+    if (ssl == NULL || crypto == NULL) {
+        tls_set_error("tls: OpenSSL is not installed (libssl/libcrypto missing)");
+        g_ssl_state = -1;
+        return 0;
+    }
+    int ok = 1;
+#define TLS_SYM(field, name) do { *(void **)(&g_ssl.field) = dlsym(ssl, name); if (g_ssl.field == NULL) ok = 0; } while (0)
+    TLS_SYM(TLS_client_method, "TLS_client_method");
+    TLS_SYM(TLS_server_method, "TLS_server_method");
+    TLS_SYM(SSL_CTX_new, "SSL_CTX_new");
+    TLS_SYM(SSL_CTX_free, "SSL_CTX_free");
+    TLS_SYM(SSL_CTX_ctrl, "SSL_CTX_ctrl");
+    TLS_SYM(SSL_CTX_set_verify, "SSL_CTX_set_verify");
+    TLS_SYM(SSL_CTX_load_verify_locations, "SSL_CTX_load_verify_locations");
+    TLS_SYM(SSL_CTX_set_default_verify_paths, "SSL_CTX_set_default_verify_paths");
+    TLS_SYM(SSL_CTX_use_certificate_chain_file, "SSL_CTX_use_certificate_chain_file");
+    TLS_SYM(SSL_CTX_use_PrivateKey_file, "SSL_CTX_use_PrivateKey_file");
+    TLS_SYM(SSL_CTX_check_private_key, "SSL_CTX_check_private_key");
+    TLS_SYM(SSL_new, "SSL_new");
+    TLS_SYM(SSL_free, "SSL_free");
+    TLS_SYM(SSL_set_fd, "SSL_set_fd");
+    TLS_SYM(SSL_ctrl, "SSL_ctrl");
+    TLS_SYM(SSL_set1_host, "SSL_set1_host");
+    TLS_SYM(SSL_connect, "SSL_connect");
+    TLS_SYM(SSL_accept, "SSL_accept");
+    TLS_SYM(SSL_read, "SSL_read");
+    TLS_SYM(SSL_write, "SSL_write");
+    TLS_SYM(SSL_shutdown, "SSL_shutdown");
+    TLS_SYM(SSL_get_error, "SSL_get_error");
+    TLS_SYM(SSL_pending, "SSL_pending");
+    TLS_SYM(SSL_get_verify_result, "SSL_get_verify_result");
+    TLS_SYM(SSL_get_version, "SSL_get_version");
+#undef TLS_SYM
+#define TLS_CSYM(field, name) do { *(void **)(&g_ssl.field) = dlsym(crypto, name); if (g_ssl.field == NULL) ok = 0; } while (0)
+    TLS_CSYM(ERR_get_error, "ERR_get_error");
+    TLS_CSYM(ERR_error_string_n, "ERR_error_string_n");
+#undef TLS_CSYM
+    if (!ok) {
+        tls_set_error("tls: OpenSSL is too old (need 1.1 or newer)");
+        g_ssl_state = -1;
+        return 0;
+    }
+    g_ssl_state = 1;
+    return 1;
+}
+
+static void tls_ctx_release(void *opaque) {
+    if (opaque != NULL) g_ssl.SSL_CTX_free(opaque);
+}
+
+static void *tls_ctx_new_client(const char *ca_path, int insecure) {
+    void *ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_client_method());
+    if (ctx == NULL) {
+        tls_ssl_error("tls: SSL_CTX_new failed");
+        return NULL;
+    }
+    /* SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION */
+    g_ssl.SSL_CTX_ctrl(ctx, 123, 0x0303, NULL);
+    if (insecure) {
+        g_ssl.SSL_CTX_set_verify(ctx, 0, NULL);
+    } else {
+        g_ssl.SSL_CTX_set_verify(ctx, 1, NULL);
+        if (ca_path != NULL && ca_path[0] != '\0') {
+            if (g_ssl.SSL_CTX_load_verify_locations(ctx, ca_path, NULL) != 1) {
+                tls_ssl_error("tls: cannot load CA file");
+                g_ssl.SSL_CTX_free(ctx);
+                return NULL;
+            }
+        } else {
+            g_ssl.SSL_CTX_set_default_verify_paths(ctx);
+        }
+    }
+    return ctx;
+}
+
+static void *tls_ctx_new_server(const char *cert_path, const char *key_path) {
+    void *ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_server_method());
+    if (ctx == NULL) {
+        tls_ssl_error("tls: SSL_CTX_new failed");
+        return NULL;
+    }
+    g_ssl.SSL_CTX_ctrl(ctx, 123, 0x0303, NULL);
+    if (g_ssl.SSL_CTX_use_certificate_chain_file(ctx, cert_path) != 1) {
+        tls_ssl_error("tls: cannot load certificate");
+        g_ssl.SSL_CTX_free(ctx);
+        return NULL;
+    }
+    if (key_path == NULL || key_path[0] == '\0') {
+        tls_set_error("tls: no private key path");
+        g_ssl.SSL_CTX_free(ctx);
+        return NULL;
+    }
+    if (g_ssl.SSL_CTX_use_PrivateKey_file(ctx, key_path, 1) != 1) {
+        tls_ssl_error("tls: cannot load private key");
+        g_ssl.SSL_CTX_free(ctx);
+        return NULL;
+    }
+    if (g_ssl.SSL_CTX_check_private_key(ctx) != 1) {
+        tls_ssl_error("tls: private key does not match the certificate");
+        g_ssl.SSL_CTX_free(ctx);
+        return NULL;
+    }
+    return ctx;
+}
+
+static int tls_client_open(aegis_sock *k, const char *server_name, const char *ca_path, int insecure) {
+    if (!tls_backend_ready()) return -1;
+    void *ctx = tls_ctx_new_client(ca_path, insecure);
+    if (ctx == NULL) return -1;
+    void *ssl = g_ssl.SSL_new(ctx);
+    if (ssl == NULL) {
+        tls_ssl_error("tls: SSL_new failed");
+        tls_ctx_release(ctx);
+        return -1;
+    }
+    g_ssl.SSL_set_fd(ssl, k->fd);
+    if (server_name != NULL && server_name[0] != '\0') {
+        /* SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name */
+        g_ssl.SSL_ctrl(ssl, 55, 0, (void *)server_name);
+        if (!insecure) g_ssl.SSL_set1_host(ssl, server_name);
+    }
+    if (g_ssl.SSL_connect(ssl) != 1) {
+        long vr = g_ssl.SSL_get_verify_result(ssl);
+        if (vr != 0) {
+            tls_set_error_code("tls: certificate verification failed", (unsigned long)vr);
+        } else {
+            tls_ssl_error("tls: handshake failed");
+        }
+        g_ssl.SSL_free(ssl);
+        tls_ctx_release(ctx);
+        return -1;
+    }
+    aegis_tls_conn *t = (aegis_tls_conn *)calloc(1, sizeof(aegis_tls_conn));
+    if (t == NULL) {
+        g_ssl.SSL_free(ssl);
+        tls_ctx_release(ctx);
+        tls_set_error("tls: out of memory");
+        return -1;
+    }
+    t->ssl = ssl;
+    k->tls_ctx = ctx;
+    k->owns_tls_ctx = 1;
+    k->tls = t;
+    return 0;
+}
+
+static int tls_server_open(aegis_sock *k) {
+    if (!tls_backend_ready() || k->tls_ctx == NULL) return -1;
+    void *ssl = g_ssl.SSL_new(k->tls_ctx);
+    if (ssl == NULL) {
+        tls_ssl_error("tls: SSL_new failed");
+        return -1;
+    }
+    g_ssl.SSL_set_fd(ssl, k->fd);
+    if (g_ssl.SSL_accept(ssl) != 1) {
+        tls_ssl_error("tls: handshake failed");
+        g_ssl.SSL_free(ssl);
+        return -1;
+    }
+    aegis_tls_conn *t = (aegis_tls_conn *)calloc(1, sizeof(aegis_tls_conn));
+    if (t == NULL) {
+        g_ssl.SSL_free(ssl);
+        tls_set_error("tls: out of memory");
+        return -1;
+    }
+    t->ssl = ssl;
+    k->tls = t;
+    return 0;
+}
+
+static int tls_session_read(aegis_sock *k, char *buf, size_t len) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL || t->ssl == NULL || len == 0) return -1;
+    int want = len > 0x7fffffffU ? 0x7fffffff : (int)len;
+    int n = g_ssl.SSL_read(t->ssl, buf, want);
+    if (n > 0) return n;
+    int err = g_ssl.SSL_get_error(t->ssl, n);
+    if (err == 6) return 0;          /* SSL_ERROR_ZERO_RETURN */
+    if (err == 2 || err == 3) return 0; /* WANT_READ / WANT_WRITE (timeout) */
+    tls_ssl_error("tls: read failed");
+    return -1;
+}
+
+static int tls_session_write(aegis_sock *k, const char *data, size_t len) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL || t->ssl == NULL) return -1;
+    size_t sent = 0;
+    while (sent < len) {
+        size_t rest = len - sent;
+        int want = rest > 0x7fffffffU ? 0x7fffffff : (int)rest;
+        int n = g_ssl.SSL_write(t->ssl, data + sent, want);
+        if (n <= 0) {
+            tls_ssl_error("tls: write failed");
+            return sent > 0 ? (int)sent : -1;
+        }
+        sent += (size_t)n;
+    }
+    return (int)sent;
+}
+
+static int tls_session_pending(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    return t != NULL && t->ssl != NULL && g_ssl.SSL_pending(t->ssl) > 0;
+}
+
+static const char *tls_session_version(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL || t->ssl == NULL) return "";
+    const char *v = g_ssl.SSL_get_version(t->ssl);
+    return v == NULL ? "" : v;
+}
+
+static void tls_session_close(aegis_sock *k) {
+    aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
+    if (t == NULL) return;
+    if (t->ssl != NULL) {
+        g_ssl.SSL_shutdown(t->ssl);
+        g_ssl.SSL_free(t->ssl);
+    }
+    free(t);
+}
+#endif
+
+static void aegis_tls_dispose(aegis_sock *k) {
+    if (k == NULL) return;
+    if (k->tls != NULL) {
+        tls_session_close(k);
+        k->tls = NULL;
+    }
+    if (k->owns_tls_ctx && k->tls_ctx != NULL) {
+        tls_ctx_release(k->tls_ctx);
+        k->tls_ctx = NULL;
+        k->owns_tls_ctx = 0;
+    }
+}
+
+int64_t aegis_tls_available(void) {
+    return tls_backend_ready() ? 1 : 0;
+}
+
+char *aegis_tls_last_error(void) {
+    return str_copy_n(g_tls_err, strlen(g_tls_err));
+}
+
+char *aegis_tls_version(void *conn) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || k->tls == NULL) return str_copy_n("", 0);
+    const char *v = tls_session_version(k);
+    return str_copy_n(v, strlen(v));
+}
+
 /* port 0 asks the OS for an ephemeral port; read it back with aegis_tcp_port. */
-void *aegis_tcp_listen(const char *host, int64_t port) {
+static aegis_sock *aegis_tcp_listen_impl(const char *host, int64_t port) {
 #ifdef _WIN32
     if (aegis_tcp_ensure_wsa() != 0) return NULL;
-#else
-    (void)0;
 #endif
     aegis_sock *k = aegis_sock_new(1);
     if (k == NULL) return NULL;
@@ -1827,6 +2869,24 @@ void *aegis_tcp_listen(const char *host, int64_t port) {
     return k;
 }
 
+void *aegis_tcp_listen(const char *host, int64_t port) {
+    return aegis_tcp_listen_impl(host, port);
+}
+
+/* TLS listener: accepted connections are handshaken before accept returns. */
+void *aegis_tcp_listen_tls(const char *host, int64_t port, const char *cert_path, const char *key_path) {
+    if (!tls_backend_ready()) return NULL;
+    aegis_sock *k = aegis_tcp_listen_impl(host, port);
+    if (k == NULL) return NULL;
+    k->tls_ctx = tls_ctx_new_server(cert_path, key_path);
+    if (k->tls_ctx == NULL) {
+        aegis_sock_close(k);
+        return NULL;
+    }
+    k->owns_tls_ctx = 1;
+    return k;
+}
+
 /* The bound port (useful after listening on port 0); -1 on failure. */
 int64_t aegis_tcp_port(void *listener) {
     aegis_sock *k = (aegis_sock *)listener;
@@ -1844,7 +2904,7 @@ int64_t aegis_tcp_port(void *listener) {
 }
 
 /* Client side: connect to a listener. Same blocking model as accept. */
-void *aegis_tcp_connect(const char *host, int64_t port) {
+static aegis_sock *aegis_tcp_connect_impl(const char *host, int64_t port) {
     if (host == NULL || host[0] == '\0') return NULL;
 #ifdef _WIN32
     if (aegis_tcp_ensure_wsa() != 0) return NULL;
@@ -1867,25 +2927,55 @@ void *aegis_tcp_connect(const char *host, int64_t port) {
     return k;
 }
 
+void *aegis_tcp_connect(const char *host, int64_t port) {
+    return aegis_tcp_connect_impl(host, port);
+}
+
+/* TLS client: TCP connect then handshake. `server_name` drives SNI and
+ * hostname verification, so it may differ from the dial address. An empty
+ * `ca_path` uses the system trust store; `insecure` skips verification. */
+void *aegis_tcp_connect_tls(const char *host, int64_t port, const char *server_name, const char *ca_path, int64_t insecure) {
+    if (!tls_backend_ready()) return NULL;
+    aegis_sock *k = aegis_tcp_connect_impl(host, port);
+    if (k == NULL) {
+        tls_set_error("tls: connect failed");
+        return NULL;
+    }
+    const char *name = (server_name != NULL && server_name[0] != '\0') ? server_name : host;
+    if (tls_client_open(k, name, ca_path, (int)insecure) != 0) {
+        aegis_sock_close(k);
+        return NULL;
+    }
+    return k;
+}
+
 /* Blocks until a peer arrives; NULL when the listener is dead. */
 void *aegis_tcp_accept(void *listener) {
     aegis_sock *k = (aegis_sock *)listener;
     if (k == NULL || !k->is_listener) return NULL;
+    aegis_sock *c = NULL;
 #ifdef _WIN32
     SOCKET cs = accept(k->s, NULL, NULL);
     if (cs == INVALID_SOCKET) return NULL;
-    aegis_sock *c = aegis_sock_new(0);
+    c = aegis_sock_new(0);
     if (c == NULL) { closesocket(cs); return NULL; }
     c->s = cs;
-    return c;
 #else
     int fd = accept(k->fd, NULL, NULL);
     if (fd < 0) return NULL;
-    aegis_sock *c = aegis_sock_new(0);
+    c = aegis_sock_new(0);
     if (c == NULL) { close(fd); return NULL; }
     c->fd = fd;
-    return c;
 #endif
+    if (k->tls_ctx != NULL) {
+        c->tls_ctx = k->tls_ctx;
+        c->owns_tls_ctx = 0;
+        if (tls_server_open(c) != 0) {
+            aegis_sock_close(c);
+            return NULL;
+        }
+    }
+    return c;
 }
 
 /* Reads up to `max` bytes. Returns a fresh runtime string ("" on EOF or
@@ -1900,11 +2990,16 @@ char *aegis_tcp_recv(void *conn, int64_t max) {
         k->buf = nb;
         k->cap = (size_t)max + 1;
     }
+    int n;
+    if (k->tls != NULL) {
+        n = tls_session_read(k, k->buf, (size_t)max);
+    } else {
 #ifdef _WIN32
-    int n = recv(k->s, k->buf, (int)max, 0);
+        n = recv(k->s, k->buf, (int)max, 0);
 #else
-    ssize_t n = recv(k->fd, k->buf, (size_t)max, 0);
+        n = (int)recv(k->fd, k->buf, (size_t)max, 0);
 #endif
+    }
     if (n <= 0) return str_copy_n("", 0);
     return str_copy_n(k->buf, (size_t)n);
 }
@@ -1915,6 +3010,7 @@ int64_t aegis_tcp_send(void *conn, const char *data) {
     if (k == NULL || k->is_listener || data == NULL) return -1;
     int64_t len = (int64_t)strlen(data);
     if (len == 0) return 0;
+    if (k->tls != NULL) return (int64_t)tls_session_write(k, data, (size_t)len);
     int64_t sent = 0;
     while (sent < len) {
 #ifdef _WIN32
@@ -1982,6 +3078,7 @@ int64_t aegis_tcp_set_timeout(void *sock, int64_t recv_ms, int64_t send_ms) {
 int64_t aegis_tcp_poll(void *sock, int64_t events, int64_t timeout_ms) {
     aegis_sock *k = (aegis_sock *)sock;
     if (k == NULL) return -1;
+    if (k->tls != NULL && (events & 1) && tls_session_pending(k)) return 1;
 #ifdef _WIN32
     fd_set rfds, wfds, efds;
     FD_ZERO(&rfds); FD_ZERO(&wfds); FD_ZERO(&efds);

@@ -685,6 +685,53 @@ echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
 must_not_compile httpbad "$netFile" "$httpFile" "$root/tests/e2e/httpbad.aegis" --emit-obj "$tmp/httpbad.o"
 echo "ok: httpbad rejected (handler type)"
 
+# --- TLS (Phase F): ephemeral TLS listener, wrong-root rejection, verified GET ---
+
+tlsDir="$root/tests/e2e/tls"
+tlsServerExe="$tmp/tls_server"
+tlsClientExe="$tmp/tls_client"
+rm -f "$tlsServerExe" "$tlsClientExe"
+run_ok compile-tls-server "$compiler" "$netFile" "$httpFile" "$root/tests/e2e/tls_server.aegis" --main Suite::run --emit-exe "$tlsServerExe"
+run_ok compile-tls-client "$compiler" "$netFile" "$httpFile" "$root/tests/e2e/tls_client.aegis" --main Suite::run --emit-exe "$tlsClientExe"
+
+tlsScratch="$tmp/tls_scratch"
+rm -rf "$tlsScratch"
+mkdir -p "$tlsScratch"
+tlsPortFile="$tlsScratch/port.txt"
+tlsOut="$tlsScratch/server.out"
+tlsErr="$tlsScratch/server.err"
+rm -f "$tlsPortFile" "$tlsOut" "$tlsErr"
+
+"$tlsServerExe" "$tlsPortFile" "$tlsDir/localhost.pem" "$tlsDir/localhost-key.pem" >"$tlsOut" 2>"$tlsErr" &
+tlsServerPid=$!
+for i in $(seq 1 100); do
+    [ -f "$tlsPortFile" ] && break
+    sleep 0.1
+done
+if [ ! -f "$tlsPortFile" ]; then
+    kill "$tlsServerPid" 2>/dev/null || true
+    wait "$tlsServerPid" 2>/dev/null || true
+    echo "tls_server did not publish a port"
+    cat "$tlsOut" "$tlsErr" 2>/dev/null
+    exit 1
+fi
+
+"$tlsClientExe" "$tlsPortFile" "$tlsDir/localhost-ca.pem" "$tlsDir/other-ca.pem" >"$tlsScratch/client.out" 2>&1
+tlsClientCode=$?
+tlsClientOut="$(cat "$tlsScratch/client.out")"
+if [ "$tlsClientCode" -ne 0 ] || [ "$tlsClientOut" != "tls client OK" ]; then
+    kill "$tlsServerPid" 2>/dev/null || true
+    wait "$tlsServerPid" 2>/dev/null || true
+    die "tls client failed (code=$tlsClientCode): $tlsClientOut"
+fi
+wait "$tlsServerPid" 2>/dev/null
+tlsServerCode=$?
+tlsServerOut="$(cat "$tlsOut")"
+if [ "$tlsServerCode" -ne 0 ] || [ "$tlsServerOut" != "tls server OK" ]; then
+    die "tls server failed (code=$tlsServerCode): $tlsServerOut"
+fi
+echo "ok: tls (verified HTTPS + wrong-root rejection)"
+
 # --- L8 stdlib os: environment, filesystem, metadata, process execution ---
 
 osFile="$root/stdlib/os.aegis"

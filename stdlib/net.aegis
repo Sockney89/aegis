@@ -32,6 +32,15 @@ extern "C" fn aegis_udp_set_timeout(sock: Handle[UdpSocket], recv_ms: Int, send_
 extern "C" fn aegis_udp_poll(sock: Handle[UdpSocket], events: Int, timeout_ms: Int) -> Int
 extern "C" fn aegis_udp_close(sock: Handle[UdpSocket])
 
+// TLS (Phase F). A TLS connection is still a TcpConn: recv/send/close/poll
+// route through the session, so every helper written against TCP works
+// unchanged. Non-TLS programs never link libssl on POSIX (dlopen at first use).
+extern "C" fn aegis_tls_available() -> Int
+extern "C" fn aegis_tls_last_error() -> Str
+extern "C" fn aegis_tls_version(conn: Handle[TcpConn]) -> Str
+extern "C" fn aegis_tcp_connect_tls(host: Str, port: Int, server_name: Str, ca_path: Str, insecure: Int) -> Handle[TcpConn]
+extern "C" fn aegis_tcp_listen_tls(host: Str, port: Int, cert_path: Str, key_path: Str) -> Handle[TcpListener]
+
 struct UdpPacket { data: Str, host: Str, port: Int }
 
 struct Net {}
@@ -156,5 +165,37 @@ impl Net {
 
     fn udp_close(self, sock: Handle[UdpSocket]) {
         aegis_udp_close(sock)
+    }
+
+    // --- TLS ---
+    fn tls_available(self) -> Bool {
+        return aegis_tls_available() == 1
+    }
+
+    fn tls_last_error(self) -> Str {
+        return aegis_tls_last_error()
+    }
+
+    fn tls_version(self, conn: Handle[TcpConn]) -> Str {
+        return aegis_tls_version(conn)
+    }
+
+    // Verified TLS client. An empty `ca_path` uses the system trust store;
+    // `server_name` drives SNI and hostname verification, so it may differ
+    // from `host` (dial 127.0.0.1, verify "localhost").
+    fn connect_tls(self, host: Str, port: Int, server_name: Str, ca_path: Str) -> Handle[TcpConn] {
+        return aegis_tcp_connect_tls(host, port, server_name, ca_path, 0)
+    }
+
+    // No certificate or hostname verification. Tests and local pinning only.
+    fn connect_tls_insecure(self, host: Str, port: Int, server_name: Str) -> Handle[TcpConn] {
+        return aegis_tcp_connect_tls(host, port, server_name, "", 1)
+    }
+
+    // TLS listener. POSIX: PEM certificate chain + PEM private key.
+    // Windows: a PKCS#12 bundle (.pfx) holding cert + key; `key_path` is
+    // ignored.
+    fn listen_tls(self, host: Str, port: Int, cert_path: Str, key_path: Str) -> Handle[TcpListener] {
+        return aegis_tcp_listen_tls(host, port, cert_path, key_path)
     }
 }

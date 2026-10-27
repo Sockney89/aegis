@@ -162,26 +162,41 @@ impl Http {
     }
 
     fn read_request(self, net: Net, conn: Handle[TcpConn]) -> Str {
-        let mut buf = ""
+        let mut chunks: List[Str] = []
+        let mut total = 0
+        let mut need = -1
+        let mut probe = ""
         loop {
-            let he = self.header_end(buf)
-            if he >= 0 {
-                let need = he + self.content_length(buf)
-                if buf.length() >= need {
-                    if buf.length() > need {
-                        return self.take(buf, need)
-                    }
-                    return buf
-                }
+            if need >= 0 && total >= need {
+                break
             }
-            if buf.length() >= 65536 {
+            if total >= 65536 {
                 break
             }
             let chunk = net.recv(conn, 4096)
             if chunk == "" {
                 break
             }
-            buf = buf + chunk
+            chunks.append(chunk)
+            total = total + chunk.length()
+            if need < 0 {
+                probe = probe + chunk
+                if self.header_end(probe) >= 0 {
+                    let joined = chunks.join("")
+                    let he = self.header_end(joined)
+                    if he >= 0 {
+                        need = he + self.content_length(joined)
+                    } else {
+                        need = total
+                    }
+                } else if probe.length() > 4 {
+                    probe = self.substring(probe, probe.length() - 4, probe.length())
+                }
+            }
+        }
+        let buf = chunks.join("")
+        if need >= 0 && buf.length() > need {
+            return self.take(buf, need)
         }
         return buf
     }
@@ -364,7 +379,7 @@ impl Http {
 
     fn parse_response(self, raw: Str) -> Response {
         let bad = Response { status: 0, headers: {}, body: "" }
-        let parts = raw.split("\\r\\n\\r\\n")
+        let parts = raw.split("\r\n\r\n")
         if parts.length() < 1 {
             return bad
         }
@@ -372,9 +387,9 @@ impl Http {
         let mut body = ""
         if parts.length() >= 2 {
             let body_parts = parts.slice(1, parts.length())
-            body = body_parts.join("\\r\\n\\r\\n")
+            body = body_parts.join("\r\n\r\n")
         }
-        let lines = head.split("\\r\\n")
+        let lines = head.split("\r\n")
         if lines.length() == 0 {
             return bad
         }
@@ -382,6 +397,18 @@ impl Http {
         let rest = lines.slice(1, lines.length())
         let headers = self.parse_headers(rest)
         return Response { status: status, headers: headers, body: body }
+    }
+
+    fn exchange(self, net: Net, conn: Handle[TcpConn], host: Str, method: Str, path: Str, body: Str) -> Response {
+        let n = body.length()
+        let req_text = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nContent-Length: " + str(n) + "\r\n\r\n" + body
+        net.send(conn, req_text)
+        let raw = self.read_request(net, conn)
+        net.close_conn(conn)
+        if raw == "" {
+            return Response { status: 0, headers: {}, body: "empty response" }
+        }
+        return self.parse_response(raw)
     }
 
     fn client_request(self, method: Str, host: Str, port: Int, path: Str, body: Str) -> Response {
@@ -393,15 +420,7 @@ impl Http {
         if conn == null {
             return Response { status: 0, headers: {}, body: "connect failed" }
         }
-        let n = body.length()
-        let req_text = method + " " + path + " HTTP/1.1\\r\\nHost: " + host + "\\r\\nConnection: close\\r\\nContent-Length: " + str(n) + "\\r\\n\\r\\n" + body
-        net.send(conn, req_text)
-        let raw = self.read_request(net, conn)
-        net.close_conn(conn)
-        if raw == "" {
-            return Response { status: 0, headers: {}, body: "empty response" }
-        }
-        return self.parse_response(raw)
+        return self.exchange(net, conn, host, method, path, body)
     }
 
     fn client_get(self, host: Str, port: Int, path: Str) -> Response {
@@ -410,6 +429,32 @@ impl Http {
 
     fn client_post(self, host: Str, port: Int, path: Str, body: Str) -> Response {
         return self.client_request("POST", host, port, path, body)
+    }
+
+    // HTTPS client. `server_name` is the name put in SNI/the Host header and
+    // checked against the peer certificate; `ca_path` is a PEM bundle of
+    // trusted roots ("" = system trust store).
+    fn client_request_tls(self, method: Str, host: Str, port: Int, server_name: Str, ca_path: Str, path: Str, body: Str) -> Response {
+        let net = Net {}
+        if net.init() != 0 {
+            return Response { status: 0, headers: {}, body: "net init failed" }
+        }
+        if !net.tls_available() {
+            return Response { status: 0, headers: {}, body: net.tls_last_error() }
+        }
+        let conn = net.connect_tls(host, port, server_name, ca_path)
+        if conn == null {
+            return Response { status: 0, headers: {}, body: net.tls_last_error() }
+        }
+        return self.exchange(net, conn, server_name, method, path, body)
+    }
+
+    fn client_get_tls(self, host: Str, port: Int, server_name: Str, ca_path: Str, path: Str) -> Response {
+        return self.client_request_tls("GET", host, port, server_name, ca_path, path, "")
+    }
+
+    fn client_post_tls(self, host: Str, port: Int, server_name: Str, ca_path: Str, path: Str, body: Str) -> Response {
+        return self.client_request_tls("POST", host, port, server_name, ca_path, path, body)
     }
 
     // Simple path-parameter matching: "/users/{id}" matches "/users/42"
@@ -474,9 +519,9 @@ impl Http {
     fn sse_event(self, event: Str, data: Str) -> Str {
         let mut out = ""
         if event != "" {
-            out = out + "event: " + event + "\\r\\n"
+            out = out + "event: " + event + "\r\n"
         }
-        out = out + "data: " + data + "\\r\\n\\r\\n"
+        out = out + "data: " + data + "\r\n\r\n"
         return out
     }
 
@@ -574,15 +619,7 @@ impl Http {
 
     // Real server: listen, then answer connections until the listener dies.
     // port 0 binds an ephemeral port (read it back with Net.port first).
-    fn serve(self, port: Int, handler: fn(Request) -> Response) -> Int {
-        let net = Net {}
-        if net.init() != 0 {
-            return 1
-        }
-        let l = net.listen("127.0.0.1", port)
-        if l == null {
-            return 2
-        }
+    fn serve_listener(self, net: Net, l: Handle[TcpListener], handler: fn(Request) -> Response) -> Int {
         loop {
             let conn = net.accept(l)
             if conn == null {
@@ -614,6 +651,41 @@ impl Http {
         }
         net.close_listener(l)
         return 0
+    }
+
+    fn serve(self, port: Int, handler: fn(Request) -> Response) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            return 1
+        }
+        let l = net.listen("127.0.0.1", port)
+        if l == null {
+            return 2
+        }
+        return self.serve_listener(net, l, handler)
+    }
+
+    // TLS is transparent to the handler: accepted connections are already
+    // handshaken and recv/send encrypt on the way out. POSIX takes a PEM
+    // certificate chain + PEM key; Windows takes a PKCS#12 (.pfx) bundle and
+    // ignores `key_path`.
+    fn serve_tls(self, port: Int, cert_path: Str, key_path: Str, handler: fn(Request) -> Response) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            return 1
+        }
+        if !net.tls_available() {
+            return 4
+        }
+        let l = net.listen_tls("127.0.0.1", port, cert_path, key_path)
+        if l == null {
+            return 2
+        }
+        return self.serve_listener(net, l, handler)
+    }
+
+    fn serve_on_tls(self, net: Net, l: Handle[TcpListener], handler: fn(Request) -> Response) -> Int {
+        return self.serve_on(net, l, handler)
     }
 }
 

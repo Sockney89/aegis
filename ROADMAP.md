@@ -287,5 +287,6 @@ esources/list is discoverable and document exact egis:// URIs in public-docs/sr
 - [ ] Add SQLite FFI example under examples/ (prepared statements, integer widths, error handling) with cross-links
 
 ### HTTP/UX
+- [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
 - [ ] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
 - [ ] Add starter template / build task notes for web services

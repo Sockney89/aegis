@@ -32,6 +32,8 @@ let rc = http.serve(8080, handler())
 | `respond_json(body)` | `Response` | status 200 with `Content-Type: application/json; charset=utf-8` |
 | `serve_on(net, listener, handler)` | `Int` | answer exactly one connection on a pre-bound listener, then release it |
 | `serve(port, handler)` | `Int` | listen on `127.0.0.1` and answer connections until the listener dies |
+| `serve_on_tls(net, listener, handler)` | `Int` | TLS variant of `serve_on` (TLS is transparent to the handler) |
+| `serve_tls(port, cert_path, key_path, handler)` | `Int` | TLS server; POSIX takes a PEM chain + PEM key, Windows a PKCS#12 (`.pfx`) bundle |
 
 `serve_on` splits out the bind so the caller can pick an ephemeral port, read it
 back with `net.port(l)`, and publish it before blocking in `accept` - the shape
@@ -58,6 +60,20 @@ encoding or keep-alive, and every response sets `Connection: close`. A
 malformed request is reported as a `Request` whose `method` is `""` (check with
 `is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the empty
 sentinel is the error channel rather than `none`.
+
+## TLS clients
+
+`client_request_tls` (plus `client_get_tls` / `client_post_tls`) mirror the
+plain-HTTP helpers but dial with `net.connect_tls`. The `server_name` argument
+is put in SNI and checked against the peer certificate; `ca_path` is a PEM
+bundle of trusted roots (`""` means the system trust store). A failed
+handshake or verification returns a `Response` with status `0` and the reason
+in `body`.
+
+```aegis
+let http = Http {}
+let r = http.client_get_tls("127.0.0.1", port, "localhost", "ca.pem", "/hello")
+```
 
 ## Constraints
 
