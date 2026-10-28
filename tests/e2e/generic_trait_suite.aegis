@@ -1,6 +1,6 @@
 // L4a: generic traits - traits with type parameters that implementations pin
 // with concrete arguments. `trait Sink[T]` declares a method that takes `T`;
-// `impl Sink[Int] for Stack` pins `T = Int` and must match the substituted sig.
+// `impl Sink[Int] for MyStack` pins `T = Int` and must match the substituted sig.
 
 trait Sink[T] {
     fn push(mut self, value: T)
@@ -10,17 +10,17 @@ trait Peek[T] {
     fn peek(self) -> T
 }
 
-struct Stack {
+struct MyStack {
     mut items: List[Int]
 }
 
-impl Sink[Int] for Stack {
+impl Sink[Int] for MyStack {
     fn push(mut self, value: Int) {
         self.items.append(value)
     }
 }
 
-impl Peek[Int] for Stack {
+impl Peek[Int] for MyStack {
     fn peek(self) -> Int {
         return self.items[0]
     }
@@ -44,7 +44,7 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let mut s = Stack { items: [] }
+        let mut s = MyStack { items: [] }
         s.push(10)
         s.push(20)
         self.expect(s.peek() == 10)

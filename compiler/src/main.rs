@@ -52,6 +52,8 @@ fn main() {
     let mut verify_mode = false;
     let mut link_flags: Vec<String> = Vec::new();
     let mut target_opt: Option<String> = None;
+    let mut no_prelude = false;
+    let mut stdlib_dir_opt: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -228,6 +230,18 @@ fn main() {
                     process::exit(1);
                 }
             }
+            "--no-prelude" => {
+                no_prelude = true;
+            }
+            "--stdlib" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    stdlib_dir_opt = Some(args[i].clone());
+                } else {
+                    eprintln!("--stdlib requires a directory");
+                    process::exit(1);
+                }
+            }
             "-L" => {
                 i += 1;
                 if i < args.len() && !args[i].starts_with('-') {
@@ -333,7 +347,7 @@ fn main() {
 
     // L4: object/archive/C-source inputs link directly, never parsed.
     // I7: sources and link inputs mix only when linking an executable.
-    let sources: Vec<String> = input_files
+    let mut sources: Vec<String> = input_files
         .iter()
         .filter(|f| !is_binary_input(f))
         .cloned()
@@ -343,6 +357,125 @@ fn main() {
         .filter(|f| is_binary_input(f))
         .cloned()
         .collect();
+
+    // Prelude: auto-include the seed stdlib modules so users do not have to
+    // list net.aegis/http.aegis/json.aegis/... by hand. Disabled with
+    // --no-prelude. The stdlib directory is resolved from --stdlib, the
+    // AEGIS_STDLIB env, ../stdlib next to the compiler binary (release),
+    // or ./stdlib (dev tree); missing directories simply skip the prelude.
+    if !no_prelude && !sources.is_empty() {
+        // Only auto-preload when the user did not already pass stdlib modules
+        // explicitly (otherwise we'd double-define their types).
+        let user_passed_stdlib = sources.iter().any(|f| {
+            let name = std::path::Path::new(f)
+                .file_name()
+                .and_then(|x| x.to_str())
+                .unwrap_or("");
+            matches!(
+                name,
+                "mathstr.aegis" | "stack.aegis" | "set.aegis" | "queue.aegis"
+                    | "deque.aegis" | "csv.aegis" | "table.aegis" | "json.aegis"
+                    | "net.aegis" | "http.aegis"
+            )
+        });
+        if !user_passed_stdlib {
+        let mut stdlib_dir: Option<std::path::PathBuf> = None;
+        if let Some(d) = &stdlib_dir_opt {
+            stdlib_dir = Some(std::path::PathBuf::from(d));
+        } else if let Ok(d) = std::env::var("AEGIS_STDLIB") {
+            stdlib_dir = Some(std::path::PathBuf::from(d));
+        } else {
+            // Try sibling of the executable.
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(parent) = exe.parent() {
+                    let cand = parent.join("..").join("stdlib");
+                    if cand.is_dir() {
+                        stdlib_dir = Some(cand);
+                    }
+                }
+            }
+            if stdlib_dir.is_none() {
+                let cand = std::path::PathBuf::from("stdlib");
+                if cand.is_dir() {
+                    stdlib_dir = Some(cand);
+                }
+            }
+        }
+        if let Some(dir) = stdlib_dir {
+            // Collect existing source paths for dedup.
+            let mut seen: std::collections::HashSet<String> = sources.iter().cloned().collect();
+            let mut prelude_files: Vec<std::path::PathBuf> = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                        prelude_files.push(p);
+                    }
+                }
+            }
+            prelude_files.sort();
+            let mut prepended: Vec<String> = Vec::new();
+            // Read input file contents once for conflict detection.
+            let input_contents: Vec<String> = sources
+                .iter()
+                .filter_map(|f| std::fs::read_to_string(f).ok())
+                .collect();
+            for p in prelude_files {
+                let s = p.to_string_lossy().to_string();
+                if !seen.contains(&s) {
+                    let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+                    let already = sources.iter().any(|f| {
+                        std::path::Path::new(f)
+                            .file_name()
+                            .and_then(|x| x.to_str())
+                            .map(|n| n == name)
+                            .unwrap_or(false)
+                    });
+                    if already {
+                        continue;
+                    }
+                    // Skip if any input already defines a type with the same
+                    // name as the module's primary type (avoids "defined twice"
+                    // on combined/concatenated inputs).
+                    let mod_src = std::fs::read_to_string(&p).unwrap_or_default();
+                    let primary = mod_src
+                        .lines()
+                        .find_map(|l| {
+                            let l = l.trim();
+                            for kw in ["struct ", "enum ", "state "] {
+                                if let Some(rest) = l.strip_prefix(kw) {
+                                    let n: String = rest
+                                        .chars()
+                                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                                        .collect();
+                                    if !n.is_empty() {
+                                        return Some((kw.to_string(), n));
+                                    }
+                                }
+                            }
+                            None
+                        });
+                    let conflict = if let Some((kw, n)) = primary {
+                        let needle_struct = format!("{} {}", kw.trim(), n);
+                        input_contents.iter().any(|c| c.contains(&needle_struct))
+                    } else {
+                        false
+                    };
+                    if conflict {
+                        continue;
+                    }
+                    prepended.push(s.clone());
+                    seen.insert(s);
+                }
+            }
+            // Prepend so stdlib types are defined before the app.
+            prepended.reverse();
+            for p in prepended {
+                sources.insert(0, p);
+            }
+        }
+    }
+    }
     if !link_inputs.is_empty()
         && !sources.is_empty()
         && emit_exe.is_none()
