@@ -784,7 +784,7 @@ block_terminated: false,
             for p in &info.params {
                 let rt = &p.ty;
                 if p.is_out {
-                    // I3: `out name: T` — the C callee writes through a `T*`
+                    // I3: `out name: T` - the C callee writes through a `T*`
                     // slot; the address is just a pointer.
                     param_tys.push(self.ctx.ptr_type(AddressSpace::default()).into());
                     continue;
@@ -7744,10 +7744,6 @@ block_terminated: false,
             .unwrap_basic();
         Ok((handle, RType::Actor(name.to_string())))
     }
-
-    /// L5b: `send(handle, Event(args))` â€” enqueue an actor-message event
-    /// addressed to the actor instance `handle`. Mirrors `emit` but routes the
-    /// target in the queue header instead of dispatching globally.
     fn lower_send(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
         if args.len() != 2 {
             return Err(format!(

@@ -865,7 +865,7 @@ Make data code idiomatic instead of loop-and-index.
 - [x] Sized integers/floats: `i8/i16/i32/u8/u16/u32/u64/f32` with explicit overflow
       semantics (wrap) and explicit conversion (`to_i8()..to_f32()`/`to_int`/
       `to_float`, plus the `to_i64`/`to_f64` aliases) — **done as I1** above.
-- [ ] Keep i64/f64 the default; widths are opt-in for systems/FFI/interop.
+- [x] Keep i64/f64 the default; widths are opt-in for systems/FFI/interop.
 - Gate: an FFI binding with a C function taking `uint32_t` is expressed without a
       widening shim. — **met** (`tests/e2e/width_test.c` + `width_suite.aegis`).
       **Note:** this item is pulled forward into the I-track as **I1**; L9 remains the

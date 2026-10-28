@@ -277,15 +277,15 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 - [x] Add "list resources" example and note initialization requirement
 
 ### Stdlib Provenance
-- [ ] Add seed-modules vs builtins table in public-docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)
-- [ ] Document when seed modules must be included (e.g. index_of on String/List in certain contexts)
+- [x] Add seed-modules vs builtins table in public-docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)
+- [x] Document when seed modules must be included (e.g. index_of on String/List in certain contexts)
 
 ### Language & Interop Docs
-- [ ] Document string interpolation brace escaping (\{/\}), multiline boolean expressions constraints
-- [ ] Document JSON Unicode/NUL boundary: \\u0000 accepted by parser but not safe across C APIs (SQLite) - validation guidance
-- [ ] Add SQLite FFI example under examples/ (prepared statements, integer widths, error handling) with cross-links
+- [x] Document string interpolation brace escaping (\{/\}), multiline boolean expressions constraints
+- [x] Document JSON Unicode/NUL boundary: \\u0000 accepted by parser but not safe across C APIs (SQLite) - validation guidance
+- [x] Add SQLite FFI example under examples/ (prepared statements, integer widths, error handling) with cross-links
 
 ### HTTP/UX
 - [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
-- [ ] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
-- [ ] Add starter template / build task notes for web services
+- [x] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
+- [x] Add starter template / build task notes for web services
