@@ -2624,6 +2624,16 @@ For Claude Code or Cursor, the same server goes under `mcpServers` with
 `command`, `args`, and `env`. On Windows, `register-opencode.ps1` (shipped in the
 archive) remains available for opencode-only setups.
 
+## One installation, one compiler
+
+The agent host talks to exactly one egis-mcp server, which resolves its corpus and
+stdlib relative to its own executable. Keep a single Aegis install on the machine:
+leftover copies (for example under `C:\Users\<you>\AppData\Local\Aegis`) are
+older builds that the agent may discover and prefer over the registered one.
+Remove them after upgrading. The compiler prints its build identity on every run
+(`Parsed N top-level items` is followed by the binary's own version in verbose
+mode), and `aegis version` reports the toolchain version.
+
 
 # examples
 
