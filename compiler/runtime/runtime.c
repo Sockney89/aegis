@@ -1565,6 +1565,69 @@ static int str_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
+/* Returns the byte offset of the first occurrence of `sub` in `s`, or -1. */
+int64_t aegis_str_index_of(const char *s, const char *sub) {
+    if (s == NULL) s = "";
+    if (sub == NULL || sub[0] == '\0') return 0;
+    const char *p = strstr(s, sub);
+    if (p == NULL) return -1;
+    return (int64_t)(p - s);
+}
+
+/* Half-open substring [start, end), clamped to the string bounds. */
+char *aegis_str_substring(const char *s, int64_t start, int64_t end) {
+    if (s == NULL) s = "";
+    size_t n = strlen(s);
+    if (start < 0) start = 0;
+    if (end < start) end = start;
+    if (start > (int64_t)n) start = (int64_t)n;
+    if (end > (int64_t)n) end = (int64_t)n;
+    return str_copy_n(s + start, (size_t)(end - start));
+}
+
+/* Replace every non-overlapping occurrence of `from` with `to`. */
+char *aegis_str_replace(const char *s, const char *from, const char *to) {
+    if (s == NULL) s = "";
+    if (from == NULL || from[0] == '\0') {
+        return str_copy_n(s, strlen(s));
+    }
+    if (to == NULL) to = "";
+    size_t fl = strlen(from);
+    size_t tl = strlen(to);
+    size_t sl = strlen(s);
+    size_t cap = sl + sl * tl + 1;
+    char *out = (char *)malloc(cap);
+    if (out == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+    size_t oi = 0;
+    const char *p = s;
+    const char *found;
+    while ((found = strstr(p, from)) != NULL) {
+        size_t seg = (size_t)(found - p);
+        if (oi + seg + tl + 1 > cap) {
+            cap = cap * 2 + tl + 1;
+            char *nb = (char *)realloc(out, cap);
+            if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+            out = nb;
+        }
+        memcpy(out + oi, p, seg);
+        oi += seg;
+        memcpy(out + oi, to, tl);
+        oi += tl;
+        p = found + fl;
+    }
+    size_t tail = (size_t)(s + sl - p);
+    if (oi + tail + 1 > cap) {
+        cap = oi + tail + 1;
+        char *nb = (char *)realloc(out, cap);
+        if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+        out = nb;
+    }
+    memcpy(out + oi, p, tail);
+    oi += tail;
+    out[oi] = '\0';
+    return out;
+}
+
 /* Trim of leading/trailing ASCII whitespace; empty string if all space. */
 char *aegis_str_trim(const char *s) {
     if (s == NULL) {

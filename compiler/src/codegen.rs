@@ -5419,6 +5419,55 @@ block_terminated: false,
                     .ok_or_else(|| format!("codegen: unknown variable '{}'", name))?;
                 Ok((var.ptr, var.ty.clone()))
             }
+            Expr::Index(base, idx) => {
+                let (bv, bty) = self.lower_expr(base)?;
+                let elem_rt = match &bty {
+                    RType::List(e) => (**e).clone(),
+                    RType::Map(_, v) => (**v).clone(),
+                    _ => {
+                        return Err(format!(
+                            "codegen: cannot index '{}' (not a List or Map)",
+                            describe_expr(base)
+                        ))
+                    }
+                };
+                let runtime_ptr = self.container_handle(bv, &bty)?;
+                let (iv, irt) = self.lower_expr(idx)?;
+                if irt != RType::Int {
+                    return Err(String::from("codegen: index must be an Int"));
+                }
+                let raw = if matches!(bty, RType::List(_)) {
+                    let f = self.ensure_function(
+                        "aegis_list_get",
+                        vec![self.ctx.ptr_type(AddressSpace::default()).into(), iv.get_type().into()],
+                        Some(self.ctx.i64_type().into()),
+                    )?;
+                    self.builder
+                        .build_call(f, &[runtime_ptr.into(), iv.into()], "idx.get")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .unwrap_basic()
+                } else {
+                    let (kind, a, b, _) = self.map_key_slot(idx)?;
+                    let f = self.ensure_function(
+                        "aegis_map_get",
+                        vec![
+                            self.ctx.ptr_type(AddressSpace::default()).into(),
+                            kind.get_type().into(),
+                            a.get_type().into(),
+                            b.get_type().into(),
+                        ],
+                        Some(self.ctx.i64_type().into()),
+                    )?;
+                    self.builder
+                        .build_call(f, &[runtime_ptr.into(), kind.into(), a.into(), b.into()], "idx.get")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .unwrap_basic()
+                };
+                let ptr = self.from_slot64(raw, &elem_rt)?.into_pointer_value();
+                Ok((ptr, elem_rt))
+            }
             Expr::Field(base, field) => {
                 let (bptr, bty) = self.lower_lvalue(base)?;
                 let RType::Named(sname) = bty else {
@@ -6551,6 +6600,98 @@ block_terminated: false,
                     .into_int_value();
                 let v = self.make_list_value(handle, len, &RType::Str)?;
                 return Ok((v, RType::List(Box::new(RType::Str))));
+            }
+            // New string helpers: index_of / substring / replace, backed by
+            // runtime helpers for O(n) performance on large inputs.
+            (RType::Str, "index_of") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: index_of needs an argument"));
+                };
+                let (sub, st) = self.lower_expr(arg)?;
+                if st != RType::Str {
+                    return Err(format!("codegen: index_of argument must be a String, got {:?}", st));
+                }
+                let subp = match sub {
+                    BasicValueEnum::PointerValue(pv) => pv,
+                    _ => return Err(String::from("codegen: index_of argument must be a String")),
+                };
+                let f = self.ensure_function(
+                    "aegis_str_index_of",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), subp.into()], "idxof")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                return Ok((r.into(), RType::Int));
+            }
+            (RType::Str, "substring") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                if args.len() != 2 {
+                    return Err(String::from("codegen: substring needs two Int bounds"));
+                }
+                let (a, at) = self.lower_expr(&args[0])?;
+                let (b, bt) = self.lower_expr(&args[1])?;
+                if at != RType::Int || bt != RType::Int {
+                    return Err(format!("codegen: substring bounds must be Ints"));
+                }
+                let ai = a.into_int_value();
+                let bi = b.into_int_value();
+                let f = self.ensure_function(
+                    "aegis_str_substring",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.i64_type().into(),
+                        self.ctx.i64_type().into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), ai.into(), bi.into()], "substr")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
+            (RType::Str, "replace") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                if args.len() != 2 {
+                    return Err(String::from("codegen: replace needs two String args"));
+                }
+                let (f, ft) = self.lower_expr(&args[0])?;
+                let (t, tt) = self.lower_expr(&args[1])?;
+                if ft != RType::Str || tt != RType::Str {
+                    return Err(format!("codegen: replace args must be Strings"));
+                }
+                let fp = f.into_pointer_value();
+                let tp = t.into_pointer_value();
+                let helper = self.ensure_function(
+                    "aegis_str_replace",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(helper, &[p.into(), fp.into(), tp.into()], "replace")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
             }
             // L3: string case mapping and repetition (both fresh buffers).
             (RType::Str, "to_upper") | (RType::Str, "to_lower") => {

@@ -76,6 +76,9 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "trim",
     "split",
     "join",
+    "index_of",
+    "substring",
+    "replace",
 ];
 
 /// Compiler builtin free-function names. Calls to these are lowered straight to

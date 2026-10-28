@@ -3622,6 +3622,39 @@ impl Analyzer {
             (RType::Str, "to_upper") | (RType::Str, "to_lower") if args.is_empty() => {
                 Some(RType::Str)
             }
+            (RType::Str, "index_of") if args.len() == 1 => {
+                if let Some(Some(at)) = arg_tys.first() {
+                    if !matches!(at, RType::Str | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("index_of argument must be a String, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Int)
+            }
+            (RType::Str, "substring") if args.len() == 2 => {
+                for at in arg_tys.iter().flatten() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("substring bounds must be Ints, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
+            (RType::Str, "replace") if args.len() == 2 => {
+                for at in arg_tys.iter().flatten() {
+                    if !matches!(at, RType::Str | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("replace arguments must be Strings, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
             (RType::Str, "repeat") if args.len() == 1 => {
                 if let Some(Some(at)) = arg_tys.first() {
                     if !matches!(at, RType::Int | RType::Any) {
