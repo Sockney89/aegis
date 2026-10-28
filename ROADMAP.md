@@ -273,9 +273,8 @@ See `DEPENDENCIES.md` for full environment reproduction.
 From rel-test feedback; prioritize discoverability and bridging stdlib/runtime boundaries.
 
 ### MCP / Corpus Discovery
-- [ ] Expose resource index in MCP: ensure 
-esources/list is discoverable and document exact egis:// URIs in public-docs/src/tooling.md
-- [ ] Add \"list resources\" example and note initialization requirement
+- [x] Expose resource index in MCP: ensure resources/list is discoverable and document exact aegis:// URIs in public-docs/src/tooling.md
+- [x] Add "list resources" example and note initialization requirement
 
 ### Stdlib Provenance
 - [ ] Add seed-modules vs builtins table in public-docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)

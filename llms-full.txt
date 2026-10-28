@@ -2634,6 +2634,24 @@ Remove them after upgrading. The compiler prints its build identity on every run
 (`Parsed N top-level items` is followed by the binary's own version in verbose
 mode), and `aegis version` reports the toolchain version.
 
+## MCP resources (the language corpus)
+
+The MCP server exposes the entire language corpus as resources. `resources/list`
+returns one entry per page/module plus the two aggregate corpora:
+
+| URI pattern | Content |
+| --- | --- |
+| `aegis://docs/<page>` | A markdown page from `docs/src/` (e.g. `aegis://docs/stdlib/http.md`) |
+| `aegis://stdlib/<module>` | A seed module (e.g. `aegis://stdlib/http.aegis`) |
+| `aegis://llms.txt` | Compact table of contents of the whole corpus |
+| `aegis://llms-full.txt` | The entire corpus concatenated (~65 KB) |
+
+The server must be initialized (the host sends `initialize` then
+`resources/list`) before resources are readable; a "method not found" on
+`resources/list` usually means the host has not finished initialization or the
+server was started without `--docs`/`--stdlib`. Restart the host after
+`aegis init`.
+
 
 # examples
 
