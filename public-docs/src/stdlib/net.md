@@ -90,3 +90,6 @@ Notes:
   for tests and local pinning; do not use it in production code.
 - A wrong root or hostname mismatch makes `connect_tls` return `null` and
   stores the reason in `tls_last_error()`.
+- TLS renegotiation initiated by the peer is not supported by the Windows
+  (SChannel) backend; reads fail with 	ls: renegotiation is not supported.
+  Use a non-renegotiating endpoint or the plain-HTTP mock for testing.

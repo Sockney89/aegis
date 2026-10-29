@@ -1881,6 +1881,14 @@ The parser intentionally targets the RFC 8259 core. The roadmap calls for
 indentation control in `to_string`, full `\uXXXX` code point decoding, and a
 `parse_file` convenience over the IO stdlib. See [Roadmap](../roadmap.md).
 
+## Unicode and NUL boundary
+
+The parser accepts `\u0000` in strings, but a NUL byte is not safe across the
+C ABI used by the runtime and by SQLite/FFI bindings: it terminates C strings
+and can truncate reads/writes. Validate or strip NUL (`\u0000`) before passing
+parsed JSON to any C-backed API, and prefer keeping JSON payloads inside the
+Aegis `String` type.
+
 # stdlib/csv-table
 
 # CSV & tables
@@ -2285,6 +2293,10 @@ Notes:
   for tests and local pinning; do not use it in production code.
 - A wrong root or hostname mismatch makes `connect_tls` return `null` and
   stores the reason in `tls_last_error()`.
+- TLS renegotiation initiated by the peer is not supported by the Windows
+  (SChannel) backend; reads fail with 	ls: renegotiation is not supported.
+  Use a non-renegotiating endpoint or the plain-HTTP mock for testing.
+
 
 # stdlib/http
 

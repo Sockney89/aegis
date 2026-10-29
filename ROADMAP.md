@@ -289,3 +289,6 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 - [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
 - [x] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
 - [x] Add starter template / build task notes for web services
+- [ ] HTTP client URL parser helper (host/port/path from a URL string)
+- [ ] JSON builder convenience (construct objects/arrays without manual string building)
+- [ ] TLS renegotiation support in the SChannel client (currently rejected)
