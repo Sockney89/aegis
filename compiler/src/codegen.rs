@@ -2286,6 +2286,9 @@ block_terminated: false,
                             continue;
                         }
                     }
+                    if let Some(ann) = &ls.ty {
+                        rt = self.rtype_of(ann, None);
+                    }
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
                     if Self::container_ty(&rt) || matches!(rt, RType::Func(_, _)) {
@@ -6486,8 +6489,8 @@ block_terminated: false,
                 }
             }
         }
-        let base_ptr: PointerValue<'ctx>;
-        let base_ty: RType;
+        let mut base_ptr: PointerValue<'ctx>;
+        let mut base_ty: RType;
         let mut tmp_self: Option<(BasicValueEnum<'ctx>, RType)> = None;
         match self.lower_lvalue(base) {
             Ok((p, t)) => {
@@ -6540,10 +6543,14 @@ block_terminated: false,
                     | RType::F32
             )
         {
-            return Err(format!(
-                "codegen: method '{}' needs a named (lvalue) receiver of this type",
-                name
-            ));
+            // Spill a non-primitive temp receiver into a slot so methods that
+            // need an lvalue (containers, structs, Os, ...) can run on it.
+            if let Some((v, t)) = tmp_self.take() {
+                let slot = self.entry_alloca(self.basic_ty(&t)?, "tmprecv")?;
+                self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+                base_ptr = slot;
+                base_ty = t;
+            }
         }
         match (base_ty.clone(), name) {
             (RType::Str, "length") => {
@@ -7487,6 +7494,14 @@ block_terminated: false,
                     .into_pointer_value();
                 let (kind, a, b, _) = self.map_key_slot(karg)?;
                 let (dv, drt) = self.lower_expr(darg)?;
+                // Allow an empty literal default to adopt the map's value type.
+                let drt = if matches!(&drt, RType::List(e) if **e == RType::Empty) && matches!(&*vty, RType::List(_)) {
+                    (*vty).clone()
+                } else if matches!(&drt, RType::Map(k, v) if **k == RType::Any && **v == RType::Any) && matches!(&*vty, RType::Map(_, _)) {
+                    (*vty).clone()
+                } else {
+                    drt
+                };
                 if drt != *vty {
                     return Err(format!(
                         "codegen: get_or default type mismatch ({:?} vs {:?})",
