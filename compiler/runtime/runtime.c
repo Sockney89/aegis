@@ -2435,6 +2435,8 @@ fail:
     return -1;
 }
 
+static int tls_win_renegotiate(aegis_sock *k, aegis_tls_conn *t);
+
 static int tls_session_read(aegis_sock *k, char *buf, size_t len) {
     aegis_tls_conn *t = (aegis_tls_conn *)k->tls;
     if (t == NULL || len == 0) return -1;
@@ -2470,8 +2472,33 @@ static int tls_session_read(aegis_sock *k, char *buf, size_t len) {
         }
         if (ss == SEC_I_CONTEXT_EXPIRED) return 0;
         if (ss == SEC_I_RENEGOTIATE) {
-            tls_set_error("tls: renegotiation is not supported");
-            return -1;
+            size_t extra = 0;
+            for (int i = 0; i < 4; i++) {
+                if (bufs[i].BufferType == SECBUFFER_EXTRA) extra = (size_t)bufs[i].cbBuffer;
+            }
+            /* Save extra input. */
+            unsigned char *extra_buf = NULL;
+            size_t extra_len = extra;
+            if (extra > 0 && extra <= t->in_len) {
+                extra_buf = (unsigned char *)malloc(extra);
+                if (extra_buf != NULL) memcpy(extra_buf, t->in + (t->in_len - extra), extra);
+                t->in_len -= extra;
+            } else {
+                extra_len = 0;
+            }
+            int rc = tls_win_renegotiate(k, t);
+            /* Restore extra input. */
+            if (extra_buf != NULL && extra_len > 0) {
+                if (t->in_len + extra_len > t->in_cap) {
+                    tls_buf_reserve(t, t->in_len + extra_len);
+                }
+                memmove(t->in + extra_len, t->in, t->in_len);
+                memcpy(t->in, extra_buf, extra_len);
+                t->in_len += extra_len;
+                free(extra_buf);
+            }
+            if (rc != 0) return -1;
+            continue;
         }
         if (ss != SEC_E_OK) {
             tls_set_error_code("tls: decrypt failed", (unsigned long)ss);
@@ -2564,6 +2591,116 @@ static int tls_session_write(aegis_sock *k, const char *data, size_t len) {
         total += chunk;
     }
     return (int)total;
+}
+
+/* Attempt a client-side renegotiation handshake. Returns 0 on success. */
+static int tls_win_renegotiate(aegis_sock *k, aegis_tls_conn *t) {
+    aegis_tls_ctx *c = (aegis_tls_ctx *)k->tls_ctx;
+    if (c == NULL) return -1;
+    DWORD flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT | ISC_REQ_CONFIDENTIALITY |
+                  ISC_REQ_EXTENDED_ERROR | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_STREAM;
+    /* Save any pending extra input. */
+    size_t saved_len = t->in_len;
+    unsigned char *saved = NULL;
+    if (saved_len > 0) {
+        saved = (unsigned char *)malloc(saved_len);
+        if (saved != NULL) memcpy(saved, t->in, saved_len);
+    }
+    t->in_len = 0;
+
+    /* Apply the renegotiate control token. */
+    SecBuffer ctrl;
+    SecBufferDesc ctrld;
+    ctrl.BufferType = SECBUFFER_TOKEN;
+    ctrl.cbBuffer = sizeof(DWORD);
+    DWORD reneg = SCHANNEL_RENEGOTIATE;
+    ctrl.pvBuffer = &reneg;
+    ctrld.ulVersion = SECBUFFER_VERSION;
+    ctrld.cBuffers = 1;
+    ctrld.pBuffers = &ctrl;
+    ApplyControlToken(&t->ctx, &ctrld);
+
+    SECURITY_STATUS ss = SEC_I_CONTINUE_NEEDED;
+    int rounds = 0;
+    while (ss == SEC_I_CONTINUE_NEEDED || ss == SEC_E_INCOMPLETE_MESSAGE) {
+        if (rounds++ > 16) { free(saved); tls_set_error("tls: renegotiation too many rounds"); return -1; }
+        SecBuffer out;
+        SecBufferDesc outd;
+        out.BufferType = SECBUFFER_TOKEN;
+        out.cbBuffer = 0;
+        out.pvBuffer = NULL;
+        outd.ulVersion = SECBUFFER_VERSION;
+        outd.cBuffers = 1;
+        outd.pBuffers = &out;
+
+        SecBuffer inb[1];
+        inb[0].BufferType = (t->in_len > 0) ? SECBUFFER_TOKEN : SECBUFFER_EMPTY;
+        inb[0].cbBuffer = (unsigned long)t->in_len;
+        inb[0].pvBuffer = (t->in_len > 0) ? t->in : NULL;
+        SecBufferDesc ind;
+        ind.ulVersion = SECBUFFER_VERSION;
+        ind.cBuffers = 1;
+        ind.pBuffers = inb;
+
+        TimeStamp expiry;
+        DWORD attrs = 0;
+        ss = InitializeSecurityContextA(&c->cred, &t->ctx, NULL, flags, 0,
+                                        SECURITY_NATIVE_DREP, &ind, 0, NULL, &outd, &attrs, &expiry);
+        if (out.cbBuffer != 0 && out.pvBuffer != NULL) {
+            int rc = tls_sock_write(k, out.pvBuffer, out.cbBuffer);
+            FreeContextBuffer(out.pvBuffer);
+            if (rc != 0) {
+                tls_set_error("tls: renegotiation send failed");
+                free(saved);
+                return -1;
+            }
+        }
+        if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+            if (tls_win_fill(k, t) != 0) {
+                tls_set_error("tls: connection closed during renegotiation");
+                free(saved);
+                return -1;
+            }
+            continue;
+        }
+        /* Consume consumed input. */
+        if (t->in_len > 0 && inb[0].cbBuffer < (unsigned long)t->in_len) {
+            size_t consumed = t->in_len - (size_t)inb[0].cbBuffer;
+            if (consumed <= t->in_len) {
+                memmove(t->in, t->in + consumed, t->in_len - consumed);
+                t->in_len -= consumed;
+            }
+        } else if (t->in_len > 0 && inb[0].cbBuffer == 0) {
+            t->in_len = 0;
+        }
+        if (ss != SEC_E_OK && ss != SEC_I_CONTINUE_NEEDED && ss != SEC_E_INCOMPLETE_MESSAGE) {
+            tls_set_error_code("tls: renegotiation failed", (unsigned long)ss);
+            free(saved);
+            return -1;
+        }
+    }
+
+    /* Restore saved extra data. */
+    if (saved != NULL && saved_len > 0) {
+        if (t->in_len + saved_len > t->in_cap) {
+            if (tls_buf_reserve(t, t->in_len + saved_len) != 0) {
+                free(saved);
+                return -1;
+            }
+        }
+        memmove(t->in + saved_len, t->in, t->in_len);
+        memcpy(t->in, saved, saved_len);
+        t->in_len += saved_len;
+        free(saved);
+    } else {
+        free(saved);
+    }
+
+    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sizes) != SEC_E_OK) {
+        tls_set_error("tls: cannot query stream sizes after renegotiation");
+        return -1;
+    }
+    return 0;
 }
 
 static int tls_session_pending(aegis_sock *k) {
