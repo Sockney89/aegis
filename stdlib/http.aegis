@@ -438,11 +438,11 @@ impl Http {
         let mut tls = false
         let mut rest = url
         let mut port = 80
-        if rest.starts_with("https://") {
+        if rest.index_of("https://") == 0 {
             tls = true
             port = 443
             rest = rest.substring(8, rest.length())
-        } else if rest.starts_with("http://") {
+        } else if rest.index_of("http://") == 0 {
             rest = rest.substring(7, rest.length())
         }
         let slash = rest.index_of("/")
@@ -460,9 +460,35 @@ impl Http {
         if colon >= 0 {
             host = hostport.substring(0, colon)
             let pstr = hostport.substring(colon + 1, hostport.length())
-            match pstr.to_int() {
-                ok(n) => { port = n }
-                err(e) => { }
+            // parse port manually (avoid dependency on mathstr.to_int)
+            let mut portval = 0
+            let mut valid = true
+            let mut i = 0
+            let plen = pstr.length()
+            if plen == 0 {
+                valid = false
+            }
+            loop i in 0..plen {
+                let c = pstr[i]
+                if c >= "0" && c <= "9" {
+                    // digit value
+                    let mut d = 0
+                    if c == "1" { d = 1 }
+                    if c == "2" { d = 2 }
+                    if c == "3" { d = 3 }
+                    if c == "4" { d = 4 }
+                    if c == "5" { d = 5 }
+                    if c == "6" { d = 6 }
+                    if c == "7" { d = 7 }
+                    if c == "8" { d = 8 }
+                    if c == "9" { d = 9 }
+                    portval = portval * 10 + d
+                } else {
+                    valid = false
+                }
+            }
+            if valid && plen > 0 {
+                port = portval
             }
         }
         if host == "" {
