@@ -251,6 +251,7 @@ impl<'a> Lexer<'a> {
             '@' => { self.advance(); Ok(TokenKind::At) }
             '?' => { self.advance(); Ok(TokenKind::Question) }
             '"' => self.read_string(line, col, self.pos),
+            '`' => self.read_raw_string(line, col, self.pos),
             '\n' => {
                 self.advance();
                 Ok(TokenKind::Newline)
@@ -414,6 +415,30 @@ impl<'a> Lexer<'a> {
                 }
                 tokens.push(Token::new(TokenKind::InterpStart, line, col, offset));
                 self.lex_interp_body(&mut tokens)?;
+            } else {
+                literal.push(c);
+            }
+        }
+    }
+
+    fn read_raw_string(&mut self, _line: usize, _col: usize, _offset: usize) -> Result<TokenKind, LexError> {
+        self.advance(); // opening backtick
+        let mut literal = String::new();
+        loop {
+            let Some(c) = self.advance() else {
+                return Err(self.error("unterminated raw string literal"));
+            };
+            if c == '`' {
+                return Ok(TokenKind::Str(literal));
+            }
+            if c == '\\' {
+                // only backtick escape in raw strings
+                if self.peek() == Some('`') {
+                    self.advance();
+                    literal.push('`');
+                } else {
+                    literal.push('\\');
+                }
             } else {
                 literal.push(c);
             }

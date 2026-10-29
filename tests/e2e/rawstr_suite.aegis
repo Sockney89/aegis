@@ -1,0 +1,12 @@
+// Raw string literal sample (backticks) - braces are literal.
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let json = `{"name": "alice", "age": 30}`
+        println(json)
+        let pat = `path is /a/{id}`
+        println(pat)
+        return 0
+    }
+}

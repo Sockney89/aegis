@@ -309,6 +309,10 @@ other level (nothing beyond it is testable by humans otherwise).
       braces in literal text so round-trips are idempotent. Positive
       `tests/e2e/interp_suite.aegis` + negative `interpbad.aegis` wired into
       both `tests/e2e.ps1` and `tests/e2e.sh`.
+- [x] Raw string literals: `` `...` `` (backticks) produce a literal `Str` with
+      no interpolation, so braces are literal - convenient for JSON, regexes and
+      path templates. Only `` \` `` escapes a backtick. Lexed as a single
+      `Str` token; round-trips through `--ast-json` and the formatter.
 - [x] Process arguments: `argc()`, `arg(i)`
 - [x] `--emit-exe` single-command artifact: object + runtime + generated `main` shim
   linked via clang/lld (the link recipe already proven in `tests/e2e.ps1`); C driver
