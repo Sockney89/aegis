@@ -23,6 +23,7 @@ extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
 
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
+struct Url { host: Str, port: Int, path: Str, tls: Bool }
 
 struct Http {}
 
@@ -429,6 +430,65 @@ impl Http {
 
     fn client_post(self, host: Str, port: Int, path: Str, body: Str) -> Response {
         return self.client_request("POST", host, port, path, body)
+    }
+
+    // Parse a URL like "http://host:port/path" or "https://host/path" into a
+    // Url. Defaults: http -> 80, https -> 443, path -> "/".
+    fn parse_url(self, url: Str) -> Url {
+        let mut tls = false
+        let mut rest = url
+        let mut port = 80
+        if rest.starts_with("https://") {
+            tls = true
+            port = 443
+            rest = rest.substring(8, rest.length())
+        } else if rest.starts_with("http://") {
+            rest = rest.substring(7, rest.length())
+        }
+        let slash = rest.index_of("/")
+        let mut hostport = rest
+        let mut path = "/"
+        if slash >= 0 {
+            hostport = rest.substring(0, slash)
+            path = rest.substring(slash, rest.length())
+            if path == "" {
+                path = "/"
+            }
+        }
+        let colon = hostport.index_of(":")
+        let mut host = hostport
+        if colon >= 0 {
+            host = hostport.substring(0, colon)
+            let pstr = hostport.substring(colon + 1, hostport.length())
+            match pstr.to_int() {
+                ok(n) => { port = n }
+                err(e) => { }
+            }
+        }
+        if host == "" {
+            host = "localhost"
+        }
+        if path == "" {
+            path = "/"
+        }
+        return Url { host: host, port: port, path: path, tls: tls }
+    }
+
+    // Convenience: perform a GET/POST against a full URL string.
+    fn client_get_url(self, url: Str) -> Response {
+        let u = self.parse_url(url)
+        if u.tls {
+            return self.client_get_tls(u.host, u.port, u.host, "", u.path)
+        }
+        return self.client_get(u.host, u.port, u.path)
+    }
+
+    fn client_post_url(self, url: Str, body: Str) -> Response {
+        let u = self.parse_url(url)
+        if u.tls {
+            return self.client_post_tls(u.host, u.port, u.host, "", u.path, body)
+        }
+        return self.client_post(u.host, u.port, u.path, body)
     }
 
     // HTTPS client. `server_name` is the name put in SNI/the Host header and

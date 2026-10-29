@@ -1888,6 +1888,21 @@ C ABI used by the runtime and by SQLite/FFI bindings: it terminates C strings
 and can truncate reads/writes. Validate or strip NUL (`\u0000`) before passing
 parsed JSON to any C-backed API, and prefer keeping JSON payloads inside the
 Aegis `String` type.
+## Building JSON
+
+Construct values with the enum variants directly, then serialize with
+`JsonParser.to_string`:
+
+`egis
+let mut m: Map[Str, Json] = {}
+m.insert("name", Json::Str("alice"))
+m.insert("age", Json::Num(30.0))
+let j = Json::Obj(m)
+let s = JsonParser {}.to_string(j)   // {"name":"alice","age":30}
+`
+
+Arrays: Json::Arr(xs) where xs: List[Json]. Use Json::Null, Json::Bool(b), Json::Num(f), Json::Str(s).
+
 
 # stdlib/csv-table
 
