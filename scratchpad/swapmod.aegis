@@ -1,0 +1,10 @@
+// A swappable module: exports aegis_swap_init and aegis_swap_migrate.
+// aegis_swap_migrate takes an old state (Int) and returns new state (Int*2).
+
+export fn aegis_swap_init(ctx: Int) -> Int {
+    return 0
+}
+
+export fn aegis_swap_migrate(old_state: Int) -> Int {
+    return old_state * 2
+}

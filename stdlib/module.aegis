@@ -1,0 +1,27 @@
+// module: dynamic module loading for hot-swap (H1).
+// Handles are opaque (I2): created by the externs, never dereferenced here.
+
+extern "C" fn aegis_module_load(path: Str) -> Handle[Module]
+extern "C" fn aegis_module_unload(m: Handle[Module]) -> Int
+extern "C" fn aegis_module_call_init(m: Handle[Module], ctx: Int) -> Int
+extern "C" fn aegis_module_call_migrate(m: Handle[Module], old_state: Int) -> Int
+
+struct Module { }
+
+impl Module {
+    fn load(self, path: Str) -> Handle[Module] {
+        return aegis_module_load(path)
+    }
+
+    fn unload(self, m: Handle[Module]) -> Int {
+        return aegis_module_unload(m)
+    }
+
+    fn call_init(self, m: Handle[Module], ctx: Int) -> Int {
+        return aegis_module_call_init(m, ctx)
+    }
+
+    fn call_migrate(self, m: Handle[Module], old_state: Int) -> Int {
+        return aegis_module_call_migrate(m, old_state)
+    }
+}

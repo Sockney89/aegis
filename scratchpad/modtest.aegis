@@ -1,0 +1,25 @@
+// Test H1 module loading.
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let m = Module {}
+        let h = m.load("D:/opencode/aegis/scratchpad/swapmod.dll")
+        if h == null {
+            println("load failed")
+            return 1
+        }
+        let r = m.call_init(h, 0)
+        println("init rc: " + str(r))
+        let new_state = m.call_migrate(h, 21)
+        println("migrated: " + str(new_state))
+        let rc = m.unload(h)
+        println("unload rc: " + str(rc))
+        if new_state == 42 {
+            println("module load OK")
+            return 0
+        }
+        println("module load FAIL")
+        return 2
+    }
+}

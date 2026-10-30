@@ -977,6 +977,16 @@ surface implications.
 - [x] MCP stream_file accepts a `path` to read source from disk
 - [ ] Match as an expression (currently statement-only) for ergonomic extraction
 
+## Hot-Swap (H-track)
+
+- [x] H1 - Dynamic module loading (runtime).
+- [ ] H2 - Actor hot-swap protocol.
+- [ ] H3 - Streaming compiler as the bridge.
+- [ ] H4 - State versioning / migration.
+- [ ] H5 - Security.
+- [ ] H6 - Threading model as a build-time design choice.
+- [ ] H7 - TPM / on-device encryption (optional).
+
 ## Non-goals (identity guardrails)
 
 - No `unsafe`, raw pointers, or manual memory management (ARC + region runtime only)

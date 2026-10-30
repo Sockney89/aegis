@@ -4285,3 +4285,66 @@ int64_t aegis_os_shell(const char *command, int64_t capture) {
     os_free_argv(argv);
     return status;
 }
+
+/* ------------------------------------------------------------------ */
+/* Hot-swap module loading (H1).                                       */
+/* ------------------------------------------------------------------ */
+
+#ifdef _WIN32
+#include <windows.h>
+void *aegis_module_load(const char *path) {
+    if (path == NULL || path[0] == '\0') return NULL;
+    return (void *)LoadLibraryA(path);
+}
+int64_t aegis_module_unload(void *handle) {
+    if (handle == NULL) return -1;
+    if (FreeLibrary((HMODULE)handle)) return 0;
+    return -1;
+}
+void *aegis_module_symbol(void *handle, const char *name) {
+    if (handle == NULL || name == NULL || name[0] == '\0') return NULL;
+    return (void *)GetProcAddress((HMODULE)handle, name);
+}
+int64_t aegis_module_call_init(void *handle, int64_t ctx) {
+    if (handle == NULL) return -1;
+    typedef int64_t (*init_fn)(int64_t);
+    init_fn f = (init_fn)aegis_module_symbol(handle, "aegis_swap_init");
+    if (f == NULL) return -1;
+    return f(ctx);
+}
+int64_t aegis_module_call_migrate(void *handle, int64_t old_state) {
+    if (handle == NULL) return old_state;
+    typedef int64_t (*mig_fn)(int64_t);
+    mig_fn f = (mig_fn)aegis_module_symbol(handle, "aegis_swap_migrate");
+    if (f == NULL) return old_state;
+    return f(old_state);
+}
+#else
+void *aegis_module_load(const char *path) {
+    if (path == NULL || path[0] == '\0') return NULL;
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+}
+int64_t aegis_module_unload(void *handle) {
+    if (handle == NULL) return -1;
+    if (dlclose(handle) == 0) return 0;
+    return -1;
+}
+void *aegis_module_symbol(void *handle, const char *name) {
+    if (handle == NULL || name == NULL || name[0] == '\0') return NULL;
+    return dlsym(handle, name);
+}
+int64_t aegis_module_call_init(void *handle, int64_t ctx) {
+    if (handle == NULL) return -1;
+    typedef int64_t (*init_fn)(int64_t);
+    init_fn f = (init_fn)aegis_module_symbol(handle, "aegis_swap_init");
+    if (f == NULL) return -1;
+    return f(ctx);
+}
+int64_t aegis_module_call_migrate(void *handle, int64_t old_state) {
+    if (handle == NULL) return old_state;
+    typedef int64_t (*mig_fn)(int64_t);
+    mig_fn f = (mig_fn)aegis_module_symbol(handle, "aegis_swap_migrate");
+    if (f == NULL) return old_state;
+    return f(old_state);
+}
+#endif
