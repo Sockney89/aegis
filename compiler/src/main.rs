@@ -326,6 +326,8 @@ fn main() {
         i += 1;
     }
 
+    report::set_threads(threads_opt.unwrap_or(1));
+
     // X-track: effective target (CLI --target > AEGIS_TARGET env > host).
     let target = codegen::resolve_target(target_opt.as_deref());
 

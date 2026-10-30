@@ -1228,6 +1228,14 @@ block_terminated: false,
         );
         self.begin_function(main_fn);
 
+        let threads = crate::report::get_threads();
+        if threads > 1 {
+            let init_fn = self.ensure_function("aegis_threads_init", vec![i64t.into()], Some(i64t.into()))?;
+            self.builder
+                .build_call(init_fn, &[i64t.const_int(threads as u64, false).into()], "threads.init")
+                .map_err(|e| e.to_string())?;
+        }
+
         let shift = self.ensure_function("aegis_event_shift", vec![], Some(i32t.into()))?;
         let id_fn = self.ensure_function("aegis_event_id", vec![], Some(i64t.into()))?;
         let timer_count = self.ensure_function("aegis_timer_count", vec![], Some(i64t.into()))?;

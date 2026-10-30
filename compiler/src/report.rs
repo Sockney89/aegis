@@ -44,6 +44,16 @@ impl JsonDiag {
 
 /// X-track: does this target triple denote a Windows target? Used for default
 /// artifact extensions and Windows-only link decisions (import libs, WinSock).
+static THREAD_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn set_threads(n: u32) {
+    THREAD_COUNT.store(if n == 0 { 1 } else { n }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn get_threads() -> u32 {
+    THREAD_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn target_is_windows(target: &str) -> bool {
     target.contains("windows")
 }

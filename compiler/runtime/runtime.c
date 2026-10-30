@@ -863,8 +863,47 @@ static aegis_event *event_queue = NULL;
 static size_t event_cap = 0;
 static size_t event_head = 0;
 static size_t event_len = 0;
+
 static aegis_event event_current;
 static int64_t event_popped = 0;
+
+/* MT2: thread-safe event queue guard. */
+#ifdef _WIN32
+static CRITICAL_SECTION g_event_lock;
+static int g_event_lock_init = 0;
+#else
+#include <pthread.h>
+static pthread_mutex_t g_event_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static void event_lock(void) {
+#ifdef _WIN32
+    if (!g_event_lock_init) { InitializeCriticalSection(&g_event_lock); g_event_lock_init = 1; }
+    EnterCriticalSection(&g_event_lock);
+#else
+    pthread_mutex_lock(&g_event_lock);
+#endif
+}
+
+static void event_unlock(void) {
+#ifdef _WIN32
+    LeaveCriticalSection(&g_event_lock);
+#else
+    pthread_mutex_unlock(&g_event_lock);
+#endif
+}
+
+static int64_t g_thread_count = 1;
+
+int64_t aegis_threads_init(int64_t n) {
+    if (n < 1) n = 1;
+    g_thread_count = n;
+    return 0;
+}
+
+int64_t aegis_threads_count(void) {
+    return g_thread_count;
+}
 
 /* L5: Timer queue for delayed events */
 typedef struct {
@@ -923,6 +962,7 @@ static void aegis_timer_check(void) {
 
 void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                          int64_t a4, int64_t a5, int64_t a6, int64_t a7) {
+    event_lock();
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
         fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
                 AEGIS_EVENT_MAX_ARGS);
@@ -958,6 +998,7 @@ void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int6
     slot->args[6] = a6;
     slot->args[7] = a7;
     event_len++;
+    event_unlock();
 }
 
 /* L5: Enqueue an event with a delay in milliseconds */
@@ -1011,22 +1052,28 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t 
 
 /* Pop the front event into the current-event slot; 1 when one was popped. */
 int32_t aegis_event_shift(void) {
+    event_lock();
     /* L5: Check timers first */
     aegis_timer_check();
     
     if (event_len == 0) {
+        event_unlock();
         return 0;
     }
     event_current = event_queue[event_head];
     event_head = (event_head + 1) % event_cap;
     event_len--;
     event_popped++;
+    event_unlock();
     return 1;
 }
 
 /* L5: Check if there are pending timers */
 int64_t aegis_timer_count(void) {
-    return (int64_t)timer_len;
+    event_lock();
+    int64_t r = (int64_t)timer_len;
+    event_unlock();
+    return r;
 }
 
 /* L5: Sleep for a given number of milliseconds */
