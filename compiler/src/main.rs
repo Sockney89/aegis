@@ -34,6 +34,7 @@ mod fuzz_smoke_tests;
 #[cfg(test)]
 mod semantic_tests;
 
+#[allow(unused_assignments)]
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -54,6 +55,11 @@ fn main() {
     let mut target_opt: Option<String> = None;
     let mut no_prelude = false;
     let mut stdlib_dir_opt: Option<String> = None;
+    let mut threads_opt: Option<u32> = None;
+    let mut hot_swap = false;
+    // Forward-looking flags: parsed now, runtime support lands in MT/H6 phases.
+    let _ = threads_opt;
+    let _ = hot_swap;
 
     let mut i = 1;
     while i < args.len() {
@@ -80,6 +86,8 @@ fn main() {
                     "  --main S::m       Generate aegis_main: seed S::m, then drain the event queue"
                 );
                 println!("  --verify          Run static contract verification on requires/ensures clauses");
+                println!("  --threads N       Enable N worker threads (opt-in; disables hot-swap by default)");
+                println!("  --hot-swap        Enable hot-swap support (single-threaded builds only)");
                 println!("  -l <name>         Pass `-l<name>` to the final link (searched in -L dirs and AEGIS_LIBRARY_PATH)");
                 println!("  -L <dir>          Add a library search directory for the final link");
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
@@ -232,6 +240,18 @@ fn main() {
             }
             "--no-prelude" => {
                 no_prelude = true;
+            }
+            "--threads" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    threads_opt = args[i].parse().ok();
+                } else {
+                    eprintln!("--threads requires a number");
+                    process::exit(1);
+                }
+            }
+            "--hot-swap" => {
+                hot_swap = true;
             }
             "--stdlib" => {
                 i += 1;

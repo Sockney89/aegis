@@ -133,7 +133,11 @@ void aegis_list_retain(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     if (l == NULL)
         return;
-    l->rc++;
+#ifdef _WIN32
+    InterlockedIncrement64((LONGLONG *)&l->rc);
+#else
+    __atomic_add_fetch(&l->rc, 1, __ATOMIC_SEQ_CST);
+#endif
 }
 
 /* ARC: drop one reference; free when it reaches zero. */
@@ -141,7 +145,13 @@ void aegis_list_release(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     if (l == NULL)
         return;
-    if (--l->rc <= 0) {
+    int64_t rc;
+#ifdef _WIN32
+    rc = InterlockedDecrement64((LONGLONG *)&l->rc);
+#else
+    rc = __atomic_sub_fetch(&l->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+    if (rc <= 0) {
         aegis_list_free(list);
     }
 }
@@ -317,8 +327,13 @@ int64_t *aegis_env_alloc(int64_t captures) {
 }
 
 void aegis_env_retain(int64_t *env) {
-    if (env != NULL)
-        env_of(env)->rc++;
+    if (env != NULL) {
+#ifdef _WIN32
+        InterlockedIncrement64((LONGLONG *)&env_of(env)->rc);
+#else
+        __atomic_add_fetch(&env_of(env)->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+    }
 }
 
 void aegis_map_release(int64_t *map);
@@ -327,7 +342,13 @@ void aegis_env_release(int64_t *env) {
     if (env == NULL)
         return;
     aegis_env *e = env_of(env);
-    if (--e->rc <= 0) {
+    int64_t rc;
+#ifdef _WIN32
+    rc = InterlockedDecrement64((LONGLONG *)&e->rc);
+#else
+    rc = __atomic_sub_fetch(&e->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+    if (rc <= 0) {
         for (int64_t i = 1; i < e->n; i++) {
             int64_t v = e->slots[i];
             if (e->kinds[i] == 1)
@@ -628,14 +649,24 @@ void aegis_map_retain(int64_t *m) {
     aegis_map *map = (aegis_map *)m;
     if (map == NULL)
         return;
-    map->rc++;
+#ifdef _WIN32
+    InterlockedIncrement64((LONGLONG *)&map->rc);
+#else
+    __atomic_add_fetch(&map->rc, 1, __ATOMIC_SEQ_CST);
+#endif
 }
 
 void aegis_map_release(int64_t *m) {
     aegis_map *map = (aegis_map *)m;
     if (map == NULL)
         return;
-    if (--map->rc <= 0) {
+    int64_t rc;
+#ifdef _WIN32
+    rc = InterlockedDecrement64((LONGLONG *)&map->rc);
+#else
+    rc = __atomic_sub_fetch(&map->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+    if (rc <= 0) {
         free(map->keys);
         free(map->vals);
         free(map->used);
