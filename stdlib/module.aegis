@@ -5,6 +5,7 @@ extern "C" fn aegis_module_load(path: Str) -> Handle[Module]
 extern "C" fn aegis_module_unload(m: Handle[Module]) -> Int
 extern "C" fn aegis_module_call_init(m: Handle[Module], ctx: Int) -> Int
 extern "C" fn aegis_module_call_migrate(m: Handle[Module], old_state: Int) -> Int
+extern "C" fn aegis_module_version(m: Handle[Module]) -> Int
 
 struct Module { }
 
@@ -23,6 +24,10 @@ impl Module {
 
     fn call_migrate(self, m: Handle[Module], old_state: Int) -> Int {
         return aegis_module_call_migrate(m, old_state)
+    }
+
+    fn version(self, m: Handle[Module]) -> Int {
+        return aegis_module_version(m)
     }
 
     fn actor_get_state(self, id: Int) -> Int {
