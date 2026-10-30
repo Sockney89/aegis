@@ -1,0 +1,10 @@
+struct S { }
+
+impl S {
+    fn main(self) -> Int {
+        let m = Module {}
+        let h = m.sha256("D:/opencode/aegis/scratchpad/swapmod.dll")
+        println("sha256: " + h)
+        return 0
+    }
+}
