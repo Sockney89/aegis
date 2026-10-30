@@ -4348,3 +4348,13 @@ int64_t aegis_module_call_migrate(void *handle, int64_t old_state) {
     return f(old_state);
 }
 #endif
+
+/* Hot-swap H1+H2 appended. */
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+/* Hot-swap H2: actor state get/set and module-driven migration. */
+int64_t aegis_actor_get_state(int64_t id) { if (id < 0 || id >= actor_count) return 0; return (int64_t)(intptr_t)actor_table[id].instance; }
+int64_t aegis_actor_set_state(int64_t id, int64_t state) { if (id < 0 || id >= actor_count) return -1; actor_table[id].instance = (void *)(intptr_t)state; return 0; }
+int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) { if (id < 0 || id >= actor_count) return -1; void *mod = aegis_module_load(module_path); if (mod == NULL) return -1; int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance; int64_t new_state = aegis_module_call_migrate(mod, old_state); if (new_state != 0 && new_state != old_state) { actor_table[id].instance = (void *)(intptr_t)new_state; } aegis_module_unload(mod); return 0; }

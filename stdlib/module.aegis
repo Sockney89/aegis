@@ -24,4 +24,20 @@ impl Module {
     fn call_migrate(self, m: Handle[Module], old_state: Int) -> Int {
         return aegis_module_call_migrate(m, old_state)
     }
+
+    fn actor_get_state(self, id: Int) -> Int {
+        return aegis_actor_get_state(id)
+    }
+
+    fn actor_set_state(self, id: Int, state: Int) -> Int {
+        return aegis_actor_set_state(id, state)
+    }
+
+    fn actor_hot_swap(self, id: Int, path: Str) -> Int {
+        return aegis_actor_hot_swap(id, path)
+    }
 }
+
+extern "C" fn aegis_actor_get_state(id: Int) -> Int
+extern "C" fn aegis_actor_set_state(id: Int, state: Int) -> Int
+extern "C" fn aegis_actor_hot_swap(id: Int, path: Str) -> Int
