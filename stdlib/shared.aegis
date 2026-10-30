@@ -1,0 +1,70 @@
+// shared: thread-safe wrappers around List and Map (MT7).
+// Each collection owns a mutex; lock/unlock are manual (Aegis has no RAII).
+// Only useful in --threads N builds; in single-threaded builds the mutex
+// is uncontended overhead.
+
+extern "C" fn aegis_mutex_new() -> Handle[Mutex]
+extern "C" fn aegis_mutex_lock(m: Handle[Mutex])
+extern "C" fn aegis_mutex_unlock(m: Handle[Mutex])
+extern "C" fn aegis_mutex_free(m: Handle[Mutex])
+
+struct Mutex { }
+
+struct SharedList {
+    mut items: List[Int]
+    mut lock: Handle[Mutex]
+}
+
+struct SharedMap {
+    mut items: Map[Str, Int]
+    mut lock: Handle[Mutex]
+}
+
+impl SharedList {
+    fn new(self) -> SharedList {
+        let m = aegis_mutex_new()
+        return SharedList { items: [], lock: m }
+    }
+
+    fn push(mut self, v: Int) {
+        aegis_mutex_lock(self.lock)
+        self.items.append(v)
+        aegis_mutex_unlock(self.lock)
+    }
+
+    fn len(self) -> Int {
+        aegis_mutex_lock(self.lock)
+        let n = self.items.length()
+        aegis_mutex_unlock(self.lock)
+        return n
+    }
+
+    fn free(self) {
+        aegis_mutex_free(self.lock)
+    }
+}
+
+impl SharedMap {
+    fn new(self) -> SharedMap {
+        let m = aegis_mutex_new()
+        return SharedMap { items: {}, lock: m }
+    }
+
+    fn insert(mut self, k: Str, v: Int) -> Int {
+        aegis_mutex_lock(self.lock)
+        let r = self.items.insert(k, v)
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn get_or(self, k: Str, d: Int) -> Int {
+        aegis_mutex_lock(self.lock)
+        let r = self.items.get_or(k, d)
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn free(self) {
+        aegis_mutex_free(self.lock)
+    }
+}

@@ -4598,3 +4598,58 @@ int64_t aegis_swap_audit(const char *workspace, const char *module_path, int64_t
     fclose(f);
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* MT7: mutex helpers for shared collections.                          */
+/* ------------------------------------------------------------------ */
+
+#ifdef _WIN32
+#include <windows.h>
+void *aegis_mutex_new(void) {
+    CRITICAL_SECTION *cs = (CRITICAL_SECTION *)malloc(sizeof(CRITICAL_SECTION));
+    if (cs == NULL) return NULL;
+    InitializeCriticalSection(cs);
+    return (void *)cs;
+}
+
+void aegis_mutex_lock(void *m) {
+    if (m == NULL) return;
+    EnterCriticalSection((CRITICAL_SECTION *)m);
+}
+
+void aegis_mutex_unlock(void *m) {
+    if (m == NULL) return;
+    LeaveCriticalSection((CRITICAL_SECTION *)m);
+}
+
+void aegis_mutex_free(void *m) {
+    if (m == NULL) return;
+    DeleteCriticalSection((CRITICAL_SECTION *)m);
+    free(m);
+}
+#else
+#include <pthread.h>
+#include <stdlib.h>
+void *aegis_mutex_new(void) {
+    pthread_mutex_t *m = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    if (m == NULL) return NULL;
+    if (pthread_mutex_init(m, NULL) != 0) { free(m); return NULL; }
+    return (void *)m;
+}
+
+void aegis_mutex_lock(void *m) {
+    if (m == NULL) return;
+    pthread_mutex_lock((pthread_mutex_t *)m);
+}
+
+void aegis_mutex_unlock(void *m) {
+    if (m == NULL) return;
+    pthread_mutex_unlock((pthread_mutex_t *)m);
+}
+
+void aegis_mutex_free(void *m) {
+    if (m == NULL) return;
+    pthread_mutex_destroy((pthread_mutex_t *)m);
+    free(m);
+}
+#endif
