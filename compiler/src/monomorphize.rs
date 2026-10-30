@@ -327,11 +327,12 @@ impl Monomorphizer {
             }
 
             // Create substitution map: T -> Int, U -> String, etc.
-            let subst: HashMap<String, String> = ty_params
+            let mut subst: HashMap<String, String> = ty_params
                 .iter()
                 .zip(type_args.iter())
                 .map(|(param, arg)| (param.name.clone(), arg.clone()))
                 .collect();
+            subst.insert(base_name.to_string(), concrete_name.to_string());
 
             // Substitute types in fields
             let concrete_fields: Vec<Field> = generic_def
@@ -673,7 +674,12 @@ fn substitute_stmt_types(stmt: &mut Stmt, subst: &HashMap<String, String>) {
 fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
     let children: Vec<&mut Expr> = match expr {
         Expr::Spawn(inner) => vec![&mut **inner],
-        Expr::StructInit(_, fields) => fields.iter_mut().map(|(_, v)| v).collect(),
+        Expr::StructInit(name, fields) => {
+            if let Some(concrete) = subst.get(name) {
+                *name = concrete.clone();
+            }
+            fields.iter_mut().map(|(_, v)| v).collect()
+        }
         Expr::Binary(_, l, r) => vec![&mut **l, &mut **r],
         Expr::Unary(_, e) => vec![&mut **e],
         Expr::Call(callee, args) => {

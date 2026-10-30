@@ -397,7 +397,8 @@ fn main() {
                 name,
                 "mathstr.aegis" | "stack.aegis" | "set.aegis" | "queue.aegis"
                     | "deque.aegis" | "csv.aegis" | "table.aegis" | "json.aegis"
-                    | "net.aegis" | "http.aegis"
+                    | "net.aegis" | "http.aegis" | "os.aegis" | "module.aegis"
+                    | "shared.aegis"
             )
         });
         if !user_passed_stdlib {
