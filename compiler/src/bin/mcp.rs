@@ -537,6 +537,7 @@ impl Tools {
             "rollback" => self.tool_rollback(args),
             "chunk_source" => self.chunk_source(args),
             "link_object" => self.link_object(args),
+            "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
             "sessions" => self.sessions_list(),
             other => (err_text(&format!("unknown tool '{}'", other)), true),
@@ -874,6 +875,75 @@ impl Tools {
             cmd.arg(e);
         }
         cmd.arg("--emit-exe").arg(&exe);
+        if let Some(t) = a.get("target").and_then(|v| v.as_str()) {
+            cmd.arg("--target").arg(t);
+        }
+        let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
+            Ok(o) => o,
+            Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
+        };
+        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
+    }
+
+    fn link_dylib(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let (Some(obj), Some(dylib)) = (self.resolve_path(a, "object"), self.resolve_path(a, "dylib")) else {
+            return (err_text("requires 'object' (.o) and 'dylib' output path"), true);
+        };
+        if !self.compiler_exe.exists() {
+            return (
+                err_text(&format!("compiler not found at {}", self.compiler_exe.display())),
+                true,
+            );
+        }
+        let mut extras: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(sources) = a.get("sources") {
+            let items: Vec<String> = if let Some(arr) = sources.as_array() {
+                let mut items = Vec::new();
+                for s in arr {
+                    match s.as_str() {
+                        Some(s) => items.push(s.to_string()),
+                        None => {
+                            return (
+                                err_text("sources must be a JSON array of .c paths or a string"),
+                                true,
+                            )
+                        }
+                    }
+                }
+                items
+            } else if let Some(s) = sources.as_str() {
+                if s.trim_start().starts_with('[') {
+                    match serde_json::from_str::<Vec<String>>(s) {
+                        Ok(v) => v,
+                        Err(_) => s.split(',').map(|p| p.trim().to_string()).collect(),
+                    }
+                } else {
+                    s.split(',').map(|p| p.trim().to_string()).collect()
+                }
+            } else {
+                return (
+                    err_text("sources must be a JSON array of .c paths or a string, got an unsupported shape"),
+                    true,
+                );
+            };
+            for item in items {
+                let p = item.trim().trim_matches('"');
+                if p.is_empty() {
+                    continue;
+                }
+                let resolved = self.resolve_path_str(a, p);
+                if !resolved.exists() {
+                    return (err_text(&format!("source not found: {}", resolved.display())), true);
+                }
+                extras.push(resolved);
+            }
+        }
+        let mut cmd = process::Command::new(&self.compiler_exe);
+        cmd.arg(&obj);
+        for e in &extras {
+            cmd.arg(e);
+        }
+        cmd.arg("--emit-dylib").arg(&dylib);
         if let Some(t) = a.get("target").and_then(|v| v.as_str()) {
             cmd.arg("--target").arg(t);
         }
@@ -1391,6 +1461,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "Link a compiled object into an executable: `compiler <object> [extra C sources] --emit-exe <exe>`. Needs AEGIS_CC/AEGIS_RUNTIME in the server environment. The object must have been emitted with a session entry point (--main S::m at create_session). Optional `sources` is an array of .c file paths (FFI helpers) compiled by clang alongside the object and the runtime; relative paths resolve against the session workspace. Optional `target` selects the triple (overrides env/host).",
             &[("object", "string"), ("exe", "string"), ("sources", "string[]"), ("target", "string")],
             &["object", "exe"],
+        ),
+        tool(
+            "link_dylib",
+            "Link a compiled object into a shared library: `compiler <object> [extra C sources] --emit-dylib <dylib>`. Used for hot-swap modules. Needs AEGIS_CC/AEGIS_RUNTIME. Optional `sources` and `target` as in link_object.",
+            &[("object", "string"), ("dylib", "string"), ("sources", "string[]"), ("target", "string")],
+            &["object", "dylib"],
         ),
         tool(
             "run_object",

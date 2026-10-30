@@ -90,6 +90,11 @@ impl Session {
                     self.do_eos(conn)?;
                     Ok(self.phase != Phase::Done)
                 }
+                "hot_swap" => {
+                    let obj = self.emit_obj.clone().unwrap_or_default();
+                    conn.send_text(&packed_reply(true, "hot_swap", &[("object", &obj)]))?;
+                    Ok(true)
+                }
                 "sync" => {
                     self.do_sync(conn)?;
                     Ok(true)
