@@ -328,6 +328,7 @@ pub struct MethodInfo {
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
+#[derive(PartialEq)]
 pub struct ParamInfo {
     pub name: String,
     pub ty: RType,
@@ -1072,7 +1073,36 @@ impl Analyzer {
                 }
             })
             .collect();
-        self.methods.entry(name).or_default().extend(methods);
+        // Reject duplicate method names on the same struct ONLY when their
+        // signatures differ (conflicting definitions crash codegen). Identical
+        // redefinitions are allowed (the second is skipped).
+        let existing: Vec<MethodInfo> = self
+            .methods
+            .get(&name)
+            .cloned()
+            .unwrap_or_default();
+        for m in &methods {
+            if let Some(prev) = existing.iter().find(|p| p.name == m.name) {
+                if prev.params != m.params || prev.ret_ty != m.ret_ty {
+                    self.err(
+                        "name",
+                        format!("duplicate method '{}' on type '{}' with differing signature", m.name, name),
+                        m.line,
+                        m.col,
+                    );
+                }
+            }
+        }
+        // Skip methods that are exact duplicates of an existing one.
+        let filtered: Vec<MethodInfo> = methods
+            .into_iter()
+            .filter(|m| {
+                !existing.iter().any(|p| {
+                    p.name == m.name && p.params == m.params && p.ret_ty == m.ret_ty
+                })
+            })
+            .collect();
+        self.methods.entry(name).or_default().extend(filtered);
     }
 
     /// L3e: target validation for `impl S { }` and `impl Trait for S { }`.

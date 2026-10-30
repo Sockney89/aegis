@@ -5657,9 +5657,16 @@ block_terminated: false,
                     };
                     let runtime_ptr = self.container_handle(bv, &bty)?;
                     let (iv, irt) = self.lower_expr(idx)?;
-                    if irt != RType::Int {
-                        return Err(String::from("codegen: index must be an Int"));
-                    }
+                    let iv = if irt != RType::Int {
+                        // coerce sized ints to Int
+                        if matches!(irt, RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64) {
+                            self.coerce_numeric(iv, &irt, &RType::Int)?
+                        } else {
+                            return Err(String::from("codegen: index must be an Int"));
+                        }
+                    } else {
+                        iv
+                    };
                     let raw = if matches!(bty, RType::List(_)) {
                         let f = self.ensure_function(
                             "aegis_list_get",
@@ -5936,9 +5943,15 @@ block_terminated: false,
                             }
                         };
                         let (iv, irt) = self.lower_expr(idx)?;
-                        if irt != RType::Int {
-                            return Err(String::from("codegen: list index must be an Int"));
-                        }
+                        let iv = if irt != RType::Int {
+                            if matches!(irt, RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64) {
+                                self.coerce_numeric(iv, &irt, &RType::Int)?
+                            } else {
+                                return Err(String::from("codegen: list index must be an Int"));
+                            }
+                        } else {
+                            iv
+                        };
                         let f = self.ensure_function(
                             "aegis_list_get",
                             vec![self.ctx.ptr_type(AddressSpace::default()).into(), iv.get_type().into()],
@@ -5979,9 +5992,15 @@ block_terminated: false,
                     RType::Str => {
                         let sp = bv.into_pointer_value();
                         let (iv, irt) = self.lower_expr(idx)?;
-                        if irt != RType::Int {
-                            return Err(String::from("codegen: string index must be an Int"));
-                        }
+                        let iv = if irt != RType::Int {
+                            if matches!(irt, RType::I8 | RType::I16 | RType::I32 | RType::U8 | RType::U16 | RType::U32 | RType::U64) {
+                                self.coerce_numeric(iv, &irt, &RType::Int)?
+                            } else {
+                                return Err(String::from("codegen: string index must be an Int"));
+                            }
+                        } else {
+                            iv
+                        };
                         let f = self.ensure_function(
                             "aegis_str_char",
                             vec![
