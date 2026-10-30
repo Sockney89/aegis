@@ -252,7 +252,7 @@ two supported triples are `x86_64-pc-windows-msvc` (COFF) and
       additionally needs the foreign libc/sysroot; that is toolchain provisioning, not
       compiler codegen, so it is out of scope for host-native builds.
 
-## Hot-Swap (H-track, optional)\n\nSee LANG_ROADMAP.md H-track. H1 (dynamic module loading) is implemented in\ncompiler/runtime/runtime.c and stdlib/module.aegis.\n\n## Open Decisions
+## Hot-Swap (H-track, optional)\n\nSee LANG_ROADMAP.md H-track. H1 (dynamic module loading) is implemented in\ncompiler/runtime/runtime.c and stdlib/module.aegis.\n\n## Multithreading (MT-track, optional)\n\n- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [ ] MT3 - Actor thread pool (worker threads, actor affinity).\n- [ ] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).\n\n## Open Decisions
 
 - Q1 Wire format: JSON AST (default) vs canonical source text chunks
 - Q2 Formatting strictness enforced at ingestion vs only at materialization
