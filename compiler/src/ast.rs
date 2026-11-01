@@ -42,6 +42,7 @@ pub enum Item {
     State(StateDef),
     Import(Import),
     Const(ConstDef),
+    Global(GlobalDef),
     ExternFn(ExternFnDef),
     Enum(EnumDef),
     /// I8: `export fn name(params) -> Ret { body }` — a top-level function
@@ -56,6 +57,16 @@ pub struct ConstDef {
     pub name: String,
     pub ty: Option<Type>,
     pub value: Expr,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlobalDef {
+    pub name: String,
+    pub mutable: bool,
+    pub ty: Option<Type>,
+    pub value: Option<Expr>,
     pub line: usize,
     pub col: usize,
 }

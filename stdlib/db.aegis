@@ -1,0 +1,17 @@
+// db: database interface traits (Go-style). Drivers implement these traits.
+
+trait DbDriver {
+    fn open(self, path: Str) -> DbConn
+}
+
+trait DbConn {
+    fn exec(self, sql: Str) -> Int
+    fn close(self)
+}
+
+trait DbRows {
+    fn next(self) -> Bool
+    fn get_str(self, i: Int) -> Str
+    fn get_int(self, i: Int) -> Int
+    fn get_float(self, i: Int) -> Float
+}

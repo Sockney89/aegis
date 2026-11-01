@@ -45,6 +45,7 @@ impl JsonDiag {
 /// X-track: does this target triple denote a Windows target? Used for default
 /// artifact extensions and Windows-only link decisions (import libs, WinSock).
 static THREAD_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+static STRIP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_threads(n: u32) {
     THREAD_COUNT.store(if n == 0 { 1 } else { n }, std::sync::atomic::Ordering::Relaxed);
@@ -52,6 +53,14 @@ pub fn set_threads(n: u32) {
 
 pub fn get_threads() -> u32 {
     THREAD_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_strip(v: bool) {
+    STRIP.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn get_strip() -> bool {
+    STRIP.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn target_is_windows(target: &str) -> bool {
@@ -250,6 +259,17 @@ pub fn find_clang() -> Option<std::path::PathBuf> {
             }
         }
     }
+    // Common Windows install locations so a release works without env vars.
+    for cand in [
+        "C:\\LLVM\\bin\\clang.exe",
+        "C:\\Program Files\\LLVM\\bin\\clang.exe",
+        "C:\\Program Files (x86)\\LLVM\\bin\\clang.exe",
+    ] {
+        let p = std::path::PathBuf::from(cand);
+        if p.exists() {
+            return Some(p);
+        }
+    }
     None
 }
 
@@ -360,6 +380,9 @@ fn run_link(
         cmd.arg("-lws2_32");
     }
     cmd.arg(&shim_path).arg(&runtime);
+    if get_strip() {
+        cmd.arg("-s");
+    }
     for i in inputs {
         cmd.arg(i);
     }
@@ -616,6 +639,9 @@ pub fn link_dylib(
         cmd.arg("-lws2_32");
     }
     cmd.arg(&runtime).arg(&obj_path);
+    if get_strip() {
+        cmd.arg("-s");
+    }
     for i in link_inputs {
         cmd.arg(i);
     }
@@ -676,6 +702,7 @@ pub fn finish_analysis(
     let program = crate::monomorphize::monomorphize(program);
     let program = &program;
     let mut analyzer = Analyzer::new();
+    analyzer.set_threads(get_threads());
     analyzer.check_program(program);
 
     if !analyzer.diagnostics.is_empty() {

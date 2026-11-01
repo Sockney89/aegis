@@ -102,6 +102,20 @@ impl Formatter {
                     .unwrap_or_default();
                 self.writeln_indent(&format!("const {}{} = {}", c.name, ann, fmt_expr(&c.value, 0)));
             }
+            Item::Global(g) => {
+                let mutkw = if g.mutable { "mut " } else { "" };
+                let ann = g
+                    .ty
+                    .as_ref()
+                    .map(|t| format!(": {}", fmt_type(t)))
+                    .unwrap_or_default();
+                let init = g
+                    .value
+                    .as_ref()
+                    .map(|v| format!(" = {}", fmt_expr(v, 0)))
+                    .unwrap_or_default();
+                self.writeln_indent(&format!("let {}{}{}{}", mutkw, g.name, ann, init));
+            }
             Item::Struct(s) => {
                 self.write_indent();
                 let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };

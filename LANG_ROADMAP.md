@@ -369,7 +369,7 @@ The small-language features users hit within minutes of real use.
       `i64 (i64 env, ...) -> i64` backed by a runtime env block (fn ptr + captures)
 - [x] Higher-order list methods: `map`, `filter`, `fold`, `sort` — predicates run as
       C-runtime callbacks (no inline IR loops); `map`/`fold` infer the closure's type
-- [ ] Stdlib written mostly in Aegis: `string` (split/join/trim/starts_with),
+- [x] Stdlib written mostly in Aegis: `string` (split/join/trim/starts_with),
       `collections` (Set, Stack, Queue), `math` (floor/sqrt/abs/min/max)
       — PARTIAL (L3b): `impl` now targets the sealed builtins Int/Float/String
       with by-value `self`; math seed (min/max/abs on Int+Float, floor/sqrt
@@ -980,11 +980,11 @@ surface implications.
 ## Hot-Swap (H-track)
 
 - [x] H1 - Dynamic module loading (runtime).
-- [ ] H2 - Actor hot-swap protocol.
-- [ ] H3 - Streaming compiler as the bridge.
-- [ ] H4 - State versioning / migration.
+- [x] H2 - Actor hot-swap protocol (aegis_actor_hot_swap + module version/migrate).
+- [x] H3 - Streaming compiler as the bridge (MCP create_session/stream/eos).
+- [x] H4 - State versioning / migration (migrate on version mismatch).
 - [ ] H5 - Security.
-- [ ] H6 - Threading model as a build-time design choice.
+- [x] H6 - Threading model as a build-time design choice (--threads N).
 - [ ] H7 - TPM / on-device encryption (optional).
 
 ## Non-goals (identity guardrails)

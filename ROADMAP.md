@@ -252,7 +252,45 @@ two supported triples are `x86_64-pc-windows-msvc` (COFF) and
       additionally needs the foreign libc/sysroot; that is toolchain provisioning, not
       compiler codegen, so it is out of scope for host-native builds.
 
-## Hot-Swap (H-track, optional)\n\nSee LANG_ROADMAP.md H-track. H1 (dynamic module loading) is implemented in\ncompiler/runtime/runtime.c and stdlib/module.aegis.\n\n## Multithreading (MT-track, optional)\n\n- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [ ] MT3 - Actor thread pool (worker threads, actor affinity).\n- [ ] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).\n\n## Open Decisions
+## Hot-Swap (H-track, optional)\n\nSee LANG_ROADMAP.md H-track. H1-H4 and H6 are implemented\n(dynamic module loading, actor hot-swap protocol, streaming compiler bridge,\nstate versioning/migration, threading as build-time choice). H5 (security) and\nH7 (TPM/encryption, optional) remain.\n\n## Multithreading (MT-track, optional)\n\n- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [x] MT3 - Actor thread pool (worker threads, actor affinity).\n- [x] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).
+- [x] MT8 - Threaded HTTP server: per-connection worker dispatch using the MT3
+      pool, keep-alive per connection, and a `serve_threaded(port, handler)` API.
+- [x] MT9 - Thread-safe closure capture enforcement (reject mutable captures
+      shared across worker threads).\n\n## Stdlib Expansion (S2-track, planned)
+
+Developer-facing additions beyond the current seed modules. Prioritized by
+value vs. size of the Aegis runtime surface.
+
+### P1 (high value, small surface)
+- [x] Encoding: base64, hex, URL encode/decode (`stdlib/encoding.aegis`).
+- [x] Time: civil date/time formatting (`stdlib/time.aegis`, UTC ISO-8601).
+- [x] Logging: structured logger with levels, timestamps, file/stdout (`stdlib/log.aegis`).
+- [x] Auth helpers: basic auth encode/decode, cookie parsing (`stdlib/auth.aegis`).
+- [x] `sleep(ms)` builtin and `time` module wrapping it.
+- [ ] Auth helpers: JWT sign/verify (needs HMAC-SHA256 runtime helper) — deferred to P2.
+
+### P2 (medium)
+- [x] Database interface: Go-style traits (`DbDriver`, `DbConn`, `DbRows`) in
+      `stdlib/db.aegis` (drivers implement; SQLite driver stays opt-in).
+- [x] HTTP client: redirect following (`client_get_follow`); cookies/multipart/
+      streaming bodies remain.
+- [ ] WebSocket: full framing (ping/pong/close) on top of the existing handshake.
+- [x] Regex: minimal recursive matcher (`.` `*` `?`) in `stdlib/regex.aegis`.
+
+### P3 (large / optional)
+- Compression (gzip/deflate) via runtime helpers.
+- Crypto beyond hashing (HMAC, AES) via dlopen'd libraries.
+- HTTP/2 and gRPC.
+- MQTT / message queues.
+
+### Driver model (Go-like interfaces)
+Aegis traits are the natural fit: define `trait DbDriver { fn open(...) -> Conn }`,
+`trait DbConn { fn query(...) -> Rows }`, etc. Drivers implement the traits;
+application code depends only on the traits, so swapping SQLite for another
+backend is a one-line change. The same pattern applies to HTTP transports and
+message queues.
+
+## Open Decisions
 
 - Q1 Wire format: JSON AST (default) vs canonical source text chunks
 - Q2 Formatting strictness enforced at ingestion vs only at materialization
@@ -289,6 +327,6 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 - [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
 - [x] Document HTTP server synchronous/single-connection behavior and static file serving requirement (must run from dir containing index.html)
 - [x] Add starter template / build task notes for web services
-- [ ] HTTP client URL parser helper (host/port/path from a URL string)
-- [ ] JSON builder convenience (construct objects/arrays without manual string building)
-- [ ] TLS renegotiation support in the SChannel client (currently rejected)
+- [x] HTTP client URL parser helper (host/port/path from a URL string) - `Http.parse_url` + `client_get_url`/`client_post_url`.
+- [x] JSON builder convenience (construct objects/arrays without manual string building) - `JsonBuilder` in `stdlib/json.aegis`.
+- [x] TLS renegotiation support in the SChannel client (ApplyControlToken path)

@@ -22,6 +22,11 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 - [File IO & stdin](io.md)
 - [OS & processes](os.md)
 - [Time & randomness](time-rand.md)
+- [Encoding](encoding.md)
+- [Database interface](db.md)
+- [Regex (minimal)](regex.md)
+- [Logging](log.md)
+- [Auth](auth.md)
 
 ## Seed modules vs builtins (provenance)
 

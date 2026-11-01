@@ -1,0 +1,11 @@
+// regex: a recursive matcher backed by the runtime regex engine.
+// Supports '.', '*', '+', '?', character classes [a-z], anchors ^/$,
+// alternation '|', and escapes (\d \w \s).
+
+struct Regex { }
+
+impl Regex {
+    fn is_match(self, pattern: Str, text: Str) -> Bool {
+        return regex_match(pattern, text)
+    }
+}

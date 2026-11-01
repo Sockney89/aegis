@@ -1,0 +1,207 @@
+// encoding: base64, hex, and URL percent-encoding helpers.
+
+struct Encoding { }
+
+impl Encoding {
+    fn base64_encode(self, s: Str) -> Str {
+        let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        let mut b = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i < n {
+            let b0 = ord(s[i])
+            let mut b1 = 0
+            let mut b2 = 0
+            let mut have1 = false
+            let mut have2 = false
+            if i + 1 < n {
+                b1 = ord(s[i + 1])
+                have1 = true
+            }
+            if i + 2 < n {
+                b2 = ord(s[i + 2])
+                have2 = true
+            }
+            let c0 = b0 / 4
+            let c1 = (b0 % 4) * 16 + (b1 / 16)
+            b.append(chars[c0] + chars[c1])
+            if have1 {
+                let c2 = (b1 % 16) * 4 + (b2 / 64)
+                b.append(chars[c2])
+                if have2 {
+                    let c3 = b2 % 64
+                    b.append(chars[c3])
+                } else {
+                    b.append("=")
+                }
+            } else {
+                b.append("==")
+            }
+            i = i + 3
+        }
+        return b.to_string()
+    }
+
+    fn base64url_decode(self, s: Str) -> Str {
+        let mut t = s.replace("-", "+").replace("_", "/")
+        let n = t.length()
+        let rem = n % 4
+        if rem == 2 {
+            t = t + "=="
+        } else if rem == 3 {
+            t = t + "="
+        }
+        return self.base64_decode(t)
+    }
+
+    fn base64_decode(self, s: Str) -> Str {
+        let mut table = StrBuf { parts: [] }
+        // build reverse lookup via linear search helper
+        let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        let mut b = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i + 3 < n {
+            // skip padding handled by length
+            i = i + 4
+        }
+        // Simple implementation: decode 4-char groups
+        let mut out = StrBuf { parts: [] }
+        let mut k = 0
+        while k < n {
+            if k + 4 > n {
+                break
+            }
+            let c0 = s[k]
+            let c1 = s[k + 1]
+            let c2 = s[k + 2]
+            let c3 = s[k + 3]
+            // map char to value
+            let mut v0 = 0
+            let mut v1 = 0
+            let mut v2 = 0
+            let mut v3 = 0
+            let mut found = true
+            // find in chars
+            let mut t = 0
+            while t < 64 {
+                if chars[t] == c0 { v0 = t }
+                if chars[t] == c1 { v1 = t }
+                t = t + 1
+            }
+            if c2 != "=" {
+                t = 0
+                while t < 64 {
+                    if chars[t] == c2 { v2 = t }
+                    t = t + 1
+                }
+            }
+            if c3 != "=" {
+                t = 0
+                while t < 64 {
+                    if chars[t] == c3 { v3 = t }
+                    t = t + 1
+                }
+            }
+            let byte0 = (v0 * 4) + (v1 / 16)
+            out.append(chr(byte0))
+            if c2 != "=" {
+                let byte1 = ((v1 % 16) * 16) + (v2 / 4)
+                out.append(chr(byte1))
+                if c3 != "=" {
+                    let byte2 = ((v2 % 4) * 64) + v3
+                    out.append(chr(byte2))
+                }
+            }
+            k = k + 4
+        }
+        return out.to_string()
+    }
+
+    fn hex_encode(self, s: Str) -> Str {
+        let hex = "0123456789abcdef"
+        let mut b = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i < n {
+            let v = ord(s[i])
+            b.append(hex[v / 16] + hex[v % 16])
+            i = i + 1
+        }
+        return b.to_string()
+    }
+
+    fn hex_decode(self, s: Str) -> Str {
+        let mut out = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i + 1 < n {
+            let hi = ord(s[i])
+            let lo = ord(s[i + 1])
+            let mut hv = 0
+            let mut lv = 0
+            if hi >= ord("0") && hi <= ord("9") { hv = hi - ord("0") }
+            else if hi >= ord("a") && hi <= ord("f") { hv = hi - ord("a") + 10 }
+            else if hi >= ord("A") && hi <= ord("F") { hv = hi - ord("A") + 10 }
+            if lo >= ord("0") && lo <= ord("9") { lv = lo - ord("0") }
+            else if lo >= ord("a") && lo <= ord("f") { lv = lo - ord("a") + 10 }
+            else if lo >= ord("A") && lo <= ord("F") { lv = lo - ord("A") + 10 }
+            out.append(chr(hv * 16 + lv))
+            i = i + 2
+        }
+        return out.to_string()
+    }
+
+    fn url_encode(self, s: Str) -> Str {
+        let mut b = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i < n {
+            let c = s[i]
+            let v = ord(c)
+            if (v >= ord("a") && v <= ord("z")) || (v >= ord("A") && v <= ord("Z")) || (v >= ord("0") && v <= ord("9")) || c == "-" || c == "_" || c == "." || c == "~" {
+                b.append(c)
+            } else {
+                b.append("%" + self.hex_encode(c))
+            }
+            i = i + 1
+        }
+        return b.to_string()
+    }
+
+    fn base64url_encode(self, s: Str) -> Str {
+        let b64 = self.base64_encode(s)
+        let s1 = b64.replace("+", "-")
+        let s2 = s1.replace("/", "_")
+        // strip trailing '='
+        let mut out = s2
+        let n = out.length()
+        let mut i = n
+        while i > 0 && out[i - 1] == "=" {
+            i = i - 1
+        }
+        return out.substring(0, i)
+    }
+
+    fn url_decode(self, s: Str) -> Str {
+        let mut b = StrBuf { parts: [] }
+        let n = s.length()
+        let mut i = 0
+        while i < n {
+            let c = s[i]
+            if c == "%" && i + 2 < n {
+                let hi = s[i + 1]
+                let lo = s[i + 2]
+                b.append(self.hex_decode("" + hi + lo))
+                i = i + 3
+            } else if c == "+" {
+                b.append(" ")
+                i = i + 1
+            } else {
+                b.append(c)
+                i = i + 1
+            }
+        }
+        return b.to_string()
+    }
+}

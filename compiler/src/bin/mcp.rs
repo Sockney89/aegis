@@ -882,7 +882,17 @@ impl Tools {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
         };
-        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
+        let mut text = format_run(&out);
+        if out.code.unwrap_or(-1) != 0
+            && out.text.to_lowercase().contains("permission denied")
+        {
+            text.push_str(
+                "\nHint: a running executable or loaded module cannot be overwritten on Windows; \
+                 link to a different output path (e.g. app_v2.exe / module_v2.dll) or stop the \
+                 running process first.",
+            );
+        }
+        (text, out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
     fn link_dylib(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
@@ -951,7 +961,17 @@ impl Tools {
             Ok(o) => o,
             Err(e) => return (err_text(&format!("spawn compiler: {}", e)), true),
         };
-        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
+        let mut text = format_run(&out);
+        if out.code.unwrap_or(-1) != 0
+            && out.text.to_lowercase().contains("permission denied")
+        {
+            text.push_str(
+                "\nHint: a running executable or loaded module cannot be overwritten on Windows; \
+                 link to a different output path (e.g. module_v2.dll) or stop the running \
+                 process first.",
+            );
+        }
+        (text, out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
     /// Run a linked executable and capture stdout+stderr. `args` is an optional
@@ -975,16 +995,32 @@ impl Tools {
             .and_then(|v| v.as_str())
             .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
             .unwrap_or_default();
-        let mut cmd = process::Command::new(&exe);
-        cmd.args(&args);
-        if let Some(dir) = exe.parent() {
-            cmd.current_dir(dir);
+        let background = a.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+        if background {
+            let mut cmd = process::Command::new(&exe);
+            cmd.args(&args);
+            if let Some(dir) = exe.parent() {
+                cmd.current_dir(dir);
+            }
+            match cmd.spawn() {
+                Ok(child) => (
+                    serde_json::json!({ "ok": true, "pid": child.id() }).to_string(),
+                    false,
+                ),
+                Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
+            }
+        } else {
+            let mut cmd = process::Command::new(&exe);
+            cmd.args(&args);
+            if let Some(dir) = exe.parent() {
+                cmd.current_dir(dir);
+            }
+            let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
+                Ok(o) => o,
+                Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
+            };
+            (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
         }
-        let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
-            Ok(o) => o,
-            Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
-        };
-        (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
     fn sessions_list(&self) -> (String, bool) {
@@ -1470,8 +1506,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "run_object",
-            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line.",
-            &[("exe", "string"), ("args", "string")],
+            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line. Set `background: true` to spawn it without waiting (returns a pid) for long-running apps.",
+            &[("exe", "string"), ("args", "string"), ("background", "boolean")],
             &["exe"],
         ),
         tool(

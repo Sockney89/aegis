@@ -151,6 +151,7 @@ pub fn compile<'p>(
     backend.declare_types(program)?;
     backend.declare_extern_fns(analyzer)?;
     backend.compile_items(program)?;
+    backend.define_thread_trampoline()?;
     backend.compile_entry_point(program)?;
     let module = &backend.module;
     module
@@ -297,6 +298,8 @@ struct Backend<'ctx, 'p> {
     cur_ensures: Option<(&'p Expr, String)>,
     /// L2: top-level `const` name -> literal initializer (value-folded at use).
     consts: HashMap<String, Expr>,
+    /// L2: top-level mutable/immutable globals (storage slot + type).
+    globals: HashMap<String, (PointerValue<'ctx>, RType)>,
     /// L2d: declared return type of the method being filled (for `?`).
     cur_ret_rt: Option<RType>,
     /// L3: monotonically increasing id of generated closure functions.
@@ -399,6 +402,7 @@ block_terminated: false,
             old_slots: HashMap::new(),
             cur_ensures: None,
             consts: HashMap::new(),
+            globals: HashMap::new(),
             cur_ret_rt: None,
             closure_seq: 0,
             closure_mode: false,
@@ -714,9 +718,39 @@ block_terminated: false,
     // ----- program lowering ---------------------------------------------
 
     fn declare_types(&mut self, program: &Program) -> Result<(), String> {
+        // Declare the thread trampoline early so thread_spawn calls can resolve it;
+        // its body is filled in after items are compiled.
+        let i64t = self.ctx.i64_type();
+        let fn_ty = self.ctx.void_type().fn_type(&[i64t.into()], false);
+        self.module.add_function("aegis_thread_entry", fn_ty, Some(Linkage::External));
         for item in &program.items {
             if let Item::Const(c) = item {
                 self.consts.insert(c.name.clone(), c.value.clone());
+            }
+        }
+        for item in &program.items {
+            if let Item::Global(g) = item {
+                let ty = if let Some(t) = &g.ty {
+                    self.rtype_of(t, None)
+                } else {
+                    // infer from analyzer
+                    self.analyzer
+                        .globals()
+                        .get(&g.name)
+                        .map(|v| v.ty.clone())
+                        .unwrap_or(RType::Any)
+                };
+                let bt = self.basic_ty(&ty)?;
+                let gv = self.module.add_global(bt, Some(AddressSpace::default()), &format!("aegis_global_{}", g.name));
+                // zero initializer
+                match bt {
+                    BasicTypeEnum::IntType(it) => gv.set_initializer(&it.const_zero()),
+                    BasicTypeEnum::FloatType(ft) => gv.set_initializer(&ft.const_zero()),
+                    BasicTypeEnum::PointerType(pt) => gv.set_initializer(&pt.const_null()),
+                    _ => gv.set_initializer(&bt.const_zero()),
+                }
+                let ptr = gv.as_pointer_value();
+                self.globals.insert(g.name.clone(), (ptr, ty));
             }
         }
         for item in &program.items {
@@ -772,6 +806,37 @@ block_terminated: false,
                 layout.ty.set_body(&field_tys, false);
             }
         }
+        Ok(())
+    }
+
+    fn define_thread_trampoline(&mut self) -> Result<(), String> {
+        let i64t = self.ctx.i64_type();
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        let fnv = self
+            .module
+            .get_function("aegis_thread_entry")
+            .ok_or(String::from("codegen: missing thread trampoline"))?;
+        self.begin_function(fnv);
+        let env_i = fnv.get_nth_param(0).unwrap().into_int_value();
+        let envp = self.builder.build_int_to_ptr(env_i, ptr_ty, "env").map_err(|e| e.to_string())?;
+        let get = self.ensure_function("aegis_env_get", vec![ptr_ty.into(), i64t.into()], Some(i64t.into()))?;
+        let fslot = self
+            .builder
+            .build_call(get, &[envp.into(), i64t.const_zero().into()], "cfn")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        let closure_fn_ty = i64t.fn_type(&[i64t.into()], false);
+        let fptr = self.builder.build_int_to_ptr(fslot, ptr_ty, "cfnp").map_err(|e| e.to_string())?;
+        self.builder
+            .build_indirect_call(closure_fn_ty, fptr, &[env_i.into()], "call")
+            .map_err(|e| e.to_string())?;
+        self.builder.build_return(None).map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+        self.cur_fn = None;
+        self.cur_block = None;
+        self.entry_block = None;
         Ok(())
     }
 
@@ -964,6 +1029,7 @@ block_terminated: false,
         for (fnv, on) in &pending {
             self.compile_event_body(*fnv, on)?;
         }
+        self.compile_global_init(program)?;
         Ok(())
     }
 
@@ -1170,6 +1236,40 @@ block_terminated: false,
     /// on a zeroed instance, then drain the event queue through the shims until
     /// it is empty (handlers that emit in turn are drained by the same loop).
     /// The entry method's Int result becomes the returned exit code.
+    fn compile_global_init(&mut self, program: &'p Program) -> Result<(), String> {
+        if self.globals.is_empty() {
+            return Ok(());
+        }
+        let has_init = program.items.iter().any(|i| matches!(i, Item::Global(g) if g.value.is_some()));
+        if !has_init {
+            return Ok(());
+        }
+        let voidt = self.ctx.void_type();
+        let fnv = self.module.add_function(
+            "aegis_globals_init",
+            voidt.fn_type(&[], false),
+            Some(Linkage::Internal),
+        );
+        self.begin_function(fnv);
+        self.scopes.push(HashMap::new());
+        for item in &program.items {
+            if let Item::Global(g) = item {
+                if let Some(vexpr) = &g.value {
+                    if let Some((ptr, ty)) = self.globals.get(&g.name).cloned() {
+                        let (v0, vt) = self.lower_expr(vexpr)?;
+                        let v = (self.value_expr(v0, &vt)?, vt);
+                        self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
+                        let _ = ty;
+                    }
+                }
+            }
+        }
+        self.builder.build_return(None).map_err(|e| e.to_string())?;
+        self.scopes.pop();
+        self.block_terminated = true;
+        Ok(())
+    }
+
     fn compile_entry_point(&mut self, program: &'p Program) -> Result<(), String> {
         let Some((sname, mname)) = self.main_spec.clone() else {
             return Ok(());
@@ -1236,15 +1336,14 @@ block_terminated: false,
                 .map_err(|e| e.to_string())?;
         }
 
-        let shift = self.ensure_function("aegis_event_shift", vec![], Some(i32t.into()))?;
-        let id_fn = self.ensure_function("aegis_event_id", vec![], Some(i64t.into()))?;
-        let timer_count = self.ensure_function("aegis_timer_count", vec![], Some(i64t.into()))?;
-        let sleep_fn = self.ensure_function("aegis_sleep_ms", vec![i64t.into()], None)?;
 
         let self_ptr = self.entry_alloca(self_ty.into(), "main_self")?;
         self.builder
             .build_store(self_ptr, self_ty.const_zero())
             .map_err(|e| e.to_string())?;
+        if let Some(init_fn) = self.module.get_function("aegis_globals_init") {
+            self.builder.build_call(init_fn, &[], "globals_init").map_err(|e| e.to_string())?;
+        }
         // A Result-returning entry uses the sret convention: out-ptr first.
         let res_slot = if returns_result {
             let wty = self.ctx.struct_type(
@@ -1275,106 +1374,34 @@ block_terminated: false,
             _ => None,
         };
 
-        let loop_bb = self.append_block("ev_loop");
         let done_bb = self.append_block("ev_done");
-        self.builder
-            .build_unconditional_branch(loop_bb)
-            .map_err(|e| e.to_string())?;
 
-        self.move_to(loop_bb);
-        let got = self
-            .builder
-            .build_call(shift, &[], "ev_got")
-            .map_err(|e| e.to_string())?
-            .try_as_basic_value()
-            .unwrap_basic()
-            .into_int_value();
-        let have = self
-            .builder
-            .build_int_compare(IntPredicate::NE, got, i32t.const_zero(), "ev_have")
-            .map_err(|e| e.to_string())?;
-        let dispatch_bb = self.append_block("ev_dispatch");
-        let check_timers_bb = self.append_block("ev_check_timers");
-        // If we got an event, dispatch it; otherwise check for pending timers
-        self.builder
-            .build_conditional_branch(have, dispatch_bb, check_timers_bb)
-            .map_err(|e| e.to_string())?;
-
-        // L5: Check if there are pending timers; if so, sleep and retry
-        self.move_to(check_timers_bb);
-        let timer_cnt = self
-            .builder
-            .build_call(timer_count, &[], "ev_timers")
-            .map_err(|e| e.to_string())?
-            .try_as_basic_value()
-            .unwrap_basic()
-            .into_int_value();
-        let has_timers = self
-            .builder
-            .build_int_compare(IntPredicate::NE, timer_cnt, i64t.const_zero(), "ev_has_timers")
-            .map_err(|e| e.to_string())?;
-        let wait_bb = self.append_block("ev_wait");
-        self.builder
-            .build_conditional_branch(has_timers, wait_bb, done_bb)
-            .map_err(|e| e.to_string())?;
-        
-        // Sleep for 10ms and retry the loop
-        self.move_to(wait_bb);
-        self.builder
-            .build_call(sleep_fn, &[i64t.const_int(10, false).into()], "")
-            .map_err(|e| e.to_string())?;
-        self.builder
-            .build_unconditional_branch(loop_bb)
-            .map_err(|e| e.to_string())?;
-
-        // Route the popped id with an icmp chain (the same shape `match`
-        // lowers to); unknown ids fall through and are ignored.
-        self.move_to(dispatch_bb);
-        let id_val = self
-            .builder
-            .build_call(id_fn, &[], "ev_id")
-            .map_err(|e| e.to_string())?
-            .try_as_basic_value()
-            .unwrap_basic()
-            .into_int_value();
-        let ignore_bb = self.append_block("ev_ignore");
-        let mut next = ignore_bb;
+        // Register event shims with the runtime dispatcher (MT3).
+        let register = self.ensure_function(
+            "aegis_event_register",
+            vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into()],
+            None,
+        )?;
         let mut cases = shims;
         cases.sort_by_key(|(id, _)| *id);
-        for (id, shim) in cases.iter().rev() {
-            let case_bb = self.append_block(&format!("ev_case_{}", id));
-            self.move_to(case_bb);
+        for (id, shim) in cases.iter() {
             self.builder
-                .build_call(*shim, &[], "")
-                .map_err(|e| e.to_string())?;
-            self.builder
-                .build_unconditional_branch(loop_bb)
-                .map_err(|e| e.to_string())?;
-
-            let cmp_bb = self.append_block(&format!("ev_cmp_{}", id));
-            self.move_to(cmp_bb);
-            let eq = self
-                .builder
-                .build_int_compare(
-                    IntPredicate::EQ,
-                    id_val,
-                    i64t.const_int(*id, false),
-                    "ev_match",
+                .build_call(
+                    register,
+                    &[
+                        i64t.const_int(*id as u64, false).into(),
+                        shim.as_global_value().as_pointer_value().into(),
+                    ],
+                    "",
                 )
                 .map_err(|e| e.to_string())?;
-            self.builder
-                .build_conditional_branch(eq, case_bb, next)
-                .map_err(|e| e.to_string())?;
-            next = cmp_bb;
         }
-        self.move_to(dispatch_bb);
+        let loop_fn = self.ensure_function("aegis_event_loop", vec![], None)?;
         self.builder
-            .build_unconditional_branch(next)
+            .build_call(loop_fn, &[], "")
             .map_err(|e| e.to_string())?;
-
-        self.move_to(ignore_bb);
         self.builder
-            .build_unconditional_branch(loop_bb)
+            .build_unconditional_branch(done_bb)
             .map_err(|e| e.to_string())?;
 
         self.move_to(done_bb);
@@ -3772,7 +3799,7 @@ block_terminated: false,
                 continue;
             }
 
-            // L7: enum variant patterns — `Shape::Circle(r)` (payload) or
+            // L7: enum variant patterns ï¿½ `Shape::Circle(r)` (payload) or
             // `Shape::Empty` (unit). `A | B` alternatives each dispatch on the
             // discriminant into the shared body; payloads bind per pattern.
             let enum_pats: Vec<(String, String, Vec<&Expr>)> = pats
@@ -3917,7 +3944,7 @@ block_terminated: false,
         Ok(())
     }
 
-/// L7: the enum scrutinee's struct value — either a direct struct value or a
+/// L7: the enum scrutinee's struct value ï¿½ either a direct struct value or a
     /// pointee pointer to load (struct params arrive as pointers).
     fn enum_scrutinee_value(
         &mut self,
@@ -4051,7 +4078,7 @@ block_terminated: false,
     /// enum variants, then branch to `cont`. Wildcards bind nothing; plain
     /// names bind via `bind_pattern_value`. A nested slot whose box pointer is
     /// null (a `A | B` alternative where B matched without that payload) skips
-    /// its subtree instead of dereferencing — reading the left-over name then
+    /// its subtree instead of dereferencing ï¿½ reading the left-over name then
     /// yields garbage, matching how flat alternatives bind on mismatch.
     fn bind_enum_alt_binds(
         &mut self,
@@ -5425,10 +5452,13 @@ block_terminated: false,
     fn lower_lvalue(&mut self, expr: &Expr) -> Result<(PointerValue<'ctx>, RType), String> {
         match expr {
             Expr::Ident(name) => {
-                let var = self
-                    .lookup_var(name)
-                    .ok_or_else(|| format!("codegen: unknown variable '{}'", name))?;
-                Ok((var.ptr, var.ty.clone()))
+                if let Some(var) = self.lookup_var(name) {
+                    return Ok((var.ptr, var.ty.clone()));
+                }
+                if let Some((ptr, ty)) = self.globals.get(name).cloned() {
+                    return Ok((ptr, ty));
+                }
+                Err(format!("codegen: unknown variable '{}'", name))
             }
             Expr::Field(base, field) => {
                 let (bptr, bty) = self.lower_lvalue(base)?;
@@ -5558,6 +5588,11 @@ block_terminated: false,
                 if self.lookup_var(name).is_none() {
                     if let Some(lit) = self.consts.get(name).cloned() {
                         return self.lower_expr(&lit);
+                    }
+                    if let Some((ptr, ty)) = self.globals.get(name).cloned() {
+                        let bt = self.basic_ty(&ty)?;
+                        let v = self.builder.build_load(bt, ptr, name).map_err(|e| e.to_string())?;
+                        return Ok((v, ty));
                     }
                 }
                 let var = self
@@ -5735,11 +5770,16 @@ block_terminated: false,
                         let sent = self.lower_send(args)?;
                         return Ok((sent, RType::Bool));
                     }
+                    if n == "thread_spawn" {
+                        return self.lower_thread_spawn(args);
+                    }
                     if matches!(
                         n.as_str(),
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
                             | "write_file" | "file_exists" | "read_line" | "list_dir"
                             | "now_ms" | "rand_seed" | "rand_int" | "rand_float" | "hash"
+                            | "sleep" | "ord" | "chr" | "sha256" | "hmac_sha256"
+                            | "aes_encrypt" | "aes_decrypt" | "regex_match"
                     ) {
                         return self.lower_io_builtin(n, args);
                     }
@@ -5785,7 +5825,7 @@ block_terminated: false,
                 let mut lv = self.lower_expr(l)?;
                 let mut rv = self.lower_expr(r)?;
                 // I1: a literal operand adopts the other side's width (`c + 1`
-                // where c is u32) — mirrors the semantic coercion.
+                // where c is u32) ï¿½ mirrors the semantic coercion.
                 if is_numeric_codegen(&lv.1) && is_numeric_codegen(&rv.1) && lv.1 != rv.1 {
                     let int_width = matches!(
                         &rv.1,
@@ -6213,7 +6253,7 @@ block_terminated: false,
         let mut byval_args: Vec<(usize, String)> = Vec::new();
 
         // I9: a C struct returned by value that the platform ABI returns via a
-        // hidden pointer — allocate the return slot up front and pass its
+        // hidden pointer ï¿½ allocate the return slot up front and pass its
         // address as the first argument; the value is loaded back after the
         // call.
         let sret_slot = match self.extern_fn_returns.get(name).cloned().flatten() {
@@ -6226,7 +6266,7 @@ block_terminated: false,
         };
 
         for (i, arg) in args.iter().enumerate() {
-            // I3: an `out name` argument — allocate a slot of the declared
+            // I3: an `out name` argument ï¿½ allocate a slot of the declared
             // param type, pass the address, and bind `name` to the slot after
             // the call returns (the callee's write is then the local's value).
             if let (Expr::Out(name), Some(p)) = (arg, declared_params.get(i)) {
@@ -6265,7 +6305,7 @@ block_terminated: false,
             }
             if let Some(p) = declared_params.get(i) {
                 if let RType::Func(dp, dr) = &p.ty {
-                    // I5: a C-callback param — marshal the closure literal to
+                    // I5: a C-callback param ï¿½ marshal the closure literal to
                     // a generated thunk and pass the thunk's function pointer.
                     let thunk_ptr = self.lower_cb_arg(name, i, arg, dp, dr)?;
                     call_args.push(thunk_ptr.into());
@@ -6353,7 +6393,7 @@ block_terminated: false,
                                 .map_err(|e| e.to_string())?;
                             call_args.push(slot.into());
                         } else {
-                            // I6: C-layout structs cross by value — the
+                            // I6: C-layout structs cross by value ï¿½ the
                             // aggregate itself; a ref-bound local is loaded
                             // into one.
                             let sty = self.basic_ty(&rt)?;
@@ -7996,6 +8036,49 @@ block_terminated: false,
         Ok(self.ctx.bool_type().const_int(1, false).into())
     }
 
+    fn lower_thread_spawn(&mut self, args: &[Expr]) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        if args.len() != 1 {
+            return Err(format!(
+                "codegen: thread_spawn takes one closure argument, got {}",
+                args.len()
+            ));
+        }
+        let (cv, crt) = self.lower_expr(&args[0])?;
+        let RType::Func(_, _) = crt else {
+            return Err(format!(
+                "codegen: thread_spawn requires a closure, got {:?}",
+                describe_rt(&crt)
+            ));
+        };
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        let i64t = self.ctx.i64_type();
+        let env_ptr = match cv {
+            BasicValueEnum::PointerValue(p) => p,
+            BasicValueEnum::IntValue(iv) => self
+                .builder
+                .build_int_to_ptr(iv, ptr_ty, "tsp")
+                .map_err(|e| e.to_string())?,
+            _ => return Err(String::from("codegen: thread_spawn closure is not a pointer")),
+        };
+        let tramp = self
+            .module
+            .get_function("aegis_thread_entry")
+            .ok_or(String::from("codegen: missing thread trampoline"))?;
+        let spawn_fn = self.ensure_function(
+            "aegis_thread_spawn",
+            vec![ptr_ty.into(), ptr_ty.into()],
+            Some(i64t.into()),
+        )?;
+        self.builder
+            .build_call(
+                spawn_fn,
+                &[tramp.as_global_value().as_pointer_value().into(), env_ptr.into()],
+                "thread_spawn",
+            )
+            .map_err(|e| e.to_string())?;
+        Ok((i64t.const_zero().into(), RType::Empty))
+    }
+
     fn insert_struct<AV: AggregateValue<'ctx>>(
         &self,
         agg: AV,
@@ -8877,6 +8960,157 @@ fn lower_io_builtin(
                     .try_as_basic_value()
                     .unwrap_basic();
                 Ok((r, RType::Int))
+            }
+            "sleep" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: sleep takes exactly one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let iv = match (rt, v) {
+                    (RType::Int, BasicValueEnum::IntValue(i)) => i,
+                    (other, _) => {
+                        return Err(format!(
+                            "codegen: sleep argument must be an Int, got {:?}",
+                            other
+                        ))
+                    }
+                };
+                call_void(
+                    self,
+                    "aegis_sleep_ms",
+                    vec![i64t.into()],
+                    vec![iv.into()],
+                )?;
+                Ok((i64t.const_zero().into(), RType::Empty))
+            }
+            "ord" => {
+                if args.len() != 1 {
+                    return Err(format!("codegen: ord takes exactly one argument, got {}", args.len()));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let arg = match (rt, v) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => {
+                        return Err(format!("codegen: ord argument must be a String, got {:?}", other));
+                    }
+                };
+                let f = self.ensure_function("aegis_str_ord", vec![ptr.into()], Some(i64t.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[arg.into()], "ord")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((r, RType::Int))
+            }
+            "chr" => {
+                if args.len() != 1 {
+                    return Err(format!("codegen: chr takes exactly one argument, got {}", args.len()));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let arg = match (rt, v) {
+                    (RType::Int, BasicValueEnum::IntValue(i)) => i,
+                    (other, _) => {
+                        return Err(format!("codegen: chr argument must be an Int, got {:?}", other));
+                    }
+                };
+                let f = self.ensure_function("aegis_str_chr", vec![i64t.into()], Some(ptr.into()))?;
+                let r = self
+                    .builder
+                    .build_call(f, &[arg.into()], "chr")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((r, RType::Str))
+            }
+            "sha256" => {
+                if args.len() != 1 {
+                    return Err(format!("codegen: sha256 takes exactly one argument, got {}", args.len()));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                let arg = match (rt, v) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: sha256 argument must be a String, got {:?}", other)),
+                };
+                let f = self.ensure_function("aegis_sha256_hex", vec![ptr.into()], Some(ptr.into()))?;
+                let r = self.builder.build_call(f, &[arg.into()], "sha256").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                Ok((r, RType::Str))
+            }
+            "hmac_sha256" => {
+                if args.len() != 2 {
+                    return Err(format!("codegen: hmac_sha256 takes exactly two arguments, got {}", args.len()));
+                }
+                let (k, krt) = self.lower_expr(&args[0])?;
+                let (d, drt) = self.lower_expr(&args[1])?;
+                let kp = match (krt, k) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: hmac key must be a String, got {:?}", other)),
+                };
+                let dp = match (drt, d) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: hmac data must be a String, got {:?}", other)),
+                };
+                let f = self.ensure_function("aegis_hmac_sha256_hex", vec![ptr.into(), ptr.into()], Some(ptr.into()))?;
+                let r = self.builder.build_call(f, &[kp.into(), dp.into()], "hmac").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                Ok((r, RType::Str))
+            }
+            "aes_encrypt" => {
+                if args.len() != 2 {
+                    return Err(format!("codegen: aes_encrypt takes exactly two arguments, got {}", args.len()));
+                }
+                let (k, krt) = self.lower_expr(&args[0])?;
+                let (d, drt) = self.lower_expr(&args[1])?;
+                let kp = match (krt, k) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: aes key must be a String, got {:?}", other)),
+                };
+                let dp = match (drt, d) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: aes plaintext must be a String, got {:?}", other)),
+                };
+                let f = self.ensure_function("aegis_aes_gcm_encrypt", vec![ptr.into(), ptr.into()], Some(ptr.into()))?;
+                let r = self.builder.build_call(f, &[kp.into(), dp.into()], "aesenc").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                Ok((r, RType::Str))
+            }
+            "aes_decrypt" => {
+                if args.len() != 2 {
+                    return Err(format!("codegen: aes_decrypt takes exactly two arguments, got {}", args.len()));
+                }
+                let (k, krt) = self.lower_expr(&args[0])?;
+                let (d, drt) = self.lower_expr(&args[1])?;
+                let kp = match (krt, k) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: aes key must be a String, got {:?}", other)),
+                };
+                let dp = match (drt, d) {
+                    (RType::Str, BasicValueEnum::PointerValue(p)) => p,
+                    (other, _) => return Err(format!("codegen: aes ciphertext must be a String, got {:?}", other)),
+                };
+                let f = self.ensure_function("aegis_aes_gcm_decrypt", vec![ptr.into(), ptr.into()], Some(ptr.into()))?;
+                let r = self.builder.build_call(f, &[kp.into(), dp.into()], "aesdec").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
+                Ok((r, RType::Str))
+            }
+            "regex_match" => {
+                if args.len() != 2 {
+                    return Err(format!("codegen: regex_match takes exactly two arguments, got {}", args.len()));
+                }
+                let (p, prt) = self.lower_expr(&args[0])?;
+                let (t, trt) = self.lower_expr(&args[1])?;
+                let pp = match (prt, p) {
+                    (RType::Str, BasicValueEnum::PointerValue(v)) => v,
+                    (other, _) => return Err(format!("codegen: regex pattern must be a String, got {:?}", other)),
+                };
+                let tp = match (trt, t) {
+                    (RType::Str, BasicValueEnum::PointerValue(v)) => v,
+                    (other, _) => return Err(format!("codegen: regex text must be a String, got {:?}", other)),
+                };
+                let f = self.ensure_function("aegis_regex_match", vec![ptr.into(), ptr.into()], Some(i64t.into()))?;
+                let r = self.builder.build_call(f, &[pp.into(), tp.into()], "regex").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic().into_int_value();
+                let b = self.builder.build_int_compare(inkwell::IntPredicate::NE, r, i64t.const_zero(), "regexb").map_err(|e| e.to_string())?;
+                Ok((b.into(), RType::Bool))
             }
             other => Err(format!("codegen: unknown builtin '{}'", other)),
         }

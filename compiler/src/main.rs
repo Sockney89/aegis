@@ -57,6 +57,7 @@ fn main() {
     let mut stdlib_dir_opt: Option<String> = None;
     let mut threads_opt: Option<u32> = None;
     let mut hot_swap = false;
+    let mut strip = false;
     // Forward-looking flags: parsed now, runtime support lands in MT/H6 phases.
     let _ = threads_opt;
     let _ = hot_swap;
@@ -88,6 +89,7 @@ fn main() {
                 println!("  --verify          Run static contract verification on requires/ensures clauses");
                 println!("  --threads N       Enable N worker threads (opt-in; disables hot-swap by default)");
                 println!("  --hot-swap        Enable hot-swap support (single-threaded builds only)");
+                println!("  --strip           Strip symbols from the linked output");
                 println!("  -l <name>         Pass `-l<name>` to the final link (searched in -L dirs and AEGIS_LIBRARY_PATH)");
                 println!("  -L <dir>          Add a library search directory for the final link");
                 println!("(Phase 1-2: lexing, parsing, semantic analysis; Phase 3: LLVM backend; S5: streaming)");
@@ -253,6 +255,9 @@ fn main() {
             "--hot-swap" => {
                 hot_swap = true;
             }
+            "--strip" => {
+                strip = true;
+            }
             "--stdlib" => {
                 i += 1;
                 if i < args.len() && !args[i].starts_with('-') {
@@ -327,6 +332,7 @@ fn main() {
     }
 
     report::set_threads(threads_opt.unwrap_or(1));
+    report::set_strip(strip);
 
     // X-track: effective target (CLI --target > AEGIS_TARGET env > host).
     let target = codegen::resolve_target(target_opt.as_deref());

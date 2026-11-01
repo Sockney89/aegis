@@ -547,8 +547,8 @@ fn codegen_generates_event_loop_entry_point_with_main() {
 
     // entry point: seed call, then drain the queue
     assert!(text.contains("define i32 @aegis_main()"), "no aegis_main:\n{}", text);
-    assert!(text.contains("declare i32 @aegis_event_shift()"));
-    assert!(text.contains("declare i64 @aegis_event_id()"));
+    assert!(text.contains("declare void @aegis_event_register(i64, ptr)"));
+    assert!(text.contains("declare void @aegis_event_loop()"));
     assert!(text.contains("call i64 @aegis_Pip_run(ptr"), "seed call missing");
 
     // `emit` enqueues a slot-encoded payload instead of calling the handler;
@@ -568,14 +568,8 @@ fn codegen_generates_event_loop_entry_point_with_main() {
         );
     }
     assert!(text.contains("call i64 @aegis_event_arg(i64 0)"));
-    let main_text = &text[text.find("define i32 @aegis_main()").unwrap()..];
-    for name in ["Start", "Step", "Done"] {
-        assert!(
-            main_text.contains(&format!("call void @aegis_shim_{}()", name)),
-            "aegis_main does not dispatch {}",
-            name
-        );
-    }
+    assert!(text.contains("call void @aegis_event_register(i64 1, ptr @aegis_shim_Start)"));
+    assert!(text.contains("call void @aegis_event_loop()"));
 }
 
 #[test]

@@ -1,0 +1,67 @@
+// auth: basic auth and cookie helpers.
+
+struct Auth { }
+
+impl Auth {
+    fn basic_encode(self, user: Str, pass: Str) -> Str {
+        let enc = Encoding {}
+        return enc.base64_encode(user + ":" + pass)
+    }
+
+    // Returns "user:pass" decoded, or "" on failure.
+    fn basic_decode(self, header: Str) -> Str {
+        let enc = Encoding {}
+        // strip "Basic " prefix if present
+        let mut s = header
+        if s.index_of("Basic ") == 0 {
+            s = s.substring(6, s.length())
+        }
+        return enc.base64_decode(s.trim())
+    }
+
+    // Extract a named cookie value from a Cookie header, or "".
+    fn cookie_get(self, header: Str, name: Str) -> Str {
+        let parts = header.split(";")
+        let mut i = 0
+        while i < parts.length() {
+            let p = parts[i].trim()
+            let eq = p.index_of("=")
+            if eq > 0 {
+                let key = p.substring(0, eq).trim()
+                if key == name {
+                    return p.substring(eq + 1, p.length())
+                }
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    fn jwt_sign(self, payload: Str, secret: Str) -> Str {
+        let enc = Encoding {}
+        let header = `{"alg":"HS256","typ":"JWT"}`
+        let h = enc.base64url_encode(header)
+        let p = enc.base64url_encode(payload)
+        let signing_input = h + "." + p
+        let sig_hex = hmac_sha256(secret, signing_input)
+        let sig_bytes = enc.hex_decode(sig_hex)
+        let sig_b64 = enc.base64url_encode(sig_bytes)
+        return signing_input + "." + sig_b64
+    }
+
+    fn jwt_verify(self, token: Str, secret: Str) -> Str {
+        let parts = token.split(".")
+        if parts.length() != 3 {
+            return ""
+        }
+        let enc = Encoding {}
+        let signing_input = parts[0] + "." + parts[1]
+        let expected_hex = hmac_sha256(secret, signing_input)
+        let expected_bytes = enc.hex_decode(expected_hex)
+        let expected_b64 = enc.base64url_encode(expected_bytes)
+        if expected_b64 != parts[2] {
+            return ""
+        }
+        return enc.base64url_decode(parts[1])
+    }
+}

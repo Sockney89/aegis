@@ -668,15 +668,16 @@ echo "ok: bitwisebad rejected (f32 & f32)"
 
 netFile="$root/stdlib/net.aegis"
 httpFile="$root/stdlib/http.aegis"
+strbufFile="$root/stdlib/strbuf.aegis"
 
 # (a) both modules compile standalone (with net)
 run_ok compile-net "$compiler" "$netFile" --emit-obj "$tmp/net_std.o"
-run_ok compile-http-withnet "$compiler" "$netFile" "$httpFile" --emit-obj "$tmp/http_std.o"
+run_ok compile-http-withnet "$compiler" "$strbufFile" "$netFile" "$httpFile" --emit-obj "$tmp/http_std.o"
 
 # (b) end-to-end
 httpExe="$tmp/http_smoke"
 rm -f "$httpExe"
-run_ok compile-http-smoke "$compiler" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
+run_ok compile-http-smoke "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
 run_ok run-http-smoke "$httpExe"
 [ "$(out_of run-http-smoke)" = "http smoke OK" ] || die "http_smoke unexpected output: $(out_of run-http-smoke)"
 echo "ok: http smoke (bind 0 + backlog connect + serve_one)"

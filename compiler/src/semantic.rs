@@ -390,6 +390,7 @@ pub struct Analyzer {
     modules: Vec<String>,
     imports: Vec<String>,
     consts: HashMap<String, RType>,
+    globals: HashMap<String, Var>,
     extern_fns: HashMap<String, ExternFnInfo>,
     export_fns: HashMap<String, ExportFnInfo>,
     /// L4b: the module whose items are being checked (set while collecting and
@@ -412,12 +413,13 @@ pub struct Analyzer {
     /// `check_stmt` so `sqlite3_open(path, out db)` makes `db` visible to the
     /// following statements.
     out_bindings: Vec<(String, RType)>,
+    threads: u32,
 }
 
 #[derive(Debug, Clone)]
-struct Var {
-    ty: RType,
-    mutable: bool,
+pub struct Var {
+    pub ty: RType,
+    pub mutable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -461,6 +463,7 @@ impl Analyzer {
             modules: Vec::new(),
             imports: Vec::new(),
             consts: HashMap::new(),
+            globals: HashMap::new(),
             extern_fns: HashMap::new(),
             export_fns: HashMap::new(),
             cur_module: None,
@@ -471,7 +474,12 @@ impl Analyzer {
             cur_target: RType::Any,
             inferred_lambda_ret: None,
             out_bindings: Vec::new(),
+            threads: 1,
         }
+    }
+
+    pub fn set_threads(&mut self, n: u32) {
+        self.threads = if n == 0 { 1 } else { n };
     }
 
     pub fn structs(&self) -> &HashMap<String, StructInfo> {
@@ -484,6 +492,10 @@ impl Analyzer {
 
     pub fn enums(&self) -> &HashMap<String, EnumInfo> {
         &self.enums
+    }
+
+    pub fn globals(&self) -> &HashMap<String, Var> {
+        &self.globals
     }
 
     pub fn impl_gates(&self) -> &HashMap<String, Option<String>> {
@@ -604,6 +616,7 @@ impl Analyzer {
                 Item::Impl(im) => self.collect_impl(im),
                 Item::Trait(t) => self.collect_trait(t),
                 Item::Const(c) => self.collect_const(c),
+                Item::Global(g) => self.collect_global(g),
                 Item::ExternFn(e) => self.collect_extern_fn(e),
                 Item::ExportFn(e) => self.collect_export_fn(e),
             }
@@ -635,6 +648,59 @@ impl Analyzer {
             self.err("name", format!("const '{}' is defined twice", c.name), c.line, c.col);
         }
         self.consts.insert(c.name.clone(), ty);
+    }
+
+    fn collect_global(&mut self, g: &GlobalDef) {
+        if g.mutable && self.threads > 1 {
+            self.err(
+                "threading",
+                format!(
+                    "mutable global '{}' is not allowed in threaded builds (--threads > 1); \
+                     use a SharedList/SharedMap or actor state instead",
+                    g.name
+                ),
+                g.line,
+                g.col,
+            );
+        }
+        // Type inference from initializer if it is a literal, otherwise
+        // require an annotation.
+        let inferred = match &g.value {
+            Some(Expr::Int(_)) => Some(RType::Int),
+            Some(Expr::Float(_)) => Some(RType::Float),
+            Some(Expr::Str(_)) => Some(RType::Str),
+            Some(Expr::Bool(_)) => Some(RType::Bool),
+            _ => None,
+        };
+        let ty = match &g.ty {
+            Some(t) => {
+                let ann = RType::from_ast(t, &RType::Any);
+                if let Some(inf) = inferred {
+                    if ann != inf {
+                        self.err("type", format!("global '{}' declared as {:?} but initialised with {:?}", g.name, ann, inf), g.line, g.col);
+                    }
+                }
+                ann
+            }
+            None => match inferred {
+                Some(t) => t,
+                None => {
+                    self.err("type", format!("global '{}' needs a type annotation", g.name), g.line, g.col);
+                    RType::Any
+                }
+            },
+        };
+        if g.value.is_none() && g.ty.is_none() {
+            self.err("type", format!("global '{}' needs an initialiser or type", g.name), g.line, g.col);
+        }
+        if let Some(v) = &g.value {
+            let sc = Scope::new(None);
+            self.check_expr_inner(v, &sc);
+        }
+        if self.globals.contains_key(&g.name) || self.consts.contains_key(&g.name) {
+            self.err("name", format!("global '{}' is defined twice", g.name), g.line, g.col);
+        }
+        self.globals.insert(g.name.clone(), Var { ty, mutable: g.mutable });
     }
 
     fn collect_extern_fn(&mut self, e: &ExternFnDef) {
@@ -2180,6 +2246,13 @@ impl Analyzer {
                         self.err_at("mutability", format!("cannot assign to const '{}'", name));
                         return None;
                     }
+                    if let Some(g) = self.globals.get(name) {
+                        if !g.mutable {
+                            self.err_at("mutability", format!("cannot assign to immutable global '{}'", name));
+                            return None;
+                        }
+                        return Some(g.ty.clone());
+                    }
                     self.err_at("name", format!("undefined variable '{}'", name));
                     None
                 }
@@ -2600,12 +2673,89 @@ impl Analyzer {
                             self.check_printable(args, name, scope);
                             ty = RType::Str;
                         }
+                        "ord" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("ord takes exactly one argument, got {}", args.len()));
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Str) => {}
+                                    Some(other) => self.err_at("type", format!("ord argument must be a String, got {:?}", other)),
+                                }
+                            }
+                            ty = RType::Int;
+                        }
+                        "chr" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("chr takes exactly one argument, got {}", args.len()));
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Int) => {}
+                                    Some(other) => self.err_at("type", format!("chr argument must be an Int, got {:?}", other)),
+                                }
+                            }
+                            ty = RType::Str;
+                        }
+                        "regex_match" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("regex_match takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Str) => {}
+                                    Some(other) => self.err_at("type", format!("regex_match pattern must be a String, got {:?}", other)),
+                                }
+                                match self.check_expr_inner(&args[1], scope) {
+                                    None | Some(RType::Str) => {}
+                                    Some(other) => self.err_at("type", format!("regex_match text must be a String, got {:?}", other)),
+                                }
+                            }
+                            ty = RType::Bool;
+                        }
+                        "thread_spawn" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at(
+                                    "type",
+                                    format!("thread_spawn takes one closure argument, got {}", args.len()),
+                                );
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    Some(RType::Func(_, _)) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("thread_spawn requires a closure, got {:?}", other),
+                                    ),
+                                    None => {}
+                                }
+                            }
+                            ty = RType::Empty;
+                        }
                         "argc" => {
                             builtin = true;
                             if !args.is_empty() {
                                 self.err_at("type", "argc takes no arguments");
                             }
                             ty = RType::Int;
+                        }
+                        "sleep" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at(
+                                    "type",
+                                    format!("sleep takes exactly one argument, got {}", args.len()),
+                                );
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Int) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("sleep argument must be an Int, got {:?}", other),
+                                    ),
+                                }
+                            }
+                            ty = RType::Empty;
                         }
                         "arg" => {
                             builtin = true;
@@ -2736,6 +2886,71 @@ impl Analyzer {
                                 }
                             }
                             ty = RType::Int;
+                        }
+                        "sha256" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("sha256 takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Str) {
+                                    self.err_at("type", format!("sha256 argument must be a String, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Str;
+                        }
+                        "hmac_sha256" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("hmac_sha256 takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("hmac_sha256 key must be a String, got {:?}", other));
+                                    }
+                                }
+                                if let Some(other) = self.check_expr_inner(&args[1], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("hmac_sha256 data must be a String, got {:?}", other));
+                                    }
+                                }
+                            }
+                            ty = RType::Str;
+                        }
+                        "aes_encrypt" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("aes_encrypt takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("aes_encrypt key must be a String, got {:?}", other));
+                                    }
+                                }
+                                if let Some(other) = self.check_expr_inner(&args[1], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("aes_encrypt plaintext must be a String, got {:?}", other));
+                                    }
+                                }
+                            }
+                            ty = RType::Str;
+                        }
+                        "aes_decrypt" => {
+                            builtin = true;
+                            if args.len() != 2 {
+                                self.err_at("type", format!("aes_decrypt takes exactly two arguments, got {}", args.len()));
+                            } else {
+                                if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("aes_decrypt key must be a String, got {:?}", other));
+                                    }
+                                }
+                                if let Some(other) = self.check_expr_inner(&args[1], scope) {
+                                    if !matches!(other, RType::Any | RType::Str) {
+                                        self.err_at("type", format!("aes_decrypt ciphertext must be a String, got {:?}", other));
+                                    }
+                                }
+                            }
+                            ty = RType::Str;
                         }
                         "send" => {
                             builtin = true;
@@ -2984,6 +3199,15 @@ impl Analyzer {
                 continue;
             }
             match scope.lookup(&fv) {
+                Some(v) if self.threads > 1 && v.mutable => {
+                    self.err_at(
+                        "threading",
+                        format!(
+                            "closure cannot capture mutable variable '{}' in a threaded build",
+                            fv
+                        ),
+                    );
+                }
                 None => self.err_at("lambda", format!("unknown captured variable '{}'", fv)),
                 // L8: closures may capture List/Map/String in addition to
                 // scalars (ARC retain/release on the env block); L3 closure
@@ -3934,6 +4158,9 @@ impl Analyzer {
                     self.err_at("state", format!("unknown state '{}'", state));
                     RType::Any
                 } else {
+                    if let Some(v) = self.globals.get(name) {
+                        return v.ty.clone();
+                    }
                     if let Some(t) = self.consts.get(name) {
                         return t.clone();
                     }

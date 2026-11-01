@@ -1,0 +1,46 @@
+// log: a small structured logger.
+
+struct Log {
+    mut level: Int
+    mut to_file: Bool
+    mut path: Str
+}
+
+impl Log {
+    fn new(self) -> Log {
+        return Log { level: 1, to_file: false, path: "" }
+    }
+
+    fn set_level(mut self, level: Int) {
+        self.level = level
+    }
+
+    fn set_file(mut self, path: Str) {
+        self.to_file = true
+        self.path = path
+    }
+
+    fn write_line(self, level: Int, msg: Str) {
+        if level < self.level {
+            return
+        }
+        let t = Time {}
+        let ts = t.format_utc(t.now_unix())
+        let line = ts + " [" + str(level) + "] " + msg + "\n"
+        if self.to_file {
+            let mut existing = ""
+            match read_file(self.path) {
+                ok(s) => { existing = s }
+                err(e) => { existing = "" }
+            }
+            let ignored = write_file(self.path, existing + line)
+        } else {
+            print(line)
+        }
+    }
+
+    fn debug(self, msg: Str) { self.write_line(0, msg) }
+    fn info(self, msg: Str) { self.write_line(1, msg) }
+    fn warn(self, msg: Str) { self.write_line(2, msg) }
+    fn error(self, msg: Str) { self.write_line(3, msg) }
+}

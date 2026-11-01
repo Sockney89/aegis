@@ -226,6 +226,7 @@ impl SymbolTable {
             // value identifiers never enter the reference graph, so there is
             // nothing to register for the unresolved stream.
             Item::Const(_) => {}
+            Item::Global(_) => {}
             // Trait declarations introduce no callable symbols in v1: their
             // methods have no bodies and resolve only through a struct's
             // `impl Trait for S`, which registers the real methods.
@@ -296,6 +297,7 @@ pub fn collect_refs(item: &Item) -> Vec<RefSite> {
             }
         }
         Item::Const(_) => {}
+        Item::Global(_) => {}
         Item::Trait(_) => {}
         Item::ExternFn(_) => {}
         Item::ExportFn(e) => {

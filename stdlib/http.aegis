@@ -20,6 +20,9 @@
 extern "C" fn aegis_ws_accept_key(key: Str) -> Str
 extern "C" fn aegis_ws_send_text(conn: Handle[TcpConn], text: Str) -> Int
 extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
+extern "C" fn aegis_ws_send_ping(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_pong(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_close(conn: Handle[TcpConn], code: Int) -> Int
 
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
@@ -48,6 +51,31 @@ impl Http {
 
     fn respond_json(self, body: Str) -> Response {
         return self.with_header(self.respond_ok(body), "Content-Type", "application/json; charset=utf-8")
+    }
+
+    // Escape a string for safe inclusion in a JSON string literal.
+    fn json_escape(self, s: Str) -> Str {
+        let mut b = StrBuf { parts: [] }
+        let mut i = 0
+        let n = s.length()
+        while i < n {
+            let c = s[i]
+            if c == "\"" {
+                b.append("\\\"")
+            } else if c == "\\" {
+                b.append("\\\\")
+            } else if c == "\n" {
+                b.append("\\n")
+            } else if c == "\r" {
+                b.append("\\r")
+            } else if c == "\t" {
+                b.append("\\t")
+            } else {
+                b.append(c)
+            }
+            i = i + 1
+        }
+        return b.to_string()
     }
 
     fn digit_of(self, c: Str) -> Int {
@@ -428,6 +456,32 @@ impl Http {
         return self.client_request("GET", host, port, path, "")
     }
 
+    // Follow up to 5 redirects (301/302/303/307/308).
+    fn client_get_follow(self, host: Str, port: Int, path: Str) -> Response {
+        let mut cur_host = host
+        let mut cur_port = port
+        let mut cur_path = path
+        let mut redirects = 0
+        while redirects < 5 {
+            let r = self.client_request("GET", cur_host, cur_port, cur_path, "")
+            if r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308 {
+                if r.headers.contains("Location") {
+                    let loc = r.headers["Location"]
+                    let u = self.parse_url(loc)
+                    cur_host = u.host
+                    cur_port = u.port
+                    cur_path = u.path
+                    redirects = redirects + 1
+                } else {
+                    return r
+                }
+            } else {
+                return r
+            }
+        }
+        return self.client_request("GET", cur_host, cur_port, cur_path, "")
+    }
+
     fn client_post(self, host: Str, port: Int, path: Str, body: Str) -> Response {
         return self.client_request("POST", host, port, path, body)
     }
@@ -662,6 +716,18 @@ impl Http {
         return aegis_ws_recv_text(conn, max)
     }
 
+    fn ws_ping(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_ping(conn, text)
+    }
+
+    fn ws_pong(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_pong(conn, text)
+    }
+
+    fn ws_close(self, conn: Handle[TcpConn], code: Int) -> Int {
+        return aegis_ws_send_close(conn, code)
+    }
+
     // Answer exactly one connection on a listener the caller already bound,
     // then release both. Splitting the bind out lets the caller pick an
     // ephemeral port, read it back, and publish it before blocking in
@@ -749,6 +815,57 @@ impl Http {
             return 2
         }
         return self.serve_listener(net, l, handler)
+    }
+
+    // Threaded variant: accept in the main thread, handle each connection on
+    // a worker thread (MT8). Each connection keeps its own keep-alive loop.
+    fn serve_threaded(self, port: Int, handler: fn(Request) -> Response) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            return 1
+        }
+        let l = net.listen("127.0.0.1", port)
+        if l == null {
+            return 2
+        }
+        loop {
+            let conn = net.accept(l)
+            if conn == null {
+                break
+            }
+            let h = handler
+            thread_spawn(| | {
+                let n = Net {}
+                let hp = Http {}
+                let mut keep = true
+                while keep {
+                    let raw = hp.read_request(n, conn)
+                    if raw == "" {
+                        break
+                    }
+                    let req = hp.parse_request(raw)
+                    if !hp.is_valid(req) {
+                        n.send(conn, hp.response_text(hp.respond_400()))
+                        break
+                    }
+                    let resp = h(req)
+                    let mut k = false
+                    if req.headers.contains("Connection") {
+                        if hp.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
+                            k = true
+                        }
+                    }
+                    n.send(conn, hp.response_text_ex(resp, k))
+                    if !k {
+                        break
+                    }
+                    keep = k
+                }
+                n.close_conn(conn)
+            })
+        }
+        net.close_listener(l)
+        return 0
     }
 
     // TLS is transparent to the handler: accepted connections are already

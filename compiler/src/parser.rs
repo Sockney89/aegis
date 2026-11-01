@@ -220,6 +220,7 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::Let => self.parse_global(),
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Enum => self.parse_enum(),
             TokenKind::Impl => self.parse_impl(),
@@ -263,6 +264,29 @@ impl Parser {
                 })
             }
         }
+    }
+
+    fn parse_global(&mut self) -> Result<Item, ParseError> {
+        let t = self.peek().clone();
+        self.advance(); // let
+        let mutable = if self.check(&TokenKind::Mut) {
+            self.advance();
+            true
+        } else {
+            false
+        };
+        let name = self.expect_ident("global name")?;
+        let ty = if self.advance_if(&TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let value = if self.advance_if(&TokenKind::Assign) {
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
+        Ok(Item::Global(GlobalDef { name, mutable, ty, value, line: t.line, col: t.col }))
     }
 
     fn parse_struct(&mut self) -> Result<Item, ParseError> {
