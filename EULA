@@ -46,9 +46,7 @@ THIS EULA. IF YOU DO NOT AGREE, DO NOT INSTALL OR USE THE SOFTWARE.
          Software itself, in whole or in part, to any third party;
      (c) remove, alter, or obscure any proprietary notices, labels, or marks
          contained in the Software;
-     (d) use the Software to develop a competing compiler, toolchain, or
-         language implementation;
-     (e) circumvent any license enforcement or technical protection measures
+     (d) circumvent any license enforcement or technical protection measures
          in the Software.
 
 5. Third-Party Components
@@ -81,5 +79,6 @@ THIS EULA. IF YOU DO NOT AGREE, DO NOT INSTALL OR USE THE SOFTWARE.
    This EULA constitutes the entire agreement between you and the copyright
    holder regarding the Software and supersedes all prior agreements. If any
    provision is held unenforceable, the remaining provisions remain in full
-   force. This EULA is governed by the laws of the jurisdiction in which the
-   copyright holder resides, without regard to conflict-of-law principles.
+   force. This EULA is governed by the laws of the United Kingdom, without
+   regard to conflict-of-law principles, and the parties submit to the
+   exclusive jurisdiction of the courts of England and Wales.
