@@ -65,6 +65,7 @@ Copy-Required (Join-Path $root "llms-full.txt") (Join-Path $stage "llms-full.txt
 Copy-Required (Join-Path $root "tools\register-opencode.ps1") (Join-Path $stage "register-opencode.ps1")
 Copy-Required (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE")
 Copy-Required (Join-Path $root "NOTICE") (Join-Path $stage "NOTICE")
+Copy-Required (Join-Path $root "EULA") (Join-Path $stage "EULA")
 
 @"
 Aegis $Version - portable toolchain

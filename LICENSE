@@ -8,7 +8,10 @@ The Software is distributed in binary form only. No license or right is
 granted to any person to use, copy, modify, merge, publish, distribute,
 sublicense, sell, or otherwise exploit the Software, in whole or in part,
 in source or object form, except as expressly permitted in writing by the
-copyright holder.
+copyright holder. End-user rights to install and use the Software are
+granted by the accompanying End-User License Agreement (EULA); the EULA
+also confirms that you retain full ownership of any Application you build
+with the Software.
 
 Redistribution, reverse engineering, decompilation, or disassembly of the
 Software, in whole or in part, is prohibited except to the extent such
@@ -24,4 +27,30 @@ Software.
 
 Third-party components embedded in or distributed with the Software are
 listed in the NOTICE file at the root of this distribution and remain under
-their respective licenses.
+their respective licenses.","oldString":"Aegis
+Copyright (c) 2026 Bela Csontos. All Rights Reserved.
+
+This software and associated documentation files (the \"Software\") are
+proprietary and confidential. The Software is licensed, not sold.
+
+The Software is distributed in binary form only. No license or right is
+granted to any person to use, copy, modify, merge, publish, distribute,
+sublicense, sell, or otherwise exploit the Software, in whole or in part,
+in source or object form, except as expressly permitted in writing by the
+copyright holder.
+
+Redistribution, reverse engineering, decompilation, or disassembly of the
+Software, in whole or in part, is prohibited except to the extent such
+restriction is expressly prohibited by applicable law.
+
+The Software is provided \"AS IS\", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose, and non-infringement. In no event shall
+the copyright holder be liable for any claim, damages, or other liability,
+whether in an action of contract, tort, or otherwise, arising from, out of,
+or in connection with the Software or the use or other dealings in the
+Software.
+
+Third-party components embedded in or distributed with the Software are
+listed in the NOTICE file at the root of this distribution and remain under
+their respective licenses.","path":"D:\opencode\aegis\LICENSE"}

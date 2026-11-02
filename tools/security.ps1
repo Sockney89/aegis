@@ -201,7 +201,7 @@ if ($StageDir -ne "") {
         } else {
             Write-Output "  ok       no dev-only tooling in $StageDir"
         }
-        foreach ($required in @("LICENSE", "NOTICE")) {
+        foreach ($required in @("LICENSE", "NOTICE", "EULA")) {
             if (-not (Test-Path -LiteralPath (Join-Path $StageDir $required))) {
                 $problems.Add("dist missing $required")
                 Write-Output "  MISSING  $required"
