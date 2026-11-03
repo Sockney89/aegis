@@ -486,7 +486,23 @@ fn main() {
                         });
                     let conflict = if let Some((kw, n)) = primary {
                         let needle_struct = format!("{} {}", kw.trim(), n);
-                        input_contents.iter().any(|c| c.contains(&needle_struct))
+                        // Word-boundary match: avoid false positives like
+                        // "struct Timer" matching "struct Time".
+                        input_contents.iter().any(|c| {
+                            let mut search_from = 0;
+                            while let Some(pos) = c[search_from..].find(&needle_struct) {
+                                let abs = search_from + pos;
+                                let after = abs + needle_struct.len();
+                                let boundary_ok = after >= c.len()
+                                    || !c.as_bytes()[after].is_ascii_alphanumeric()
+                                        && c.as_bytes()[after] != b'_';
+                                if boundary_ok {
+                                    return true;
+                                }
+                                search_from = abs + 1;
+                            }
+                            false
+                        })
                     } else {
                         false
                     };
