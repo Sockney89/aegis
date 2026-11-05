@@ -1,0 +1,28 @@
+// sandbox: safe subprocess execution helpers over Os.exec.
+
+struct Sandbox {}
+
+impl Sandbox {
+    // Run a program with args, capturing output; returns Output or error.
+    // Enforces a non-empty program name and rejects shell metacharacters
+    // in the program name.
+    fn run(self, program: Str, args: List[Str]) -> Result[Output, Str] {
+        if program == "" {
+            return err("empty program name")
+        }
+        if program.index_of(";") >= 0 || program.index_of("|") >= 0 || program.index_of("&") >= 0 {
+            return err("unsafe program name")
+        }
+        let os = Os {}
+        return os.exec(program, args)
+    }
+
+    // Run a shell command only if it contains no obvious injection markers.
+    fn shell_safe(self, command: Str) -> Result[Output, Str] {
+        if command.index_of(";") >= 0 || command.index_of("|") >= 0 || command.index_of("&") >= 0 || command.index_of("`") >= 0 {
+            return err("unsafe shell command")
+        }
+        let os = Os {}
+        return os.shell(command)
+    }
+}
