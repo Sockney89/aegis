@@ -419,7 +419,7 @@ Excluded (per request): package manager.
 - [~] Sandboxing helpers: safe subprocess execution wrappers (stdlib/sandbox.aegis).
 
 ### Observability & testing
-- [~] Structured logging: JSON mode + size-based rotation added to Log; syslog/tracing pending.
+- [~] Structured logging: JSON mode + size-based rotation + tracing spans (stdlib/tracing.aegis); syslog pending.
 - [ ] Testing framework: assertions, test discovery, fixtures, coverage hooks; property-based testing. (assert helpers done)
 - [ ] Profiling/debug hooks and better diagnostics (stack traces).
 

@@ -1,0 +1,17 @@
+// tracing: minimal span tracing helpers (start/end with timing).
+
+struct Span { name: Str, start_ms: Int }
+
+struct Tracer { }
+
+impl Tracer {
+    fn start(self, name: Str) -> Span {
+        return Span { name: name, start_ms: now_ms() }
+    }
+
+    fn end(self, span: Span) -> Int {
+        let dur = now_ms() - span.start_ms
+        println("span " + span.name + " took " + str(dur) + " ms")
+        return dur
+    }
+}
