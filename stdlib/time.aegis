@@ -16,7 +16,6 @@ impl Time {
         let minute = (sod % 3600) / 60
         let second = sod % 60
 
-        // civil_from_days (Howard Hinnant).
         let z = days + 719468
         let era = z / 146097
         let doe = z - era * 146097
@@ -34,26 +33,58 @@ impl Time {
         }
         let ys = str(year)
         let mut ms = str(month)
-        if month < 10 {
-            ms = "0" + str(month)
-        }
+        if month < 10 { ms = "0" + str(month) }
         let mut ds = str(d)
-        if d < 10 {
-            ds = "0" + str(d)
-        }
+        if d < 10 { ds = "0" + str(d) }
         let mut hs = str(hour)
-        if hour < 10 {
-            hs = "0" + str(hour)
-        }
+        if hour < 10 { hs = "0" + str(hour) }
         let mut mins = str(minute)
-        if minute < 10 {
-            mins = "0" + str(minute)
-        }
+        if minute < 10 { mins = "0" + str(minute) }
         let mut ss = str(second)
-        if second < 10 {
-            ss = "0" + str(second)
-        }
+        if second < 10 { ss = "0" + str(second) }
         return ys + "-" + ms + "-" + ds + "T" + hs + ":" + mins + ":" + ss + "Z"
+    }
+
+    // Parse "YYYY-MM-DDTHH:MM:SSZ" into Unix seconds.
+    fn parse_utc(self, s: Str) -> Result[Int, Str] {
+        if s.length() != 20 { return err("invalid timestamp length") }
+        if s[10] != "T" || s[19] != "Z" { return err("invalid timestamp format") }
+        let yr = str_to_int(s.substring(0, 4))
+        let mo = str_to_int(s.substring(5, 7))
+        let da = str_to_int(s.substring(8, 10))
+        let ho = str_to_int(s.substring(11, 13))
+        let mi = str_to_int(s.substring(14, 16))
+        let se = str_to_int(s.substring(17, 19))
+        match yr { ok(v) => { } err(e) => { return err(e) } }
+        match mo { ok(v) => { } err(e) => { return err(e) } }
+        match da { ok(v) => { } err(e) => { return err(e) } }
+        match ho { ok(v) => { } err(e) => { return err(e) } }
+        match mi { ok(v) => { } err(e) => { return err(e) } }
+        match se { ok(v) => { } err(e) => { return err(e) } }
+        // re-extract values
+        let mut y = 0
+        let mut m = 0
+        let mut d = 0
+        let mut h = 0
+        let mut mn = 0
+        let mut sc = 0
+        match str_to_int(s.substring(0, 4)) { ok(v) => { y = v } err(e) => { return err(e) } }
+        match str_to_int(s.substring(5, 7)) { ok(v) => { m = v } err(e) => { return err(e) } }
+        match str_to_int(s.substring(8, 10)) { ok(v) => { d = v } err(e) => { return err(e) } }
+        match str_to_int(s.substring(11, 13)) { ok(v) => { h = v } err(e) => { return err(e) } }
+        match str_to_int(s.substring(14, 16)) { ok(v) => { mn = v } err(e) => { return err(e) } }
+        match str_to_int(s.substring(17, 19)) { ok(v) => { sc = v } err(e) => { return err(e) } }
+        if m <= 2 { y = y - 1 }
+        let mut era = y / 400
+        if y < 0 { era = (y - 399) / 400 }
+        let yoe = y - era * 400
+        let mut mo2 = m + 9
+        if m > 2 { mo2 = m - 3 }
+        let doy = (153 * mo2 + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146097 + doe - 719468
+        let ts = days * 86400 + h * 3600 + mn * 60 + sc
+        return ok(ts)
     }
 
     fn sleep_ms(self, ms: Int) {

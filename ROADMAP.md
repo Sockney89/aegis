@@ -391,7 +391,7 @@ Excluded (per request): package manager.
 - [ ] Add ordered collections (sorted map/set, heap/priority queue, LRU cache, trie) and in-place mutation APIs (requires language index-assignment support).
 - [~] Fix List.dedupe string equality (now content-based for List[Str]); Map keys beyond Int/Bool/Str pending.
 - [~] Add StrBuf methods: append scalars, clear, direct file write, to_string (O(n) join) landed in stdlib/strbuf.aegis; capacity hints pending.
-- [ ] Date/time module (UTC/local formatting/parsing, timezones, durations) beyond now_ms/unix_time. (stdlib/time.aegis partial)
+- [~] Date/time module: format_utc + parse_utc added to Time (stdlib/time.aegis); timezones/durations pending.
 - [x] Path/FS helper module (stdlib/path.aegis): join, normalize, ext, basename, dirname, glob, temp dir/file, recursive mkdir/rm.
 
 ### Networking & HTTP

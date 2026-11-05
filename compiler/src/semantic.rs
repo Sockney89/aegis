@@ -2898,6 +2898,17 @@ impl Analyzer {
                             }
                             ty = RType::Int;
                         }
+                        "str_to_int" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("str_to_int takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::Str) {
+                                    self.err_at("type", format!("str_to_int argument must be a String, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Result(Box::new(RType::Int), Box::new(RType::Str));
+                        }
                         "sha256" => {
                             builtin = true;
                             if args.len() != 1 {

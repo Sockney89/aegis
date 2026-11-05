@@ -5778,7 +5778,7 @@ block_terminated: false,
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
                             | "write_file" | "file_exists" | "read_line" | "list_dir"
                             | "now_ms" | "rand_seed" | "rand_int" | "rand_float" | "hash"
-                            | "str_from_chars"
+                            | "str_from_chars" | "str_to_int"
                             | "sleep" | "ord" | "chr" | "sha256" | "hmac_sha256"
                             | "aes_encrypt" | "aes_decrypt" | "regex_match"
                     ) {
@@ -9010,6 +9010,49 @@ fn lower_io_builtin(
                     .try_as_basic_value()
                     .unwrap_basic();
                 Ok((r, RType::Str))
+            }
+            "str_to_int" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: str_to_int takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (s, st) = self.lower_expr(&args[0])?;
+                if st != RType::Str {
+                    return Err(format!(
+                        "codegen: str_to_int argument must be a String, got {:?}",
+                        st
+                    ));
+                }
+                let out = self
+                    .builder
+                    .build_alloca(i64t, "sti.out")
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_to_int",
+                    vec![ptr.into(), ptr.into()],
+                    Some(i64t.into()),
+                )?;
+                let ok = self
+                    .builder
+                    .build_call(f, &[s.into(), out.into()], "sti.ok")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let okb = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, ok, i64t.const_zero(), "sti.okb")
+                    .map_err(|e| e.to_string())?;
+                let slot = self
+                    .builder
+                    .build_load(i64t, out, "sti.val")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                // build result wrapper {bool, i64}
+                let agg = self.build_result_wrapper(okb, slot, "invalid integer")?;
+                Ok((agg, RType::Result(Box::new(RType::Int), Box::new(RType::Str))))
             }
             "sleep" => {
                 if args.len() != 1 {
