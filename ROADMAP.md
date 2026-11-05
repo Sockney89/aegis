@@ -414,7 +414,7 @@ Excluded (per request): package manager.
 - [ ] Platform detection and well-known dirs (home, config, cache, temp).
 
 ### Security & crypto
-- [~] Constant-time string compare added to Auth (const_time_eq); password hashing + CSPRNG pending.
+- [~] Constant-time string compare (Auth.const_time_eq) + secure_rand builtin (CSPRNG); password hashing pending.
 - [ ] Expand crypto: SHA-1 (legacy), BLAKE2/3, RSA/ECDSA signing/verification, X.509 cert parsing, JWT algorithms beyond HS256, OAuth2/OIDC helpers, CSRF/session management.
 - [ ] Sandboxing helpers and safe subprocess execution.
 

@@ -1,4 +1,5 @@
 ﻿#ifdef _WIN32
+#define _CRT_RAND_S
 #define _CRT_SECURE_NO_WARNINGS
 /* M5: winsock2.h must precede windows.h, and windows.h must not pull in the
  * legacy winsock.h or the two headers redefine sockaddr/fd_set. */
@@ -18,6 +19,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef _WIN32
+#include <sys/random.h>
+#endif
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
@@ -2498,6 +2502,28 @@ char *aegis_str_from_chars(int64_t *list) {
     out[n] = '\0';
     return out;
 }
+/* ------------------------------------------------------------------ */
+/* CSPRNG: secure random integer (64-bit).                            */
+/* ------------------------------------------------------------------ */
+int64_t aegis_secure_rand(void) {
+#ifdef _WIN32
+    unsigned int hi = 0, lo = 0;
+    rand_s(&hi);
+    rand_s(&lo);
+    return ((int64_t)hi << 32) | (int64_t)lo;
+#else
+    unsigned char buf[8];
+    if (getrandom(buf, sizeof(buf), 0) != sizeof(buf)) {
+        /* fallback: /dev/urandom */
+        FILE *f = fopen("/dev/urandom", "rb");
+        if (f) { fread(buf, 1, sizeof(buf), f); fclose(f); }
+    }
+    int64_t v = 0;
+    for (int i = 0; i < 8; i++) v = (v << 8) | buf[i];
+    return v;
+#endif
+}
+
 /* ------------------------------------------------------------------ */
 /* M5 networking (TCP) - minimal cross-platform backend transport.    */
 /* Blocking only: the HTTP server accepts, reads and answers one       */

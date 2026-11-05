@@ -2909,6 +2909,13 @@ impl Analyzer {
                             }
                             ty = RType::Result(Box::new(RType::Int), Box::new(RType::Str));
                         }
+                        "secure_rand" => {
+                            builtin = true;
+                            if !args.is_empty() {
+                                self.err_at("type", format!("secure_rand takes no arguments, got {}", args.len()));
+                            }
+                            ty = RType::Int;
+                        }
                         "sha256" => {
                             builtin = true;
                             if args.len() != 1 {

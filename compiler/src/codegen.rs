@@ -5778,7 +5778,7 @@ block_terminated: false,
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
                             | "write_file" | "file_exists" | "read_line" | "list_dir"
                             | "now_ms" | "rand_seed" | "rand_int" | "rand_float" | "hash"
-                            | "str_from_chars" | "str_to_int"
+                            | "str_from_chars" | "str_to_int" | "secure_rand"
                             | "sleep" | "ord" | "chr" | "sha256" | "hmac_sha256"
                             | "aes_encrypt" | "aes_decrypt" | "regex_match"
                     ) {
@@ -9053,6 +9053,26 @@ fn lower_io_builtin(
                 // build result wrapper {bool, i64}
                 let agg = self.build_result_wrapper(okb, slot, "invalid integer")?;
                 Ok((agg, RType::Result(Box::new(RType::Int), Box::new(RType::Str))))
+            }
+            "secure_rand" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "codegen: secure_rand takes no arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let f = self.ensure_function(
+                    "aegis_secure_rand",
+                    vec![],
+                    Some(i64t.into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[], "secure_rand")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((r, RType::Int))
             }
             "sleep" => {
                 if args.len() != 1 {
