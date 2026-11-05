@@ -1,0 +1,65 @@
+// heap: a binary min-heap priority queue over List[Int].
+
+struct Heap { mut items: List[Int] }
+
+impl Heap {
+    fn new(self) -> Heap { return Heap { items: [] } }
+
+    fn len(self) -> Int { return self.items.length() }
+
+    fn is_empty(self) -> Bool { return self.items.length() == 0 }
+
+    fn push(mut self, v: Int) -> Empty {
+        self.items.append(v)
+        // sift up
+        let mut i = self.items.length() - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if self.items[i] < self.items[parent] {
+                let tmp = self.items[i]
+                self.items[i] = self.items[parent]
+                self.items[parent] = tmp
+                i = parent
+            } else {
+                i = 0
+            }
+        }
+    }
+
+    requires !self.is_empty()
+    fn pop(mut self) -> Int {
+        let top = self.items[0]
+        let last = self.items.length() - 1
+        self.items[0] = self.items[last]
+        // truncate
+        self.items = self.items.slice(0, last)
+        // sift down
+        let n = self.items.length()
+        let mut i = 0
+        while true {
+            let l = 2 * i + 1
+            let r = 2 * i + 2
+            let mut smallest = i
+            if l < n && self.items[l] < self.items[smallest] {
+                smallest = l
+            }
+            if r < n && self.items[r] < self.items[smallest] {
+                smallest = r
+            }
+            if smallest != i {
+                let tmp = self.items[i]
+                self.items[i] = self.items[smallest]
+                self.items[smallest] = tmp
+                i = smallest
+            } else {
+                break
+            }
+        }
+        return top
+    }
+
+    requires !self.is_empty()
+    fn peek(self) -> Int {
+        return self.items[0]
+    }
+}
