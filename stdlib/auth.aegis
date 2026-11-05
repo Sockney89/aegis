@@ -49,6 +49,23 @@ impl Auth {
         return signing_input + "." + sig_b64
     }
 
+    // Constant-time string equality (does not short-circuit on mismatch).
+    fn const_time_eq(self, a: Str, b: Str) -> Bool {
+        if a.length() != b.length() {
+            return false
+        }
+        let n = a.length()
+        let mut diff = 0
+        let mut i = 0
+        while i < n {
+            let ca = ord(a[i])
+            let cb = ord(b[i])
+            diff = diff | (ca ^ cb)
+            i = i + 1
+        }
+        return diff == 0
+    }
+
     fn jwt_verify(self, token: Str, secret: Str) -> Str {
         let parts = token.split(".")
         if parts.length() != 3 {
