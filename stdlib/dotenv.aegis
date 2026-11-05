@@ -1,0 +1,39 @@
+// dotenv: parse a .env file and apply it to the process environment.
+
+struct Dotenv {}
+
+impl Dotenv {
+    fn load(self, path: Str) -> Result[Empty, Str] {
+        let os = Os {}
+        let r = read_file(path)
+        match r {
+            ok(text) => {
+                let lines = text.split("\n")
+                let mut i = 0
+                while i < lines.length() {
+                    let line = lines[i].trim()
+                    if line != "" && !self.starts_with(line, "#") {
+                        let eq = line.index_of("=")
+                        if eq > 0 {
+                            let key = line.substring(0, eq).trim()
+                            let mut val = line.substring(eq + 1, line.length()).trim()
+                            // strip surrounding quotes
+                            if val.length() >= 2 && val[0] == "\"" && val[val.length() - 1] == "\"" {
+                                val = val.substring(1, val.length() - 1)
+                            }
+                            let sr = os.set_env(key, val)
+                        }
+                    }
+                    i = i + 1
+                }
+                return ok
+            }
+            err(e) => { return err(e) }
+        }
+    }
+
+    fn starts_with(self, s: Str, prefix: Str) -> Bool {
+        if s.length() < prefix.length() { return false }
+        return s.substring(0, prefix.length()) == prefix
+    }
+}
