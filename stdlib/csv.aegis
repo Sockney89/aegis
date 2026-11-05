@@ -2,14 +2,16 @@
 // module over compiler builtins and List/String methods, so it compiles
 // standalone. Fields may be double-quoted to embed commas, quotes, or
 // newlines; a doubled quote ("") is a literal quote. Records end at \n or
-// \r\n.
+// \r\n. Delimiters are configurable via parse_delim/encode_delim.
 
 struct Csv {}
 
 impl Csv {
-    // Parse text into rows of fields. A trailing newline does not create an
-    // empty final record; blank input yields no rows.
     fn parse(self, text: Str) -> List[List[Str]] {
+        return self.parse_delim(text, ",")
+    }
+
+    fn parse_delim(self, text: Str, delim: Str) -> List[List[Str]] {
         let mut rows: List[List[Str]] = []
         let mut row: List[Str] = []
         let mut field_parts: List[Str] = []
@@ -34,7 +36,7 @@ impl Csv {
             } else if c == "\"" && field_parts.length() == 0 {
                 in_quotes = true
                 i = i + 1
-            } else if c == "," {
+            } else if c == delim {
                 row.append(field_parts.join(""))
                 field_parts = []
                 i = i + 1
@@ -58,14 +60,16 @@ impl Csv {
         return rows
     }
 
-    // Quote a single field when it needs it (contains a comma, quote, CR or
-    // LF); a doubled quote escapes an embedded quote.
     fn quote_field(self, f: Str) -> Str {
+        return self.quote_field_delim(f, ",")
+    }
+
+    fn quote_field_delim(self, f: Str, delim: Str) -> Str {
         let mut needs = false
         let mut i = 0
         while i < f.length() {
             let c = f[i]
-            if c == "," || c == "\"" || c == "\n" || c == "\r" {
+            if c == delim || c == "\"" || c == "\n" || c == "\r" {
                 needs = true
             }
             i = i + 1
@@ -89,8 +93,11 @@ impl Csv {
         return parts.join("")
     }
 
-    // Serialize rows to CSV text; each record ends with \n.
     fn encode(self, rows: List[List[Str]]) -> Str {
+        return self.encode_delim(rows, ",")
+    }
+
+    fn encode_delim(self, rows: List[List[Str]], delim: Str) -> Str {
         let mut parts: List[Str] = []
         let mut r = 0
         while r < rows.length() {
@@ -98,9 +105,9 @@ impl Csv {
             let mut c = 0
             while c < row.length() {
                 if c > 0 {
-                    parts.append(",")
+                    parts.append(delim)
                 }
-                parts.append(self.quote_field(row[c]))
+                parts.append(self.quote_field_delim(row[c], delim))
                 c = c + 1
             }
             parts.append("\n")
