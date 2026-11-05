@@ -1,0 +1,67 @@
+// sortedmap: a sorted map with Int keys and Int values.
+
+struct SortedMap { mut keys: List[Int], mut vals: Map[Int, Int] }
+
+impl SortedMap {
+    fn new(self) -> SortedMap { return SortedMap { keys: [], vals: {} } }
+
+    fn len(self) -> Int { return self.keys.length() }
+
+    fn contains(self, key: Int) -> Bool { return self.vals.contains(key) }
+
+    fn get(self, key: Int) -> Option[Int] {
+        if !self.vals.contains(key) { return none }
+        return some(self.vals[key])
+    }
+
+    fn insert(mut self, key: Int, value: Int) -> Empty {
+        if self.vals.contains(key) {
+            self.vals[key] = value
+            return
+        }
+        // find insertion point
+        let n = self.keys.length()
+        let mut pos = n
+        let mut i = 0
+        while i < n {
+            if self.keys[i] > key {
+                pos = i
+                i = n
+            } else {
+                i = i + 1
+            }
+        }
+        self.keys.append(0)
+        let mut j = self.keys.length() - 1
+        while j > pos {
+            self.keys[j] = self.keys[j - 1]
+            j = j - 1
+        }
+        self.keys[pos] = key
+        self.vals[key] = value
+    }
+
+    fn remove(mut self, key: Int) -> Bool {
+        if !self.vals.contains(key) { return false }
+        let n = self.keys.length()
+        let mut i = 0
+        while i < n {
+            if self.keys[i] == key {
+                let mut j = i
+                while j + 1 < n {
+                    self.keys[j] = self.keys[j + 1]
+                    j = j + 1
+                }
+                self.keys = self.keys.slice(0, n - 1)
+                let rmr = self.vals.remove(key)
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    fn keys_list(self) -> List[Int] {
+        return self.keys
+    }
+}
