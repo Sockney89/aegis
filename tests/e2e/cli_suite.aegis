@@ -1,0 +1,20 @@
+// CLI stdlib self-test suite.
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let cli = Cli {}
+        // expected invocation: --verbose --name foo bar baz
+        let v = cli.has_flag("verbose")
+        let name = cli.get_option("name")
+        let pos = cli.positionals()
+        print("verbose=")
+        println(str(v))
+        print("name=")
+        println(name)
+        print("pos=")
+        println(pos.join(","))
+        return 0
+    }
+}

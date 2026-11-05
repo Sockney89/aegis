@@ -410,7 +410,7 @@ Excluded (per request): package manager.
 ### OS & process
 - [ ] Process API: streaming stdin/stdout/stderr, PTY, signals, kill/wait, env inheritance, working dir, detach/daemonize, recursive filesystem ops, file watching (inotify/FSEvents/ReadDirectoryChanges).
 - [ ] Better file IO: buffered read/write, byte arrays, atomic writes, file locks, metadata (perms, symlinks), directory walk.
-- [ ] CLI framework: argument/flag/subcommand parsing with help and validation (beyond argc/arg).
+- [x] CLI framework: minimal flag/option/positional parsing + usage builder (stdlib/cli.aegis).
 - [ ] Platform detection and well-known dirs (home, config, cache, temp).
 
 ### Security & crypto
