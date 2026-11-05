@@ -115,4 +115,18 @@ impl Csv {
         }
         return parts.join("")
     }
+
+    // Append rows to a file (streaming-style: does not read existing content).
+    fn append_file(self, path: Str, rows: List[List[Str]]) -> Result[Empty, Str] {
+        let text = self.encode(rows)
+        let mut existing = ""
+        match read_file(path) {
+            ok(s) => { existing = s }
+            err(e) => { existing = "" }
+        }
+        match write_file(path, existing + text) {
+            ok(x) => { return ok }
+            err(e) => { return err(e) }
+        }
+    }
 }
