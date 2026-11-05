@@ -403,7 +403,7 @@ Excluded (per request): package manager.
 ### Data & serialization
 - [ ] SQLite driver implementing db traits (roadmap) plus transactions, prepared statements, migrations. (db traits exist; driver pending)
 - [~] JSON: pretty-print/indent + JSON Lines + JSON Pointer added; full Unicode, streaming, schema, arbitrary-precision pending. (subset done)
-- [~] CSV/TSV: configurable delimiters added (parse_delim/encode_delim); streaming/typed columns pending.
+- [~] CSV/TSV: configurable delimiters added; Table alignment helpers (right/center) added; streaming/typed columns pending.
 - [ ] Config formats beyond JSON (TOML/YAML) and env/dotenv helpers. (TOML + YAML done)
 - [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf) for interop.
 

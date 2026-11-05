@@ -132,4 +132,27 @@ impl Table {
         }
         return parts.join("")
     }
+
+    fn pad_cell_right(self, s: Str, width: Int) -> Str {
+        if s.length() >= width {
+            return s
+        }
+        return " ".repeat(width - s.length()) + s
+    }
+
+    fn pad_cell_center(self, s: Str, width: Int) -> Str {
+        if s.length() >= width {
+            return s
+        }
+        let total = width - s.length()
+        let left = total / 2
+        let right = total - left
+        return " ".repeat(left) + s + " ".repeat(right)
+    }
+
+    fn pad_aligned(self, s: Str, width: Int, align: Str) -> Str {
+        if align == "right" { return self.pad_cell_right(s, width) }
+        if align == "center" { return self.pad_cell_center(s, width) }
+        return self.pad_cell(s, width)
+    }
 }
