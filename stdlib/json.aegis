@@ -490,6 +490,37 @@ impl JsonParser {
         return self.pretty(j, 0)
     }
 
+    // Parse JSON Lines: one JSON value per line. Blank lines skipped.
+    fn parse_lines(self, text: Str) -> List[Json] {
+        let mut out: List[Json] = []
+        let lines = text.split("\n")
+        let mut i = 0
+        while i < lines.length() {
+            let line = lines[i].trim()
+            if line != "" {
+                let r = self.parse(line)
+                match r {
+                    ok(j) => { out.append(j) }
+                    err(e) => { }
+                }
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    // Serialize a list of JSON values as JSON Lines.
+    fn encode_lines(self, items: List[Json]) -> Str {
+        let mut parts: List[Str] = []
+        let mut i = 0
+        while i < items.length() {
+            parts.append(self.to_string(items[i]))
+            parts.append("\n")
+            i = i + 1
+        }
+        return parts.join("")
+    }
+
     fn pretty(self, j: Json, depth: Int) -> Str {
         let pad = "  "
         let mut indent = ""
