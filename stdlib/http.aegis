@@ -19,6 +19,7 @@
 
 extern "C" fn aegis_ws_accept_key(key: Str) -> Str
 extern "C" fn aegis_ws_send_text(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_binary(conn: Handle[TcpConn], data: Str, len: Int) -> Int
 extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
 extern "C" fn aegis_ws_send_ping(conn: Handle[TcpConn], text: Str) -> Int
 extern "C" fn aegis_ws_send_pong(conn: Handle[TcpConn], text: Str) -> Int
@@ -729,6 +730,10 @@ impl Http {
 
     fn ws_send(self, conn: Handle[TcpConn], text: Str) -> Int {
         return aegis_ws_send_text(conn, text)
+    }
+
+    fn ws_send_binary(self, conn: Handle[TcpConn], data: Str) -> Int {
+        return aegis_ws_send_binary(conn, data, data.length())
     }
 
     fn ws_recv(self, conn: Handle[TcpConn], max: Int) -> Str {

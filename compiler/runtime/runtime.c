@@ -4317,6 +4317,44 @@ int64_t aegis_ws_send_text(void *conn, const char *text) {
     return sent;
 }
 
+int64_t aegis_ws_send_binary(void *conn, const char *data, int64_t len) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || data == NULL || len < 0) return -1;
+    size_t cap = (size_t)len + 16;
+    unsigned char *buf = (unsigned char *)malloc(cap);
+    if (!buf) return -1;
+    size_t pos = 0;
+    buf[pos++] = 0x82; /* FIN + binary */
+    if ((size_t)len < 126) {
+        buf[pos++] = (unsigned char)len;
+    } else if ((size_t)len < 65536) {
+        buf[pos++] = 126;
+        buf[pos++] = (unsigned char)(((size_t)len>>8)&0xFF);
+        buf[pos++] = (unsigned char)((size_t)len&0xFF);
+    } else {
+        free(buf); return -1;
+    }
+    memcpy(buf+pos, data, (size_t)len);
+    pos += (size_t)len;
+    int64_t sent = 0;
+    while (sent < (int64_t)pos) {
+#ifdef _WIN32
+        int n = send(k->s, (const char *)buf + sent, (int)(pos - sent), 0);
+        if (n == SOCKET_ERROR || n == 0) { free(buf); return sent > 0 ? sent : -1; }
+#else
+#ifdef MSG_NOSIGNAL
+        ssize_t n = send(k->fd, buf + sent, pos - sent, MSG_NOSIGNAL);
+#else
+        ssize_t n = send(k->fd, buf + sent, pos - sent, 0);
+#endif
+        if (n <= 0) { free(buf); return sent > 0 ? sent : -1; }
+#endif
+        sent += n;
+    }
+    free(buf);
+    return sent;
+}
+
 static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *text) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL) return -1;

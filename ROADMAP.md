@@ -397,7 +397,7 @@ Excluded (per request): package manager.
 ### Networking & HTTP
 - [ ] HTTP client maturity: cookies, redirects with method/body rules, multipart/form-data, streaming request/response bodies, retries/timeouts, proxy support.
 - [ ] HTTP server: routing trie, middleware, CORS, compression (gzip), chunked transfer, multipart parsing, static files with MIME, rate limiting, request size limits.
-- [ ] WebSocket: binary frames, ping/pong handling, client support, close codes; SSE streaming helpers.
+- [~] WebSocket: binary frame send (ws_send_binary) added; ping/pong/close already present; client support/SSE helpers pending.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
 ### Data & serialization
