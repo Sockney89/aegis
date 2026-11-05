@@ -198,4 +198,59 @@ impl Os {
         }
         return ok(Output { status: status, stdout: aegis_os_exec_stdout(), stderr: aegis_os_exec_stderr() })
     }
+
+    /* --- atomic write / walk --------------------------------------- */
+
+    // Writes content to path atomically (temp file + rename).
+    fn atomic_write(self, path: Str, content: Str) -> Result[Empty, Str] {
+        let tmp = path + ".tmp"
+        let r = write_file(tmp, content)
+        match r {
+            ok(x) => { }
+            err(e) => { return err(e) }
+        }
+        if aegis_os_rename(tmp, path) == 0 {
+            return ok
+        }
+        let rmr = aegis_os_remove(tmp)
+        return err("could not finalize write to " + path)
+    }
+
+    // Recursively collects all file paths under a directory.
+    fn walk(self, dir: Str) -> Result[List[Str], Str] {
+        let mut out: List[Str] = []
+        let ls = list_dir(dir)
+        match ls {
+            ok(entries) => {
+                let mut i = 0
+                while i < entries.length() {
+                    let child = entries[i]
+                    let full = self.join_path(dir, child)
+                    if self.is_dir(full) {
+                        let sub = self.walk(full)
+                        match sub {
+                            ok(more) => {
+                                let mut j = 0
+                                while j < more.length() {
+                                    out.append(more[j])
+                                    j = j + 1
+                                }
+                            }
+                            err(e) => { return err(e) }
+                        }
+                    } else {
+                        out.append(full)
+                    }
+                    i = i + 1
+                }
+            }
+            err(e) => { return err(e) }
+        }
+        return ok(out)
+    }
+
+    fn join_path(self, a: Str, b: Str) -> Str {
+        let p = Path {}
+        return p.join(a, b)
+    }
 }
