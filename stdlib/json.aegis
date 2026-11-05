@@ -490,6 +490,42 @@ impl JsonParser {
         return self.pretty(j, 0)
     }
 
+    // JSON Pointer (RFC 6901) lookup: path like "/a/b/0".
+    fn pointer(self, j: Json, path: Str) -> Option[Json] {
+        if path == "" || path == "/" {
+            return some(j)
+        }
+        let parts = path.split("/")
+        let mut cur = j
+        let mut i = 1
+        while i < parts.length() {
+            let seg = parts[i]
+            if seg == "" {
+                i = i + 1
+            } else {
+                match cur {
+                    Json::Obj(m) => {
+                        if !m.contains(seg) { return none }
+                        cur = m[seg]
+                    }
+                    Json::Arr(xs) => {
+                        let idx = str_to_int(seg)
+                        match idx {
+                            ok(n) => {
+                                if n < 0 || n >= xs.length() { return none }
+                                cur = xs[n]
+                            }
+                            err(e) => { return none }
+                        }
+                    }
+                    _ => { return none }
+                }
+                i = i + 1
+            }
+        }
+        return some(cur)
+    }
+
     // Parse JSON Lines: one JSON value per line. Blank lines skipped.
     fn parse_lines(self, text: Str) -> List[Json] {
         let mut out: List[Json] = []
