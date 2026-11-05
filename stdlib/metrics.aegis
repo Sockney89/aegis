@@ -1,0 +1,32 @@
+// metrics: a tiny in-process metrics registry (counters, gauges).
+
+struct Metrics { }
+
+impl Metrics {
+    fn counter(self, name: Str, value: Int) -> Map[Str, Int] {
+        let mut m: Map[Str, Int] = {}
+        m.insert(name, value)
+        return m
+    }
+
+    fn inc(self, mut m: Map[Str, Int], name: Str, delta: Int) -> Map[Str, Int] {
+        let cur = m.get_or(name, 0)
+        m.insert(name, cur + delta)
+        return m
+    }
+
+    fn get(self, m: Map[Str, Int], name: Str) -> Int {
+        return m.get_or(name, 0)
+    }
+
+    fn gauge(self, name: Str, value: Int) -> Map[Str, Int] {
+        let mut m: Map[Str, Int] = {}
+        m.insert(name, value)
+        return m
+    }
+
+    fn set(self, mut m: Map[Str, Int], name: Str, value: Int) -> Map[Str, Int] {
+        m.insert(name, value)
+        return m
+    }
+}

@@ -1,0 +1,41 @@
+// test: a tiny testing framework (assert helpers + suite runner).
+
+struct Test { }
+
+impl Test {
+    fn assert_true(self, cond: Bool, msg: Str) -> Bool {
+        if cond {
+            return true
+        }
+        println("FAIL: " + msg)
+        return false
+    }
+
+    fn assert_eq_int(self, a: Int, b: Int, msg: Str) -> Bool {
+        if a == b {
+            return true
+        }
+        println("FAIL: " + msg + " (expected " + str(b) + ", got " + str(a) + ")")
+        return false
+    }
+
+    fn assert_eq_str(self, a: Str, b: Str, msg: Str) -> Bool {
+        if a == b {
+            return true
+        }
+        println("FAIL: " + msg + " (expected '" + b + "', got '" + a + "')")
+        return false
+    }
+
+    fn run(self, name: Str, passed: Bool) {
+        if passed {
+            println("PASS: " + name)
+        } else {
+            println("FAIL: " + name)
+        }
+    }
+
+    fn summary(self, passed: Int, failed: Int) {
+        println("tests: " + str(passed) + " passed, " + str(failed) + " failed")
+    }
+}

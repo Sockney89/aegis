@@ -1,0 +1,75 @@
+// toml: a small TOML reader/writer (subset: keys, sections, strings, ints, bools).
+
+struct Toml { }
+
+impl Toml {
+    // Parse TOML text into a flat Map[Str, Str]. Section headers [a.b] prefix
+    // keys with "a.b." so callers can look up "section.key".
+    fn parse(self, text: Str) -> Map[Str, Str] {
+        let mut result: Map[Str, Str] = {}
+        let mut section = ""
+        let lines = text.split("\n")
+        let mut i = 0
+        while i < lines.length() {
+            let raw = lines[i]
+            let line = raw.trim()
+            i = i + 1
+            if line == "" {
+                continue
+            }
+            if line.starts_with("#") {
+                continue
+            }
+            if line.starts_with("[") && line.ends_with("]") {
+                section = line.substring(1, line.length() - 1).trim()
+                continue
+            }
+            let eq = line.index_of("=")
+            if eq < 0 {
+                continue
+            }
+            let key = line.substring(0, eq).trim()
+            let mut val = line.substring(eq + 1, line.length()).trim()
+            let mut full_key = key
+            if section != "" {
+                full_key = section + "." + key
+            }
+            // strip surrounding quotes
+            if val.starts_with("\"") && val.ends_with("\"") && val.length() >= 2 {
+                val = val.substring(1, val.length() - 1)
+            }
+            result.insert(full_key, val)
+        }
+        return result
+    }
+
+    // Serialize a flat Map[Str, Str] back to TOML text.
+    fn stringify(self, m: Map[Str, Str]) -> Str {
+        let mut b = StrBuf { parts: [] }
+        let keys = m.keys()
+        let mut i = 0
+        while i < keys.length() {
+            let k = keys[i]
+            b.append(k + " = \"" + m.get_or(k, "") + "\"\n")
+            i = i + 1
+        }
+        return b.to_string()
+    }
+
+    fn get(self, m: Map[Str, Str], key: Str) -> Str {
+        return m.get_or(key, "")
+    }
+
+    fn get_int(self, m: Map[Str, Str], key: Str) -> Int {
+        let v = m.get_or(key, "0")
+        match v.to_int() {
+            ok(n) => { return n }
+            err(e) => { return 0 }
+        }
+    }
+
+    fn get_bool(self, m: Map[Str, Str], key: Str) -> Bool {
+        let v = m.get_or(key, "false")
+        return v == "true"
+    }
+}

@@ -1,0 +1,61 @@
+// yaml: a minimal YAML reader (subset: flat key: value, simple nested maps
+// via indentation are flattened to dotted keys).
+
+struct Yaml { }
+
+impl Yaml {
+    fn parse(self, text: Str) -> Map[Str, Str] {
+        let mut result: Map[Str, Str] = {}
+        let lines = text.split("\n")
+        let mut stack: List[Str] = []
+        let mut indents: List[Int] = []
+        let mut i = 0
+        while i < lines.length() {
+            let raw = lines[i]
+            // count leading spaces
+            let mut indent = 0
+            while indent < raw.length() && raw[indent] == " " {
+                indent = indent + 1
+            }
+            let line = raw.trim()
+            i = i + 1
+            if line == "" {
+                continue
+            }
+            if line.starts_with("#") {
+                continue
+            }
+            // pop stack to current indent
+            while indents.length() > 0 && indents[indents.length() - 1] >= indent {
+                indents.pop()
+                stack.pop()
+            }
+            let colon = line.index_of(":")
+            if colon < 0 {
+                continue
+            }
+            let key = line.substring(0, colon).trim()
+            let mut val = line.substring(colon + 1, line.length()).trim()
+            // build full key
+            let mut full = key
+            if stack.length() > 0 {
+                full = stack.join(".") + "." + key
+            }
+            if val == "" {
+                // nested map: push
+                stack.append(key)
+                indents.append(indent)
+            } else {
+                if val.starts_with("\"") && val.ends_with("\"") && val.length() >= 2 {
+                    val = val.substring(1, val.length() - 1)
+                }
+                result.insert(full, val)
+            }
+        }
+        return result
+    }
+
+    fn get(self, m: Map[Str, Str], key: Str) -> Str {
+        return m.get_or(key, "")
+    }
+}

@@ -27,10 +27,13 @@ The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 - [Regex (minimal)](regex.md)
 - [Logging](log.md)
 - [Auth](auth.md)
+- [TOML](toml.md)
+- [YAML](yaml.md)
+- [Metrics](metrics.md)
+- [Testing](test.md)
+- [Channels](channel.md)
 
 ## Seed modules vs builtins (provenance)
-
-| Capability | Where |
 |---|---|
 | `String.length()`, indexing `s[i]`, concatenation `+`, equality/comparison | Builtin |
 | `List.length()`, `xs[i]`, `.append(v)`, `.pop()`, `.contains(x)`, `.index_of(x)`, `.reverse()`, `.slice(a,b)`, `.dedupe()` | Builtin |
