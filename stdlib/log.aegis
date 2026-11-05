@@ -4,11 +4,12 @@ struct Log {
     mut level: Int
     mut to_file: Bool
     mut path: Str
+    mut json: Bool
 }
 
 impl Log {
     fn new(self) -> Log {
-        return Log { level: 1, to_file: false, path: "" }
+        return Log { level: 1, to_file: false, path: "", json: false }
     }
 
     fn set_level(mut self, level: Int) {
@@ -20,13 +21,23 @@ impl Log {
         self.path = path
     }
 
+    fn set_json(mut self, enabled: Bool) {
+        self.json = enabled
+    }
+
     fn write_line(self, level: Int, msg: Str) {
         if level < self.level {
             return
         }
         let t = Time {}
         let ts = t.format_utc(t.now_unix())
-        let line = ts + " [" + str(level) + "] " + msg + "\n"
+        let mut line = ""
+        if self.json {
+            let esc = msg.replace("\"", "\\\"")
+            line = "\{\"ts\":\"" + ts + "\",\"level\":" + str(level) + ",\"msg\":\"" + esc + "\"}\n"
+        } else {
+            line = ts + " [" + str(level) + "] " + msg + "\n"
+        }
         if self.to_file {
             let mut existing = ""
             match read_file(self.path) {

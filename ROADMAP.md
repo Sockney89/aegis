@@ -419,7 +419,7 @@ Excluded (per request): package manager.
 - [ ] Sandboxing helpers and safe subprocess execution.
 
 ### Observability & testing
-- [ ] Structured logging (JSON), log rotation, syslog/journald, tracing spans/metrics. (basic logging done; metrics landed)
+- [~] Structured logging: JSON mode added to Log (set_json); rotation/syslog/tracing pending.
 - [ ] Testing framework: assertions, test discovery, fixtures, coverage hooks; property-based testing. (assert helpers done)
 - [ ] Profiling/debug hooks and better diagnostics (stack traces).
 
