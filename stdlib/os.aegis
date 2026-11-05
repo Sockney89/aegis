@@ -250,7 +250,16 @@ impl Os {
     }
 
     fn join_path(self, a: Str, b: Str) -> Str {
-        let p = Path {}
-        return p.join(a, b)
+        let sep = self.separator()
+        if a == "" { return b }
+        if b == "" { return a }
+        let last = a[a.length() - 1]
+        if last == sep || last == "/" || last == "\\" {
+            return a + b
+        }
+        if b[0] == sep || b[0] == "/" || b[0] == "\\" {
+            return a + b
+        }
+        return a + sep + b
     }
 }

@@ -669,16 +669,17 @@ echo "ok: bitwisebad rejected (f32 & f32)"
 netFile="$root/stdlib/net.aegis"
 httpFile="$root/stdlib/http.aegis"
 strbufFile="$root/stdlib/strbuf.aegis"
+pathFile="$root/stdlib/path.aegis"
 cliFile="$root/stdlib/cli.aegis"
 
 # (a) both modules compile standalone (with net)
 run_ok compile-net "$compiler" "$netFile" --emit-obj "$tmp/net_std.o"
-run_ok compile-http-withnet "$compiler" "$strbufFile" "$pathFile" "$netFile" "$httpFile" --emit-obj "$tmp/http_std.o"
+run_ok compile-http-withnet "$compiler" "$strbufFile" "$netFile" "$httpFile" --emit-obj "$tmp/http_std.o"
 
 # (b) end-to-end
 httpExe="$tmp/http_smoke"
 rm -f "$httpExe"
-run_ok compile-http-smoke "$compiler" "$strbufFile" "$pathFile" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
+run_ok compile-http-smoke "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
 run_ok run-http-smoke "$httpExe"
 [ "$(out_of run-http-smoke)" = "http smoke OK" ] || die "http_smoke unexpected output: $(out_of run-http-smoke)"
 echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
@@ -693,8 +694,8 @@ tlsDir="$root/tests/e2e/tls"
 tlsServerExe="$tmp/tls_server"
 tlsClientExe="$tmp/tls_client"
 rm -f "$tlsServerExe" "$tlsClientExe"
-run_ok compile-tls-server "$compiler" "$strbufFile" "$pathFile" "$netFile" "$httpFile" "$root/tests/e2e/tls_server.aegis" --main Suite::run --emit-exe "$tlsServerExe"
-run_ok compile-tls-client "$compiler" "$strbufFile" "$pathFile" "$netFile" "$httpFile" "$root/tests/e2e/tls_client.aegis" --main Suite::run --emit-exe "$tlsClientExe"
+run_ok compile-tls-server "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/tls_server.aegis" --main Suite::run --emit-exe "$tlsServerExe"
+run_ok compile-tls-client "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/tls_client.aegis" --main Suite::run --emit-exe "$tlsClientExe"
 
 tlsScratch="$tmp/tls_scratch"
 rm -rf "$tlsScratch"
@@ -737,7 +738,6 @@ echo "ok: tls (verified HTTPS + wrong-root rejection)"
 # --- L8 stdlib os: environment, filesystem, metadata, process execution ---
 
 osFile="$root/stdlib/os.aegis"
-pathFile="$root/stdlib/path.aegis"
 platformFile="$root/stdlib/platform.aegis"
 
 # (a) the os module compiles standalone

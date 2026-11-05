@@ -931,14 +931,14 @@ if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\net.aegis) failed" }
 $httpStdObj = Join-Path $tmp "http_std.o"
 $strbufFile = Join-Path $root "stdlib\strbuf.aegis"
 $pathFile = Join-Path $root "stdlib\path.aegis"
-& $compiler $strbufFile $pathFile $netFile $httpFile --emit-obj $httpStdObj | Out-Null
+& $compiler $strbufFile $netFile $httpFile --emit-obj $httpStdObj | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (stdlib\net.aegis + http.aegis) failed" }
 
 # (b) end-to-end: bind an ephemeral port, connect through the listen backlog,
 #     then serve one request and assert the wire response (200/404/400).
 $httpExe = Join-Path $tmp "http_smoke.exe"
 Remove-Item $httpExe -ErrorAction SilentlyContinue
-& $compiler $strbufFile $pathFile $netFile $httpFile (Join-Path $root "tests\e2e\http_smoke.aegis") --main Suite::run --emit-exe $httpExe | Out-Null
+& $compiler $strbufFile $netFile $httpFile (Join-Path $root "tests\e2e\http_smoke.aegis") --main Suite::run --emit-exe $httpExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + http_smoke) failed" }
 $httpOut = & $httpExe
 if ($LASTEXITCODE -ne 0) { throw "http_smoke.exe failed with exit $LASTEXITCODE" }
@@ -962,9 +962,9 @@ Remove-Item $tlsServerExe, $tlsClientExe -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force $tlsScratch -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $tlsScratch | Out-Null
 
-& $compiler $strbufFile $pathFile $netFile $httpFile (Join-Path $root "tests\e2e\tls_server.aegis") --main Suite::run --emit-exe $tlsServerExe | Out-Null
+& $compiler $strbufFile $netFile $httpFile (Join-Path $root "tests\e2e\tls_server.aegis") --main Suite::run --emit-exe $tlsServerExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + tls_server) failed" }
-& $compiler $strbufFile $pathFile $netFile $httpFile (Join-Path $root "tests\e2e\tls_client.aegis") --main Suite::run --emit-exe $tlsClientExe | Out-Null
+& $compiler $strbufFile $netFile $httpFile (Join-Path $root "tests\e2e\tls_client.aegis") --main Suite::run --emit-exe $tlsClientExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + tls_client) failed" }
 
 $tlsPortFile = Join-Path $tlsScratch "port.txt"

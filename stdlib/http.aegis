@@ -56,7 +56,7 @@ impl Http {
 
     // Escape a string for safe inclusion in a JSON string literal.
     fn json_escape(self, s: Str) -> Str {
-        let mut b = StrBuf { parts: [] }
+        let mut b: List[Str] = []
         let mut i = 0
         let n = s.length()
         while i < n {
@@ -76,7 +76,7 @@ impl Http {
             }
             i = i + 1
         }
-        return b.to_string()
+        return b.join("")
     }
 
     fn digit_of(self, c: Str) -> Int {
@@ -651,8 +651,22 @@ impl Http {
     }
 
     fn mime_type(self, path: Str) -> Str {
-        let p = Path {}
-        let ext = p.ext(path).to_lower()
+        // extract extension manually (no Path dependency)
+        let n = path.length()
+        let mut i = n - 1
+        let mut ext = ""
+        while i >= 0 {
+            let c = path[i]
+            if c == "." {
+                ext = path.substring(i + 1, n)
+                i = -1
+            } else if c == "/" || c == "\\" {
+                i = -1
+            } else {
+                i = i - 1
+            }
+        }
+        ext = ext.to_lower()
         if ext == "html" || ext == "htm" { return "text/html; charset=utf-8" }
         if ext == "css" { return "text/css; charset=utf-8" }
         if ext == "js" { return "application/javascript; charset=utf-8" }
