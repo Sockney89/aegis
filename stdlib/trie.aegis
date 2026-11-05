@@ -1,0 +1,48 @@
+// trie: a prefix tree over strings.
+
+struct Trie { mut children: Map[Str, Trie], mut is_end: Bool }
+
+impl Trie {
+    fn new(self) -> Trie {
+        return Trie { children: {}, is_end: false }
+    }
+
+    fn insert(mut self, word: Str) -> Empty {
+        if word == "" {
+            self.is_end = true
+            return
+        }
+        let c = word.substring(0, 1)
+        let rest = word.substring(1, word.length())
+        if !self.children.contains(c) {
+            self.children[c] = Trie { children: {}, is_end: false }
+        }
+        let mut child = self.children[c]
+        child.insert(rest)
+        self.children[c] = child
+    }
+
+    fn contains(self, word: Str) -> Bool {
+        if word == "" {
+            return self.is_end
+        }
+        let c = word.substring(0, 1)
+        let rest = word.substring(1, word.length())
+        if !self.children.contains(c) {
+            return false
+        }
+        let child = self.children[c]
+        return child.contains(rest)
+    }
+
+    fn starts_with(self, prefix: Str) -> Bool {
+        if prefix == "" { return true }
+        let c = prefix.substring(0, 1)
+        let rest = prefix.substring(1, prefix.length())
+        if !self.children.contains(c) {
+            return false
+        }
+        let child = self.children[c]
+        return child.starts_with(rest)
+    }
+}
