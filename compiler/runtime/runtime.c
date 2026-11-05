@@ -280,6 +280,33 @@ int64_t *aegis_list_dedupe(int64_t *list) {
     return out;
 }
 
+/* Dedupe a List[Str] by string content (not pointer identity). */
+int64_t *aegis_list_dedupe_str(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    aegis_list *o = (aegis_list *)out;
+    size_t n = 0;
+    for (size_t i = 0; i < l->len; i++) {
+        int seen = 0;
+        const char *si = (const char *)l->data[i];
+        for (size_t j = 0; j < n; j++) {
+            const char *sj = (const char *)o->data[j];
+            if ((si == NULL && sj == NULL) ||
+                (si != NULL && sj != NULL && strcmp(si, sj) == 0)) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) {
+            o->data[n++] = l->data[i];
+        }
+    }
+    o->len = n;
+    return out;
+}
+
+
 /* ------------------------------------------------------------------ */
 /* L3: closure environments and higher-order list methods.            */
 /*                                                                    */
@@ -2447,6 +2474,28 @@ char *aegis_list_join(int64_t *list, const char *sep) {
         }
     }
     *w = '\0';
+    return out;
+}
+
+/* Build a NUL-terminated string from a list of char codes (each slot is
+   one code point). O(n) in the number of characters. */
+char *aegis_str_from_chars(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL) {
+        return str_copy_n("", 0);
+    }
+    list_resync(l);
+    size_t n = l->len;
+    char *out = (char *)malloc(n + 1);
+    if (out == NULL) {
+        fprintf(stderr, "AEGIS OOM\\n");
+        abort();
+    }
+    for (size_t i = 0; i < n; i++) {
+        int64_t c = l->data[i];
+        out[i] = (char)c;
+    }
+    out[n] = '\0';
     return out;
 }
 /* ------------------------------------------------------------------ */

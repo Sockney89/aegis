@@ -1,32 +1,38 @@
-// L3c stdlib seed â€” string builder. Wraps a List[Str] and joins on demand,
-// so repeated appends are O(n) total instead of O(n^2) (string `+` in a loop
-// rebuilds the whole string each iteration).
-//
-// Usage:
-//   let mut b = StrBuf {}
-//   b.append("hello")
-//   b.append(" world")
-//   println(b.to_string())
+// StrBuf: a growable string builder that avoids O(n^2) repeated concatenation.
+// Accumulates string chunks in a List[String]; materialise once with to_string().
 
-struct StrBuf {
-    mut parts: List[String]
-}
+struct StrBuf { mut parts: List[String] }
 
 impl StrBuf {
-    fn new(self) -> StrBuf {
-        let mut b = StrBuf { parts: [] }
-        return b
+    fn append(mut self, s: String) -> Empty {
+        self.parts.append(s)
     }
 
-    fn append(mut self, s: String) {
-        self.parts.append(s)
+    fn append_int(mut self, n: Int) -> Empty {
+        self.parts.append(str(n))
+    }
+
+    fn append_float(mut self, f: Float) -> Empty {
+        self.parts.append(str(f))
+    }
+
+    fn append_char(mut self, c: String) -> Empty {
+        self.parts.append(c)
+    }
+
+    fn clear(mut self) -> Empty {
+        self.parts = []
+    }
+
+    fn len(self) -> Int {
+        return self.parts.length()
     }
 
     fn to_string(self) -> String {
         return self.parts.join("")
     }
 
-    fn len(self) -> Int {
-        return self.parts.length()
+    fn write_file(self, path: String) -> Result[Int, String] {
+        return write_file(path, self.to_string())
     }
 }

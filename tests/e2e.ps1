@@ -1338,4 +1338,39 @@ if (($wfUsage -join "") -ne "usage: wordfreq <word> [word ...]") {
     throw "wordfreq.exe usage output unexpected: $wfUsage"
 }
 
+# --- StrBuf stdlib suite ---
+$stdlibFile = Join-Path $root "stdlib\strbuf.aegis"
+$suiteFile = Join-Path $root "tests\e2e\strbuf_suite.aegis"
+$combo = Join-Path $tmp "strbuf_combined.aegis"
+$noBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($combo, ([System.IO.File]::ReadAllText($stdlibFile) + "`n" + [System.IO.File]::ReadAllText($suiteFile)), $noBom)
+$strbufExe = Join-Path $tmp "strbuf.exe"
+Remove-Item $strbufExe -ErrorAction SilentlyContinue
+& $compiler $combo --main Suite::run --emit-exe $strbufExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (strbuf suite) failed" }
+$strbufOut = & $strbufExe
+if ($LASTEXITCODE -ne 0) { throw "strbuf.exe failed with exit $LASTEXITCODE" }
+if (($strbufOut -join ",") -ne "strbuf suite OK") {
+    throw "strbuf.exe unexpected output: $strbufOut"
+}
+Remove-Item (Join-Path (Get-Location) "strbuf_tmp.txt") -ErrorAction SilentlyContinue
+
+# --- Path stdlib suite ---
+$strbufFile = Join-Path $root "stdlib\strbuf.aegis"
+$osFile = Join-Path $root "stdlib\os.aegis"
+$pathFile = Join-Path $root "stdlib\path.aegis"
+$pathSuite = Join-Path $root "tests\e2e\path_suite.aegis"
+$pathCombo = Join-Path $tmp "path_combined.aegis"
+$noBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($pathCombo, ([System.IO.File]::ReadAllText($strbufFile) + "`n" + [System.IO.File]::ReadAllText($osFile) + "`n" + [System.IO.File]::ReadAllText($pathFile) + "`n" + [System.IO.File]::ReadAllText($pathSuite)), $noBom)
+$pathExe = Join-Path $tmp "path.exe"
+Remove-Item $pathExe -ErrorAction SilentlyContinue
+& $compiler $pathCombo --main Suite::run --emit-exe $pathExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (path suite) failed" }
+$pathOut = & $pathExe
+if ($LASTEXITCODE -ne 0) { throw "path.exe failed with exit $LASTEXITCODE" }
+if (($pathOut -join ",") -ne "path suite OK") {
+    throw "path.exe unexpected output: $pathOut"
+}
+
 Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad, ARC leak suite ok)"

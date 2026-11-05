@@ -2833,6 +2833,17 @@ impl Analyzer {
                                 Box::new(RType::Str),
                             );
                         }
+                        "str_from_chars" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at("type", format!("str_from_chars takes exactly one argument, got {}", args.len()));
+                            } else if let Some(other) = self.check_expr_inner(&args[0], scope) {
+                                if !matches!(other, RType::Any | RType::List(_)) {
+                                    self.err_at("type", format!("str_from_chars argument must be a List, got {:?}", other));
+                                }
+                            }
+                            ty = RType::Str;
+                        }
                         "now_ms" => {
                             builtin = true;
                             if !args.is_empty() {

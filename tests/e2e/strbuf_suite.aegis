@@ -1,0 +1,42 @@
+// StrBuf stdlib self-test suite.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let mut b = StrBuf { parts: [] }
+        b.append("hello")
+        b.append(" ")
+        b.append_int(42)
+        self.expect(b.to_string() == "hello 42")
+        self.expect(b.len() == 3)
+
+        b.clear()
+        self.expect(b.len() == 0)
+        self.expect(b.to_string() == "")
+
+        let mut c = StrBuf { parts: [] }
+        c.append_float(2.5)
+        c.append_char("!")
+        self.expect(c.to_string() == "2.5!")
+
+        // file write
+        let w = c.write_file("strbuf_tmp.txt")
+        match w {
+            ok(x) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        let r = read_file("strbuf_tmp.txt")
+        match r {
+            ok(s) => { self.expect(s == "2.5!") }
+            err(e) => { self.expect(false) }
+        }
+
+        println("strbuf suite OK")
+        return 0
+    }
+}

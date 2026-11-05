@@ -1,0 +1,212 @@
+// path: filesystem path helpers built on stdlib/os.aegis.
+//
+// Instantiate once: `let p = Path {}`. Most helpers are pure string ops;
+// mutating helpers (mkdir_all, remove_all) delegate to `Os`.
+
+pub struct Path {}
+
+impl Path {
+    fn separator(self) -> Str {
+        let os = Os {}
+        return os.separator()
+    }
+
+    fn join(self, a: Str, b: Str) -> Str {
+        if a == "" { return b }
+        if b == "" { return a }
+        let sep = self.separator()
+        let last = a[a.length() - 1]
+        if last == sep || last == "/" || last == "\\" {
+            return a + b
+        }
+        if b[0] == sep || b[0] == "/" || b[0] == "\\" {
+            return a + b
+        }
+        return a + sep + b
+    }
+
+    fn basename(self, p: Str) -> Str {
+        let n = p.length()
+        let mut i = n - 1
+        while i >= 0 {
+            let c = p[i]
+            if c == "/" || c == "\\" {
+                return p.substring(i + 1, n)
+            }
+            i = i - 1
+        }
+        return p
+    }
+
+    fn dirname(self, p: Str) -> Str {
+        let n = p.length()
+        let mut i = n - 1
+        while i >= 0 {
+            let c = p[i]
+            if c == "/" || c == "\\" {
+                if i == 0 { return p.substring(0, 1) }
+                return p.substring(0, i)
+            }
+            i = i - 1
+        }
+        return "."
+    }
+
+    fn ext(self, p: Str) -> Str {
+        let base = self.basename(p)
+        let n = base.length()
+        let mut i = n - 1
+        while i > 0 {
+            if base[i] == "." {
+                return base.substring(i + 1, n)
+            }
+            i = i - 1
+        }
+        return ""
+    }
+
+    fn normalize(self, p: Str) -> Str {
+        let n = p.length()
+        let mut out = StrBuf { parts: [] }
+        let mut i = 0
+        let mut prev_sep = false
+        while i < n {
+            let c = p[i]
+            let is_sep = c == "/" || c == "\\"
+            if is_sep {
+                if !prev_sep {
+                    out.append(c)
+                }
+                prev_sep = true
+            } else {
+                out.append(c)
+                prev_sep = false
+            }
+            i = i + 1
+        }
+        let r = out.to_string()
+        if r.length() > 1 {
+            let last = r[r.length() - 1]
+            if last == "/" || last == "\\" {
+                return r.substring(0, r.length() - 1)
+            }
+        }
+        return r
+    }
+
+    fn mkdir_all(self, p: Str) -> Result[Empty, Str] {
+        let os = Os {}
+        let n = p.length()
+        let mut cur = ""
+        let mut i = 0
+        // preserve leading separator for absolute paths
+        if n > 0 && (p[0] == "/" || p[0] == "\\") {
+            cur = p.substring(0, 1)
+            i = 1
+        }
+        while i < n {
+            let c = p[i]
+            if c == "/" || c == "\\" {
+                if cur != "" {
+                    let r = os.mkdir(cur)
+                }
+                cur = cur + c
+            } else {
+                cur = cur + c
+            }
+            i = i + 1
+        }
+        if cur != "" {
+            let r = os.mkdir(cur)
+        }
+        return ok
+    }
+
+    fn remove_all(self, p: Str) -> Result[Empty, Str] {
+        let os = Os {}
+        if os.is_file(p) {
+            return os.remove(p)
+        }
+        if os.is_dir(p) {
+            let ls = list_dir(p)
+            match ls {
+                ok(entries) => {
+                    let mut i = 0
+                    while i < entries.length() {
+                        let child = self.join(p, entries[i])
+                        let r = self.remove_all(child)
+                        match r {
+                            ok(x) => { }
+                            err(e) => { return err(e) }
+                        }
+                        i = i + 1
+                    }
+                }
+                err(e) => { return err(e) }
+            }
+            return os.rmdir(p)
+        }
+        return os.remove(p)
+    }
+
+    fn glob(self, dir: Str, pattern: Str) -> Result[List[Str], Str] {
+        let ls = list_dir(dir)
+        match ls {
+            ok(entries) => {
+                let mut out = []  // List[Str]? needs type; use [] and append
+                // We'll collect into a List[Str] via a StrBuf? Use list append on a typed list.
+                let mut res: List[Str] = []
+                let mut i = 0
+                while i < entries.length() {
+                    let name = entries[i]
+                    if self.glob_match(pattern, name) {
+                        res.append(name)
+                    }
+                    i = i + 1
+                }
+                return ok(res)
+            }
+            err(e) => { return err(e) }
+        }
+    }
+
+    fn glob_match(self, pattern: Str, name: Str) -> Bool {
+        // support a single leading/trailing '*' wildcard
+        let plen = pattern.length()
+        let nlen = name.length()
+        if pattern == "*" { return true }
+        // prefix*suffix
+        let star = pattern.index_of("*")
+        if star < 0 {
+            return pattern == name
+        }
+        let prefix = pattern.substring(0, star)
+        let suffix = pattern.substring(star + 1, plen)
+        if nlen < prefix.length() + suffix.length() { return false }
+        let mut pre_ok = true
+        if prefix.length() > 0 {
+            pre_ok = name.substring(0, prefix.length()) == prefix
+        }
+        let mut suf_ok = true
+        if suffix.length() > 0 {
+            suf_ok = name.substring(nlen - suffix.length(), nlen) == suffix
+        }
+        return pre_ok && suf_ok
+    }
+
+    fn temp_dir(self) -> Str {
+        let os = Os {}
+        let t = os.env("TEMP")
+        if t != "" { return t }
+        let t2 = os.env("TMP")
+        if t2 != "" { return t2 }
+        return "/tmp"
+    }
+
+    fn temp_file(self, prefix: Str) -> Str {
+        let os = Os {}
+        let dir = self.temp_dir()
+        let name = prefix + "_" + str(os.pid()) + "_" + str(os.unix_time())
+        return self.join(dir, name)
+    }
+}

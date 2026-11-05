@@ -341,26 +341,58 @@ Addressed in this batch (stdlib, no package manager):
 - [x] Channels (stdlib/channel.aegis)
 - [x] Prelude conflict-detection word-boundary fix (enables new stdlib modules to coexist)
 
-Planned (runtime / larger work):
-- Concurrency: async/await, channels with blocking recv + condvar, thread pool (MT3), no-shared-mutable-state enforcement (MT5).
-- Networking: HTTP/2, gRPC, MQTT; IPv6; streaming request/response bodies; cookies + multipart client maturity.
-- Data: bundled SQLite driver (link helper); TOML/YAML done; regex captures.
-- Extensibility: true plugin hot-reload (handlers not compiled into host), export fn beyond scalars.
-- Process/runtime: streaming stdin/stdout, PTY, signals, daemonization, file watchers, exec cap lift.
-- Ecosystem: cross-compilation tooling; stdlib depth (formatting, HTTP client features).
-- Observability: metrics/tracing (basic counters done), structured logging, test runner integration.
+Planned (runtime / larger work), grouped by assessment area:
+
+### Concurrency
+- [ ] Async I/O and event-loop integration so stdlib can offer non-blocking APIs.
+- [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels.
+- [ ] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5.
+- [ ] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present).
+
+### Networking
+- [ ] HTTP/2, gRPC, MQTT (longer term).
+- [ ] IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling.
+- [ ] Streaming request/response bodies; cookies/multipart client maturity.
+- [ ] WebSocket: binary frames, ping/pong, client support, close codes; SSE helpers.
+
+### Data
+- [ ] SQLite driver implementing db traits (transactions, prepared statements, migrations) - bundled, not FFI-linked.
+- [ ] JSON pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path, schema validation, arbitrary-precision numbers (subset done).
+- [ ] CSV/TSV configurable delimiters, streaming encode/decode, typed columns; Table alignment/CSV import-export.
+- [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf).
+- [ ] Regex captures (minimal recursive matcher present).
+
+### Extensibility
+- [ ] True hot-swap: in-place code replacement, richer marshaling, plugin ABI for skill modules.
+- [ ] `export fn` beyond scalars (structs/handles) for plugin/hot-reload agents.
+
+### Process/runtime
+- [ ] Process API: streaming stdin/stdout/stderr, PTY, signals, kill/wait, env inheritance, working dir, detach/daemonize, recursive fs ops, file watching.
+- [ ] Better file IO: buffered read/write, byte arrays, atomic writes, file locks, metadata, directory walk.
+- [ ] CLI framework: argument/flag/subcommand parsing with help and validation.
+- [ ] Platform detection and well-known dirs.
+
+### Ecosystem
+- [ ] Cross-compilation tooling and reproducible builds (X1-X4 done; reproducibility pending).
+- [ ] Stdlib depth: formatting, SQLite, HTTP client features.
+- Excluded (per request): package manager / registry.
+
+### Observability
+- [ ] Structured logging (JSON), log rotation, syslog/journald, tracing spans/metrics (metrics registry landed).
+- [ ] Testing framework: discovery, fixtures, coverage hooks, property-based testing (assert helpers landed).
+- [ ] Profiling/debug hooks and better diagnostics (stack traces).
 
 Excluded (per request): package manager.
 
 ## Potential stdlib improvements/extensions (grouped)
 
 ### Core & containers
-- [ ] Generalize SharedList/SharedMap beyond Int/Str→Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (channels done)
+- [ ] Generalize SharedList/SharedMap beyond Int/Str->Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (channels landed)
 - [ ] Add ordered collections (sorted map/set, heap/priority queue, LRU cache, trie) and in-place mutation APIs (requires language index-assignment support).
-- [ ] Fix List.dedupe string equality (currently identity) and extend Map keys beyond Int/Bool/Str (enums/composite keys).
-- [ ] Add StrBuf methods: append scalars, clear, capacity hints, direct file/stream write; avoid O(n²) string concat.
+- [~] Fix List.dedupe string equality (now content-based for List[Str]); Map keys beyond Int/Bool/Str pending.
+- [~] Add StrBuf methods: append scalars, clear, direct file write, to_string (O(n) join) landed in stdlib/strbuf.aegis; capacity hints pending.
 - [ ] Date/time module (UTC/local formatting/parsing, timezones, durations) beyond now_ms/unix_time. (stdlib/time.aegis partial)
-- [ ] Path/FS helper module (join, normalize, ext, basename, glob, temp dir/file, recursive mkdir/rm).
+- [x] Path/FS helper module (stdlib/path.aegis): join, normalize, ext, basename, dirname, glob, temp dir/file, recursive mkdir/rm.
 
 ### Networking & HTTP
 - [ ] HTTP client maturity: cookies, redirects with method/body rules, multipart/form-data, streaming request/response bodies, retries/timeouts, proxy support.
@@ -369,11 +401,11 @@ Excluded (per request): package manager.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
 ### Data & serialization
-- [x] SQLite driver implementing db traits (roadmap) plus transactions, prepared statements, migrations. (db traits exist; driver pending)
-- [x] JSON: pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path queries, schema validation, arbitrary-precision numbers. (subset done)
+- [ ] SQLite driver implementing db traits (roadmap) plus transactions, prepared statements, migrations. (db traits exist; driver pending)
+- [ ] JSON: pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path queries, schema validation, arbitrary-precision numbers. (subset done)
 - [ ] CSV/TSV: configurable delimiters, streaming encode/decode, typed columns; Table: alignment options, CSV import/export.
-- [x] Config formats beyond JSON (TOML/YAML) and env/dotenv helpers. (TOML + YAML done)
-- [ ] Serialization derives (struct↔JSON/CSV) and binary formats (CBOR/MessagePack/protobuf) for interop.
+- [ ] Config formats beyond JSON (TOML/YAML) and env/dotenv helpers. (TOML + YAML done)
+- [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf) for interop.
 
 ### OS & process
 - [ ] Process API: streaming stdin/stdout/stderr, PTY, signals, kill/wait, env inheritance, working dir, detach/daemonize, recursive filesystem ops, file watching (inotify/FSEvents/ReadDirectoryChanges).
@@ -387,8 +419,8 @@ Excluded (per request): package manager.
 - [ ] Sandboxing helpers and safe subprocess execution.
 
 ### Observability & testing
-- [x] Structured logging (JSON), log rotation, syslog/journald, tracing spans/metrics. (basic logging done)
-- [x] Testing framework: assertions, test discovery, fixtures, coverage hooks; property-based testing. (assert helpers done)
+- [ ] Structured logging (JSON), log rotation, syslog/journald, tracing spans/metrics. (basic logging done; metrics landed)
+- [ ] Testing framework: assertions, test discovery, fixtures, coverage hooks; property-based testing. (assert helpers done)
 - [ ] Profiling/debug hooks and better diagnostics (stack traces).
 
 ### Language/tooling gaps that limit stdlib
@@ -397,4 +429,4 @@ Excluded (per request): package manager.
 - [ ] FFI improvements: Str/structs in export fn, structs/handles in callbacks, varargs.
 - [ ] True hot-swap (in-place code replacement, richer marshaling) and plugin ABI for skill modules.
 - [ ] Index assignment and richer generics constraints to enable better data structures.
-- [ ] Cross-compilation and reproducible builds.
+- [ ] Cross-compilation and reproducible builds. (X1-X4 done)

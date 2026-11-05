@@ -5778,6 +5778,7 @@ block_terminated: false,
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
                             | "write_file" | "file_exists" | "read_line" | "list_dir"
                             | "now_ms" | "rand_seed" | "rand_int" | "rand_float" | "hash"
+                            | "str_from_chars"
                             | "sleep" | "ord" | "chr" | "sha256" | "hmac_sha256"
                             | "aes_encrypt" | "aes_decrypt" | "regex_match"
                     ) {
@@ -7323,8 +7324,13 @@ block_terminated: false,
                     .build_extract_value(lv.into_struct_value(), 1, "l.rt")
                     .map_err(|e| e.to_string())?
                     .into_pointer_value();
+                let dedupe_fn = if matches!(elem.as_ref(), RType::Str) {
+                    "aegis_list_dedupe_str"
+                } else {
+                    "aegis_list_dedupe"
+                };
                 let f = self.ensure_function(
-                    "aegis_list_dedupe",
+                    dedupe_fn,
                     vec![self.ctx.ptr_type(AddressSpace::default()).into()],
                     Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
@@ -8960,6 +8966,50 @@ fn lower_io_builtin(
                     .try_as_basic_value()
                     .unwrap_basic();
                 Ok((r, RType::Int))
+            }
+            "str_from_chars" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "codegen: str_from_chars takes one argument, got {}",
+                        args.len()
+                    ));
+                }
+                let (v, rt) = self.lower_expr(&args[0])?;
+                if !matches!(rt, RType::List(_) | RType::Any) {
+                    return Err(format!(
+                        "codegen: str_from_chars argument must be a List, got {:?}",
+                        rt
+                    ));
+                }
+                // Extract list handle (ptr).
+                let handle: BasicValueEnum<'ctx> = match v {
+                    BasicValueEnum::StructValue(sv) => {
+                        let h = self
+                            .builder
+                            .build_extract_value(sv, 1, "sc.handle")
+                            .map_err(|e| e.to_string())?;
+                        h
+                    }
+                    BasicValueEnum::PointerValue(p) => p.into(),
+                    other => {
+                        return Err(format!(
+                            "codegen: str_from_chars expected List value, got {:?}",
+                            other
+                        ))
+                    }
+                };
+                let f = self.ensure_function(
+                    "aegis_str_from_chars",
+                    vec![ptr.into()],
+                    Some(ptr.into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[handle.into()], "str_from_chars")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                Ok((r, RType::Str))
             }
             "sleep" => {
                 if args.len() != 1 {

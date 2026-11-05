@@ -1,0 +1,49 @@
+// Path stdlib self-test suite.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let p = Path {}
+        self.expect(p.join("a", "b") == "a\\b" || p.join("a", "b") == "a/b")
+        self.expect(p.basename("a/b/c.txt") == "c.txt")
+        self.expect(p.dirname("a/b/c.txt") == "a/b" || p.dirname("a/b/c.txt") == "a\\b")
+        self.expect(p.ext("a/b/c.txt") == "txt")
+        self.expect(p.ext("README") == "")
+        self.expect(p.normalize("a//b///c/") == "a/b/c" || p.normalize("a//b///c/") == "a\\b\\c")
+
+        // mkdir_all + remove_all round trip
+        let base = p.temp_dir()
+        let d = p.join(base, "aegis_path_test")
+        let r1 = p.mkdir_all(p.join(d, "x/y"))
+        match r1 { ok(x) => { self.expect(true) } err(e) => { self.expect(false) } }
+        let os = Os {}
+        self.expect(os.is_dir(p.join(d, "x/y")))
+        let r2 = p.remove_all(d)
+        match r2 { ok(x) => { self.expect(true) } err(e) => { self.expect(false) } }
+        self.expect(!os.is_dir(d))
+
+        // glob
+        let gd = p.join(base, "aegis_glob_test")
+        let rr =  p.mkdir_all(gd)
+        // create files via write_file
+        let w1 =  write_file(p.join(gd, "a.txt"), "hi")
+        let w2 =  write_file(p.join(gd, "b.log"), "ho")
+        let g = p.glob(gd, "*.txt")
+        match g {
+            ok(names) => { self.expect(names.length() == 1) }
+            err(e) => { self.expect(false) }
+        }
+        let rrm = p.remove_all(gd)
+
+        let tf = p.temp_file("pref")
+        self.expect(tf != "")
+
+        println("path suite OK")
+        return 0
+    }
+}
