@@ -1,0 +1,62 @@
+// platform: OS detection and well-known directories.
+
+struct Platform {}
+
+impl Platform {
+    fn is_windows(self) -> Bool {
+        let os = Os {}
+        let sep = os.separator()
+        return sep == "\\"
+    }
+
+    fn is_linux(self) -> Bool {
+        return !self.is_windows()
+    }
+
+    fn os_name(self) -> Str {
+        if self.is_windows() { return "windows" }
+        return "linux"
+    }
+
+    fn home_dir(self) -> Str {
+        let os = Os {}
+        let h = os.env("HOME")
+        if h != "" { return h }
+        let h2 = os.env("USERPROFILE")
+        if h2 != "" { return h2 }
+        return ""
+    }
+
+    fn config_dir(self) -> Str {
+        let os = Os {}
+        if self.is_windows() {
+            let d = os.env("APPDATA")
+            if d != "" { return d }
+        }
+        let home = self.home_dir()
+        if home != "" {
+            let p = Path {}
+            return p.join(home, ".config")
+        }
+        return ""
+    }
+
+    fn cache_dir(self) -> Str {
+        let os = Os {}
+        if self.is_windows() {
+            let d = os.env("LOCALAPPDATA")
+            if d != "" { return d }
+        }
+        let home = self.home_dir()
+        if home != "" {
+            let p = Path {}
+            return p.join(home, ".cache")
+        }
+        return ""
+    }
+
+    fn temp_dir(self) -> Str {
+        let p = Path {}
+        return p.temp_dir()
+    }
+}

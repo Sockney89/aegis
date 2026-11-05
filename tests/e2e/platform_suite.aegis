@@ -1,0 +1,21 @@
+// Platform stdlib self-test suite.
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let pl = Platform {}
+        print("os=")
+        println(pl.os_name())
+        print("home=")
+        println(pl.home_dir())
+        print("temp=")
+        println(pl.temp_dir())
+        self.expect(pl.temp_dir() != "")
+        return 0
+    }
+}
