@@ -1,0 +1,68 @@
+// lru: a least-recently-used cache with Int keys and Int values.
+
+struct Lru { mut cap: Int, mut keys: List[Int], mut vals: Map[Int, Int] }
+
+impl Lru {
+    fn new(cap: Int) -> Lru {
+        return Lru { cap: cap, keys: [], vals: {} }
+    }
+
+    fn len(self) -> Int { return self.keys.length() }
+
+    fn get(mut self, key: Int) -> Option[Int] {
+        if !self.vals.contains(key) {
+            return none
+        }
+        // move key to end (most recent)
+        let mut i = 0
+        while i < self.keys.length() {
+            if self.keys[i] == key {
+                // remove
+                let mut j = i
+                while j + 1 < self.keys.length() {
+                    self.keys[j] = self.keys[j + 1]
+                    j = j + 1
+                }
+                self.keys = self.keys.slice(0, self.keys.length() - 1)
+                i = self.keys.length()
+            } else {
+                i = i + 1
+            }
+        }
+        self.keys.append(key)
+        let v = self.vals[key]
+        return some(v)
+    }
+
+    fn put(mut self, key: Int, value: Int) -> Empty {
+        if self.vals.contains(key) {
+            self.vals[key] = value
+            // move to end
+            let mut i = 0
+            while i < self.keys.length() {
+                if self.keys[i] == key {
+                    let mut j = i
+                    while j + 1 < self.keys.length() {
+                        self.keys[j] = self.keys[j + 1]
+                        j = j + 1
+                    }
+                    self.keys = self.keys.slice(0, self.keys.length() - 1)
+                    i = self.keys.length()
+                } else {
+                    i = i + 1
+                }
+            }
+            self.keys.append(key)
+            return
+        }
+        if self.keys.length() >= self.cap && self.cap > 0 {
+            // evict LRU (first key)
+            let evict = self.keys[0]
+            self.keys = self.keys.slice(1, self.keys.length())
+            // remove from map: rebuild? Map has no remove? It does: remove returns Bool
+            let rmr = self.vals.remove(evict)
+        }
+        self.vals[key] = value
+        self.keys.append(key)
+    }
+}

@@ -388,7 +388,7 @@ Excluded (per request): package manager.
 
 ### Core & containers
 - [ ] Generalize SharedList/SharedMap beyond Int/Str->Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (channels landed)
-- [~] Ordered collections: binary min-heap (stdlib/heap.aegis) + sorted set (stdlib/sortedset.aegis); sorted map, LRU, trie pending.
+- [~] Ordered collections: binary min-heap (stdlib/heap.aegis) + sorted set (stdlib/sortedset.aegis) + LRU cache (stdlib/lru.aegis); sorted map, trie pending.
 - [~] Fix List.dedupe string equality (now content-based for List[Str]); Map keys beyond Int/Bool/Str pending.
 - [x] Add StrBuf methods: append scalars, clear, capacity hint (reserve), direct file write, to_string (O(n) join) (stdlib/strbuf.aegis).
 - [~] Date/time module: format_utc + parse_utc added to Time (stdlib/time.aegis); timezones/durations pending.
