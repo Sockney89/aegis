@@ -485,4 +485,62 @@ impl JsonParser {
             }
         }
     }
+
+    fn to_string_pretty(self, j: Json) -> Str {
+        return self.pretty(j, 0)
+    }
+
+    fn pretty(self, j: Json, depth: Int) -> Str {
+        let pad = "  "
+        let mut indent = ""
+        let mut i = 0
+        while i < depth {
+            indent = indent + pad
+            i = i + 1
+        }
+        let child_indent = indent + pad
+        match j {
+            Json::Null => { return "null" }
+            Json::Bool(b) => {
+                if b { return "true" }
+                return "false"
+            }
+            Json::Num(f) => { return str(f) }
+            Json::Str(s) => { return self.quote(s) }
+            Json::Arr(xs) => {
+                if xs.length() == 0 { return "[]" }
+                let mut parts: List[Str] = []
+                parts.append("[\n")
+                let mut n = 0
+                loop item in xs {
+                    if n > 0 { parts.append(",\n") }
+                    parts.append(child_indent)
+                    parts.append(self.pretty(item, depth + 1))
+                    n = n + 1
+                }
+                parts.append("\n")
+                parts.append(indent)
+                parts.append("]")
+                return parts.join("")
+            }
+            Json::Obj(m) => {
+                if m.length() == 0 { return "\{\}" }
+                let mut parts: List[Str] = []
+                parts.append("\{\n")
+                let mut n = 0
+                loop (key, v) in m {
+                    if n > 0 { parts.append(",\n") }
+                    parts.append(child_indent)
+                    parts.append(self.quote(key))
+                    parts.append(": ")
+                    parts.append(self.pretty(v, depth + 1))
+                    n = n + 1
+                }
+                parts.append("\n")
+                parts.append(indent)
+                parts.append("}")
+                return parts.join("")
+            }
+        }
+    }
 }
