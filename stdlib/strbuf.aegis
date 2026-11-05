@@ -28,6 +28,11 @@ impl StrBuf {
         return self.parts.length()
     }
 
+    // Hint capacity for the backing list (no-op: List grows automatically).
+    fn reserve(mut self, n: Int) -> Empty {
+        return
+    }
+
     fn to_string(self) -> String {
         return self.parts.join("")
     }
