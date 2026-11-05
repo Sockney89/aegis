@@ -5,11 +5,12 @@ struct Log {
     mut to_file: Bool
     mut path: Str
     mut json: Bool
+    mut max_bytes: Int
 }
 
 impl Log {
     fn new(self) -> Log {
-        return Log { level: 1, to_file: false, path: "", json: false }
+        return Log { level: 1, to_file: false, path: "", json: false, max_bytes: 0 }
     }
 
     fn set_level(mut self, level: Int) {
@@ -23,6 +24,10 @@ impl Log {
 
     fn set_json(mut self, enabled: Bool) {
         self.json = enabled
+    }
+
+    fn set_max_bytes(mut self, n: Int) {
+        self.max_bytes = n
     }
 
     fn write_line(self, level: Int, msg: Str) {
@@ -39,6 +44,18 @@ impl Log {
             line = ts + " [" + str(level) + "] " + msg + "\n"
         }
         if self.to_file {
+            if self.max_bytes > 0 {
+                let os = Os {}
+                match os.file_size(self.path) {
+                    ok(n) => {
+                        if n + line.length() > self.max_bytes {
+                            let rotated = self.path + ".1"
+                            let rn = os.rename(self.path, rotated)
+                        }
+                    }
+                    err(e) => { }
+                }
+            }
             let mut existing = ""
             match read_file(self.path) {
                 ok(s) => { existing = s }
