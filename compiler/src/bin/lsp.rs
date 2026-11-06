@@ -164,10 +164,12 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
 
     // Combine all into one program with line offsets? We keep original lines.
     // Parse each file, tag items with file index via a sidecar.
+    eprintln!("LSP: loading workspace, open_docs={}", open_docs.len());
     let mut combined_items: Vec<ast::Item> = load_stdlib_items();
     let mut item_file: Vec<Option<String>> = vec![None; combined_items.len()];
     let mut file_line_counts: Vec<(String, usize)> = Vec::new();
 
+    eprintln!("LSP: total files (incl siblings)={}", files.len());
     for (uri, text) in &files {
         let processed = preprocess(text);
         let mut lexer = Lexer::new(&processed);

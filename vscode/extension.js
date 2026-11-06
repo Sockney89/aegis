@@ -1,5 +1,6 @@
 const vscode = require('vscode');
 const { spawn, exec } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 let proc = null;
@@ -9,39 +10,44 @@ let nextId = 1;
 let diagCollection = null;
 const output = vscode.window.createOutputChannel('Aegis');
 
-function lspPath() {
+function findLsp() {
     const cfg = vscode.workspace.getConfiguration('aegis');
-    let p = cfg.get('lspPath');
+    const p = cfg.get('lspPath');
     if (p) {
-        // if a directory was given, append the executable name
-        try {
-            const fs = require('fs');
-            if (fs.statSync(p).isDirectory()) {
-                p = p.replace(/\\$/, '') + '\\aegis-lsp.exe';
-            }
-        } catch (e) {}
-        return p;
+        if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+            const exe = path.join(p, 'aegis-lsp.exe');
+            if (fs.existsSync(exe)) return exe;
+            return path.join(p, 'aegis-lsp');
+        }
+        if (fs.existsSync(p)) return p;
     }
-    // fallback search
+    // search candidates
     const candidates = [
-        'aegis-lsp',
         'C:\\Users\\' + (process.env.USERNAME || '') + '\\AppData\\Local\\Aegis\\bin\\aegis-lsp.exe',
         'D:\\opencode\\aegis\\compiler\\target\\release\\aegis-lsp.exe',
-        'D:\\opencode\\aegis\\compiler\\target\\debug\\aegis-lsp.exe'
+        'aegis-lsp'
     ];
-    return candidates[0];
+    for (const c of candidates) {
+        if (c === 'aegis-lsp') return c;
+        if (fs.existsSync(c)) return c;
+    }
+    return 'aegis-lsp';
 }
 
 function compilerPath() {
     const cfg = vscode.workspace.getConfiguration('aegis');
-    return cfg.get('compilerPath') || 'compiler';
+    const p = cfg.get('compilerPath');
+    if (p && fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+        return path.join(p, 'compiler.exe');
+    }
+    if (p && fs.existsSync(p)) return p;
+    return 'compiler';
 }
 
 function startLsp() {
     if (proc) return proc;
-    const cmd = lspPath();
-    output.appendLine('Resolved LSP path: ' + cmd);
-    output.appendLine('PATH: ' + (process.env.PATH || '').substring(0,200));
+    const cmd = findLsp();
+    output.appendLine('Starting LSP: ' + cmd);
     output.show(true);
     try {
         proc = spawn(cmd, [], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -51,8 +57,8 @@ function startLsp() {
         return null;
     }
     proc.on('error', (e) => {
-        output.appendLine('LSP error: ' + e.message);
-        vscode.window.showErrorMessage('Aegis LSP error: ' + e.message + ' (is aegis-lsp on PATH?)');
+        output.appendLine('LSP spawn error: ' + e.message);
+        vscode.window.showErrorMessage('Aegis LSP not found. Set aegis.lspPath to the full path of aegis-lsp.exe');
         proc = null;
     });
     proc.stderr.on('data', (d) => output.appendLine('LSP stderr: ' + d.toString()));
@@ -92,7 +98,7 @@ function startLsp() {
     proc.on('exit', (code) => { output.appendLine('LSP exited: ' + code); proc = null; });
     sendRequest('initialize', { capabilities: {} }).then(() => {
         sendNotification('initialized', {});
-        output.appendLine('LSP initialized');
+        output.appendLine('LSP initialized OK');
     }).catch((e) => output.appendLine('Init failed: ' + e));
     return proc;
 }
@@ -105,7 +111,7 @@ function sendRequest(method, params) {
         pending.set(id, resolve);
         const header = `Content-Length: ${Buffer.byteLength(msg)}\r\n\r\n`;
         proc.stdin.write(header + msg);
-        setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('timeout')); } }, 5000);
+        setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('timeout')); } }, 10000);
     });
 }
 
@@ -193,9 +199,17 @@ function activate(context) {
         const editor = vscode.window.activeTextEditor;
         if (!editor) return;
         const file = editor.document.fileName;
+        const dir = path.dirname(file);
         const out = file.replace(/\.aegis$/, '.exe');
         const cp = compilerPath();
-        exec(`"${cp}" "${file}" --emit-exe "${out}"`, (err, stdout, stderr) => {
+        let files = [file];
+        try {
+            const siblings = fs.readdirSync(dir).filter(f => f.endsWith('.aegis') && path.join(dir, f) !== file);
+            files = [file].concat(siblings.map(f => path.join(dir, f)));
+        } catch (e) {}
+        const cmd = `"${cp}" ${files.map(f => '"' + f + '"').join(' ')} --emit-exe "${out}"`;
+        output.appendLine('Build: ' + cmd);
+        exec(cmd, (err, stdout, stderr) => {
             if (err) vscode.window.showErrorMessage(stderr || err.message);
             else vscode.window.showInformationMessage('Build succeeded: ' + out);
         });
@@ -205,7 +219,8 @@ function activate(context) {
         if (!editor) return;
         const file = editor.document.fileName;
         const cp = compilerPath();
-        exec(`"${cp}" "${file}" --json`, (err, stdout, stderr) => {
+        const cmd = `"${cp}" "${file}" --json`;
+        exec(cmd, (err, stdout, stderr) => {
             try { const r = JSON.parse(stdout); vscode.window.showInformationMessage(r.ok ? 'OK' : 'Errors: ' + (r.diagnostics||[]).length); }
             catch (e) { vscode.window.showErrorMessage(stderr || stdout); }
         });
