@@ -2,6 +2,9 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
+& (Join-Path $root "tools\check-version-sync.ps1")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 & (Join-Path $root "tools\check-public-docs.ps1")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

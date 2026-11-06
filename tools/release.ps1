@@ -13,7 +13,7 @@
 #   4. package-smoke.ps1 (Windows) + package-smoke.sh (WSL) verify + install
 #   5. publish-release.ps1 + publish-dist.ps1 (only with -Publish)
 param(
-    [Parameter(Mandatory = $true)][string]$Version,
+    [string]$Version = "",
     [switch]$Build,
     [switch]$SkipLinux,
     [switch]$SkipSmoke,
@@ -26,6 +26,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $Version) {
+    $cargo = Get-Content (Join-Path $root "compiler\Cargo.toml") -Raw
+    if ($cargo -match 'version\s*=\s*"([^"]+)"') { $Version = $Matches[1] } else { throw "no version in Cargo.toml" }
+}
+& (Join-Path $root "tools\check-version-sync.ps1")
+if ($LASTEXITCODE -ne 0) { throw "version sync gate failed" }
 $assets = Join-Path $root "dist\assets"
 $tags = "v$Version"
 

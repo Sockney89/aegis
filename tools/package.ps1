@@ -32,6 +32,8 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+& (Join-Path $root "tools\check-version-sync.ps1")
+if ($LASTEXITCODE -ne 0) { throw "version sync gate failed" }
 
 # Documentation freshness gate: never ship stale docs.
 & (Join-Path $root "tools\check-docs-sync.ps1")

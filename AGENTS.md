@@ -103,6 +103,22 @@ After anything: `cargo test` (must stay green with zero warnings) and
 `& .\e2e.ps1` (must end with the `E2E PASSED` line), or `bash tests/e2e.sh`
 on Linux.
 
+## Versioning (semver)
+
+- Canonical version lives in `compiler/Cargo.toml` (`version = "X.Y.Z"`) and is
+  mirrored to the root `VERSION` file by `tools/sync-version.ps1`.
+- `tools/classify-changes.ps1` compares HEAD to the last `v*` tag and suggests
+  a bump level: breaking (removed/renamed public API) -> MAJOR, new capability
+  -> MINOR, otherwise PATCH. **MAJOR bumps require explicit user approval**
+  (`bump-version.ps1 -Level major -Confirm`); never auto-bump to major.
+- `tools/bump-version.ps1 -Level patch|minor|major` performs the bump, syncs
+  all surfaces, regenerates llms, and (with `-Tag`) creates the git tag.
+- Before any release, run `tools/classify-changes.ps1` and propose the bump;
+  never bump silently. Default policy: new stdlib module or builtin => at least
+  MINOR; bug fix only => PATCH.
+- `tools/check-version-sync.ps1` (gated by `cargo test --test version_sync`)
+  fails if surfaces diverge. `tools/check-docs-sync.ps1` calls it.
+
 ## Conventions
 
 - **No comments in code** unless the expression is genuinely non-obvious

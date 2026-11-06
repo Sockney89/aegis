@@ -5,7 +5,7 @@
 #
 #   & .\tools\make-release.ps1 -Version 0.1.0 [-Build]
 param(
-    [Parameter(Mandatory = $true)][string]$Version,
+    [string]$Version = "",
     [switch]$Build,
     [switch]$SkipSmoke,
     [string]$OutDir = ""
@@ -14,6 +14,13 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root  = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $Version) {
+    $cargo = Get-Content (Join-Path $root "compiler\Cargo.toml") -Raw
+    if ($cargo -match 'version\s*=\s*"([^"]+)"') { $Version = $Matches[1] } else { throw "no version in Cargo.toml" }
+}
+& (Join-Path $root "tools\check-version-sync.ps1")
+if ($LASTEXITCODE -ne 0) { throw "version sync gate failed" }
+
 $out   = if ($OutDir) { $OutDir } else { Join-Path $root "dist\assets" }
 $stage = Join-Path $root "dist\stage-aegis"
 
