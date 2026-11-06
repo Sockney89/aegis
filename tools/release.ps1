@@ -82,6 +82,10 @@ if ($Publish) {
     & (Join-Path $root "tools\publish-release.ps1") @pubArgs
     if (-not $?) { throw "publish-release.ps1 failed" }
 
+    if (-not $NotesFile) {
+        throw "release requires -NotesFile (release notes are mandatory)"
+    }
+
     if (-not $SkipDist) {
         Write-Output "== publish-dist.ps1 =="
         & (Join-Path $root "tools\publish-dist.ps1") -Message "release $tags"

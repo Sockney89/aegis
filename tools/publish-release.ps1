@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [Parameter(Mandatory = $true)][string]$Assets,
     [string]$Repo = "Sockney89/aegis-dist",
-    [string]$NotesFile = "",
+    [Parameter(Mandatory = $true)][string]$NotesFile,
     [string]$Title = "",
     [switch]$Draft
 )
@@ -22,9 +22,16 @@ if ($files.Count -eq 0) { throw "no assets in $Assets" }
 
 if (-not $Title) { $Title = "Aegis $Tag" }
 
-$ghArgs = @("release", "create", $Tag, "--repo", $Repo, "--title", $Title)
-if ($NotesFile) { $ghArgs += @("--notes-file", $NotesFile) }
-else            { $ghArgs += @("--notes", "Aegis $Tag") }
+# Validate notes: must not reference internal politics.
+$notesText = [IO.File]::ReadAllText($NotesFile)
+$forbidden = @("doc gen", "docs sync", "gate", "pre-commit", "check-docs", "classify-changes", "bump-version", "AGENTS.md", "prelude")
+foreach ($kw in $forbidden) {
+    if ($notesText -match [regex]::Escape($kw)) {
+        throw "release notes contain forbidden internal reference: '$kw'"
+    }
+}
+
+$ghArgs = @("release", "create", $Tag, "--repo", $Repo, "--title", $Title, "--notes-file", $NotesFile)
 if ($Draft) { $ghArgs += "--draft" }
 $ghArgs += $files
 

@@ -118,6 +118,11 @@ on Linux.
   MINOR; bug fix only => PATCH.
 - `tools/check-version-sync.ps1` (gated by `cargo test --test version_sync`)
   fails if surfaces diverge. `tools/check-docs-sync.ps1` calls it.
+- **Release notes are mandatory**: every release must pass `-NotesFile` to
+  `publish-release.ps1`. Notes must describe user-facing changes only; they must
+  not mention internal tooling (doc gen, gates, pre-commit, classify-changes,
+  bump-version, AGENTS.md). `publish-release.ps1` rejects notes containing
+  forbidden internal references.
 
 ## Conventions
 
