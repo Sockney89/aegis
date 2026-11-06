@@ -36,7 +36,8 @@
     ],
     "commands": [
       { "command": "aegis.build", "title": "Aegis: Build (emit exe)" },
-      { "command": "aegis.check", "title": "Aegis: Check" }
+      { "command": "aegis.check", "title": "Aegis: Check" },
+      { "command": "aegis.showOutput", "title": "Aegis: Show Output" }
     ]
   }
 }
