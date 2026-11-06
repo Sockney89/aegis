@@ -431,3 +431,13 @@ Excluded (per request): package manager.
 - [ ] True hot-swap (in-place code replacement, richer marshaling) and plugin ABI for skill modules.
 - [ ] Index assignment and richer generics constraints to enable better data structures.
 - [ ] Cross-compilation and reproducible builds. (X1-X4 done)
+
+
+## LSP & Editor (E-track, planned)
+
+- [ ] E1 - Cache analyzer + program per workspace in aegis-lsp (foundation for type-aware features).
+- [ ] E2 - Member completion: methods/fields after . with doc comments.
+- [ ] E3 - Richer hover: variable/parameter types, method/field signatures.
+- [ ] E4 - Signature help: active parameter tracking.
+- [ ] E5 - Semantic tokens (full) for semantic highlighting.
+- [ ] E6 - Go to definition for identifiers.
