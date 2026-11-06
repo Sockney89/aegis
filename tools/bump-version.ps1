@@ -9,8 +9,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
 # Classify
-$suggest = & (Join-Path $root "tools\classify-changes.ps1")
-$ suggestedLevel = "patch"
+$suggest = (& (Join-Path $root "tools\classify-changes.ps1")) -join "`n"
+$suggestedLevel = "patch"
 if ($suggest -match "SUGGESTED LEVEL: (\w+)") { $suggestedLevel = $Matches[1] }
 
 # Never auto-bump to major
@@ -35,7 +35,7 @@ switch ($Level) {
 $newVer = "$ma.$mi.$pa"
 
 # Update Cargo.toml
-$cargo = $cargo -replace 'version\s*=\s*"\d+\.\d+\.\d+"', "version = `"$newVer`""
+$cargo = [regex]::Replace($cargo, 'version\s*=\s*"\d+\.\d+\.\d+"', "version = `"$newVer`"", 1)
 Set-Content -LiteralPath (Join-Path $root "compiler\Cargo.toml") -Value $cargo -NoNewline
 
 # Sync surfaces
