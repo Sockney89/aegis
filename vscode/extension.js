@@ -1,14 +1,50 @@
 const vscode = require('vscode');
 const { spawn } = require('child_process');
+const path = require('path');
 
 let proc = null;
 let buffer = '';
-let pending = new Map();
+const pending = new Map();
 let nextId = 1;
+let diagCollection = null;
+const output = vscode.window.createOutputChannel('Aegis');
+
+function lspPath() {
+    const cfg = vscode.workspace.getConfiguration('aegis');
+    const p = cfg.get('lspPath');
+    if (p) return p;
+    // fallback search
+    const candidates = [
+        'aegis-lsp',
+        'C:\\Users\\' + (process.env.USERNAME || '') + '\\AppData\\Local\\Aegis\\bin\\aegis-lsp.exe',
+        'D:\\opencode\\aegis\\compiler\\target\\release\\aegis-lsp.exe',
+        'D:\\opencode\\aegis\\compiler\\target\\debug\\aegis-lsp.exe'
+    ];
+    return candidates[0];
+}
+
+function compilerPath() {
+    const cfg = vscode.workspace.getConfiguration('aegis');
+    return cfg.get('compilerPath') || 'compiler';
+}
 
 function startLsp() {
     if (proc) return proc;
-    proc = spawn('aegis-lsp', [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const cmd = lspPath();
+    output.appendLine('Starting LSP: ' + cmd);
+    try {
+        proc = spawn(cmd, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) {
+        output.appendLine('Failed to spawn: ' + e.message);
+        vscode.window.showErrorMessage('Aegis LSP failed to start: ' + e.message);
+        return null;
+    }
+    proc.on('error', (e) => {
+        output.appendLine('LSP error: ' + e.message);
+        vscode.window.showErrorMessage('Aegis LSP error: ' + e.message + ' (is aegis-lsp on PATH?)');
+        proc = null;
+    });
+    proc.stderr.on('data', (d) => output.appendLine('LSP stderr: ' + d.toString()));
     proc.stdout.on('data', (data) => {
         buffer += data.toString();
         while (true) {
@@ -27,42 +63,54 @@ function startLsp() {
                 if (msg.id !== undefined && pending.has(msg.id)) {
                     pending.get(msg.id)(msg);
                     pending.delete(msg.id);
+                } else if (msg.method === 'textDocument/publishDiagnostics') {
+                    const uri = vscode.Uri.parse(msg.params.uri);
+                    const diags = (msg.params.diagnostics || []).map((d) => {
+                        const range = new vscode.Range(
+                            d.range.start.line, d.range.start.character,
+                            d.range.end.line, d.range.end.character
+                        );
+                        const sev = d.severity === 1 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+                        return new vscode.Diagnostic(range, d.message, sev);
+                    });
+                    diagCollection.set(uri, diags);
                 }
-            } catch (e) {}
+            } catch (e) { output.appendLine('Parse error: ' + e.message); }
         }
     });
-    proc.on('exit', () => { proc = null; });
-    // initialize
+    proc.on('exit', (code) => { output.appendLine('LSP exited: ' + code); proc = null; });
     sendRequest('initialize', { capabilities: {} }).then(() => {
         sendNotification('initialized', {});
-    });
+        output.appendLine('LSP initialized');
+    }).catch((e) => output.appendLine('Init failed: ' + e));
     return proc;
 }
 
 function sendRequest(method, params) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+        if (!proc) { reject(new Error('no proc')); return; }
         const id = nextId++;
         const msg = JSON.stringify({ jsonrpc: '2.0', id, method, params });
         pending.set(id, resolve);
         const header = `Content-Length: ${Buffer.byteLength(msg)}\r\n\r\n`;
         proc.stdin.write(header + msg);
+        setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('timeout')); } }, 5000);
     });
 }
 
 function sendNotification(method, params) {
+    if (!proc) return;
     const msg = JSON.stringify({ jsonrpc: '2.0', method, params });
     const header = `Content-Length: ${Buffer.byteLength(msg)}\r\n\r\n`;
     proc.stdin.write(header + msg);
 }
 
-function toLspPosition(pos) {
-    return { line: pos.line, character: pos.character };
-}
+function toLspPosition(pos) { return { line: pos.line, character: pos.character }; }
 
 function activate(context) {
+    diagCollection = vscode.languages.createDiagnosticCollection('aegis');
     startLsp();
 
-    // Hover provider
     const hoverProvider = vscode.languages.registerHoverProvider('aegis', {
         provideHover(document, position) {
             if (!proc) return null;
@@ -76,11 +124,10 @@ function activate(context) {
                     if (md) return new vscode.Hover(new vscode.MarkdownString(md));
                 }
                 return null;
-            });
+            }).catch(() => null);
         }
     });
 
-    // Completion provider
     const completionProvider = vscode.languages.registerCompletionItemProvider('aegis', {
         provideCompletionItems(document, position) {
             if (!proc) return [];
@@ -98,57 +145,10 @@ function activate(context) {
                     });
                 }
                 return [];
-            });
+            }).catch(() => []);
         }
     }, '.', ':');
 
-    // Diagnostics via publishDiagnostics
-    // The server pushes diagnostics; listen on stdout already handled above.
-    // We need to route publishDiagnostics to VS Code diagnostics collection.
-    const diagCollection = vscode.languages.createDiagnosticCollection('aegis');
-    // Re-hook stdout to handle notifications
-    const origHandler = proc.stdout.listeners('data')[0];
-    // We already parse in startLsp; add notification handling there instead.
-    // Patch: store collection globally and handle in parse loop.
-    global.__aegisDiag = diagCollection;
-    // Override stdout data handler to also handle notifications
-    proc.stdout.removeAllListeners('data');
-    let buf2 = '';
-    proc.stdout.on('data', (data) => {
-        buf2 += data.toString();
-        while (true) {
-            const headerEnd = buf2.indexOf('\r\n\r\n');
-            if (headerEnd === -1) break;
-            const header = buf2.slice(0, headerEnd);
-            const m = header.match(/Content-Length:\s*(\d+)/i);
-            if (!m) { buf2 = buf2.slice(headerEnd + 4); continue; }
-            const len = parseInt(m[1], 10);
-            const msgStart = headerEnd + 4;
-            if (buf2.length < msgStart + len) break;
-            const body = buf2.slice(msgStart, msgStart + len);
-            buf2 = buf2.slice(msgStart + len);
-            try {
-                const msg = JSON.parse(body);
-                if (msg.id !== undefined && pending.has(msg.id)) {
-                    pending.get(msg.id)(msg);
-                    pending.delete(msg.id);
-                } else if (msg.method === 'textDocument/publishDiagnostics') {
-                    const uri = vscode.Uri.parse(msg.params.uri);
-                    const diags = (msg.params.diagnostics || []).map((d) => {
-                        const range = new vscode.Range(
-                            d.range.start.line, d.range.start.character,
-                            d.range.end.line, d.range.end.character
-                        );
-                        const sev = d.severity === 1 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
-                        return new vscode.Diagnostic(range, d.message, sev);
-                    });
-                    global.__aegisDiag.set(uri, diags);
-                }
-            } catch (e) {}
-        }
-    });
-
-    // Document sync
     vscode.workspace.onDidOpenTextDocument((doc) => {
         if (doc.languageId !== 'aegis') return;
         startLsp();
@@ -170,7 +170,6 @@ function activate(context) {
         });
     });
 
-    // Open already-open documents
     vscode.workspace.textDocuments.forEach((doc) => {
         if (doc.languageId === 'aegis') {
             sendNotification('textDocument/didOpen', {
@@ -184,7 +183,8 @@ function activate(context) {
         if (!editor) return;
         const file = editor.document.fileName;
         const out = file.replace(/\.aegis$/, '.exe');
-        exec(`compiler "${file}" --emit-exe "${out}"`, (err, stdout, stderr) => {
+        const cp = compilerPath();
+        exec(`"${cp}" "${file}" --emit-exe "${out}"`, (err, stdout, stderr) => {
             if (err) vscode.window.showErrorMessage(stderr || err.message);
             else vscode.window.showInformationMessage('Build succeeded: ' + out);
         });
@@ -193,12 +193,14 @@ function activate(context) {
         const editor = vscode.window.activeTextEditor;
         if (!editor) return;
         const file = editor.document.fileName;
-        exec(`compiler "${file}" --json`, (err, stdout, stderr) => {
+        const cp = compilerPath();
+        exec(`"${cp}" "${file}" --json`, (err, stdout, stderr) => {
             try { const r = JSON.parse(stdout); vscode.window.showInformationMessage(r.ok ? 'OK' : 'Errors: ' + (r.diagnostics||[]).length); }
             catch (e) { vscode.window.showErrorMessage(stderr || stdout); }
         });
     });
-    context.subscriptions.push(hoverProvider, completionProvider, diagCollection, build, check);
+    const showOutput = vscode.commands.registerCommand('aegis.showOutput', () => output.show());
+    context.subscriptions.push(hoverProvider, completionProvider, diagCollection, build, check, showOutput);
 }
 
 function deactivate() {

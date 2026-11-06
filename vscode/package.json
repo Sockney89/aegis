@@ -9,6 +9,13 @@
   "activationEvents": ["onLanguage:aegis"],
   "main": "./extension.js",
   "contributes": {
+    "configuration": {
+      "title": "Aegis",
+      "properties": {
+        "aegis.lspPath": { "type": "string", "default": "aegis-lsp", "description": "Path to aegis-lsp executable" },
+        "aegis.compilerPath": { "type": "string", "default": "compiler", "description": "Path to compiler executable" }
+      }
+    },
     "languages": [
       {
         "id": "aegis",
