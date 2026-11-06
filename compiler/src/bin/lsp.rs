@@ -62,6 +62,34 @@ fn write_message(msg: &str) {
     let _ = stdout.flush();
 }
 
+fn percent_decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = bytes[i+1];
+            let lo = bytes[i+2];
+            let hex = |b: u8| -> Option<u8> {
+                match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                }
+            };
+            if let (Some(h), Some(l)) = (hex(hi), hex(lo)) {
+                out.push((h << 4 | l) as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
 fn resolve_stdlib_dir() -> Option<PathBuf> {
     if let Ok(d) = std::env::var("AEGIS_STDLIB") {
         let p = PathBuf::from(d);
@@ -152,7 +180,8 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
     // add sibling .aegis files not already open
     if let Some(first) = open_docs.keys().next() {
         let stripped = first.trim_start_matches("file:///");
-        let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
+        let decoded = percent_decode(stripped);
+        let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
         if let Some(dir) = path.parent() {
             for (uri, text) in load_workspace_files(dir) {
                 if !open_docs.contains_key(&uri) {
@@ -164,12 +193,10 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
 
     // Combine all into one program with line offsets? We keep original lines.
     // Parse each file, tag items with file index via a sidecar.
-    eprintln!("LSP: loading workspace, open_docs={}", open_docs.len());
     let mut combined_items: Vec<ast::Item> = load_stdlib_items();
     let mut item_file: Vec<Option<String>> = vec![None; combined_items.len()];
     let mut file_line_counts: Vec<(String, usize)> = Vec::new();
 
-    eprintln!("LSP: total files (incl siblings)={}", files.len());
     for (uri, text) in &files {
         let processed = preprocess(text);
         let mut lexer = Lexer::new(&processed);
@@ -416,7 +443,8 @@ fn main() {
                             let mut all_text = text.clone();
                             if let Some(first) = documents.keys().next() {
                                 let stripped = first.trim_start_matches("file:///");
-                                let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
+                                let decoded = percent_decode(stripped);
+                                let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
                                 if let Some(dir) = path.parent() {
                                     if let Ok(entries) = fs::read_dir(dir) {
                                         for e in entries.flatten() {
