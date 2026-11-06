@@ -6,6 +6,7 @@ use compiler::semantic::Analyzer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::fs;
 use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
@@ -130,8 +131,62 @@ fn hover_info(text: &str, word: &str) -> String {
     String::new()
 }
 
+
+fn resolve_stdlib_dir() -> Option<std::path::PathBuf> {
+    if let Ok(d) = std::env::var("AEGIS_STDLIB") {
+        let p = std::path::PathBuf::from(d);
+        if p.is_dir() { return Some(p); }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let cand = parent.join("..").join("stdlib");
+            if cand.is_dir() { return Some(cand); }
+            let cand = parent.join("stdlib");
+            if cand.is_dir() { return Some(cand); }
+        }
+    }
+    let cand = std::path::PathBuf::from("stdlib");
+    if cand.is_dir() { return Some(cand); }
+    None
+}
+
+fn load_stdlib_items() -> Vec<ast::Item> {
+    let mut items = Vec::new();
+    let dir = match resolve_stdlib_dir() { Some(d) => d, None => return items };
+    if let Ok(entries) = fs::read_dir(&dir) {
+        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis")).collect();
+        files.sort();
+        for p in files {
+            if let Ok(src) = fs::read_to_string(&p) {
+                let mut lexer = Lexer::new(&src);
+                if let Ok(tokens) = lexer.tokenize() {
+                    let mut parser = Parser::new(tokens);
+                    if let Ok(prog) = parser.parse_program() {
+                        items.extend(prog.items);
+                    }
+                }
+            }
+        }
+    }
+    items
+}
+
+fn preprocess(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("@module") || t.starts_with("import @") || t.starts_with("import@") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 fn analyze(text: &str) -> Vec<Value> {
-    let mut lexer = Lexer::new(text);
+    let text = preprocess(text);
+    let mut lexer = Lexer::new(&text);
     let tokens = match lexer.tokenize() {
         Ok(t) => t,
         Err(e) => {
@@ -157,7 +212,9 @@ fn analyze(text: &str) -> Vec<Value> {
             })];
         }
     };
-    let program = ast::Program { items: program.items };
+    let mut all_items = load_stdlib_items();
+    all_items.extend(program.items);
+    let program = ast::Program { items: all_items };
     let program = monomorphize::monomorphize(&program);
     let program = &program;
     let mut analyzer = Analyzer::new();
