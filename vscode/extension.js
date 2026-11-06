@@ -11,8 +11,17 @@ const output = vscode.window.createOutputChannel('Aegis');
 
 function lspPath() {
     const cfg = vscode.workspace.getConfiguration('aegis');
-    const p = cfg.get('lspPath');
-    if (p) return p;
+    let p = cfg.get('lspPath');
+    if (p) {
+        // if a directory was given, append the executable name
+        try {
+            const fs = require('fs');
+            if (fs.statSync(p).isDirectory()) {
+                p = p.replace(/\\$/, '') + '\\aegis-lsp.exe';
+            }
+        } catch (e) {}
+        return p;
+    }
     // fallback search
     const candidates = [
         'aegis-lsp',
