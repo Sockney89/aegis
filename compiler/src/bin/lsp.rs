@@ -60,8 +60,77 @@ fn write_message(msg: &str) {
     let _ = stdout.flush();
 }
 
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn word_at(text: &str, line: usize, ch: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() {
+        return String::new();
+    }
+    let l = lines[line];
+    let bytes = l.as_bytes();
+    let mut start = ch;
+    while start > 0 && is_ident_byte(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = ch;
+    while end < bytes.len() && is_ident_byte(bytes[end]) {
+        end += 1;
+    }
+    l[start..end].to_string()
+}
+
+fn collect_type_names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        for prefix in ["struct ", "enum ", "trait ", "actor "] {
+            if t.starts_with(prefix) {
+                let rest = t.split_whitespace().nth(1).unwrap_or("");
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn hover_info(text: &str, word: &str) -> String {
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("struct ") {
+            if t.split_whitespace().nth(1) == Some(word) {
+                return format!("**struct** `{}`", word);
+            }
+        }
+        if t.starts_with("enum ") {
+            if t.split_whitespace().nth(1) == Some(word) {
+                return format!("**enum** `{}`", word);
+            }
+        }
+        if t.starts_with("trait ") {
+            if t.split_whitespace().nth(1) == Some(word) {
+                return format!("**trait** `{}`", word);
+            }
+        }
+    }
+    match word {
+        "print" | "println" | "str" | "argc" | "arg" => {
+            return format!("builtin `{}`", word);
+        }
+        _ => {}
+    }
+    String::new()
+}
+
 fn analyze(text: &str) -> Vec<Value> {
-    // lex
     let mut lexer = Lexer::new(text);
     let tokens = match lexer.tokenize() {
         Ok(t) => t,
@@ -75,7 +144,6 @@ fn analyze(text: &str) -> Vec<Value> {
             })];
         }
     };
-    // parse
     let mut parser = Parser::new(tokens);
     let program = match parser.parse_program() {
         Ok(p) => p,
@@ -128,9 +196,8 @@ fn main() {
                     result: Some(json!({
                         "capabilities": {
                             "textDocumentSync": 1,
-                            "hoverProvider": false,
-                            "completionProvider": {"triggerCharacters": ["."]},
-                            "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}
+                            "hoverProvider": true,
+                            "completionProvider": {"triggerCharacters": [".", ":"]},
                         },
                         "serverInfo": {"name": "aegis-lsp", "version": "0.2.0"}
                     })),
@@ -144,7 +211,6 @@ fn main() {
                     let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
                     let text = p["textDocument"]["text"].as_str().unwrap_or("").to_string();
                     documents.insert(uri.clone(), text.clone());
-                    // publish diagnostics
                     let diags = analyze(&text);
                     let notif = json!({
                         "jsonrpc": "2.0",
@@ -178,6 +244,57 @@ fn main() {
                     documents.remove(&uri);
                 }
             }
+            "textDocument/hover" => {
+                let mut result = Value::Null;
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
+                    if let Some(text) = documents.get(&uri) {
+                        let word = word_at(text, line, ch);
+                        if !word.is_empty() {
+                            let info = hover_info(text, &word);
+                            if !info.is_empty() {
+                                result = json!({
+                                    "contents": {"kind": "markdown", "value": info}
+                                });
+                            }
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/completion" => {
+                let mut items = Vec::new();
+                for kw in ["struct", "impl", "fn", "let", "mut", "const", "trait", "enum", "actor", "if", "else", "loop", "break", "continue", "match", "return", "requires", "ensures", "emit", "on", "state", "transition", "true", "false", "ok", "err", "some", "none", "import", "pub", "extern", "export", "spawn", "send"] {
+                    items.push(json!({"label": kw, "kind": 14}));
+                }
+                for b in ["print", "println", "str", "argc", "arg", "read_file", "write_file", "file_exists", "read_line", "list_dir", "now_ms", "rand_seed", "rand_int", "rand_float", "hash", "ord", "chr", "sleep", "str_to_int", "secure_rand"] {
+                    items.push(json!({"label": b, "kind": 3}));
+                }
+                if let Some(p) = req.params {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    if let Some(text) = documents.get(&uri) {
+                        for name in collect_type_names(text) {
+                            items.push(json!({"label": name, "kind": 7}));
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(json!(items)),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
             "shutdown" => {
                 let resp = RpcResponse {
                     jsonrpc: "2.0",
@@ -202,3 +319,4 @@ fn main() {
         }
     }
 }
+PY
