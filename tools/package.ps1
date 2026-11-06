@@ -55,7 +55,7 @@ function Copy-Required($src, $dst) {
     Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
 }
 
-$bins = @("aegis", "compiler", "aegis-daemon", "aegis-ws", "aegis-mcp")
+$bins = @("aegis", "compiler", "aegis-daemon", "aegis-ws", "aegis-mcp", "aegis-lsp")
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 

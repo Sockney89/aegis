@@ -1,0 +1,35 @@
+{
+  "name": "aegis",
+  "displayName": "Aegis",
+  "description": "Aegis language support (TextMate grammar, snippets, build commands). LSP via aegis-lsp on PATH.",
+  "version": "0.2.0",
+  "publisher": "sockney89",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:aegis"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "aegis",
+        "aliases": ["Aegis", "aegis"],
+        "extensions": [".aegis"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "aegis",
+        "scopeName": "source.aegis",
+        "path": "./syntaxes/aegis.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      { "language": "aegis", "path": "./snippets/aegis.json" }
+    ],
+    "commands": [
+      { "command": "aegis.build", "title": "Aegis: Build (emit exe)" },
+      { "command": "aegis.check", "title": "Aegis: Check" }
+    ]
+  }
+}

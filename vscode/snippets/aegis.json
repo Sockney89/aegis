@@ -1,0 +1,32 @@
+{
+  "struct": {
+    "prefix": "struct",
+    "body": ["struct ${1:Name} {", "    ${2:field}: ${3:Int}", "}"],
+    "description": "struct definition"
+  },
+  "impl": {
+    "prefix": "impl",
+    "body": ["impl ${1:Name} {", "    fn ${2:method}(mut self) -> ${3:Empty} {", "        $0", "    }", "}"],
+    "description": "impl block"
+  },
+  "fn": {
+    "prefix": "fn",
+    "body": ["fn ${1:name}(${2:self}) -> ${3:Empty} {", "    $0", "}"],
+    "description": "function"
+  },
+  "loop": {
+    "prefix": "loop",
+    "body": ["loop ${1:item} in ${2:items} {", "    $0", "}"],
+    "description": "loop over collection"
+  },
+  "match": {
+    "prefix": "match",
+    "body": ["match ${1:expr} {", "    ${2:pattern} => { $0 }", "}"],
+    "description": "match expression"
+  },
+  "if": {
+    "prefix": "if",
+    "body": ["if ${1:cond} {", "    $0", "}"],
+    "description": "if statement"
+  }
+}
