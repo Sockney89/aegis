@@ -32,6 +32,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+# Documentation freshness gate: never ship stale docs.
+& (Join-Path $root "tools\check-docs-sync.ps1")
+if ($LASTEXITCODE -ne 0) { throw "docs sync gate failed" }
 $dist = Join-Path $root "dist"
 $stage = if ($StageDir -ne "") { $StageDir } else { Join-Path $dist "Aegis-$Version" }
 $release = if ($TargetDir -ne "") { $TargetDir } else { Join-Path $root "compiler\target\release" }

@@ -93,7 +93,11 @@ Follow this order when adding a language feature:
 8. **Formatter sample** in `compiler/tests/formatter.rs` (`clean=true` if the
    fixture compiles standalone).
 9. Update `LANG_ROADMAP.md` and the docs (`public-docs/src/` for user-facing
-   pages; `docs/src/internals/` only for internals).
+   pages; `docs/src/internals/` only for internals). For stdlib changes: add the
+   module to `tools/stdlib-doc-map.txt`, list its page in
+   `public-docs/src/SUMMARY.md`, add it to `$pages` in
+   `tools/gen-llms-txt.ps1`, run `tools/gen-llms-txt.ps1`, and verify with
+   `tools/check-docs-sync.ps1` (also gated by `cargo test --test docs_sync`).
 
 After anything: `cargo test` (must stay green with zero warnings) and
 `& .\e2e.ps1` (must end with the `E2E PASSED` line), or `bash tests/e2e.sh`

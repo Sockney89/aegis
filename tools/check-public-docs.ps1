@@ -92,6 +92,35 @@ if ($Mirror) {
     }
 }
 
+# Stdlib coverage: every stdlib/*.aegis must be mapped to a published page.
+$mapFile = Join-Path $root "tools\stdlib-doc-map.txt"
+if (Test-Path -LiteralPath $mapFile) {
+    $map = @{}
+    foreach ($line in [IO.File]::ReadAllLines($mapFile)) {
+        $t = $line.Trim()
+        if ($t -eq "" -or $t.StartsWith("#")) { continue }
+        $parts = $t.Split('=')
+        if ($parts.Count -eq 2) { $map[$parts[0].Trim()] = $parts[1].Trim() }
+    }
+    $stdlibDir = Join-Path $root "stdlib"
+    foreach ($f in (Get-ChildItem -LiteralPath $stdlibDir -File -Filter *.aegis)) {
+        if (-not $map.ContainsKey($f.Name)) {
+            $problems.Add("stdlib module has no doc-map entry: $($f.Name) (add to tools/stdlib-doc-map.txt)")
+            continue
+        }
+        $page = $map[$f.Name]
+        if ($page -eq "INTERNAL") { continue }
+        $pageRel = "stdlib\$page"
+        if (-not $allow.Contains($pageRel)) {
+            $problems.Add("stdlib doc page not listed in SUMMARY.md: $pageRel (for $($f.Name))")
+        }
+        $pageFull = Join-Path $Docs $pageRel
+        if (-not (Test-Path -LiteralPath $pageFull)) {
+            $problems.Add("stdlib doc page missing on disk: $pageRel (for $($f.Name))")
+        }
+    }
+}
+
 if ($problems.Count -gt 0) {
     Write-Output "PUBLIC DOCS FAILED ($($problems.Count) problem(s))"
     $problems | ForEach-Object { Write-Output "  FAIL $_" }
@@ -99,3 +128,5 @@ if ($problems.Count -gt 0) {
 }
 
 Write-Output "PUBLIC DOCS OK ($scanned page(s), $($ruleSet.Count) rule(s)$(if ($Mirror) { ', mirror scanned' }))"
+
+exit 0

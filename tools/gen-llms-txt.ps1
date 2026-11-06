@@ -7,6 +7,8 @@
 #   powershell -File tools/gen-llms-txt.ps1
 # The outputs must be regenerated whenever public-docs/src/ or stdlib/ changes.
 
+param([switch]$Check)
+
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -41,6 +43,14 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/auth.md"; Summary="Basic auth and cookie helpers" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/http.md"; Summary="Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/strbuf.md"; Summary="StrBuf string builder" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/path.md"; Summary="Path & filesystem helpers" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/cli.md"; Summary="CLI argument parsing" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/platform.md"; Summary="Platform detection & well-known dirs" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/tracing.md"; Summary="Tracing spans" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/dotenv.md"; Summary="Dotenv loader" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/sandbox.md"; Summary="Sandbox / safe subprocess" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/metrics.md"; Summary="Metrics registry" }
     [pscustomobject]@{ Section = "Using Aegis"; Path = "quickstart.md"; Summary="Install Aegis (Windows or Linux), hello world, building executables" }
     [pscustomobject]@{ Section = "Using Aegis"; Path = "tooling.md"; Summary="The aegis CLI: aegis init registers the MCP server with opencode/Claude/Cursor/VS Code/Windsurf/Codex" }
     [pscustomobject]@{ Section = "Using Aegis"; Path = "examples.md"; Summary="Real projects: the wordfreq CLI and the dungeon-adventure flagship" }
@@ -77,7 +87,7 @@ foreach ($page in $pages) {
     }
     [void]$index.AppendLine("- [$($page.Path)]($($page.Path)): $($page.Summary)")
 }
-[IO.File]::WriteAllText((Join-Path $root "llms.txt"), $index.ToString().Replace("`r`n", "`n"), $utf8)
+$llmsTxtContent = $index.ToString().Replace("`r`n", "`n")
 
 $full = New-Object System.Text.StringBuilder
 foreach ($page in $pages) {
@@ -88,6 +98,25 @@ foreach ($page in $pages) {
     [void]$full.AppendLine("")
     [void]$full.AppendLine([IO.File]::ReadAllText($path))
 }
-[IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $full.ToString().Replace("`r`n", "`n"), $utf8)
+$llmsFullContent = $full.ToString().Replace("`r`n", "`n")
 
-Write-Output "wrote llms.txt + llms-full.txt ($($pages.Count) pages)"
+if ($Check) {
+    $problems = @()
+    foreach ($pair in @(@{ Name = "llms.txt"; Content = $llmsTxtContent }, @{ Name = "llms-full.txt"; Content = $llmsFullContent })) {
+        $p = Join-Path $root $pair.Name
+        if (-not (Test-Path -LiteralPath $p)) { $problems += "$($pair.Name) missing"; continue }
+        $existing = [IO.File]::ReadAllText($p)
+        if ($existing -ne $pair.Content) { $problems += "$($pair.Name) is stale (regenerate with tools/gen-llms-txt.ps1)" }
+    }
+    if ($problems.Count -gt 0) {
+        Write-Output "LLMS CORPUS FAILED ($($problems.Count) problem(s))"
+        $problems | ForEach-Object { Write-Output "  FAIL $_" }
+        exit 1
+    }
+    Write-Output "LLMS CORPUS OK ($($pages.Count) pages)"
+    exit 0
+} else {
+    [IO.File]::WriteAllText((Join-Path $root "llms.txt"), $llmsTxtContent, $utf8)
+    [IO.File]::WriteAllText((Join-Path $root "llms-full.txt"), $llmsFullContent, $utf8)
+    Write-Output "wrote llms.txt + llms-full.txt ($($pages.Count) pages)"
+}

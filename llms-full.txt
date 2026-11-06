@@ -2786,6 +2786,168 @@ state must use `SharedList`/`SharedMap` or actor state.
 - Http.ws_send_binary(conn, data) - binary WebSocket frames.
 
 
+# stdlib/strbuf
+
+# StrBuf (string builder)
+
+`StrBuf` (stdlib/strbuf.aegis) accumulates string chunks in a `List[String]`
+and materialises the final `String` once, avoiding O(n^2) repeated
+concatenation.
+
+```aegis
+struct StrBuf { mut parts: List[String] }
+
+impl StrBuf {
+    fn append(mut self, s: String) -> Empty
+    fn append_int(mut self, n: Int) -> Empty
+    fn append_float(mut self, f: Float) -> Empty
+    fn append_char(mut self, c: String) -> Empty
+    fn clear(mut self) -> Empty
+    fn len(self) -> Int
+    fn reserve(mut self, n: Int) -> Empty
+    fn to_string(self) -> String
+    fn write_file(self, path: String) -> Result[Int, String]
+}
+```
+
+Construct with `StrBuf { parts: [] }`.
+PY
+
+# stdlib/path
+
+# Path & filesystem helpers
+
+`Path` (stdlib/path.aegis) provides path manipulation and recursive
+filesystem operations built on `Os`.
+
+```aegis
+struct Path {}
+
+impl Path {
+    fn separator(self) -> Str
+    fn join(self, a: Str, b: Str) -> Str
+    fn basename(self, p: Str) -> Str
+    fn dirname(self, p: Str) -> Str
+    fn ext(self, p: Str) -> Str
+    fn normalize(self, p: Str) -> Str
+    fn mkdir_all(self, p: Str) -> Result[Empty, Str]
+    fn remove_all(self, p: Str) -> Result[Empty, Str]
+    fn glob(self, dir: Str, pattern: Str) -> Result[List[Str], Str]
+    fn temp_dir(self) -> Str
+    fn temp_file(self, prefix: Str) -> Str
+}
+```
+PY
+
+# stdlib/cli
+
+# CLI argument parsing
+
+`Cli` (stdlib/cli.aegis) parses `argc()`/`arg()` into flags, options and
+positionals.
+
+```aegis
+struct Cli {}
+
+impl Cli {
+    fn raw(self) -> List[Str]
+    fn has_flag(self, name: Str) -> Bool
+    fn get_option(self, name: Str) -> Str
+    fn positionals(self) -> List[Str]
+    fn usage(self, program: Str, desc: Str) -> Str
+}
+```
+PY
+
+# stdlib/platform
+
+# Platform detection
+
+`Platform` (stdlib/platform.aegis) reports the host OS and well-known dirs.
+
+```aegis
+struct Platform {}
+
+impl Platform {
+    fn is_windows(self) -> Bool
+    fn is_linux(self) -> Bool
+    fn os_name(self) -> Str
+    fn home_dir(self) -> Str
+    fn config_dir(self) -> Str
+    fn cache_dir(self) -> Str
+    fn temp_dir(self) -> Str
+}
+```
+PY
+
+# stdlib/tracing
+
+# Tracing
+
+`Tracer`/`Span` (stdlib/tracing.aegis) provide minimal span timing.
+
+```aegis
+struct Span { name: Str, start_ms: Int }
+struct Tracer {}
+
+impl Tracer {
+    fn start(self, name: Str) -> Span
+    fn end(self, span: Span) -> Int
+}
+```
+PY
+
+# stdlib/dotenv
+
+# Dotenv
+
+`Dotenv` (stdlib/dotenv.aegis) loads a `.env` file into the process environment.
+
+```aegis
+struct Dotenv {}
+
+impl Dotenv {
+    fn load(self, path: Str) -> Result[Empty, Str]
+}
+```
+PY
+
+# stdlib/sandbox
+
+# Sandbox
+
+`Sandbox` (stdlib/sandbox.aegis) provides safe subprocess execution wrappers.
+
+```aegis
+struct Sandbox {}
+
+impl Sandbox {
+    fn run(self, program: Str, args: List[Str]) -> Result[Output, Str]
+    fn shell_safe(self, command: Str) -> Result[Output, Str]
+}
+```
+PY
+
+# stdlib/metrics
+
+# Metrics
+
+`Metrics` (stdlib/metrics.aegis) is a tiny in-process metrics registry
+(counters and gauges).
+
+```aegis
+struct Metrics {}
+
+impl Metrics {
+    fn counter(self, name: Str, value: Int) -> Map[Str, Int]
+    fn inc(self, mut m: Map[Str, Int], name: Str, delta: Int) -> Map[Str, Int]
+    fn get(self, m: Map[Str, Int], name: Str) -> Int
+    fn gauge(self, name: Str, value: Int) -> Map[Str, Int]
+    fn set(self, mut m: Map[Str, Int], name: Str, value: Int) -> Map[Str, Int]
+}
+```
+PY
+
 # quickstart
 
 # Quickstart
