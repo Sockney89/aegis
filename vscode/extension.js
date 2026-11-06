@@ -40,7 +40,9 @@ function compilerPath() {
 function startLsp() {
     if (proc) return proc;
     const cmd = lspPath();
-    output.appendLine('Starting LSP: ' + cmd);
+    output.appendLine('Resolved LSP path: ' + cmd);
+    output.appendLine('PATH: ' + (process.env.PATH || '').substring(0,200));
+    output.show(true);
     try {
         proc = spawn(cmd, [], { stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
