@@ -1,0 +1,10 @@
+struct S { }
+impl S {
+    fn main(self) -> Int {
+        let json = `{"name": "alice", "age": 30}`
+        println(json)
+        let with_brace = `value is {x} and {y}`
+        println(with_brace)
+        return 0
+    }
+}

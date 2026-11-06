@@ -1,0 +1,26 @@
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let m = Module {}
+        let h = m.load("D:/opencode/aegis/scratchpad/swapmod.dll")
+        if h == null {
+            println("load failed")
+            return 1
+        }
+        let v = m.version(h)
+        println("module version: " + str(v))
+        let r = m.call_init(h, 0)
+        println("init rc: " + str(r))
+        let new_state = m.call_migrate(h, 21)
+        println("migrated: " + str(new_state))
+        let rc = m.unload(h)
+        println("unload rc: " + str(rc))
+        if v == 2 && new_state == 42 {
+            println("H4 OK")
+            return 0
+        }
+        println("H4 FAIL")
+        return 2
+    }
+}
