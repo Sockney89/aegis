@@ -48,6 +48,8 @@ pub enum TokenKind {
     /// Format specifier inside an interpolation hole: the raw text after
     /// `{expr:` up to the closing `}` (e.g. `.3f`, `>8`, `05d`).
     FormatSpec(String),
+    /// A `///` doc comment line (text after the marker, trimmed).
+    DocComment(String),
     Bool(bool),
 
     // Symbols

@@ -313,16 +313,35 @@ fn collect_type_names(text: &str) -> Vec<String> {
 }
 
 fn hover_info(text: &str, word: &str) -> String {
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
-        if t.starts_with("struct ") && t.split_whitespace().nth(1) == Some(word) {
-            return format!("**struct** `{}`", word);
-        }
-        if t.starts_with("enum ") && t.split_whitespace().nth(1) == Some(word) {
-            return format!("**enum** `{}`", word);
-        }
-        if t.starts_with("trait ") && t.split_whitespace().nth(1) == Some(word) {
-            return format!("**trait** `{}`", word);
+        let is_def = t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("trait ")
+            || t.starts_with("fn ") || (t.starts_with("impl ") && t.contains(word));
+        if is_def && t.split_whitespace().nth(1) == Some(word) {
+            // collect doc comments above
+            let mut doc_lines: Vec<String> = Vec::new();
+            let mut j = i;
+            while j > 0 {
+                j -= 1;
+                let prev = lines[j].trim();
+                if prev.starts_with("///") {
+                    doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
+                } else {
+                    break;
+                }
+            }
+            let kind = if t.starts_with("struct ") { "struct" }
+                else if t.starts_with("enum ") { "enum" }
+                else if t.starts_with("trait ") { "trait" }
+                else if t.starts_with("fn ") { "fn" }
+                else { "impl" };
+            let mut out = format!("**{}** `{}`", kind, word);
+            if !doc_lines.is_empty() {
+                out = format!("{}\n\n{}", out, doc_lines.join("\n"));
+            }
+            out = format!("{}\n\n```\n{}\n```", out, t);
+            return out;
         }
     }
     match word {
@@ -332,6 +351,58 @@ fn hover_info(text: &str, word: &str) -> String {
         _ => {}
     }
     String::new()
+}
+
+
+fn find_signature(all_text: &str, name: &str) -> Option<String> {
+    for line in all_text.lines() {
+        let t = line.trim();
+        // match "fn name(...)" or "fn name(...)" in impl
+        if t.contains("fn ") {
+            let parts: Vec<&str> = t.split("fn ").collect();
+            if parts.len() >= 2 {
+                let rest = parts[1];
+                let fname: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if fname == name {
+                    // extract from "fn" to the closing paren
+                    if let Some(paren_start) = t.find('(') {
+                        // find matching close paren
+                        let mut depth = 0;
+                        let mut end = paren_start;
+                        for (i, c) in t[paren_start..].char_indices() {
+                            if c == '(' { depth += 1; }
+                            else if c == ')' { depth -= 1; if depth == 0 { end = paren_start + i + 1; break; } }
+                        }
+                        let sig = &t[..end];
+                        // strip leading modifiers
+                        return Some(sig.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn current_call_name(text: &str, line: usize, ch: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() { return String::new(); }
+    let prefix = &lines[line][..ch.min(lines[line].len())];
+    // find last '('
+    let mut depth = 0;
+    let mut pos = None;
+    for (i, c) in prefix.char_indices().rev() {
+        if c == ')' { depth += 1; }
+        else if c == '(' {
+            if depth == 0 { pos = Some(i); break; }
+            depth -= 1;
+        }
+    }
+    let pos = match pos { Some(p) => p, None => return String::new() };
+    // extract identifier before '('
+    let before = &prefix[..pos];
+    let name: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>().chars().rev().collect();
+    name
 }
 
 fn main() {
@@ -355,6 +426,7 @@ fn main() {
                             "textDocumentSync": 1,
                             "hoverProvider": true,
                             "completionProvider": {"triggerCharacters": [".", ":"]},
+                            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                         },
                         "serverInfo": {"name": "aegis-lsp", "version": "0.2.0"}
                     })),
@@ -496,6 +568,53 @@ fn main() {
                     jsonrpc: "2.0",
                     id: req.id.clone().unwrap_or(Value::Null),
                     result: Some(json!(items)),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/signatureHelp" => {
+                let mut result = Value::Null;
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
+                    if let Some(text) = documents.get(&uri) {
+                        let name = current_call_name(text, line, ch);
+                        if !name.is_empty() {
+                            // search all workspace files
+                            let mut all_text = text.clone();
+                            if let Some(first) = documents.keys().next() {
+                                let stripped = first.trim_start_matches("file:///");
+                                let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
+                                if let Some(dir) = path.parent() {
+                                    if let Ok(entries) = fs::read_dir(dir) {
+                                        for e in entries.flatten() {
+                                            let p = e.path();
+                                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                                if let Ok(src) = fs::read_to_string(&p) {
+                                                    all_text.push('\n');
+                                                    all_text.push_str(&src);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(sig) = find_signature(&all_text, &name) {
+                                result = json!({
+                                    "signatures": [{"label": sig}],
+                                    "activeSignature": 0,
+                                    "activeParameter": 0
+                                });
+                            }
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
                     error: None,
                 };
                 write_message(&serde_json::to_string(&resp).unwrap());

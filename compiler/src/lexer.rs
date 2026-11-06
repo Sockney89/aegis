@@ -38,6 +38,10 @@ impl<'a> Lexer<'a> {
         self.chars.get(self.pos + 1).copied()
     }
 
+    fn peek_next_next(&self) -> Option<char> {
+        self.chars.get(self.pos + 2).copied()
+    }
+
     fn advance(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += 1;
@@ -142,12 +146,25 @@ impl<'a> Lexer<'a> {
                 }
             }
             '/' => {
-                self.advance();
-                if self.peek() == Some('=') {
+                if self.peek_next() == Some('/') && self.peek_next_next() == Some('/') {
                     self.advance();
-                    Ok(TokenKind::SlashAssign)
+                    self.advance();
+                    self.advance();
+                    let mut text = String::new();
+                    while let Some(c) = self.peek() {
+                        if c == '\n' { break; }
+                        text.push(c);
+                        self.advance();
+                    }
+                    Ok(TokenKind::DocComment(text.trim().to_string()))
                 } else {
-                    Ok(TokenKind::Slash)
+                    self.advance();
+                    if self.peek() == Some('=') {
+                        self.advance();
+                        Ok(TokenKind::SlashAssign)
+                    } else {
+                        Ok(TokenKind::Slash)
+                    }
                 }
             }
             '%' => {
@@ -266,6 +283,10 @@ impl<'a> Lexer<'a> {
         loop {
             while matches!(self.peek(), Some(c) if c == ' ' || c == '\t' || c == '\r') {
                 self.advance();
+            }
+            // doc comment: /// (emit as token, do not skip)
+            if self.peek() == Some('/') && self.peek_next() == Some('/') && self.peek_next_next() == Some('/') {
+                break;
             }
             // line comment: //
             if self.peek() == Some('/') && self.peek_next() == Some('/') {
