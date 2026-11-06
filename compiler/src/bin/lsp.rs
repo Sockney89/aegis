@@ -2,12 +2,13 @@ use compiler::ast;
 use compiler::lexer::Lexer;
 use compiler::monomorphize;
 use compiler::parser::Parser;
-use compiler::semantic::Analyzer;
+use compiler::semantic::{Analyzer, Diag};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 struct RpcRequest {
@@ -61,6 +62,185 @@ fn write_message(msg: &str) {
     let _ = stdout.flush();
 }
 
+fn resolve_stdlib_dir() -> Option<PathBuf> {
+    if let Ok(d) = std::env::var("AEGIS_STDLIB") {
+        let p = PathBuf::from(d);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for cand in [parent.join("..").join("stdlib"), parent.join("stdlib")] {
+                if cand.is_dir() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    let cand = PathBuf::from("stdlib");
+    if cand.is_dir() {
+        return Some(cand);
+    }
+    None
+}
+
+fn load_stdlib_items() -> Vec<ast::Item> {
+    let mut items = Vec::new();
+    let dir = match resolve_stdlib_dir() {
+        Some(d) => d,
+        None => return items,
+    };
+    if let Ok(entries) = fs::read_dir(&dir) {
+        let mut files: Vec<_> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis"))
+            .collect();
+        files.sort();
+        for p in files {
+            if let Ok(src) = fs::read_to_string(&p) {
+                let mut lexer = Lexer::new(&src);
+                if let Ok(tokens) = lexer.tokenize() {
+                    let mut parser = Parser::new(tokens);
+                    if let Ok(prog) = parser.parse_program() {
+                        items.extend(prog.items);
+                    }
+                }
+            }
+        }
+    }
+    items
+}
+
+fn preprocess(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("@module") || t.starts_with("import @") || t.starts_with("import@") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn load_workspace_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                if let Ok(src) = fs::read_to_string(&p) {
+                    let uri = format!("file:///{}", p.to_string_lossy().replace('\\', "/"));
+                    out.push((uri, src));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap<String, Vec<Diag>>) {
+    // Build combined text per file
+    let mut files: Vec<(String, String)> = Vec::new();
+    // open docs first
+    for (uri, text) in open_docs {
+        files.push((uri.clone(), text.clone()));
+    }
+    // add sibling .aegis files not already open
+    if let Some(first) = open_docs.keys().next() {
+        let stripped = first.trim_start_matches("file:///");
+        let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
+        if let Some(dir) = path.parent() {
+            for (uri, text) in load_workspace_files(dir) {
+                if !open_docs.contains_key(&uri) {
+                    files.push((uri, text));
+                }
+            }
+        }
+    }
+
+    // Combine all into one program with line offsets? We keep original lines.
+    // Parse each file, tag items with file index via a sidecar.
+    let mut combined_items: Vec<ast::Item> = load_stdlib_items();
+    let mut item_file: Vec<Option<String>> = vec![None; combined_items.len()];
+    let mut file_line_counts: Vec<(String, usize)> = Vec::new();
+
+    for (uri, text) in &files {
+        let processed = preprocess(text);
+        let mut lexer = Lexer::new(&processed);
+        if let Ok(tokens) = lexer.tokenize() {
+            let mut parser = Parser::new(tokens);
+            if let Ok(prog) = parser.parse_program() {
+                let lc = text.lines().count();
+                file_line_counts.push((uri.clone(), lc));
+                for item in prog.items {
+                    combined_items.push(item);
+                    item_file.push(Some(uri.clone()));
+                }
+            }
+        }
+    }
+
+    let program = ast::Program { items: combined_items };
+    let program = monomorphize::monomorphize(&program);
+    let program = &program;
+
+    let mut analyzer = Analyzer::new();
+    analyzer.check_program(program);
+
+    // Distribute diagnostics to files by line range.
+    let mut per_file: HashMap<String, Vec<Diag>> = HashMap::new();
+    for uri in open_docs.keys() {
+        per_file.insert(uri.clone(), Vec::new());
+    }
+
+    for d in &analyzer.diagnostics {
+        // find which file's line range contains d.line
+        // heuristic: assign to the file where d.line <= line_count and line_count closest
+        let mut best: Option<String> = None;
+        for (uri, lc) in &file_line_counts {
+            if d.line >= 1 && d.line <= *lc {
+                // prefer the file with smallest line_count that still >= d.line
+                match &best {
+                    None => best = Some(uri.clone()),
+                    Some(_) => {}
+                }
+            }
+        }
+        // if no file matched, skip (stdlib diagnostic)
+        if let Some(uri) = best {
+            if per_file.contains_key(&uri) {
+                per_file.get_mut(&uri).unwrap().push(d.clone());
+            }
+        }
+    }
+
+    (analyzer.diagnostics.clone(), per_file)
+}
+
+fn analyze(text: &str) -> Vec<Value> {
+    // single-file fallback (used when no workspace context)
+    let mut docs = HashMap::new();
+    docs.insert("file:///tmp.aegis".to_string(), text.to_string());
+    let (_, per_file) = analyze_workspace(&docs);
+    let diags = per_file.get("file:///tmp.aegis").cloned().unwrap_or_default();
+    diags
+        .iter()
+        .map(|d| {
+            json!({
+                "range": {"start":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)},
+                          "end":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}},
+                "severity": 1,
+                "source": "aegis",
+                "message": format!("[{}] {}", d.category, d.message),
+            })
+        })
+        .collect()
+}
+
 fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -106,20 +286,14 @@ fn collect_type_names(text: &str) -> Vec<String> {
 fn hover_info(text: &str, word: &str) -> String {
     for line in text.lines() {
         let t = line.trim();
-        if t.starts_with("struct ") {
-            if t.split_whitespace().nth(1) == Some(word) {
-                return format!("**struct** `{}`", word);
-            }
+        if t.starts_with("struct ") && t.split_whitespace().nth(1) == Some(word) {
+            return format!("**struct** `{}`", word);
         }
-        if t.starts_with("enum ") {
-            if t.split_whitespace().nth(1) == Some(word) {
-                return format!("**enum** `{}`", word);
-            }
+        if t.starts_with("enum ") && t.split_whitespace().nth(1) == Some(word) {
+            return format!("**enum** `{}`", word);
         }
-        if t.starts_with("trait ") {
-            if t.split_whitespace().nth(1) == Some(word) {
-                return format!("**trait** `{}`", word);
-            }
+        if t.starts_with("trait ") && t.split_whitespace().nth(1) == Some(word) {
+            return format!("**trait** `{}`", word);
         }
     }
     match word {
@@ -129,109 +303,6 @@ fn hover_info(text: &str, word: &str) -> String {
         _ => {}
     }
     String::new()
-}
-
-
-fn resolve_stdlib_dir() -> Option<std::path::PathBuf> {
-    if let Ok(d) = std::env::var("AEGIS_STDLIB") {
-        let p = std::path::PathBuf::from(d);
-        if p.is_dir() { return Some(p); }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            let cand = parent.join("..").join("stdlib");
-            if cand.is_dir() { return Some(cand); }
-            let cand = parent.join("stdlib");
-            if cand.is_dir() { return Some(cand); }
-        }
-    }
-    let cand = std::path::PathBuf::from("stdlib");
-    if cand.is_dir() { return Some(cand); }
-    None
-}
-
-fn load_stdlib_items() -> Vec<ast::Item> {
-    let mut items = Vec::new();
-    let dir = match resolve_stdlib_dir() { Some(d) => d, None => return items };
-    if let Ok(entries) = fs::read_dir(&dir) {
-        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis")).collect();
-        files.sort();
-        for p in files {
-            if let Ok(src) = fs::read_to_string(&p) {
-                let mut lexer = Lexer::new(&src);
-                if let Ok(tokens) = lexer.tokenize() {
-                    let mut parser = Parser::new(tokens);
-                    if let Ok(prog) = parser.parse_program() {
-                        items.extend(prog.items);
-                    }
-                }
-            }
-        }
-    }
-    items
-}
-
-fn preprocess(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if t.starts_with("@module") || t.starts_with("import @") || t.starts_with("import@") {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
-fn analyze(text: &str) -> Vec<Value> {
-    let text = preprocess(text);
-    let mut lexer = Lexer::new(&text);
-    let tokens = match lexer.tokenize() {
-        Ok(t) => t,
-        Err(e) => {
-            return vec![json!({
-                "range": {"start":{"line": e.line.saturating_sub(1), "character": e.col.saturating_sub(1)},
-                          "end":{"line": e.line.saturating_sub(1), "character": e.col.saturating_sub(1)}},
-                "severity": 1,
-                "source": "aegis",
-                "message": e.message,
-            })];
-        }
-    };
-    let mut parser = Parser::new(tokens);
-    let program = match parser.parse_program() {
-        Ok(p) => p,
-        Err(e) => {
-            return vec![json!({
-                "range": {"start":{"line": e.line.saturating_sub(1), "character": e.col.saturating_sub(1)},
-                          "end":{"line": e.line.saturating_sub(1), "character": e.col.saturating_sub(1)}},
-                "severity": 1,
-                "source": "aegis",
-                "message": e.message,
-            })];
-        }
-    };
-    let mut all_items = load_stdlib_items();
-    all_items.extend(program.items);
-    let program = ast::Program { items: all_items };
-    let program = monomorphize::monomorphize(&program);
-    let program = &program;
-    let mut analyzer = Analyzer::new();
-    analyzer.check_program(program);
-    analyzer
-        .diagnostics
-        .iter()
-        .map(|d| {
-            json!({
-                "range": {"start":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)},
-                          "end":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}},
-                "severity": 1,
-                "source": "aegis",
-                "message": format!("[{}] {}", d.category, d.message),
-            })
-        })
-        .collect()
 }
 
 fn main() {
@@ -268,13 +339,28 @@ fn main() {
                     let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
                     let text = p["textDocument"]["text"].as_str().unwrap_or("").to_string();
                     documents.insert(uri.clone(), text.clone());
-                    let diags = analyze(&text);
-                    let notif = json!({
-                        "jsonrpc": "2.0",
-                        "method": "textDocument/publishDiagnostics",
-                        "params": {"uri": uri, "diagnostics": diags}
-                    });
-                    write_message(&notif.to_string());
+                    // re-analyze whole workspace and publish per-file diagnostics
+                    let (_, per_file) = analyze_workspace(&documents);
+                    for (u, diags) in &per_file {
+                        let json_diags: Vec<Value> = diags
+                            .iter()
+                            .map(|d| {
+                                json!({
+                                    "range": {"start":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)},
+                                              "end":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}},
+                                    "severity": 1,
+                                    "source": "aegis",
+                                    "message": format!("[{}] {}", d.category, d.message),
+                                })
+                            })
+                            .collect();
+                        let notif = json!({
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/publishDiagnostics",
+                            "params": {"uri": u, "diagnostics": json_diags}
+                        });
+                        write_message(&notif.to_string());
+                    }
                 }
             }
             "textDocument/didChange" => {
@@ -284,13 +370,27 @@ fn main() {
                         if let Some(c) = changes.last() {
                             let text = c["text"].as_str().unwrap_or("").to_string();
                             documents.insert(uri.clone(), text.clone());
-                            let diags = analyze(&text);
-                            let notif = json!({
-                                "jsonrpc": "2.0",
-                                "method": "textDocument/publishDiagnostics",
-                                "params": {"uri": uri, "diagnostics": diags}
-                            });
-                            write_message(&notif.to_string());
+                            let (_, per_file) = analyze_workspace(&documents);
+                            for (u, diags) in &per_file {
+                                let json_diags: Vec<Value> = diags
+                                    .iter()
+                                    .map(|d| {
+                                        json!({
+                                            "range": {"start":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)},
+                                                      "end":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}},
+                                            "severity": 1,
+                                            "source": "aegis",
+                                            "message": format!("[{}] {}", d.category, d.message),
+                                        })
+                                    })
+                                    .collect();
+                                let notif = json!({
+                                    "jsonrpc": "2.0",
+                                    "method": "textDocument/publishDiagnostics",
+                                    "params": {"uri": u, "diagnostics": json_diags}
+                                });
+                                write_message(&notif.to_string());
+                            }
                         }
                     }
                 }
@@ -311,7 +411,25 @@ fn main() {
                     if let Some(text) = documents.get(&uri) {
                         let word = word_at(text, line, ch);
                         if !word.is_empty() {
-                            let info = hover_info(text, &word);
+                            let mut all_text = text.clone();
+                            if let Some(first) = documents.keys().next() {
+                                let stripped = first.trim_start_matches("file:///");
+                                let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
+                                if let Some(dir) = path.parent() {
+                                    if let Ok(entries) = fs::read_dir(dir) {
+                                        for e in entries.flatten() {
+                                            let p = e.path();
+                                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                                if let Ok(src) = fs::read_to_string(&p) {
+                                                    all_text.push('\n');
+                                                    all_text.push_str(&src);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let info = hover_info(&all_text, &word);
                             if !info.is_empty() {
                                 result = json!({
                                     "contents": {"kind": "markdown", "value": info}
