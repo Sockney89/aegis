@@ -132,6 +132,7 @@ fn load_stdlib_items() -> Vec<ast::Item> {
                 if let Ok(tokens) = lexer.tokenize() {
                     let mut parser = Parser::new(tokens);
                     if let Ok(prog) = parser.parse_program() {
+                eprintln!("LSP: parsed {} items from {}", prog.items.len(), p.display());
                         items.extend(prog.items);
                     }
                 }
@@ -170,7 +171,7 @@ fn load_workspace_files(dir: &std::path::Path) -> Vec<(String, String)> {
     out
 }
 
-fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap<String, Vec<Diag>>) {
+fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap<String, Vec<Diag>>, Analyzer) {
     // Build combined text per file
     let mut files: Vec<(String, String)> = Vec::new();
     // open docs first
@@ -203,6 +204,7 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
         if let Ok(tokens) = lexer.tokenize() {
             let mut parser = Parser::new(tokens);
             if let Ok(prog) = parser.parse_program() {
+                eprintln!("LSP: parsed {} items from {}", prog.items.len(), uri);
                 let lc = text.lines().count();
                 file_line_counts.push((uri.clone(), lc));
                 for item in prog.items {
@@ -247,14 +249,14 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
         }
     }
 
-    (analyzer.diagnostics.clone(), per_file)
+    (analyzer.diagnostics.clone(), per_file, analyzer)
 }
 
 fn analyze(text: &str) -> Vec<Value> {
     // single-file fallback (used when no workspace context)
     let mut docs = HashMap::new();
     docs.insert("file:///tmp.aegis".to_string(), text.to_string());
-    let (_, per_file) = analyze_workspace(&docs);
+    let (_, per_file, _) = analyze_workspace(&docs);
     let diags = per_file.get("file:///tmp.aegis").cloned().unwrap_or_default();
     diags
         .iter()
@@ -405,6 +407,70 @@ fn current_call_name(text: &str, line: usize, ch: usize) -> String {
     name
 }
 
+static mut WORKSPACE_ANALYZER: Option<Analyzer> = None;
+
+fn receiver_type(text: &str, line: usize, ch: usize) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() { return None; }
+    let l = lines[line];
+    let prefix = &l[..ch.min(l.len())];
+    // find the last '.' before cursor
+    let mut dot_pos = None;
+    for (i, c) in prefix.char_indices().rev() {
+        if c == '.' { dot_pos = Some(i); break; }
+        if !c.is_alphanumeric() && c != '_' && c != '.' { break; }
+    }
+    let dot_pos = dot_pos?;
+    let before = &prefix[..dot_pos];
+    // extract receiver identifier
+    let recv: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>().chars().rev().collect();
+    if recv.is_empty() { return None; }
+    // if self, find enclosing struct
+    if recv == "self" {
+        // search backwards for impl
+        for i in (0..=line).rev() {
+            let t = lines[i].trim();
+            if t.starts_with("impl ") {
+                let name = t.split_whitespace().nth(1).unwrap_or("");
+                let name = name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+                if !name.is_empty() { return Some(name.to_string()); }
+            }
+        }
+        return None;
+    }
+    // if uppercase, it's a type name
+    if recv.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+        return Some(recv);
+    }
+    // search for let declaration
+    let re_decl = format!("let mut {} :", recv);
+    let re_decl2 = format!("let {} :", recv);
+    let re_decl3 = format!("let mut {} =", recv);
+    let re_decl4 = format!("let {} =", recv);
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with(&re_decl) || t.starts_with(&re_decl2) {
+            // extract type after colon
+            if let Some(colon) = t.find(':') {
+                let rest = &t[colon+1..];
+                let ty: String = rest.chars().skip_while(|c| c.is_whitespace()).take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if !ty.is_empty() { return Some(ty); }
+            }
+        }
+        if t.starts_with(&re_decl3) || t.starts_with(&re_decl4) {
+            // extract type from RHS struct init
+            if let Some(eq) = t.find('=') {
+                let rest = &t[eq+1..].trim();
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     let mut documents: HashMap<String, String> = HashMap::new();
     loop {
@@ -441,7 +507,8 @@ fn main() {
                     let text = p["textDocument"]["text"].as_str().unwrap_or("").to_string();
                     documents.insert(uri.clone(), text.clone());
                     // re-analyze whole workspace and publish per-file diagnostics
-                    let (_, per_file) = analyze_workspace(&documents);
+                    let (_, per_file, an) = analyze_workspace(&documents);
+                    unsafe { WORKSPACE_ANALYZER = Some(an); }
                     for (u, diags) in &per_file {
                         let json_diags: Vec<Value> = diags
                             .iter()
@@ -471,7 +538,8 @@ fn main() {
                         if let Some(c) = changes.last() {
                             let text = c["text"].as_str().unwrap_or("").to_string();
                             documents.insert(uri.clone(), text.clone());
-                            let (_, per_file) = analyze_workspace(&documents);
+                            let (_, per_file, an) = analyze_workspace(&documents);
+                    unsafe { WORKSPACE_ANALYZER = Some(an); }
                             for (u, diags) in &per_file {
                                 let json_diags: Vec<Value> = diags
                                     .iter()
@@ -550,17 +618,80 @@ fn main() {
             }
             "textDocument/completion" => {
                 let mut items = Vec::new();
-                for kw in ["struct", "impl", "fn", "let", "mut", "const", "trait", "enum", "actor", "if", "else", "loop", "break", "continue", "match", "return", "requires", "ensures", "emit", "on", "state", "transition", "true", "false", "ok", "err", "some", "none", "import", "pub", "extern", "export", "spawn", "send"] {
-                    items.push(json!({"label": kw, "kind": 14}));
-                }
-                for b in ["print", "println", "str", "argc", "arg", "read_file", "write_file", "file_exists", "read_line", "list_dir", "now_ms", "rand_seed", "rand_int", "rand_float", "hash", "ord", "chr", "sleep", "str_to_int", "secure_rand"] {
-                    items.push(json!({"label": b, "kind": 3}));
-                }
-                if let Some(p) = req.params {
+                // member completion if cursor follows '.'
+                let is_member = if let Some(p) = req.params.clone() {
                     let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
                     if let Some(text) = documents.get(&uri) {
-                        for name in collect_type_names(text) {
-                            items.push(json!({"label": name, "kind": 7}));
+                        let lines: Vec<&str> = text.lines().collect();
+                        let prefix_ok = if line < lines.len() {
+                            let l = lines[line];
+                            let ci = ch.min(l.len());
+                            ci > 0 && l.as_bytes()[ci-1] == b'.'
+                        } else { false };
+                        if prefix_ok {
+                            eprintln!("DEBUG comp is_member=true recv_type={:?}", receiver_type(text, line, ch));
+                            if let Some(ty) = receiver_type(text, line, ch) {
+                                unsafe { let an = (&*std::ptr::addr_of!(WORKSPACE_ANALYZER)).as_ref().unwrap(); eprintln!("DEBUG comp ty={} methods_keys={:?} structs_keys={:?}", ty, an.methods().keys().collect::<Vec<_>>(), an.structs().keys().collect::<Vec<_>>()); }
+                                // methods from analyzer
+                                unsafe {
+                                    if let Some(an) = unsafe { &*std::ptr::addr_of!(WORKSPACE_ANALYZER) } {
+                                        if let Some(ms) = an.methods().get(&ty) {
+                                            for m in ms {
+                                                items.push(json!({"label": m.name, "kind": 2, "detail": format!("{:?}", m.ret_ty)}));
+                                            }
+                                        }
+                                    }
+                                }
+                                // fields from structs
+                                unsafe {
+                                    if let Some(an) = unsafe { &*std::ptr::addr_of!(WORKSPACE_ANALYZER) } {
+                                        if let Some(si) = an.structs().get(&ty) {
+                                            for f in &si.fields {
+                                                items.push(json!({"label": f.name, "kind": 5}));
+                                            }
+                                        }
+                                    }
+                                }
+                                // builtin methods for sealed types
+                                match ty.as_str() {
+                                    "Str" | "String" => {
+                                        for m in ["length","append","contains","index_of","substring","replace","trim","to_upper","to_lower","repeat","split","join","pad_left","pad_right","starts_with","ends_with"] {
+                                            items.push(json!({"label": m, "kind": 2}));
+                                        }
+                                    }
+                                    "List" => {
+                                        for m in ["length","append","pop","contains","index_of","reverse","slice","dedupe","map","filter","fold"] {
+                                            items.push(json!({"label": m, "kind": 2}));
+                                        }
+                                    }
+                                    "Map" => {
+                                        for m in ["length","contains","insert","remove","get_or","keys","values"] {
+                                            items.push(json!({"label": m, "kind": 2}));
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            true
+                        } else { false }
+                    } else { false }
+                } else { false };
+                if !is_member {
+                    for kw in ["struct", "impl", "fn", "let", "mut", "const", "trait", "enum", "actor", "if", "else", "loop", "break", "continue", "match", "return", "requires", "ensures", "emit", "on", "state", "transition", "true", "false", "ok", "err", "some", "none", "import", "pub", "extern", "export", "spawn", "send"] {
+                        items.push(json!({"label": kw, "kind": 14}));
+                    }
+                    for b in ["print", "println", "str", "argc", "arg", "read_file", "write_file", "file_exists", "read_line", "list_dir", "now_ms", "rand_seed", "rand_int", "rand_float", "hash", "ord", "chr", "sleep", "str_to_int", "secure_rand"] {
+                        items.push(json!({"label": b, "kind": 3}));
+                    }
+                    if let Some(p) = req.params {
+                        let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                        if let Some(text) = documents.get(&uri) {
+                            for name in collect_type_names(text) {
+                                items.push(json!({"label": name, "kind": 7}));
+                            }
                         }
                     }
                 }

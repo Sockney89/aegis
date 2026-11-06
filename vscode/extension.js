@@ -45,6 +45,9 @@ function compilerPath() {
 }
 
 function startLsp() {
+    if (proc) {
+        try { if (proc.killed) proc = null; } catch (e) { proc = null; }
+    }
     if (proc) return proc;
     const cmd = findLsp();
     output.appendLine('Starting LSP: ' + cmd);

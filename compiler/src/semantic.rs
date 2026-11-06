@@ -486,6 +486,10 @@ impl Analyzer {
         &self.structs
     }
 
+    pub fn methods(&self) -> &HashMap<String, Vec<MethodInfo>> {
+        &self.methods
+    }
+
     pub fn states(&self) -> &HashMap<String, StateInfo> {
         &self.states
     }
