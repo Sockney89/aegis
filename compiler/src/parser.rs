@@ -151,6 +151,11 @@ impl Parser {
         let mut items = Vec::new();
         loop {
             self.skip_newlines();
+            // skip doc comments (///) for now; LSP reads them from source text
+            while matches!(self.peek_kind(), TokenKind::DocComment(_)) {
+                self.advance();
+                self.skip_newlines();
+            }
             if self.check(&TokenKind::Eof) {
                 break;
             }
