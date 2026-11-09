@@ -510,12 +510,12 @@ static mut STORED_METHODS: Option<std::collections::HashMap<String, Vec<compiler
 static mut STORED_STRUCTS: Option<std::collections::HashMap<String, compiler::semantic::StructInfo>> = None;
 
 fn semantic_tokens(text: &str) -> Vec<i32> {
-    // Returns delta-encoded semantic tokens: [deltaLine, deltaStart, length, tokenType, tokenModifiers]
-    // Token type indices: 15=keyword, 1=type, 5=struct, 12=function, 8=variable, 19=number, 18=string, 21=operator, 17=comment
-    let mut tokens: Vec<(usize, usize, usize, i32)> = Vec::new(); // (line, col, len, type)
+    // Returns delta-encoded semantic tokens.
+    // Token type indices: 15=keyword, 1=type, 5=struct, 12=function, 13=method,
+    // 8=variable, 9=property, 19=number, 18=string, 21=operator, 17=comment
+    let mut tokens: Vec<(usize, usize, usize, i32)> = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
     for (li, line) in lines.iter().enumerate() {
-        // simple keyword/operator classification per line
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -556,13 +556,28 @@ fn semantic_tokens(text: &str) -> Vec<i32> {
                 let mut j = i;
                 while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') { j += 1; }
                 let word = &line[i..j];
+                // check if followed by '('
+                let mut k = j;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() { k += 1; }
+                let is_call = k < bytes.len() && bytes[k] == b'(';
+                // check if preceded by '.'
+                let preceded_by_dot = i > 0 && {
+                    let mut p = i;
+                    while p > 0 && line.as_bytes()[p-1].is_ascii_whitespace() { p -= 1; }
+                    p > 0 && line.as_bytes()[p-1] == b'.'
+                };
                 let ty = match word {
                     "struct" | "impl" | "fn" | "let" | "mut" | "const" | "trait" | "enum" | "actor" | "if" | "else" | "loop" | "break" | "continue" | "match" | "return" | "requires" | "ensures" | "emit" | "on" | "state" | "transition" | "true" | "false" | "ok" | "err" | "some" | "none" | "import" | "pub" | "extern" | "export" | "spawn" | "send" | "in" | "after" | "for" | "while" => 15,
                     "Int" | "Float" | "Bool" | "Str" | "String" | "Empty" => 1,
                     _ => {
-                        // uppercase -> type/struct
                         if word.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-                            5 // struct
+                            5 // struct/type
+                        } else if is_call && preceded_by_dot {
+                            13 // method
+                        } else if is_call {
+                            12 // function
+                        } else if preceded_by_dot {
+                            9 // property
                         } else {
                             8 // variable
                         }
@@ -598,6 +613,7 @@ fn semantic_tokens(text: &str) -> Vec<i32> {
     }
     result
 }
+
 
 fn main() {
     let mut documents: HashMap<String, String> = HashMap::new();
