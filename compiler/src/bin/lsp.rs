@@ -143,6 +143,24 @@ fn load_stdlib_items() -> Vec<ast::Item> {
     items
 }
 
+
+fn load_stdlib_text() -> String {
+    let mut out = String::new();
+    if let Some(dir) = resolve_stdlib_dir() {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis")).collect();
+            files.sort();
+            for p in files {
+                if let Ok(src) = fs::read_to_string(&p) {
+                    out.push_str(&src);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
+}
+
 fn preprocess(text: &str) -> String {
     let mut out = String::new();
     for line in text.lines() {
@@ -327,7 +345,6 @@ fn hover_info(text: &str, word: &str) -> String {
             || t.starts_with("fn ") || t.starts_with("const ") || t.starts_with("let ");
         if is_def {
             let parts: Vec<&str> = t.split_whitespace().collect();
-            // struct/enum/trait/fn/const/let name ...
             if parts.len() >= 2 && parts[1].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_') == word {
                 let mut doc_lines: Vec<String> = Vec::new();
                 let mut j = i;
@@ -348,6 +365,39 @@ fn hover_info(text: &str, word: &str) -> String {
                     else if t.starts_with("let ") { "variable" }
                     else { "item" };
                 let mut out = format!("**{}** `{}`", kind, word);
+                // type hint for variables
+                if t.starts_with("let ") {
+                    // let (mut)? name: Type = ...
+                    let after_let = t.strip_prefix("let ").unwrap_or("");
+                    let after_let = after_let.strip_prefix("mut ").unwrap_or(after_let);
+                    if let Some(colon) = after_let.find(':') {
+                        let name_part = after_let[..colon].trim();
+                        if name_part == word {
+                            let rest = &after_let[colon+1..];
+                            let ty: String = rest.trim().chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '[' || *c == ']').collect();
+                            let ty = ty.trim().trim_end_matches(|c: char| c == '=' || c.is_whitespace());
+                            if !ty.is_empty() {
+                                out = format!("**variable** `{}`: `{}`", word, ty);
+                            }
+                        }
+                    } else {
+                        // let name = StructName { ... }
+                        if let Some(eq) = after_let.find('=') {
+                            let name_part = after_let[..eq].trim();
+                            if name_part == word || name_part == format!("mut {}", word) {
+                                let rest = after_let[eq+1..].trim();
+                                let ty: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                                if !ty.is_empty() && ty.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                                    out = format!("**variable** `{}`: `{}`", word, ty);
+                                }
+                            }
+                        }
+                    }
+                }
+                // type hint for functions: show signature
+                if t.starts_with("fn ") {
+                    out = format!("**fn** `{}`", t);
+                }
                 if !doc_lines.is_empty() {
                     out = format!("{}\n\n{}", out, doc_lines.join("\n"));
                 }
@@ -728,6 +778,8 @@ fn main() {
                         let word = word_at(text, line, ch);
                         if !word.is_empty() {
                             let mut all_text = text.clone();
+                            all_text.push('\n');
+                            all_text.push_str(&load_stdlib_text());
                             if let Some(first) = documents.keys().next() {
                                 let stripped = first.trim_start_matches("file:///");
                                 let decoded = percent_decode(stripped);
@@ -912,6 +964,8 @@ fn main() {
                         if !name.is_empty() {
                             // search all workspace files
                             let mut all_text = text.clone();
+                            all_text.push('\n');
+                            all_text.push_str(&load_stdlib_text());
                             if let Some(first) = documents.keys().next() {
                                 let stripped = first.trim_start_matches("file:///");
                                 let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
