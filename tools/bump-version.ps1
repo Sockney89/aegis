@@ -35,7 +35,8 @@ switch ($Level) {
 $newVer = "$ma.$mi.$pa"
 
 # Update Cargo.toml
-$cargo = [regex]::Replace($cargo, 'version\s*=\s*"\d+\.\d+\.\d+"', "version = `"$newVer`"", 1)
+# Only replace the package version (under [package]), not dependency versions.
+$cargo = [regex]::Replace($cargo, '(?m)(^\[package\][\s\S]*?^version\s*=\s*")\d+\.\d+\.\d+(")', "`${1}$newVer`${2}", 1)
 Set-Content -LiteralPath (Join-Path $root "compiler\Cargo.toml") -Value $cargo -NoNewline
 
 # Sync surfaces
