@@ -10,6 +10,10 @@ let nextId = 1;
 let diagCollection = null;
 const output = vscode.window.createOutputChannel('Aegis');
 
+// Semantic token legend (must match server)
+const tokenTypes = ['namespace','type','class','enum','interface','struct','typeParameter','parameter','variable','property','enumMember','event','function','method','macro','keyword','modifier','comment','string','number','regexp','operator','decorator'];
+const legend = new vscode.SemanticTokensLegend(tokenTypes, []);
+
 function findLsp() {
     const cfg = vscode.workspace.getConfiguration('aegis');
     const p = cfg.get('lspPath');
@@ -21,7 +25,6 @@ function findLsp() {
         }
         if (fs.existsSync(p)) return p;
     }
-    // search candidates
     const candidates = [
         'C:\\Users\\' + (process.env.USERNAME || '') + '\\AppData\\Local\\Aegis\\bin\\aegis-lsp.exe',
         'D:\\opencode\\aegis\\compiler\\target\\release\\aegis-lsp.exe',
@@ -61,7 +64,7 @@ function startLsp() {
     }
     proc.on('error', (e) => {
         output.appendLine('LSP spawn error: ' + e.message);
-        vscode.window.showErrorMessage('Aegis LSP not found. Set aegis.lspPath to the full path of aegis-lsp.exe');
+        vscode.window.showErrorMessage('Aegis LSP not found. Set aegis.lspPath to full path of aegis-lsp.exe');
         proc = null;
     });
     proc.stderr.on('data', (d) => output.appendLine('LSP stderr: ' + d.toString()));
@@ -131,6 +134,7 @@ function activate(context) {
     diagCollection = vscode.languages.createDiagnosticCollection('aegis');
     startLsp();
 
+    // Hover
     const hoverProvider = vscode.languages.registerHoverProvider('aegis', {
         provideHover(document, position) {
             if (!proc) return null;
@@ -148,6 +152,7 @@ function activate(context) {
         }
     });
 
+    // Completion
     const completionProvider = vscode.languages.registerCompletionItemProvider('aegis', {
         provideCompletionItems(document, position) {
             if (!proc) return [];
@@ -160,6 +165,8 @@ function activate(context) {
                         const item = new vscode.CompletionItem(it.label);
                         item.kind = it.kind === 14 ? vscode.CompletionItemKind.Keyword :
                                     it.kind === 3 ? vscode.CompletionItemKind.Function :
+                                    it.kind === 2 ? vscode.CompletionItemKind.Method :
+                                    it.kind === 5 ? vscode.CompletionItemKind.Field :
                                     vscode.CompletionItemKind.Class;
                         return item;
                     });
@@ -169,6 +176,82 @@ function activate(context) {
         }
     }, '.', ':');
 
+    // Signature help
+    const sigProvider = vscode.languages.registerSignatureHelpProvider('aegis', {
+        provideSignatureHelp(document, position) {
+            if (!proc) return null;
+            return sendRequest('textDocument/signatureHelp', {
+                textDocument: { uri: document.uri.toString() },
+                position: toLspPosition(position)
+            }).then((resp) => {
+                if (resp && resp.result && resp.result.signatures) {
+                    const help = new vscode.SignatureHelp();
+                    help.signatures = resp.result.signatures.map((s) => {
+                        const sig = new vscode.SignatureInformation(s.label);
+                        return sig;
+                    });
+                    help.activeSignature = resp.result.activeSignature || 0;
+                    help.activeParameter = resp.result.activeParameter || 0;
+                    return help;
+                }
+                return null;
+            }).catch(() => null);
+        }
+    }, '(', ',');
+
+    // Semantic tokens
+    const semTokProvider = vscode.languages.registerDocumentSemanticTokensProvider('aegis', {
+        provideDocumentSemanticTokens(document) {
+            if (!proc) return null;
+            return sendRequest('textDocument/semanticTokens/full', {
+                textDocument: { uri: document.uri.toString() }
+            }).then((resp) => {
+                if (resp && resp.result && resp.result.data) {
+                    const data = resp.result.data;
+                    const builder = new vscode.SemanticTokensBuilder(legend);
+                    let line = 0, col = 0;
+                    for (let i = 0; i < data.length; i += 5) {
+                        const dl = data[i], dc = data[i+1], len = data[i+2], ty = data[i+3];
+                        line += dl;
+                        if (dl > 0) col = dc; else col += dc;
+                        builder.push(line, col, len, ty, 0);
+                    }
+                    return builder.build();
+                }
+                return null;
+            }).catch(() => null);
+        }
+    }, legend);
+
+    // Go to definition
+    const defProvider = vscode.languages.registerDefinitionProvider('aegis', {
+        provideDefinition(document, position) {
+            if (!proc) return null;
+            return sendRequest('textDocument/definition', {
+                textDocument: { uri: document.uri.toString() },
+                position: toLspPosition(position)
+            }).then((resp) => {
+                if (resp && resp.result) {
+                    const r = resp.result;
+                    if (r.uri) {
+                        return new vscode.Location(vscode.Uri.parse(r.uri), new vscode.Range(
+                            r.range.start.line, r.range.start.character,
+                            r.range.end.line, r.range.end.character
+                        ));
+                    }
+                    if (Array.isArray(r)) {
+                        return r.map((l) => new vscode.Location(vscode.Uri.parse(l.uri), new vscode.Range(
+                            l.range.start.line, l.range.start.character,
+                            l.range.end.line, l.range.end.character
+                        )));
+                    }
+                }
+                return null;
+            }).catch(() => null);
+        }
+    });
+
+    // Document sync
     vscode.workspace.onDidOpenTextDocument((doc) => {
         if (doc.languageId !== 'aegis') return;
         startLsp();
@@ -202,11 +285,11 @@ function activate(context) {
         const editor = vscode.window.activeTextEditor;
         if (!editor) return;
         const file = editor.document.fileName;
-        const dir = path.dirname(file);
         const out = file.replace(/\.aegis$/, '.exe');
         const cp = compilerPath();
         let files = [file];
         try {
+            const dir = path.dirname(file);
             const siblings = fs.readdirSync(dir).filter(f => f.endsWith('.aegis') && path.join(dir, f) !== file);
             files = [file].concat(siblings.map(f => path.join(dir, f)));
         } catch (e) {}
@@ -229,7 +312,7 @@ function activate(context) {
         });
     });
     const showOutput = vscode.commands.registerCommand('aegis.showOutput', () => output.show());
-    context.subscriptions.push(hoverProvider, completionProvider, diagCollection, build, check, showOutput);
+    context.subscriptions.push(hoverProvider, completionProvider, sigProvider, semTokProvider, defProvider, diagCollection, build, check, showOutput);
 }
 
 function deactivate() {
@@ -237,3 +320,4 @@ function deactivate() {
 }
 
 module.exports = { activate, deactivate };
+PY

@@ -509,6 +509,96 @@ static mut GLOBAL_ANA: *mut Analyzer = std::ptr::null_mut();
 static mut STORED_METHODS: Option<std::collections::HashMap<String, Vec<compiler::semantic::MethodInfo>>> = None;
 static mut STORED_STRUCTS: Option<std::collections::HashMap<String, compiler::semantic::StructInfo>> = None;
 
+fn semantic_tokens(text: &str) -> Vec<i32> {
+    // Returns delta-encoded semantic tokens: [deltaLine, deltaStart, length, tokenType, tokenModifiers]
+    // Token type indices: 15=keyword, 1=type, 5=struct, 12=function, 8=variable, 19=number, 18=string, 21=operator, 17=comment
+    let mut tokens: Vec<(usize, usize, usize, i32)> = Vec::new(); // (line, col, len, type)
+    let lines: Vec<&str> = text.lines().collect();
+    for (li, line) in lines.iter().enumerate() {
+        // simple keyword/operator classification per line
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_whitespace() { i += 1; continue; }
+            // comments
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i+1] == b'/' {
+                tokens.push((li, i, bytes.len() - i, 17));
+                break;
+            }
+            // string
+            if bytes[i] == b'"' {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j] != b'"' { j += 1; }
+                let end = if j < bytes.len() { j + 1 } else { bytes.len() };
+                tokens.push((li, i, end - i, 18));
+                i = end;
+                continue;
+            }
+            // backtick raw string
+            if bytes[i] == b'`' {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j] != b'`' { j += 1; }
+                let end = if j < bytes.len() { j + 1 } else { bytes.len() };
+                tokens.push((li, i, end - i, 18));
+                i = end;
+                continue;
+            }
+            // number
+            if bytes[i].is_ascii_digit() {
+                let mut j = i;
+                while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') { j += 1; }
+                tokens.push((li, i, j - i, 19));
+                i = j;
+                continue;
+            }
+            // identifier/keyword
+            if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+                let mut j = i;
+                while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') { j += 1; }
+                let word = &line[i..j];
+                let ty = match word {
+                    "struct" | "impl" | "fn" | "let" | "mut" | "const" | "trait" | "enum" | "actor" | "if" | "else" | "loop" | "break" | "continue" | "match" | "return" | "requires" | "ensures" | "emit" | "on" | "state" | "transition" | "true" | "false" | "ok" | "err" | "some" | "none" | "import" | "pub" | "extern" | "export" | "spawn" | "send" | "in" | "after" | "for" | "while" => 15,
+                    "Int" | "Float" | "Bool" | "Str" | "String" | "Empty" => 1,
+                    _ => {
+                        // uppercase -> type/struct
+                        if word.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                            5 // struct
+                        } else {
+                            8 // variable
+                        }
+                    }
+                };
+                tokens.push((li, i, j - i, ty));
+                i = j;
+                continue;
+            }
+            // operators
+            if bytes[i] == b'+' || bytes[i] == b'-' || bytes[i] == b'*' || bytes[i] == b'/' || bytes[i] == b'=' || bytes[i] == b'<' || bytes[i] == b'>' || bytes[i] == b'!' || bytes[i] == b'&' || bytes[i] == b'|' || bytes[i] == b'^' || bytes[i] == b'~' || bytes[i] == b'%' {
+                tokens.push((li, i, 1, 21));
+                i += 1;
+                continue;
+            }
+            i += 1;
+        }
+    }
+    // delta-encode
+    let mut result: Vec<i32> = Vec::new();
+    let mut prev_line = 0usize;
+    let mut prev_col = 0usize;
+    for (line, col, len, ty) in tokens {
+        let dl = line - prev_line;
+        let dc = if dl == 0 { col - prev_col } else { col };
+        result.push(dl as i32);
+        result.push(dc as i32);
+        result.push(len as i32);
+        result.push(ty);
+        result.push(0); // modifiers
+        prev_line = line;
+        prev_col = col;
+    }
+    result
+}
+
 fn main() {
     let mut documents: HashMap<String, String> = HashMap::new();
     loop {
@@ -531,6 +621,8 @@ fn main() {
                             "hoverProvider": true,
                             "completionProvider": {"triggerCharacters": [".", ":"]},
                             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                            "definitionProvider": true,
+                            "semanticTokensProvider": {"legend": {"tokenTypes": ["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator"], "tokenModifiers": []}, "full": true},
                         },
                         "serverInfo": {"name": "aegis-lsp", "version": "0.2.0"}
                     })),
@@ -827,6 +919,88 @@ fn main() {
                                     "activeSignature": 0,
                                     "activeParameter": 0
                                 });
+                            }
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/semanticTokens/full" => {
+                if let Some(p) = req.params {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    if let Some(text) = documents.get(&uri) {
+                        let data = semantic_tokens(text);
+                        let resp = RpcResponse {
+                            jsonrpc: "2.0",
+                            id: req.id.clone().unwrap_or(Value::Null),
+                            result: Some(json!({"data": data})),
+                            error: None,
+                        };
+                        write_message(&serde_json::to_string(&resp).unwrap());
+                    } else {
+                        let resp = RpcResponse {
+                            jsonrpc: "2.0",
+                            id: req.id.clone().unwrap_or(Value::Null),
+                            result: Some(json!({"data": []})),
+                            error: None,
+                        };
+                        write_message(&serde_json::to_string(&resp).unwrap());
+                    }
+                }
+            }
+            "textDocument/definition" => {
+                let mut result = Value::Null;
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
+                    if let Some(text) = documents.get(&uri) {
+                        let word = word_at(text, line, ch);
+                        if !word.is_empty() {
+                            let mut all_files: Vec<(String, String)> = Vec::new();
+                            all_files.push((uri.clone(), text.clone()));
+                            if let Some(first) = documents.keys().next() {
+                                let stripped = first.trim_start_matches("file:///");
+                                let decoded = percent_decode(stripped);
+                                let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
+                                if let Some(dir) = path.parent() {
+                                    if let Ok(entries) = fs::read_dir(dir) {
+                                        for e in entries.flatten() {
+                                            let p = e.path();
+                                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                                if let Ok(src) = fs::read_to_string(&p) {
+                                                    let u = format!("file:///{}", p.to_string_lossy().replace('\\', "/"));
+                                                    if u != uri { all_files.push((u, src)); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            for (furi, ftext) in &all_files {
+                                for (i, line) in ftext.lines().enumerate() {
+                                    let t = line.trim();
+                                    let is_def = (t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("trait ")
+                                        || t.starts_with("fn ") || t.starts_with("const ") || t.starts_with("let "))
+                                        && t.split_whitespace().nth(1).map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')) == Some(word.as_str());
+                                    if is_def {
+                                        let uri_str = furi.clone();
+                                        let mut loc = serde_json::Map::new();
+                                        loc.insert("uri".to_string(), serde_json::Value::String(uri_str));
+                                        let range = serde_json::json!({"start": {"line": i, "character": 0}, "end": {"line": i, "character": 0}});
+                                        loc.insert("range".to_string(), range);
+                                        result = serde_json::Value::Object(loc);
+                                        break;
+                                    }
+                                }
+                                if !result.is_null() { break; }
                             }
                         }
                     }
