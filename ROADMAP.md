@@ -437,7 +437,7 @@ Excluded (per request): package manager.
 
 - [ ] E1 - Cache analyzer + program per workspace in aegis-lsp (foundation for type-aware features).
 - [x] E2 - Member completion: methods/fields after . (text-based extraction).
-- [ ] E3 - Richer hover: variable/parameter types, method/field signatures.
+- [x] E3 - Richer hover: variable types, method/field signatures, doc comments.
 - [ ] E4 - Signature help: active parameter tracking.
 - [ ] E5 - Semantic tokens (full) for semantic highlighting.
 - [ ] E6 - Go to definition for identifiers.

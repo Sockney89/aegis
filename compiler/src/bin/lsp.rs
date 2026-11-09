@@ -320,36 +320,66 @@ fn collect_type_names(text: &str) -> Vec<String> {
 
 fn hover_info(text: &str, word: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
+    // definitions
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
         let is_def = t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("trait ")
-            || t.starts_with("fn ") || (t.starts_with("impl ") && t.contains(word));
-        if is_def && t.split_whitespace().nth(1) == Some(word) {
-            // collect doc comments above
-            let mut doc_lines: Vec<String> = Vec::new();
-            let mut j = i;
-            while j > 0 {
-                j -= 1;
-                let prev = lines[j].trim();
-                if prev.starts_with("///") {
-                    doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
-                } else {
-                    break;
+            || t.starts_with("fn ") || t.starts_with("const ") || t.starts_with("let ");
+        if is_def {
+            let parts: Vec<&str> = t.split_whitespace().collect();
+            // struct/enum/trait/fn/const/let name ...
+            if parts.len() >= 2 && parts[1].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_') == word {
+                let mut doc_lines: Vec<String> = Vec::new();
+                let mut j = i;
+                while j > 0 {
+                    j -= 1;
+                    let prev = lines[j].trim();
+                    if prev.starts_with("///") {
+                        doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
+                    } else {
+                        break;
+                    }
+                }
+                let kind = if t.starts_with("struct ") { "struct" }
+                    else if t.starts_with("enum ") { "enum" }
+                    else if t.starts_with("trait ") { "trait" }
+                    else if t.starts_with("fn ") { "fn" }
+                    else if t.starts_with("const ") { "const" }
+                    else if t.starts_with("let ") { "variable" }
+                    else { "item" };
+                let mut out = format!("**{}** `{}`", kind, word);
+                if !doc_lines.is_empty() {
+                    out = format!("{}\n\n{}", out, doc_lines.join("\n"));
+                }
+                out = format!("{}\n\n```\n{}\n```", out, t);
+                return out;
+            }
+            // method definition inside impl: "fn name(...)" on its own line
+            if t.starts_with("fn ") && parts.len() >= 2 {
+                let mname = parts[1].split('(').next().unwrap_or("").trim();
+                if mname == word {
+                    let mut doc_lines: Vec<String> = Vec::new();
+                    let mut j = i;
+                    while j > 0 {
+                        j -= 1;
+                        let prev = lines[j].trim();
+                        if prev.starts_with("///") {
+                            doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut out = format!("**method** `{}`", word);
+                    if !doc_lines.is_empty() {
+                        out = format!("{}\n\n{}", out, doc_lines.join("\n"));
+                    }
+                    out = format!("{}\n\n```\n{}\n```", out, t);
+                    return out;
                 }
             }
-            let kind = if t.starts_with("struct ") { "struct" }
-                else if t.starts_with("enum ") { "enum" }
-                else if t.starts_with("trait ") { "trait" }
-                else if t.starts_with("fn ") { "fn" }
-                else { "impl" };
-            let mut out = format!("**{}** `{}`", kind, word);
-            if !doc_lines.is_empty() {
-                out = format!("{}\n\n{}", out, doc_lines.join("\n"));
-            }
-            out = format!("{}\n\n```\n{}\n```", out, t);
-            return out;
         }
     }
+    // builtins
     match word {
         "print" | "println" | "str" | "argc" | "arg" => {
             return format!("builtin `{}`", word);
@@ -358,6 +388,7 @@ fn hover_info(text: &str, word: &str) -> String {
     }
     String::new()
 }
+
 
 
 fn find_signature(all_text: &str, name: &str) -> Option<String> {
