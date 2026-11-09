@@ -48,32 +48,32 @@ impl Time {
     // Parse "YYYY-MM-DDTHH:MM:SSZ" into Unix seconds.
     fn parse_utc(self, s: Str) -> Result[Int, Str] {
         if s.length() != 20 { return err("invalid timestamp length") }
-        if s[10] != "T" || s[19] != "Z" { return err("invalid timestamp format") }
+        if s[4] != "-" || s[7] != "-" || s[10] != "T" || s[13] != ":" || s[16] != ":" || s[19] != "Z" {
+            return err("invalid timestamp format")
+        }
         let yr = str_to_int(s.substring(0, 4))
         let mo = str_to_int(s.substring(5, 7))
         let da = str_to_int(s.substring(8, 10))
         let ho = str_to_int(s.substring(11, 13))
         let mi = str_to_int(s.substring(14, 16))
         let se = str_to_int(s.substring(17, 19))
-        match yr { ok(v) => { } err(e) => { return err(e) } }
-        match mo { ok(v) => { } err(e) => { return err(e) } }
-        match da { ok(v) => { } err(e) => { return err(e) } }
-        match ho { ok(v) => { } err(e) => { return err(e) } }
-        match mi { ok(v) => { } err(e) => { return err(e) } }
-        match se { ok(v) => { } err(e) => { return err(e) } }
-        // re-extract values
         let mut y = 0
         let mut m = 0
         let mut d = 0
         let mut h = 0
         let mut mn = 0
         let mut sc = 0
-        match str_to_int(s.substring(0, 4)) { ok(v) => { y = v } err(e) => { return err(e) } }
-        match str_to_int(s.substring(5, 7)) { ok(v) => { m = v } err(e) => { return err(e) } }
-        match str_to_int(s.substring(8, 10)) { ok(v) => { d = v } err(e) => { return err(e) } }
-        match str_to_int(s.substring(11, 13)) { ok(v) => { h = v } err(e) => { return err(e) } }
-        match str_to_int(s.substring(14, 16)) { ok(v) => { mn = v } err(e) => { return err(e) } }
-        match str_to_int(s.substring(17, 19)) { ok(v) => { sc = v } err(e) => { return err(e) } }
+        match yr { ok(v) => { y = v } err(e) => { return err(e) } }
+        match mo { ok(v) => { m = v } err(e) => { return err(e) } }
+        match da { ok(v) => { d = v } err(e) => { return err(e) } }
+        match ho { ok(v) => { h = v } err(e) => { return err(e) } }
+        match mi { ok(v) => { mn = v } err(e) => { return err(e) } }
+        match se { ok(v) => { sc = v } err(e) => { return err(e) } }
+        if m < 1 || m > 12 { return err("invalid month") }
+        if d < 1 || d > 31 { return err("invalid day") }
+        if h < 0 || h > 23 { return err("invalid hour") }
+        if mn < 0 || mn > 59 { return err("invalid minute") }
+        if sc < 0 || sc > 59 { return err("invalid second") }
         if m <= 2 { y = y - 1 }
         let mut era = y / 400
         if y < 0 { era = (y - 399) / 400 }

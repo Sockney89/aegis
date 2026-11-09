@@ -13,13 +13,7 @@ impl Channel[T] {
             return none
         }
         let v = self.items[0]
-        let mut rest: List[T] = []
-        let mut i = 1
-        while i < self.items.length() {
-            rest.append(self.items[i])
-            i = i + 1
-        }
-        self.items = rest
+        self.items = self.items.slice(1, self.items.length())
         return some(v)
     }
 

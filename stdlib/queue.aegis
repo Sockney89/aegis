@@ -16,6 +16,17 @@ impl Queue[T] {
         let v = self.items[self.head]
         self.head = self.head + 1
         self.len = self.len - 1
+        // compact backing storage once the head has advanced far enough
+        if self.head > 64 && self.head * 2 > self.items.length() {
+            let mut rest: List[T] = []
+            let mut i = self.head
+            while i < self.items.length() {
+                rest.append(self.items[i])
+                i = i + 1
+            }
+            self.items = rest
+            self.head = 0
+        }
         return v
     }
 

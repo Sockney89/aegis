@@ -118,6 +118,14 @@ impl Path {
         }
         if cur != "" {
             let r = os.mkdir(cur)
+            match r {
+                ok(x) => { }
+                err(e) => {
+                    if !os.is_dir(cur) {
+                        return err("could not create directory " + cur)
+                    }
+                }
+            }
         }
         return ok
     }
