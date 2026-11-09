@@ -15,13 +15,18 @@ impl Dotenv {
                     if line != "" && !self.starts_with(line, "#") {
                         let eq = line.index_of("=")
                         if eq > 0 {
-                            let key = line.substring(0, eq).trim()
+                            let mut key = line.substring(0, eq).trim()
+                            if key.starts_with("export ") {
+                                key = key.substring(7, key.length()).trim()
+                            }
+                            if key == "" { } else {
                             let mut val = line.substring(eq + 1, line.length()).trim()
                             // strip surrounding quotes
                             if val.length() >= 2 && val[0] == "\"" && val[val.length() - 1] == "\"" {
                                 val = val.substring(1, val.length() - 1)
                             }
                             let sr = os.set_env(key, val)
+                            }
                         }
                     }
                     i = i + 1

@@ -50,7 +50,8 @@ impl Toml {
         let mut i = 0
         while i < keys.length() {
             let k = keys[i]
-            b.append(k + " = \"" + m.get_or(k, "") + "\"\n")
+            let v = m.get_or(k, "").replace("\\", "\\\\").replace("\"", "\\\"")
+            b.append(k + " = \"" + v + "\"\n")
             i = i + 1
         }
         return b.to_string()

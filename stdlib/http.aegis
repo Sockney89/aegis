@@ -681,6 +681,10 @@ impl Http {
     }
 
     fn static_file(self, path: Str) -> Response {
+        // Reject path traversal attempts.
+        if path.index_of("..") >= 0 {
+            return self.respond_404()
+        }
         match read_file(path) {
             ok(text) => {
                 let r = self.respond_ok(text)

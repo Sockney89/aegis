@@ -76,7 +76,8 @@ impl Auth {
         let expected_hex = hmac_sha256(secret, signing_input)
         let expected_bytes = enc.hex_decode(expected_hex)
         let expected_b64 = enc.base64url_encode(expected_bytes)
-        if expected_b64 != parts[2] {
+        let auth = Auth {}
+        if !auth.const_time_eq(expected_b64, parts[2]) {
             return ""
         }
         return enc.base64url_decode(parts[1])

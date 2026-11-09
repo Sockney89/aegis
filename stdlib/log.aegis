@@ -38,7 +38,7 @@ impl Log {
         let ts = t.format_utc(t.now_unix())
         let mut line = ""
         if self.json {
-            let esc = msg.replace("\"", "\\\"")
+            let esc = msg.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
             line = "\{\"ts\":\"" + ts + "\",\"level\":" + str(level) + ",\"msg\":\"" + esc + "\"}\n"
         } else {
             line = ts + " [" + str(level) + "] " + msg + "\n"
@@ -50,6 +50,7 @@ impl Log {
                     ok(n) => {
                         if n + line.length() > self.max_bytes {
                             let rotated = self.path + ".1"
+                            let rmr = os.remove(rotated)
                             let rn = os.rename(self.path, rotated)
                         }
                     }

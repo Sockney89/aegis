@@ -203,7 +203,7 @@ impl Os {
 
     // Writes content to path atomically (temp file + rename).
     fn atomic_write(self, path: Str, content: Str) -> Result[Empty, Str] {
-        let tmp = path + ".tmp"
+        let tmp = path + "." + str(self.pid()) + "." + str(secure_rand()) + ".tmp"
         let r = write_file(tmp, content)
         match r {
             ok(x) => { }

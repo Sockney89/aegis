@@ -206,7 +206,7 @@ impl Path {
     fn temp_file(self, prefix: Str) -> Str {
         let os = Os {}
         let dir = self.temp_dir()
-        let name = prefix + "_" + str(os.pid()) + "_" + str(os.unix_time())
+        let name = prefix + "_" + str(os.pid()) + "_" + str(os.unix_time()) + "_" + str(secure_rand())
         return self.join(dir, name)
     }
 }
