@@ -60,11 +60,6 @@ impl Encoding {
         let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         let mut b = StrBuf { parts: [] }
         let n = s.length()
-        let mut i = 0
-        while i + 3 < n {
-            // skip padding handled by length
-            i = i + 4
-        }
         // Simple implementation: decode 4-char groups
         let mut out = StrBuf { parts: [] }
         let mut k = 0
@@ -81,27 +76,17 @@ impl Encoding {
             let mut v1 = 0
             let mut v2 = 0
             let mut v3 = 0
-            let mut found = true
-            // find in chars
-            let mut t = 0
-            while t < 64 {
-                if chars[t] == c0 { v0 = t }
-                if chars[t] == c1 { v1 = t }
-                t = t + 1
-            }
+            let i0 = chars.index_of(c0)
+            if i0 >= 0 { v0 = i0 }
+            let i1 = chars.index_of(c1)
+            if i1 >= 0 { v1 = i1 }
             if c2 != "=" {
-                t = 0
-                while t < 64 {
-                    if chars[t] == c2 { v2 = t }
-                    t = t + 1
-                }
+                let i2 = chars.index_of(c2)
+                if i2 >= 0 { v2 = i2 }
             }
             if c3 != "=" {
-                t = 0
-                while t < 64 {
-                    if chars[t] == c3 { v3 = t }
-                    t = t + 1
-                }
+                let i3 = chars.index_of(c3)
+                if i3 >= 0 { v3 = i3 }
             }
             let byte0 = (v0 * 4) + (v1 / 16)
             out.append(chr(byte0))
@@ -194,18 +179,18 @@ impl Encoding {
                 let lo = s[i + 2]
                 let mut hv = 0
                 let mut lv = 0
-                let mut ok = true
+                let mut valid = true
                 if hi >= "0" && hi <= "9" { hv = ord(hi) - ord("0") }
                 else if hi >= "a" && hi <= "f" { hv = ord(hi) - ord("a") + 10 }
                 else if hi >= "A" && hi <= "F" { hv = ord(hi) - ord("A") + 10 }
-                else { ok = false }
-                if ok {
+                else { valid = false }
+                if valid {
                     if lo >= "0" && lo <= "9" { lv = ord(lo) - ord("0") }
                     else if lo >= "a" && lo <= "f" { lv = ord(lo) - ord("a") + 10 }
                     else if lo >= "A" && lo <= "F" { lv = ord(lo) - ord("A") + 10 }
-                    else { ok = false }
+                    else { valid = false }
                 }
-                if ok {
+                if valid {
                     b.append(chr(hv * 16 + lv))
                     i = i + 3
                 } else {

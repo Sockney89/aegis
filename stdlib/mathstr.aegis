@@ -32,8 +32,14 @@ impl Int {
     requires e >= 0
     fn pow(self, e: Int) -> Int {
         let mut r = 1
-        loop k in 0..e {
-            r = r * self
+        let mut base = self
+        let mut exp = e
+        while exp > 0 {
+            if exp % 2 == 1 {
+                r = r * base
+            }
+            base = base * base
+            exp = exp / 2
         }
         return r
     }
@@ -100,16 +106,22 @@ impl String {
         if m == 0 {
             return true
         }
-        loop j in 0..(n - m + 1) {
+        let mut j = 0
+        while j <= n - m {
             let mut same = true
-            loop i in 0..m {
+            let mut i = 0
+            while i < m {
                 if self[j + i] != p[i] {
                     same = false
+                    i = m
+                } else {
+                    i = i + 1
                 }
             }
             if same {
                 return true
             }
+            j = j + 1
         }
         return false
     }
@@ -167,16 +179,22 @@ impl String {
         if m > n {
             return -1
         }
-        loop j in 0..(n - m + 1) {
+        let mut j = 0
+        while j <= n - m {
             let mut same = true
-            loop i in 0..m {
+            let mut i = 0
+            while i < m {
                 if self[j + i] != sub[i] {
                     same = false
+                    i = m
+                } else {
+                    i = i + 1
                 }
             }
             if same {
                 return j
             }
+            j = j + 1
         }
         return -1
     }
@@ -201,7 +219,20 @@ impl String {
         let mut parts: List[Str] = []
         let mut i = 0
         while i < n {
-            if i + m <= n && self.substring(i, i + m) == from {
+            let mut match_found = false
+            if i + m <= n {
+                match_found = true
+                let mut k = 0
+                while k < m {
+                    if self[i + k] != from[k] {
+                        match_found = false
+                        k = m
+                    } else {
+                        k = k + 1
+                    }
+                }
+            }
+            if match_found {
                 parts.append(to)
                 i = i + m
             } else {
