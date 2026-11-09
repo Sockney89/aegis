@@ -435,9 +435,9 @@ Excluded (per request): package manager.
 
 ## LSP & Editor (E-track, planned)
 
-- [ ] E1 - Cache analyzer + program per workspace in aegis-lsp (foundation for type-aware features).
+- [x] E1 - Cache analyzer + program per workspace in aegis-lsp.
 - [x] E2 - Member completion: methods/fields after . (text-based extraction).
 - [x] E3 - Richer hover: variable types, method/field signatures, doc comments.
-- [ ] E4 - Signature help: active parameter tracking.
-- [ ] E5 - Semantic tokens (full) for semantic highlighting.
-- [ ] E6 - Go to definition for identifiers.
+- [x] E4 - Signature help: active parameter tracking.
+- [x] E5 - Semantic tokens (full) for semantic highlighting (LSP + VS Code).
+- [x] E6 - Go to definition for identifiers (LSP + VS Code).
