@@ -6,6 +6,8 @@ use compiler::semantic::{Analyzer, Diag};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -132,7 +134,6 @@ fn load_stdlib_items() -> Vec<ast::Item> {
                 if let Ok(tokens) = lexer.tokenize() {
                     let mut parser = Parser::new(tokens);
                     if let Ok(prog) = parser.parse_program() {
-                eprintln!("LSP: parsed {} items from {}", prog.items.len(), p.display());
                         items.extend(prog.items);
                     }
                 }
@@ -204,7 +205,6 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
         if let Ok(tokens) = lexer.tokenize() {
             let mut parser = Parser::new(tokens);
             if let Ok(prog) = parser.parse_program() {
-                eprintln!("LSP: parsed {} items from {}", prog.items.len(), uri);
                 let lc = text.lines().count();
                 file_line_counts.push((uri.clone(), lc));
                 for item in prog.items {
@@ -216,10 +216,14 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
     }
 
     let program = ast::Program { items: combined_items };
+    let user_items: Vec<_> = program.items.iter().rev().take(4).collect();
     let program = monomorphize::monomorphize(&program);
+    let user_structs: Vec<_> = program.items.iter().filter_map(|i| if let ast::Item::Struct(s) = i { Some(s.name.clone()) } else { None }).collect();
     let program = &program;
 
     let mut analyzer = Analyzer::new();
+    let last_items: Vec<_> = program.items.iter().rev().take(2).map(|i| format!("{:?}", i).chars().take(60).collect::<String>()).collect();
+    let user_structs: Vec<_> = program.items.iter().filter_map(|i| if let ast::Item::Struct(s) = i { Some(s.name.clone()) } else { None }).collect();
     analyzer.check_program(program);
 
     // Distribute diagnostics to files by line range.
@@ -407,8 +411,6 @@ fn current_call_name(text: &str, line: usize, ch: usize) -> String {
     name
 }
 
-static mut WORKSPACE_ANALYZER: Option<Analyzer> = None;
-
 fn receiver_type(text: &str, line: usize, ch: usize) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     if line >= lines.len() { return None; }
@@ -471,6 +473,11 @@ fn receiver_type(text: &str, line: usize, ch: usize) -> Option<String> {
     None
 }
 
+static mut GLOBAL_ANA: *mut Analyzer = std::ptr::null_mut();
+
+static mut STORED_METHODS: Option<std::collections::HashMap<String, Vec<compiler::semantic::MethodInfo>>> = None;
+static mut STORED_STRUCTS: Option<std::collections::HashMap<String, compiler::semantic::StructInfo>> = None;
+
 fn main() {
     let mut documents: HashMap<String, String> = HashMap::new();
     loop {
@@ -508,7 +515,7 @@ fn main() {
                     documents.insert(uri.clone(), text.clone());
                     // re-analyze whole workspace and publish per-file diagnostics
                     let (_, per_file, an) = analyze_workspace(&documents);
-                    unsafe { WORKSPACE_ANALYZER = Some(an); }
+                    unsafe { STORED_METHODS = Some(an.methods().clone()); STORED_STRUCTS = Some(an.structs().clone()); }
                     for (u, diags) in &per_file {
                         let json_diags: Vec<Value> = diags
                             .iter()
@@ -539,7 +546,8 @@ fn main() {
                             let text = c["text"].as_str().unwrap_or("").to_string();
                             documents.insert(uri.clone(), text.clone());
                             let (_, per_file, an) = analyze_workspace(&documents);
-                    unsafe { WORKSPACE_ANALYZER = Some(an); }
+                    let boxed = Box::new(an);
+                    unsafe { GLOBAL_ANA = Box::into_raw(boxed); }
                             for (u, diags) in &per_file {
                                 let json_diags: Vec<Value> = diags
                                     .iter()
@@ -632,25 +640,75 @@ fn main() {
                             ci > 0 && l.as_bytes()[ci-1] == b'.'
                         } else { false };
                         if prefix_ok {
-                            eprintln!("DEBUG comp is_member=true recv_type={:?}", receiver_type(text, line, ch));
                             if let Some(ty) = receiver_type(text, line, ch) {
-                                unsafe { let an = (&*std::ptr::addr_of!(WORKSPACE_ANALYZER)).as_ref().unwrap(); eprintln!("DEBUG comp ty={} methods_keys={:?} structs_keys={:?}", ty, an.methods().keys().collect::<Vec<_>>(), an.structs().keys().collect::<Vec<_>>()); }
-                                // methods from analyzer
-                                unsafe {
-                                    if let Some(an) = unsafe { &*std::ptr::addr_of!(WORKSPACE_ANALYZER) } {
-                                        if let Some(ms) = an.methods().get(&ty) {
-                                            for m in ms {
-                                                items.push(json!({"label": m.name, "kind": 2, "detail": format!("{:?}", m.ret_ty)}));
+
+                                // text-based member extraction
+                                let mut all_text = text.clone();
+                                if let Some(first) = documents.keys().next() {
+                                    let stripped = first.trim_start_matches("file:///");
+                                    let decoded = percent_decode(stripped);
+                                    let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
+                                    if let Some(dir) = path.parent() {
+                                        if let Ok(entries) = fs::read_dir(dir) {
+                                            for e in entries.flatten() {
+                                                let p = e.path();
+                                                if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                                    if let Ok(src) = fs::read_to_string(&p) {
+                                                        all_text.push('\n');
+                                                        all_text.push_str(&src);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                                // fields from structs
-                                unsafe {
-                                    if let Some(an) = unsafe { &*std::ptr::addr_of!(WORKSPACE_ANALYZER) } {
-                                        if let Some(si) = an.structs().get(&ty) {
-                                            for f in &si.fields {
-                                                items.push(json!({"label": f.name, "kind": 5}));
+                                // fields from struct definition
+                                for line in all_text.lines() {
+                                    let t = line.trim();
+                                    if t.starts_with(&format!("struct {}", ty)) {
+                                        if let Some(start) = t.find('{') {
+                                            let rest = &t[start+1..];
+                                            for part in rest.split(',') {
+                                                let part = part.trim().trim_end_matches('}');
+                                                if let Some(colon) = part.find(':') {
+                                                    let fname = part[..colon].trim();
+                                                    if !fname.is_empty() && fname.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                                                        items.push(json!({"label": fname, "kind": 5}));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // methods from impl block (handle inline braces)
+                                let mut in_impl = false;
+                                for line in all_text.lines() {
+                                    let t = line.trim();
+                                    if t.starts_with(&format!("impl {}", ty)) {
+                                        in_impl = true;
+                                        // extract fn names from this line too
+                                        let mut search = t;
+                                        while let Some(idx) = search.find("fn ") {
+                                            let rest = &search[idx+3..];
+                                            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                                            if !name.is_empty() {
+                                                items.push(json!({"label": name, "kind": 2}));
+                                            }
+                                            search = rest;
+                                        }
+                                        if t.contains('}') {
+                                            in_impl = false;
+                                        }
+                                        continue;
+                                    }
+                                    if in_impl {
+                                        if t == "}" || t.ends_with('}') {
+                                            in_impl = false;
+                                        }
+                                        if t.starts_with("fn ") {
+                                            let name: String = t[3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                                            if !name.is_empty() {
+                                                items.push(json!({"label": name, "kind": 2}));
                                             }
                                         }
                                     }

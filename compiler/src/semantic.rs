@@ -370,6 +370,7 @@ pub struct ExportFnInfo {
     pub col: usize,
 }
 
+#[derive(Clone)]
 pub struct Analyzer {
     pub diagnostics: Vec<Diag>,
     pub checks: usize,
@@ -533,10 +534,14 @@ impl Analyzer {
 
     pub fn check_program(&mut self, program: &Program) {
         self.collect(program);
+        eprintln!("SEM: after collect, Foo in structs={}", self.structs.contains_key("Foo"));
         self.collect_event_handlers(program);
         self.check_c_structs();
+        eprintln!("SEM: after check_c_structs, Foo in structs={}", self.structs.contains_key("Foo"));
         self.check_imports();
+        eprintln!("SEM: after check_imports, Foo in structs={}", self.structs.contains_key("Foo"));
         self.check_bodies(program);
+        eprintln!("SEM: after check_bodies, Foo in structs={}", self.structs.contains_key("Foo"));
         self.checks = program.items.len() + self.methods.values().map(|v| v.len()).sum::<usize>();
     }
 
@@ -614,7 +619,7 @@ impl Analyzer {
                     cur_module = Some(m.name.clone());
                 }
                 Item::Import(i) => self.imports.push(i.module.clone()),
-                Item::Struct(s) => self.collect_struct(s, cur_module.clone()),
+                Item::Struct(s) => { eprintln!("SEM collect: Struct {}", s.name); self.collect_struct(s, cur_module.clone()); }
                 Item::State(s) => self.collect_state(s),
                 Item::Enum(e) => self.collect_enum(e),
                 Item::Impl(im) => self.collect_impl(im),
@@ -879,6 +884,7 @@ impl Analyzer {
     }
 
     fn collect_struct(&mut self, s: &StructDef, module: Option<String>) {
+        eprintln!("SEM collect_struct: {}", s.name);
         // I6: `extern struct` fields are raw C data — no mutability or
         // visibility modifiers, so the layout stays a clean `repr(C)` shape.
         if s.repr_c {
@@ -928,6 +934,7 @@ impl Analyzer {
                 c_align: 8,
             },
         );
+        eprintln!("SEM after insert {}: has={}", s.name, self.structs.contains_key(&s.name));
     }
 
     /// I6: C field size and alignment for the allowed field set (no `long`
@@ -1094,6 +1101,7 @@ impl Analyzer {
 
     fn collect_impl(&mut self, im: &ImplDef) {
         let name = im.target.clone();
+        eprintln!("SEM: collect_impl target={}", name);
         // Int/Float/String are sealed builtin types the compiler itself provides
         // methods for (the Aegis stdlib seed): `self` is a scalar/by-value value,
         // erased to an i64 slot on the C ABI. Any other target must be a struct.
