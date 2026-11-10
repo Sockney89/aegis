@@ -4126,19 +4126,18 @@ int64_t aegis_tcp_poll(void *sock, int64_t events, int64_t timeout_ms) {
     if (k == NULL) return -1;
     if (k->tls != NULL && (events & 1) && tls_session_pending(k)) return 1;
 #ifdef _WIN32
-    fd_set rfds, wfds, efds;
-    FD_ZERO(&rfds); FD_ZERO(&wfds); FD_ZERO(&efds);
-    if (events & 1) FD_SET(k->s, &rfds);
-    if (events & 2) FD_SET(k->s, &wfds);
-    FD_SET(k->s, &efds);
-    struct timeval tv, *ptv = NULL;
-    if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; ptv = &tv; }
-    int n = select(0, &rfds, &wfds, &efds, ptv);
+    WSAPOLLFD pfd;
+    pfd.fd = k->s;
+    pfd.events = 0;
+    if (events & 1) pfd.events |= POLLIN;
+    if (events & 2) pfd.events |= POLLOUT;
+    pfd.revents = 0;
+    int n = WSAPoll(&pfd, 1, (int)(timeout_ms < 0 ? -1 : timeout_ms));
     if (n < 0) return -1;
     int64_t ready = 0;
-    if (FD_ISSET(k->s, &rfds)) ready |= 1;
-    if (FD_ISSET(k->s, &wfds)) ready |= 2;
-    if (FD_ISSET(k->s, &efds)) ready |= 4;
+    if (pfd.revents & POLLIN) ready |= 1;
+    if (pfd.revents & POLLOUT) ready |= 2;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ready |= 4;
     return ready;
 #else
     struct pollfd pfd;
