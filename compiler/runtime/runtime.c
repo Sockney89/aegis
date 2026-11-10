@@ -3039,6 +3039,7 @@ static int tls_win_verify(CtxtHandle *ctx, const char *name, HCERTSTORE extra) {
     WCHAR wname[256];
     wname[0] = L'\0';
     if (name != NULL && name[0] != '\0') {
+        if (strlen(name) > 255) return -1;
         MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, (int)(sizeof(wname) / sizeof(wname[0])));
     }
     ssl.pwszServerName = wname;
@@ -3312,7 +3313,10 @@ static int tls_session_read(aegis_sock *k, char *buf, size_t len) {
             /* Restore extra input. */
             if (extra_buf != NULL && extra_len > 0) {
                 if (t->in_len + extra_len > t->in_cap) {
-                    tls_buf_reserve(t, t->in_len + extra_len);
+                    if (tls_buf_reserve(t, t->in_len + extra_len) != 0) {
+                        free(extra_buf);
+                        return -1;
+                    }
                 }
                 memmove(t->in + extra_len, t->in, t->in_len);
                 memcpy(t->in, extra_buf, extra_len);
