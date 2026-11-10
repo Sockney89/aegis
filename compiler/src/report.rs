@@ -220,6 +220,25 @@ fn suggested_fix(code: &str) -> Option<&'static str> {
 /// L1: without an explicit `--main`, `--emit-exe` resolves the default entry
 /// point: the first method named `main` taking only `self`.
 pub fn default_entry(program: &Program) -> Option<(String, String)> {
+    // Candidate entry points, in priority order.
+    let candidates: &[(&str, &str)] = &[("App", "main"), ("Main", "run"), ("App", "run")];
+    for (sname, mname) in candidates {
+        for item in &program.items {
+            if let crate::ast::Item::Impl(im) = item {
+                if im.target == *sname {
+                    for m in &im.methods {
+                        if m.name == *mname
+                            && m.params.len() == 1
+                            && m.params[0].name == "self"
+                        {
+                            return Some((im.target.clone(), m.name.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Fall back to any struct exposing a `main(self)` method.
     for item in &program.items {
         if let crate::ast::Item::Impl(im) = item {
             for m in &im.methods {

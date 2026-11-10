@@ -175,6 +175,79 @@ fn preprocess(text: &str) -> String {
 }
 
 fn load_workspace_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    // Prefer manifest-declared sources when aegis.toml/aegis.json exists.
+    for cand in ["aegis.toml", "aegis.json"] {
+        let mpath = dir.join(cand);
+        if mpath.is_file() {
+            if let Ok(content) = fs::read_to_string(&mpath) {
+                // crude parse of sources array
+                let mut sources: Vec<String> = Vec::new();
+                for line in content.lines() {
+                    let l = line.trim();
+                    if l.starts_with("sources") {
+                        // extract quoted strings
+                        let mut rest = l;
+                        while let Some(q1) = rest.find('"') {
+                            rest = &rest[q1 + 1..];
+                            if let Some(q2) = rest.find('"') {
+                                sources.push(rest[..q2].to_string());
+                                rest = &rest[q2 + 1..];
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !sources.is_empty() {
+                    let mut out = Vec::new();
+                    for pat in &sources {
+                        let full = if std::path::Path::new(pat).is_absolute() {
+                            pat.clone()
+                        } else {
+                            dir.join(pat).to_string_lossy().to_string()
+                        };
+                        // expand globs simply: if contains *, glob
+                        if full.contains('*') {
+                            if let Ok(paths) = glob::glob(&full) {
+                                for p in paths.flatten() {
+                                    if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                        if let Ok(src) = fs::read_to_string(&p) {
+                                            let uri = format!("file:///{}", p.to_string_lossy().replace('\\', "/"));
+                                            out.push((uri, src));
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            let p = std::path::PathBuf::from(&full);
+                            if p.is_file() {
+                                if let Ok(src) = fs::read_to_string(&p) {
+                                    let uri = format!("file:///{}", p.to_string_lossy().replace('\\', "/"));
+                                    out.push((uri, src));
+                                }
+                            } else if p.is_dir() {
+                                if let Ok(entries) = fs::read_dir(&p) {
+                                    for e in entries.flatten() {
+                                        let pp = e.path();
+                                        if pp.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                            if let Ok(src) = fs::read_to_string(&pp) {
+                                                let uri = format!("file:///{}", pp.to_string_lossy().replace('\\', "/"));
+                                                out.push((uri, src));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !out.is_empty() {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    // fallback: siblings
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
         for e in entries.flatten() {

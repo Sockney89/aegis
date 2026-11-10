@@ -25,6 +25,93 @@ use report::{
     finish_analysis, opt_col, opt_line, print_report, JsonDiag, Report,
 };
 
+#[derive(serde::Deserialize, Default)]
+struct Manifest {
+    name: Option<String>,
+    version: Option<String>,
+    #[serde(default)]
+    sources: Vec<String>,
+    main: Option<String>,
+    stdlib: Option<String>,
+    target: Option<String>,
+}
+
+fn load_manifest(path: &str) -> Result<Manifest, String> {
+    let content = fs::read_to_string(path).map_err(|e| format!("cannot read manifest '{}': {}", path, e))?;
+    if path.ends_with(".json") {
+        serde_json::from_str(&content).map_err(|e| format!("invalid JSON manifest: {}", e))
+    } else {
+        toml::from_str(&content).map_err(|e| format!("invalid TOML manifest: {}", e))
+    }
+}
+
+fn expand_sources(patterns: &[String], base: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for pat in patterns {
+        let full = if std::path::Path::new(pat).is_absolute() {
+            pat.clone()
+        } else {
+            base.join(pat).to_string_lossy().to_string()
+        };
+        // If it's a plain existing file, add directly.
+        if !pat.contains('*') && !pat.contains('?') {
+            if std::path::Path::new(&full).is_file() {
+                if seen.insert(full.clone()) {
+                    out.push(full);
+                }
+                continue;
+            }
+            if std::path::Path::new(&full).is_dir() {
+                // directory: collect *.aegis recursively? only top-level for safety
+                if let Ok(entries) = fs::read_dir(&full) {
+                    let mut files: Vec<String> = entries
+                        .flatten()
+                        .filter_map(|e| {
+                            let p = e.path();
+                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                Some(p.to_string_lossy().to_string())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    files.sort();
+                    for f in files {
+                        if seen.insert(f.clone()) {
+                            out.push(f);
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        // glob expansion
+        match glob::glob(&full) {
+            Ok(paths) => {
+                let mut files: Vec<String> = paths
+                    .flatten()
+                    .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis"))
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                files.sort();
+                for f in files {
+                    if seen.insert(f.clone()) {
+                        out.push(f);
+                    }
+                }
+            }
+            Err(_) => {
+                // treat as literal
+                if seen.insert(full.clone()) {
+                    out.push(full);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod frontend_tests;
 
@@ -55,6 +142,8 @@ fn main() {
     let mut target_opt: Option<String> = None;
     let mut no_prelude = false;
     let mut stdlib_dir_opt: Option<String> = None;
+    let mut manifest_opt: Option<String> = None;
+    let mut check_mode = false;
     let mut threads_opt: Option<u32> = None;
     let mut hot_swap = false;
     let mut strip = false;
@@ -267,6 +356,18 @@ fn main() {
                     process::exit(1);
                 }
             }
+            "--manifest" => {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    manifest_opt = Some(args[i].clone());
+                } else {
+                    eprintln!("--manifest requires a path");
+                    process::exit(1);
+                }
+            }
+            "--check" => {
+                check_mode = true;
+            }
             "-L" => {
                 i += 1;
                 if i < args.len() && !args[i].starts_with('-') {
@@ -324,7 +425,34 @@ fn main() {
                     }
                     process::exit(1);
                 } else {
-                    input_files.push(args[i].clone());
+                    let p = std::path::Path::new(&args[i]);
+                    if p.is_dir() {
+                        // Expand directory to its top-level .aegis files (sorted).
+                        if let Ok(entries) = fs::read_dir(p) {
+                            let mut files: Vec<String> = entries
+                                .flatten()
+                                .filter_map(|e| {
+                                    let pp = e.path();
+                                    if pp.extension().and_then(|x| x.to_str()) == Some("aegis") {
+                                        Some(pp.to_string_lossy().to_string())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            files.sort();
+                            if files.is_empty() {
+                                eprintln!("no .aegis files in directory '{}'", args[i]);
+                                process::exit(1);
+                            }
+                            input_files.extend(files);
+                        } else {
+                            eprintln!("cannot read directory '{}'", args[i]);
+                            process::exit(1);
+                        }
+                    } else {
+                        input_files.push(args[i].clone());
+                    }
                 }
             }
         }
@@ -333,6 +461,47 @@ fn main() {
 
     report::set_threads(threads_opt.unwrap_or(1));
     report::set_strip(strip);
+
+    // Project manifest resolution (PE1): --manifest, or auto-detect aegis.toml/aegis.json.
+    if manifest_opt.is_none() && input_files.is_empty() {
+        for cand in ["aegis.toml", "aegis.json"] {
+            if std::path::Path::new(cand).is_file() {
+                manifest_opt = Some(cand.to_string());
+                break;
+            }
+        }
+    }
+    if let Some(mpath) = &manifest_opt {
+        match load_manifest(mpath) {
+            Ok(m) => {
+                let base = std::path::Path::new(mpath)
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                if input_files.is_empty() && !m.sources.is_empty() {
+                    input_files = expand_sources(&m.sources, &base);
+                }
+                if main_spec.is_none() {
+                    main_spec = m.main.clone();
+                }
+                if stdlib_dir_opt.is_none() {
+                    stdlib_dir_opt = m.stdlib.clone();
+                }
+                if target_opt.is_none() {
+                    target_opt = m.target.clone();
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                process::exit(1);
+            }
+        }
+    }
+
+    if input_files.is_empty() {
+        eprintln!("error: no input files (pass .aegis files or a manifest with sources)");
+        process::exit(1);
+    }
 
     // X-track: effective target (CLI --target > AEGIS_TARGET env > host).
     let target = codegen::resolve_target(target_opt.as_deref());
@@ -752,6 +921,22 @@ fn main() {
         if !json_mode {
             eprintln!("Verification passed");
         }
+    }
+
+    if check_mode {
+        let program = monomorphize::monomorphize(&program);
+        let mut analyzer = Analyzer::new();
+        analyzer.check_program(&program);
+        if !analyzer.diagnostics.is_empty() {
+            for d in &analyzer.diagnostics {
+                eprintln!("semantic error [{}] at {}:{}: {}", d.category, d.line, d.col, d.message);
+            }
+            process::exit(1);
+        }
+        if !json_mode {
+            eprintln!("Semantic analysis passed ({} checks)", analyzer.checks);
+        }
+        process::exit(0);
     }
 
     let ok = finish_analysis(

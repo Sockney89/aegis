@@ -33,6 +33,10 @@ fn main() {
         "-h" | "--help" | "help" => print_help(),
         "-V" | "--version" | "version" => println!("aegis {}", env!("CARGO_PKG_VERSION")),
         "init" => cmd_init(&args[2..], bin_dir.as_deref()),
+        "new" => cmd_new(&args[2..]),
+        "build" => cmd_build(&args[2..], bin_dir.as_deref()),
+        "run" => cmd_run(&args[2..], bin_dir.as_deref()),
+        "check" => cmd_check(&args[2..], bin_dir.as_deref()),
         "mcp" => run_tool(resolve(bin_dir.as_deref(), "aegis-mcp"), &args[2..]),
         "daemon" => run_tool(resolve(bin_dir.as_deref(), "aegis-daemon"), &args[2..]),
         "ws" => run_tool(resolve(bin_dir.as_deref(), "aegis-ws"), &args[2..]),
@@ -72,6 +76,10 @@ fn print_help() {
     println!("  aegis init [--tool <name>] [--global] [--cc PATH] [--force]");
     println!("      Register the aegis-mcp server in an agentic tool's config.");
     println!("      Tools: opencode, claude, cursor, vscode, windsurf, codex, all");
+    println!("  aegis new <name>         Scaffold a new project (aegis.toml + src/)");
+    println!("  aegis build [args...]    Build the project (reads aegis.toml)");
+    println!("  aegis run [args...]      Build and run the project");
+    println!("  aegis check [args...]    Type-check without codegen");
     println!("  aegis mcp [args...]      Start the MCP stdio server");
     println!("  aegis daemon [args...]   Start the streaming daemon");
     println!("  aegis ws [args...]       Start the WebSocket client");
@@ -197,6 +205,102 @@ fn cmd_init(args: &[String], bin_dir: Option<&Path>) {
             ),
         }
         println!("aegis: restart your agent host for the change to take effect.");
+    }
+}
+
+fn cmd_new(args: &[String]) {
+    let name = args.first().cloned().unwrap_or_else(|| "aegis-project".to_string());
+    let root = PathBuf::from(&name);
+    if root.exists() {
+        die(&format!("directory '{}' already exists", name));
+    }
+    std::fs::create_dir_all(root.join("src")).unwrap_or_else(|e| die(&e.to_string()));
+    let manifest = format!(
+        "name = \"{}\"\nversion = \"0.1.0\"\nsources = [\"src/**/*.aegis\"]\nmain = \"App::main\"\n",
+        name
+    );
+    std::fs::write(root.join("aegis.toml"), manifest).unwrap_or_else(|e| die(&e.to_string()));
+    let main_src = "/// Application entry point.\n@module App\n\nstruct App {}\n\nimpl App {\n    fn main(self) {\n        println(\"hello from " .to_string() + &name + "\")\n    }\n}\n";
+    std::fs::write(root.join("src").join("main.aegis"), main_src).unwrap_or_else(|e| die(&e.to_string()));
+    std::fs::write(root.join("src").join("lib.aegis"), "// Shared helpers.\n@module Lib\n\nstruct Lib {}\n").unwrap_or_else(|e| die(&e.to_string()));
+    println!("aegis: created project '{}'", name);
+    println!("  cd {} && aegis build", name);
+}
+
+fn exe_name(name: &str) -> String {
+    if cfg!(windows) && !name.ends_with(".exe") {
+        format!("{}.exe", name)
+    } else {
+        name.to_string()
+    }
+}
+
+fn manifest_name() -> String {
+    std::fs::read_to_string("aegis.toml")
+        .ok()
+        .and_then(|c| {
+            for line in c.lines() {
+                let l = line.trim();
+                if l.starts_with("name") {
+                    if let Some(v) = l.split('=').nth(1) {
+                        return Some(v.trim().trim_matches('"').to_string());
+                    }
+                }
+            }
+            None
+        })
+        .unwrap_or_else(|| "aegis".to_string())
+}
+
+fn run_compiler(args: &[String], bin_dir: Option<&Path>) -> i32 {
+    let compiler = resolve(bin_dir, "compiler");
+    let status = Command::new(&compiler).args(args).status();
+    match status {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => { eprintln!("aegis: failed to run compiler: {}", e); 127 }
+    }
+}
+
+fn cmd_build(args: &[String], bin_dir: Option<&Path>) {
+    let mut cmd_args: Vec<String> = args.to_vec();
+    let has_emit = cmd_args.iter().any(|a| a.starts_with("--emit-"));
+    if !has_emit {
+        let name = manifest_name();
+        cmd_args.push("--emit-exe".to_string());
+        cmd_args.push(exe_name(&name));
+    }
+    let code = run_compiler(&cmd_args, bin_dir);
+    process::exit(code);
+}
+
+fn cmd_check(args: &[String], bin_dir: Option<&Path>) {
+    let mut cmd_args: Vec<String> = args.to_vec();
+    cmd_args.push("--check".to_string());
+    let code = run_compiler(&cmd_args, bin_dir);
+    process::exit(code);
+}
+
+fn cmd_run(args: &[String], bin_dir: Option<&Path>) {
+    let mut cmd_args: Vec<String> = args.to_vec();
+    let has_emit = cmd_args.iter().any(|a| a.starts_with("--emit-"));
+    if !has_emit {
+        let name = manifest_name();
+        cmd_args.push("--emit-exe".to_string());
+        cmd_args.push(exe_name(&name));
+    }
+    let code = run_compiler(&cmd_args, bin_dir);
+    if code != 0 {
+        process::exit(code);
+    }
+    let name = manifest_name();
+    let exe = exe_name(&name);
+    let candidates = [PathBuf::from(&exe), PathBuf::from("target").join(&exe)];
+    let bin = candidates.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| PathBuf::from(&exe));
+    let abs = std::env::current_dir().unwrap_or_default().join(&bin);
+    let status = Command::new(&abs).status();
+    match status {
+        Ok(s) => process::exit(s.code().unwrap_or(1)),
+        Err(e) => { eprintln!("aegis: failed to run {}: {}", bin.display(), e); process::exit(127); }
     }
 }
 

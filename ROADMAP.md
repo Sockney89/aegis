@@ -441,3 +441,33 @@ Excluded (per request): package manager.
 - [x] E4 - Signature help: active parameter tracking.
 - [x] E5 - Semantic tokens (full) for semantic highlighting (LSP + VS Code).
 - [x] E6 - Go to definition for identifiers (LSP + VS Code).
+
+## Project Ergonomics (P-track, planned)
+
+Standardize the multi-file build workflow while retaining agent-first streaming.
+File-based imports (`mod foo;`) are deferred (see "Deferred" below).
+
+### PE1 - Project manifest (`aegis.toml`)
+- [x] Define `aegis.toml` schema: `name`, `version`, `sources` (glob list), `main`, `stdlib`, `target`.
+- [x] `aegis build` reads `aegis.toml` in CWD (or `--manifest PATH`); resolves globs; compiles all sources into one program.
+- [x] `aegis run` = build + execute.
+- [x] `aegis check` = parse + semantic only (no binary emission), for fast agent feedback.
+- [x] CLI positional files still work for ad-hoc single-shot compiles (no manifest required).
+
+### PE2 - `aegis new` project scaffolding
+- [x] `aegis new <name>` creates a starter project: `aegis.toml`, `src/main.aegis`, `src/lib.aegis`.
+- [x] `aegis init --tool <name>` keeps existing MCP wiring behavior (unchanged).
+
+### PE3 - Default entry point
+- [x] If `main` is omitted, look for `App::main`, then `Main::run`, then `App::run`, then any `main(self)` method.
+- [x] Documented in public-docs/tooling.md.
+
+### PE4 - Directory discovery for CLI
+- [x] `aegis <dir>` expands to its top-level `.aegis` files (sorted).
+
+### PE5 - LSP / editor alignment
+- [x] LSP reads `aegis.toml` sources when present; falls back to sibling `.aegis` files.
+
+### Deferred (revisit later)
+- [ ] File-based imports (`mod foo;` resolving `foo.aegis`) � larger language change; revisit if manifest workflow proves insufficient. (Currently: multi-file via CLI positional args + `@module`/`import @`.)
+- [ ] Per-module incremental compilation and dependency tracking.
