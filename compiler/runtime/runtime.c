@@ -1,4 +1,4 @@
-﻿#ifdef _WIN32
+#ifdef _WIN32
 #define _CRT_RAND_S
 #define _CRT_SECURE_NO_WARNINGS
 /* M5: winsock2.h must precede windows.h, and windows.h must not pull in the
@@ -1891,7 +1891,6 @@ void aegis_print_int(int64_t v, int64_t nl) {
     if (nl) {
         fputc('\n', stdout);
     }
-    fflush(stdout);
 }
 
 void aegis_print_bool(int64_t v, int64_t nl) {
@@ -1899,7 +1898,6 @@ void aegis_print_bool(int64_t v, int64_t nl) {
     if (nl) {
         fputc('\n', stdout);
     }
-    fflush(stdout);
 }
 
 void aegis_print_float(double v, int64_t nl) {
@@ -1907,7 +1905,6 @@ void aegis_print_float(double v, int64_t nl) {
     if (nl) {
         fputc('\n', stdout);
     }
-    fflush(stdout);
 }
 
 void aegis_print_str(const char *s, int64_t nl) {
@@ -1915,7 +1912,6 @@ void aegis_print_str(const char *s, int64_t nl) {
     if (nl) {
         fputc('\n', stdout);
     }
-    fflush(stdout);
 }
 
 /* str(x) conversions: malloc'd copies. */
@@ -2145,7 +2141,7 @@ double aegis_math_sqrt(double x) {
     return sqrt(x);
 }
 
-/* M1: numeric math builtins â€” libm wrappers (inexpressible in Aegis). */
+/* M1: numeric math builtins — libm wrappers (inexpressible in Aegis). */
 double aegis_math_round(double x) { return round(x); }
 double aegis_math_ceil(double x) { return ceil(x); }
 double aegis_math_trunc(double x) { return trunc(x); }
@@ -4009,6 +4005,7 @@ void *aegis_tcp_accept(void *listener) {
  * owned by the connection - no per-read leak in the accept loop. */
 char *aegis_tcp_recv(void *conn, int64_t max) {
     aegis_sock *k = (aegis_sock *)conn;
+    if (max > (1 << 30)) max = (1 << 30);
     if (k == NULL || k->is_listener || max <= 0) return str_copy_n("", 0);
     if (k->cap < (size_t)max + 1) {
         char *nb = (char *)realloc(k->buf, (size_t)max + 1);
@@ -4231,6 +4228,7 @@ void aegis_udp_close(void *sock) { aegis_sock *k = (aegis_sock *)sock; if (k == 
 
 char *aegis_udp_recvfrom(void *sock, int64_t max, char **out_host, int64_t *out_port) {
     aegis_sock *k = (aegis_sock *)sock;
+    if (max > (1 << 30)) max = (1 << 30);
     if (k == NULL || !k->is_udp || max <= 0) return str_copy_n("", 0);
     if (k->cap < (size_t)max + 1) {
         char *nb = (char *)realloc(k->buf, (size_t)max + 1);
