@@ -508,13 +508,13 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [ ] `tls_win_verify` hostname buffer (dynamic or validate).
 - [ ] Recv/send int truncation clamps (tcp/udp/ws).
 - [ ] `aegis_tcp_poll` FD_SETSIZE -> WSAPoll on Windows.
-- [ ] Unify listen backlog (SOMAXCONN vs 16).
+- [x] Unify listen backlog (SOMAXCONN vs 16).
 
 ### R5 - Performance (P2)
 - [ ] `aegis_list_sort_copy` use qsort (not insertion sort).
 - [ ] `aegis_list_dedupe` hash-set (or document O(n^2)).
 - [ ] Remove unconditional `fflush(stdout)` (or make conditional).
-- [ ] Stream file IO (chunked read instead of full malloc).
+- [x] Stream file IO (chunked read instead of full malloc).
 - [ ] Cache strlen in `aegis_list_join`.
 
 ### R6 - Thread safety (P2)

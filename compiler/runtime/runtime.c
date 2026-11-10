@@ -3909,7 +3909,7 @@ static aegis_sock *aegis_tcp_listen_impl(const char *host, int64_t port) {
     if (listen(k->s, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
 #else
     if (bind(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
-    if (listen(k->fd, 16) != 0) { aegis_sock_close(k); return NULL; }
+    if (listen(k->fd, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
 #endif
     return k;
 }
