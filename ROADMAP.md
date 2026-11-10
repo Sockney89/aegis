@@ -471,3 +471,54 @@ File-based imports (`mod foo;`) are deferred (see "Deferred" below).
 ### Deferred (revisit later)
 - [ ] File-based imports (`mod foo;` resolving `foo.aegis`) � larger language change; revisit if manifest workflow proves insufficient. (Currently: multi-file via CLI positional args + `@module`/`import @`.)
 - [ ] Per-module incremental compilation and dependency tracking.
+
+## Runtime Hardening (R-track, in progress)
+
+C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
+
+### R1 - Allocation correctness (P0)
+- [x] Fix `list_resync` leak + capacity reset (172).
+- [ ] Negative-size guards in `aegis_list_alloc`/`aegis_env_alloc`/`aegis_map_alloc`.
+- [ ] `aegis_list_free` releases nested container elements (or document leak policy).
+- [ ] `aegis_list_release` guard `rc == 0` + poison pointer (no double free).
+- [ ] `aegis_list_slice` NULL guard (1165).
+- [ ] `map_find_slot` full-table loop + cap-0 underflow (1016-1022).
+- [ ] `aegis_secure_rand` (Linux) fail on both getrandom and /dev/urandom failure.
+- [ ] `aegis_ws_recv_text` free payload after copy.
+- [ ] `aegis_b64enc` OOM ownership consistency.
+
+### R2 - Bounds & overflow (P0)
+- [ ] String repeat/replace/from_chars/file_read/read_line overflow checks.
+- [ ] `aegis_str_to_float` reject +/-Inf.
+- [ ] `aegis_math_sqrt` contract (document or sentinel).
+- [ ] `aegis_str_ord`/`chr` clamping.
+
+### R3 - Security (P1)
+- [ ] `os_win_find_program` bound program length (4827).
+- [ ] `aegis_os_shell` document/opt-in.
+- [ ] `aegis_os_env_unset` Win removal semantics.
+- [ ] `aegis_os_copy_file` check ferror/short write + cleanup.
+- [ ] `aegis_actor_hot_swap` retain module + locking (UAF fix).
+- [ ] `aegis_module_verify`/`aegis_swap_audit` path safety + sanitization.
+- [x] SHA256 stream in chunks (no full-file malloc).
+
+### R4 - Networking robustness (P1)
+- [ ] WebSocket helpers route through TLS (consult `k->tls`).
+- [ ] TLS renegotiation check `tls_buf_reserve` return.
+- [ ] `tls_win_verify` hostname buffer (dynamic or validate).
+- [ ] Recv/send int truncation clamps (tcp/udp/ws).
+- [ ] `aegis_tcp_poll` FD_SETSIZE -> WSAPoll on Windows.
+- [ ] Unify listen backlog (SOMAXCONN vs 16).
+
+### R5 - Performance (P2)
+- [ ] `aegis_list_sort_copy` use qsort (not insertion sort).
+- [ ] `aegis_list_dedupe` hash-set (or document O(n^2)).
+- [ ] Remove unconditional `fflush(stdout)` (or make conditional).
+- [ ] Stream file IO (chunked read instead of full malloc).
+- [ ] Cache strlen in `aegis_list_join`.
+
+### R6 - Thread safety (P2)
+- [ ] Thread-local error buffers (g_tls_err, g_exec_*).
+- [ ] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto).
+- [ ] Document non-reentrant mutex contract.
+- [ ] List/map locking strategy (or document thread-unsafe).

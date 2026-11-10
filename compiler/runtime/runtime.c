@@ -97,6 +97,10 @@ static void list_grow(aegis_list *l, size_t need) {
 /* Allocate the backing array for a new list literal. The caller owns one
  * reference (rc = 1). */
 int64_t *aegis_list_alloc(int64_t n) {
+    if (n < 0) {
+        fprintf(stderr, "AEGIS: negative list size %lld\n", (long long)n);
+        abort();
+    }
     aegis_list *l = (aegis_list *)malloc(sizeof(aegis_list));
     if (l == NULL) {
         fprintf(stderr, "AEGIS OOM\n");
@@ -104,10 +108,14 @@ int64_t *aegis_list_alloc(int64_t n) {
     }
     l->len = (size_t)n;
     l->cap = (size_t)n;
-    l->data = (int64_t *)calloc((size_t)n, sizeof(int64_t));
-    if (n > 0 && l->data == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
-        abort();
+    if (n == 0) {
+        l->data = NULL;
+    } else {
+        l->data = (int64_t *)calloc((size_t)n, sizeof(int64_t));
+        if (l->data == NULL) {
+            fprintf(stderr, "AEGIS OOM\n");
+            abort();
+        }
     }
     l->rc = 1;
     return (int64_t *)l;
@@ -156,8 +164,11 @@ void aegis_list_release(int64_t *list) {
 #else
     rc = __atomic_sub_fetch(&l->rc, 1, __ATOMIC_SEQ_CST);
 #endif
-    if (rc <= 0) {
+    if (rc == 0) {
+        l->rc = -1; /* poison to catch double-release */
         aegis_list_free(list);
+    } else if (rc < 0) {
+        fprintf(stderr, "AEGIS: list double-release detected\n");
     }
 }
 
@@ -170,13 +181,33 @@ int64_t aegis_list_rc(int64_t *list) {
 /* Ensure the runtime mirror (in the struct pointed to by `list`) is up
  * to date with the len/data fields the IR wrote directly. */
 static void list_resync(aegis_list *l) {
-    l->cap = l->len;
-    if (l->len > 0 && l->data == NULL) {
+    if (l->data == NULL) {
+        if (l->len == 0) {
+            l->cap = 0;
+            return;
+        }
         l->data = (int64_t *)calloc(l->len, sizeof(int64_t));
         if (l->data == NULL) {
             fprintf(stderr, "AEGIS OOM\n");
             abort();
         }
+        l->cap = l->len;
+        return;
+    }
+    if (l->cap < l->len) {
+        size_t cap = l->cap ? l->cap : 8;
+        while (cap < l->len)
+            cap *= 2;
+        int64_t *nd = (int64_t *)realloc(l->data, cap * sizeof(int64_t));
+        if (nd == NULL) {
+            fprintf(stderr, "AEGIS OOM\n");
+            abort();
+        }
+        /* zero-initialise the new slots */
+        for (size_t i = l->cap; i < cap; i++)
+            nd[i] = 0;
+        l->data = nd;
+        l->cap = cap;
     }
 }
 
@@ -338,6 +369,10 @@ static aegis_env *env_of(int64_t *env) {
 
 /* `captures` excludes the function-pointer slot, which is always present. */
 int64_t *aegis_env_alloc(int64_t captures) {
+    if (captures < 0) {
+        fprintf(stderr, "AEGIS: negative env captures %lld\n", (long long)captures);
+        abort();
+    }
     aegis_env *e = (aegis_env *)malloc(sizeof(aegis_env));
     if (e == NULL) {
         fprintf(stderr, "AEGIS OOM\n");
@@ -969,6 +1004,10 @@ static void map_resync(aegis_map *m) {
 /* Allocate an empty map that can hold at least `n` entries. The caller owns
  * one reference (rc = 1). */
 int64_t *aegis_map_alloc(int64_t n) {
+    if (n < 0) {
+        fprintf(stderr, "AEGIS: negative map capacity %lld\n", (long long)n);
+        abort();
+    }
     aegis_map *m = (aegis_map *)malloc(sizeof(aegis_map));
     if (m == NULL) {
         fprintf(stderr, "AEGIS OOM\n");
@@ -980,7 +1019,8 @@ int64_t *aegis_map_alloc(int64_t n) {
     m->vals = NULL;
     m->used = NULL;
     m->rc = 1;
-    map_grow(m, (size_t)n);
+    if (n > 0)
+        map_grow(m, (size_t)n);
     return (int64_t *)m;
 }
 
@@ -1005,22 +1045,30 @@ void aegis_map_release(int64_t *m) {
 #else
     rc = __atomic_sub_fetch(&map->rc, 1, __ATOMIC_SEQ_CST);
 #endif
-    if (rc <= 0) {
+    if (rc == 0) {
+        map->rc = -1;
         free(map->keys);
         free(map->vals);
         free(map->used);
         free(map);
+    } else if (rc < 0) {
+        fprintf(stderr, "AEGIS: map double-release detected\n");
     }
 }
 
 static int64_t *map_find_slot(aegis_map *m, const aegis_map_key *k) {
-    size_t idx = (size_t)(map_hash(k) & (uint64_t)(m->cap - 1));
-    while (m->used[idx]) {
+    if (m == NULL || m->cap == 0)
+        return NULL;
+    size_t start = (size_t)(map_hash(k) & (uint64_t)(m->cap - 1));
+    size_t idx = start;
+    do {
+        if (!m->used[idx])
+            return NULL; /* empty slot -> key absent */
         if (map_keys_eq(&m->keys[idx], k))
             return &m->vals[idx];
         idx = (idx + 1) & (m->cap - 1);
-    }
-    return NULL;
+    } while (idx != start);
+    return NULL; /* table full */
 }
 
 int64_t aegis_map_set(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t v) {
@@ -1163,6 +1211,7 @@ int64_t aegis_map_get_or(int64_t *mp, int64_t kind, int64_t a, int64_t b, int64_
 
 /* Half-open [start, end), clamped to the source bounds. */
 int64_t *aegis_list_slice(int64_t *list, int64_t start, int64_t end) {
+    if (list == NULL) return aegis_list_alloc(0);
     int64_t n = aegis_list_len(list);
     if (start < 0) start = 0;
     if (end > n) end = n;
@@ -2125,6 +2174,7 @@ int64_t aegis_str_to_float(const char *s, double *out) {
     if (end == p) return 0;              /* no conversion */
     if (errno == ERANGE) return 0;       /* overflow/underflow */
     if (!(v == v)) return 0;             /* NaN */
+    if (!isfinite(v)) return 0;          /* +/-Inf */
     while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r') end++;
     if (*end != '\0') return 0;          /* trailing junk */
     *out = v;
@@ -2513,10 +2563,21 @@ int64_t aegis_secure_rand(void) {
     return ((int64_t)hi << 32) | (int64_t)lo;
 #else
     unsigned char buf[8];
-    if (getrandom(buf, sizeof(buf), 0) != sizeof(buf)) {
+    ssize_t gr = getrandom(buf, sizeof(buf), 0);
+    if (gr != (ssize_t)sizeof(buf)) {
         /* fallback: /dev/urandom */
         FILE *f = fopen("/dev/urandom", "rb");
-        if (f) { fread(buf, 1, sizeof(buf), f); fclose(f); }
+        if (f) {
+            size_t rd = fread(buf, 1, sizeof(buf), f);
+            fclose(f);
+            if (rd != sizeof(buf)) {
+                fprintf(stderr, "AEGIS: secure_rand failed\n");
+                abort();
+            }
+        } else {
+            fprintf(stderr, "AEGIS: secure_rand failed\n");
+            abort();
+        }
     }
     int64_t v = 0;
     for (int i = 0; i < 8; i++) v = (v << 8) | buf[i];
@@ -4249,7 +4310,11 @@ static const char *aegis_b64enc(const unsigned char *in, size_t len) {
     static const char t[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t outlen = ((len+2)/3)*4;
     char *out = (char *)malloc(outlen+1);
-    if (!out) return "";
+    if (!out) {
+        char *e = (char *)malloc(1);
+        if (e) e[0] = '\0';
+        return e;
+    }
     size_t i,j=0;
     for (i=0;i<len;i+=3){
         uint32_t v = (uint32_t)in[i]<<16;
@@ -4473,7 +4538,9 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     payload[plen] = '\0';
     /* handle close */
     if (opcode == 8) { free(payload); return str_copy_n("", 0); }
-    return str_copy_n(payload, (size_t)plen);
+    char *out = str_copy_n(payload, (size_t)plen);
+    free(payload);
+    return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4500,7 +4567,7 @@ int64_t aegis_os_env_set(const char *name, const char *value) {
 int64_t aegis_os_env_unset(const char *name) {
     if (name == NULL) return -1;
 #ifdef _WIN32
-    return _putenv_s(name, "") == 0 ? 0 : -1;
+    return SetEnvironmentVariableA(name, NULL) ? 0 : -1;
 #else
     return unsetenv(name) == 0 ? 0 : -1;
 #endif
@@ -4576,8 +4643,17 @@ int64_t aegis_os_copy_file(const char *src, const char *dst) {
         if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
     }
     if (ferror(in)) ok = 0;
+    if (fflush(out) != 0) ok = 0;
+    if (fclose(out) != 0) ok = 0;
+    out = NULL;
     fclose(in);
-    fclose(out);
+    if (!ok) {
+#ifdef _WIN32
+        _unlink(dst);
+#else
+        unlink(dst);
+#endif
+    }
     return ok ? 0 : -1;
 }
 
@@ -4826,6 +4902,8 @@ static char *os_win_build_cmdline(char **argv) {
  * looked up in the working directory and then in each PATH entry. */
 static char *os_win_find_program(const char *program) {
     if (program == NULL || program[0] == '\0') return NULL;
+    size_t plen = strlen(program);
+    if (plen > 4090) return NULL;
     if (strchr(program, '/') != NULL || strchr(program, '\\') != NULL) {
         if (GetFileAttributesA(program) == INVALID_FILE_ATTRIBUTES) return NULL;
         return str_copy_n(program, strlen(program));
@@ -5222,33 +5300,31 @@ static int sha256_file(const char *path, unsigned char *out) {
     if (path == NULL || out == NULL) return -1;
     FILE *f = fopen(path, "rb");
     if (f == NULL) return -1;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    rewind(f);
-    if (sz < 0) { fclose(f); return -1; }
-    unsigned char *buf = (sz > 0) ? (unsigned char *)malloc((size_t)sz) : NULL;
-    if (sz > 0 && (buf == NULL || fread(buf, 1, (size_t)sz, f) != (size_t)sz)) {
-        free(buf); fclose(f); return -1;
-    }
-    fclose(f);
+    unsigned char buf[8192];
     HCRYPTPROV prov = 0;
     HCRYPTHASH hash = 0;
     if (!CryptAcquireContextA(&prov, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
-        free(buf); return -1;
+        fclose(f); return -1;
     }
     if (!CryptCreateHash(prov, CALG_SHA_256, 0, 0, &hash)) {
-        CryptReleaseContext(prov, 0); free(buf); return -1;
+        CryptReleaseContext(prov, 0); fclose(f); return -1;
     }
-    if (sz > 0 && !CryptHashData(hash, buf, (DWORD)sz, 0)) {
-        CryptDestroyHash(hash); CryptReleaseContext(prov, 0); free(buf); return -1;
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (!CryptHashData(hash, buf, (DWORD)n, 0)) { ok = 0; break; }
+    }
+    if (ferror(f)) ok = 0;
+    fclose(f);
+    if (!ok) {
+        CryptDestroyHash(hash); CryptReleaseContext(prov, 0); return -1;
     }
     DWORD len = 32;
     if (!CryptGetHashParam(hash, HP_HASHVAL, out, &len, 0)) {
-        CryptDestroyHash(hash); CryptReleaseContext(prov, 0); free(buf); return -1;
+        CryptDestroyHash(hash); CryptReleaseContext(prov, 0); return -1;
     }
     CryptDestroyHash(hash);
     CryptReleaseContext(prov, 0);
-    free(buf);
     return 0;
 }
 #else
@@ -5281,21 +5357,17 @@ static int sha256_file(const char *path, unsigned char *out) {
     if (!sha256_crypto_ready()) return -1;
     FILE *f = fopen(path, "rb");
     if (f == NULL) return -1;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    rewind(f);
-    if (sz < 0) { fclose(f); return -1; }
-    unsigned char *buf = (sz > 0) ? (unsigned char *)malloc((size_t)sz) : NULL;
-    if (sz > 0 && (buf == NULL || fread(buf, 1, (size_t)sz, f) != (size_t)sz)) {
-        free(buf); fclose(f); return -1;
-    }
-    fclose(f);
     unsigned char ctx[SHA256_CTX_SIZE];
     memset(ctx, 0, sizeof(ctx));
     g_SHA256_Init(ctx);
-    if (sz > 0) g_SHA256_Update(ctx, buf, (size_t)sz);
+    unsigned char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        g_SHA256_Update(ctx, buf, n);
+    }
+    if (ferror(f)) { fclose(f); return -1; }
+    fclose(f);
     g_SHA256_Final(out, ctx);
-    free(buf);
     return 0;
 }
 #endif
