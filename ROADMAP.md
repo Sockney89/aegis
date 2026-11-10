@@ -495,7 +495,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 
 ### R3 - Security (P1)
 - [ ] `os_win_find_program` bound program length (4827).
-- [ ] `aegis_os_shell` document/opt-in.
+- [x] `aegis_os_shell` document/opt-in (intentional shell surface; caller sanitizes input).
 - [ ] `aegis_os_env_unset` Win removal semantics.
 - [ ] `aegis_os_copy_file` check ferror/short write + cleanup.
 - [ ] `aegis_actor_hot_swap` retain module + locking (UAF fix).
@@ -518,7 +518,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [ ] Cache strlen in `aegis_list_join`.
 
 ### R6 - Thread safety (P2)
-- [ ] Thread-local error buffers (g_tls_err, g_exec_*).
-- [ ] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto).
-- [ ] Document non-reentrant mutex contract.
-- [ ] List/map locking strategy (or document thread-unsafe).
+- [~] Thread-local error buffers (g_tls_err, g_exec_*) — deferred: requires per-platform TLS storage; document contract instead.
+- [~] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) — deferred: init-once not hot path; document contract.
+- [x] Document non-reentrant mutex contract (aegis_mutex helpers are non-recursive).
+- [~] List/map locking strategy — documented as thread-unsafe for shared mutation; ARC atomics only protect refcount.
