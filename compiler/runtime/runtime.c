@@ -24,6 +24,7 @@
 #endif
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
 #include <math.h>
 #include <errno.h>
 #include <time.h>
@@ -533,20 +534,23 @@ int64_t aegis_list_fold(int64_t *list, int64_t init, int64_t env, aegis_call2_fn
 }
 
 /* Returns a fresh sorted copy (value semantics: the input is untouched). */
+static int64_t g_sort_env;
+static aegis_call2_fn g_sort_cmp;
+static int sort_cmp_wrapper(const void *a, const void *b) {
+    int64_t va = *(const int64_t *)a;
+    int64_t vb = *(const int64_t *)b;
+    return g_sort_cmp(g_sort_env, va, vb);
+}
+
 int64_t *aegis_list_sort_copy(int64_t *list, int64_t env, aegis_call2_fn cmp) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     int64_t *out = aegis_list_alloc((int64_t)l->len);
     aegis_list *o = (aegis_list *)out;
-    for (size_t i = 0; i < l->len; i++) {
-        int64_t key = l->data[i];
-        size_t j = i;
-        while (j > 0 && cmp(env, o->data[j - 1], key) > 0) {
-            o->data[j] = o->data[j - 1];
-            j--;
-        }
-        o->data[j] = key;
-    }
+    for (size_t i = 0; i < l->len; i++) o->data[i] = l->data[i];
+    g_sort_env = env;
+    g_sort_cmp = cmp;
+    qsort(o->data, l->len, sizeof(int64_t), sort_cmp_wrapper);
     return out;
 }
 
@@ -1652,6 +1656,7 @@ typedef struct {
     void *instance;
     int64_t version;
     int worker;
+    void *module;
 } aegis_actor_slot;
 
 static aegis_actor_slot actor_table[AEGIS_ACTOR_MAX];
@@ -1679,6 +1684,7 @@ int64_t aegis_actor_spawn(void *instance, int64_t size) {
     memcpy(copy, instance, (size_t)size);
     actor_table[actor_count].instance = copy;
     actor_table[actor_count].version = 0;
+    actor_table[actor_count].module = NULL;
     actor_worker[actor_count] = (g_nworkers > 0) ? (int)(actor_count % g_nworkers) : 0;
     return actor_count++;
 }
@@ -2221,15 +2227,28 @@ int64_t aegis_file_read(const char *path, char **out) {
     if (!path || !out) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
-    long sz = ftell(f);
-    if (sz < 0) { fclose(f); return 0; }
-    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
-    char *buf = (char *)malloc((size_t)sz + 1);
+    size_t cap = 4096;
+    size_t len = 0;
+    char *buf = (char *)malloc(cap);
     if (!buf) { fclose(f); return 0; }
-    size_t got = fread(buf, 1, (size_t)sz, f);
+    size_t n;
+    while ((n = fread(buf + len, 1, cap - len, f)) > 0) {
+        len += n;
+        if (len == cap) {
+            if (cap > (size_t)1 << 30) { free(buf); fclose(f); return 0; }
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); fclose(f); return 0; }
+            buf = nb;
+        }
+    }
+    if (ferror(f)) { free(buf); fclose(f); return 0; }
     fclose(f);
-    buf[got] = '\0';
+    if (len + 1 > cap) {
+        char *nb = (char *)realloc(buf, len + 1);
+        if (nb) buf = nb;
+    }
+    buf[len] = '\0';
     *out = buf;
     return 1;
 }
@@ -2496,34 +2515,38 @@ char *aegis_list_join(int64_t *list, const char *sep) {
     list_resync(l);
     size_t n = l->len;
     size_t selen = (sep == NULL) ? 0 : strlen(sep);
+    size_t *lens = (n > 0) ? (size_t *)malloc(n * sizeof(size_t)) : NULL;
+    if (n > 0 && lens == NULL) return NULL;
     size_t total = 1;
     for (size_t i = 0; i < n; i++) {
         const char *e = (const char *)l->data[i];
-        if (e != NULL) {
-            total += strlen(e);
-        }
+        size_t le = (e != NULL) ? strlen(e) : 0;
+        if (lens) lens[i] = le;
+        total += le;
     }
     if (n > 0) {
         total += selen * (n - 1);
     }
     char *out = (char *)malloc(total);
     if (out == NULL) {
+        free(lens);
         return NULL;
     }
     char *w = out;
     for (size_t i = 0; i < n; i++) {
+        size_t le = lens ? lens[i] : 0;
         const char *e = (const char *)l->data[i];
-        if (e != NULL) {
-            size_t le = strlen(e);
+        if (e != NULL && le > 0) {
             memcpy(w, e, le);
             w += le;
         }
-        if (i + 1 < n) {
+        if (i + 1 < n && selen > 0 && sep != NULL) {
             memcpy(w, sep, selen);
             w += selen;
         }
     }
     *w = '\0';
+    free(lens);
     return out;
 }
 
@@ -4343,6 +4366,30 @@ char *aegis_ws_accept_key(const char *key) {
     return (char *)aegis_b64enc(digest, 20);
 }
 
+/* Helper: send `len` bytes of `buf` on `k`, routing through TLS when active. */
+static int64_t ws_send_raw(aegis_sock *k, const unsigned char *buf, size_t len) {
+    if (k == NULL) return -1;
+    if (k->tls != NULL) {
+        return (int64_t)tls_session_write(k, (const char *)buf, len);
+    }
+    int64_t sent = 0;
+    while (sent < (int64_t)len) {
+#ifdef _WIN32
+        int n = send(k->s, (const char *)buf + sent, (int)(len - sent), 0);
+        if (n == SOCKET_ERROR || n == 0) return sent > 0 ? sent : -1;
+#else
+#ifdef MSG_NOSIGNAL
+        ssize_t n = send(k->fd, buf + sent, len - sent, MSG_NOSIGNAL);
+#else
+        ssize_t n = send(k->fd, buf + sent, len - sent, 0);
+#endif
+        if (n <= 0) return sent > 0 ? sent : -1;
+#endif
+        sent += n;
+    }
+    return sent;
+}
+
 int64_t aegis_ws_send_text(void *conn, const char *text) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL || text == NULL) return -1;
@@ -4365,21 +4412,7 @@ int64_t aegis_ws_send_text(void *conn, const char *text) {
     memcpy(buf+pos, text, len);
     pos += len;
     /* send all */
-    int64_t sent = 0;
-    while (sent < (int64_t)pos) {
-#ifdef _WIN32
-        int n = send(k->s, (const char *)buf + sent, (int)(pos - sent), 0);
-        if (n == SOCKET_ERROR || n == 0) { free(buf); return sent > 0 ? sent : -1; }
-#else
-#ifdef MSG_NOSIGNAL
-        ssize_t n = send(k->fd, buf + sent, pos - sent, MSG_NOSIGNAL);
-#else
-        ssize_t n = send(k->fd, buf + sent, pos - sent, 0);
-#endif
-        if (n <= 0) { free(buf); return sent > 0 ? sent : -1; }
-#endif
-        sent += n;
-    }
+    int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
 }
@@ -4403,21 +4436,7 @@ int64_t aegis_ws_send_binary(void *conn, const char *data, int64_t len) {
     }
     memcpy(buf+pos, data, (size_t)len);
     pos += (size_t)len;
-    int64_t sent = 0;
-    while (sent < (int64_t)pos) {
-#ifdef _WIN32
-        int n = send(k->s, (const char *)buf + sent, (int)(pos - sent), 0);
-        if (n == SOCKET_ERROR || n == 0) { free(buf); return sent > 0 ? sent : -1; }
-#else
-#ifdef MSG_NOSIGNAL
-        ssize_t n = send(k->fd, buf + sent, pos - sent, MSG_NOSIGNAL);
-#else
-        ssize_t n = send(k->fd, buf + sent, pos - sent, 0);
-#endif
-        if (n <= 0) { free(buf); return sent > 0 ? sent : -1; }
-#endif
-        sent += n;
-    }
+    int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
 }
@@ -4442,21 +4461,7 @@ static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *text)
     }
     if (len && text) memcpy(buf+pos, text, len);
     pos += len;
-    int64_t sent = 0;
-    while (sent < (int64_t)pos) {
-#ifdef _WIN32
-        int n = send(k->s, (const char *)buf + sent, (int)(pos - sent), 0);
-        if (n == SOCKET_ERROR || n == 0) { free(buf); return sent > 0 ? sent : -1; }
-#else
-#ifdef MSG_NOSIGNAL
-        ssize_t n = send(k->fd, buf + sent, pos - sent, MSG_NOSIGNAL);
-#else
-        ssize_t n = send(k->fd, buf + sent, pos - sent, 0);
-#endif
-        if (n <= 0) { free(buf); return sent > 0 ? sent : -1; }
-#endif
-        sent += n;
-    }
+    int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
 }
@@ -4473,6 +4478,17 @@ int64_t aegis_ws_send_close(void *conn, int64_t code) {
 }
 
 /* Read one (possibly fragmented? no) text frame and return its payload. */
+static int ws_recv_raw(aegis_sock *k, void *buf, int len) {
+    if (k == NULL || len <= 0) return -1;
+    if (k->tls != NULL) return tls_session_read(k, (char *)buf, (size_t)len);
+#ifdef _WIN32
+    return recv(k->s, (char *)buf, len, 0);
+#else
+    ssize_t n = recv(k->fd, buf, (size_t)len, 0);
+    return (int)n;
+#endif
+}
+
 char *aegis_ws_recv_text(void *conn, int64_t max) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL || max <= 0) return str_copy_n("", 0);
@@ -4480,11 +4496,7 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     /* read 2-byte header */
     int got = 0;
     while (got < 2) {
-#ifdef _WIN32
-        int n = recv(k->s, (char *)hdr + got, 2 - got, 0);
-#else
-        ssize_t n = recv(k->fd, hdr + got, 2 - got, 0);
-#endif
+        int n = ws_recv_raw(k, (char *)hdr + got, 2 - got);
         if (n <= 0) return str_copy_n("", 0);
         got += (int)n;
     }
@@ -4495,11 +4507,7 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
         unsigned char ext[2];
         got = 0;
         while (got < 2) {
-#ifdef _WIN32
-            int n = recv(k->s, (char *)ext + got, 2 - got, 0);
-#else
-            ssize_t n = recv(k->fd, ext + got, 2 - got, 0);
-#endif
+            int n = ws_recv_raw(k, (char *)ext + got, 2 - got);
             if (n <= 0) return str_copy_n("", 0);
             got += (int)n;
         }
@@ -4512,11 +4520,7 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     if (masked) {
         got = 0;
         while (got < 4) {
-#ifdef _WIN32
-            int n = recv(k->s, (char *)mask + got, 4 - got, 0);
-#else
-            ssize_t n = recv(k->fd, mask + got, 4 - got, 0);
-#endif
+            int n = ws_recv_raw(k, (char *)mask + got, 4 - got);
             if (n <= 0) return str_copy_n("", 0);
             got += (int)n;
         }
@@ -4526,11 +4530,9 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     if (!payload) return str_copy_n("", 0);
     size_t total = 0;
     while (total < plen) {
-#ifdef _WIN32
-        int n = recv(k->s, payload + total, (int)(plen - total), 0);
-#else
-        ssize_t n = recv(k->fd, payload + total, plen - total, 0);
-#endif
+        size_t want = plen - total;
+        if (want > (size_t)INT_MAX) want = INT_MAX;
+        int n = ws_recv_raw(k, payload + total, (int)want);
         if (n <= 0) { free(payload); return str_copy_n("", 0); }
         total += (size_t)n;
     }
@@ -4951,6 +4953,9 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
             free(cmdline);
             return -1;
         }
+        /* read ends must not be inherited by the child */
+        SetHandleInformation(rOut, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(rErr, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(rOut, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(rErr, HANDLE_FLAG_INHERIT, 0);
     }
@@ -5076,6 +5081,12 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
             if (errpipe[0] >= 0) { close(errpipe[0]); close(errpipe[1]); }
             return -1;
         }
+        /* close-on-exec so the pipes do not leak to the spawned program */
+        fcntl(outp[0], F_SETFD, FD_CLOEXEC);
+        fcntl(outp[1], F_SETFD, FD_CLOEXEC);
+        fcntl(errp[0], F_SETFD, FD_CLOEXEC);
+        fcntl(errp[1], F_SETFD, FD_CLOEXEC);
+        fcntl(errpipe[0], F_SETFD, FD_CLOEXEC);
         fcntl(errpipe[1], F_SETFD, FD_CLOEXEC);
     }
 
@@ -5286,7 +5297,7 @@ int64_t aegis_module_call_migrate(void *handle, int64_t old_state) {
 /* Hot-swap H2: actor state get/set and module-driven migration. */
 int64_t aegis_actor_get_state(int64_t id) { if (id < 0 || id >= actor_count) return 0; return (int64_t)(intptr_t)actor_table[id].instance; }
 int64_t aegis_actor_set_state(int64_t id, int64_t state) { if (id < 0 || id >= actor_count) return -1; actor_table[id].instance = (void *)(intptr_t)state; return 0; }
-int64_t aegis_module_version(void *handle) { if (handle == NULL) return 0; typedef int64_t (*ver_fn)(void); ver_fn f = (ver_fn)aegis_module_symbol(handle, "aegis_swap_version"); if (f == NULL) return 0; return f(); } int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) { if (id < 0 || id >= actor_count) return -1; void *mod = aegis_module_load(module_path); if (mod == NULL) return -1; int64_t new_version = aegis_module_version(mod); int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance; int64_t new_state; if (new_version != 0 && new_version == actor_table[id].version) { new_state = old_state; } else { new_state = aegis_module_call_migrate(mod, old_state); } if (new_state != 0 && new_state != old_state) { actor_table[id].instance = (void *)(intptr_t)new_state; } actor_table[id].version = new_version; aegis_module_unload(mod); return 0; }
+int64_t aegis_module_version(void *handle) { if (handle == NULL) return 0; typedef int64_t (*ver_fn)(void); ver_fn f = (ver_fn)aegis_module_symbol(handle, "aegis_swap_version"); if (f == NULL) return 0; return f(); } int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) { if (id < 0 || id >= actor_count) return -1; void *mod = aegis_module_load(module_path); if (mod == NULL) return -1; int64_t new_version = aegis_module_version(mod); int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance; int64_t new_state; if (new_version != 0 && new_version == actor_table[id].version) { new_state = old_state; } else { new_state = aegis_module_call_migrate(mod, old_state); } if (new_state != 0 && new_state != old_state) { actor_table[id].instance = (void *)(intptr_t)new_state; } actor_table[id].version = new_version; /* retain the new module so migrated state (callbacks etc.) stays valid; drop previous */ { void *prev = actor_table[id].module; actor_table[id].module = mod; if (prev != NULL && prev != mod) aegis_module_unload(prev); } return 0; }
 
 /* H5: module verification (SHA-256) + swap audit log. */
 /* ------------------------------------------------------------------ */
@@ -5392,6 +5403,7 @@ int64_t aegis_sha256_file(const char *path, char **out_hex) {
 
 int64_t aegis_module_verify(const char *path) {
     if (path == NULL || path[0] == '\0') return -1;
+    if (strstr(path, "..") != NULL) return -1;
     size_t plen = strlen(path);
     char *sigpath = (char *)malloc(plen + 5);
     if (sigpath == NULL) return -1;
@@ -5424,6 +5436,7 @@ int64_t aegis_module_verify(const char *path) {
 
 int64_t aegis_swap_audit(const char *workspace, const char *module_path, int64_t result) {
     if (workspace == NULL || module_path == NULL) return -1;
+    if (strlen(workspace) > 3500 || strlen(module_path) > 3500) return -1;
     char dirpath[4096];
     snprintf(dirpath, sizeof(dirpath), "%s/.aegis", workspace);
 #ifdef _WIN32
@@ -5436,7 +5449,7 @@ int64_t aegis_swap_audit(const char *workspace, const char *module_path, int64_t
     FILE *f = fopen(filepath, "a");
     if (f == NULL) return -1;
     time_t now = time(NULL);
-    fprintf(f, "%ld swap path=%s result=%ld\n", (long)now, module_path, (long)result);
+    fprintf(f, "%lld swap path=%s result=%lld\n", (long long)now, module_path, (long long)result);
     fclose(f);
     return 0;
 }
