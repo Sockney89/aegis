@@ -78,6 +78,7 @@ pub const BUILTIN_METHODS: &[&str] = &[
     "join",
     "index_of",
     "substring",
+    "byte_at",
     "replace",
 ];
 

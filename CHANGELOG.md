@@ -1,3 +1,7 @@
+## v0.4.0
+
+Project ergonomics (manifest, build/run/check/new, LSP), runtime hardening (R1-R6), stdlib security/stability/performance passes.
+
 ## v0.3.0
 
 LSP server, VS Code extension, member completion, semantic tokens, goto definition, richer hover, stdlib additions

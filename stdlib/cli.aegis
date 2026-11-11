@@ -75,7 +75,7 @@ impl Cli {
 
     // Build a simple help/usage string.
     fn usage(self, program: Str, desc: Str) -> Str {
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         b.append(program)
         b.append(" - ")
         b.append(desc)

@@ -2,7 +2,7 @@
   "name": "aegis",
   "displayName": "Aegis",
   "description": "Aegis language support (TextMate grammar, snippets, build commands). LSP via aegis-lsp on PATH.",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "publisher": "sockney89",
   "engines": { "vscode": "^1.80.0" },
   "categories": ["Programming Languages"],

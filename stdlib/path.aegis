@@ -67,7 +67,7 @@ impl Path {
 
     fn normalize(self, p: Str) -> Str {
         let n = p.length()
-        let mut out = StrBuf { parts: [] }
+        let mut out = StrBuf { handle: 0 }
         let mut i = 0
         let mut prev_sep = false
         while i < n {

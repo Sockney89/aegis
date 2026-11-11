@@ -45,7 +45,7 @@ impl Toml {
 
     // Serialize a flat Map[Str, Str] back to TOML text.
     fn stringify(self, m: Map[Str, Str]) -> Str {
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let keys = m.keys()
         let mut i = 0
         while i < keys.length() {

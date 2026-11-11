@@ -8,18 +8,18 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         b.append("hello")
         b.append(" ")
         b.append_int(42)
         self.expect(b.to_string() == "hello 42")
-        self.expect(b.len() == 3)
+        self.expect(b.len() == 8)
 
         b.clear()
         self.expect(b.len() == 0)
         self.expect(b.to_string() == "")
 
-        let mut c = StrBuf { parts: [] }
+        let mut c = StrBuf { handle: 0 }
         c.append_float(2.5)
         c.append_char("!")
         self.expect(c.to_string() == "2.5!")

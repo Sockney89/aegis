@@ -3965,6 +3965,17 @@ impl Analyzer {
                 }
                 Some(RType::Str)
             }
+            (RType::Str, "byte_at") if args.len() == 1 => {
+                for at in arg_tys.iter().flatten() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("byte_at index must be an Int, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Int)
+            }
             (RType::Str, "replace") if args.len() == 2 => {
                 for at in arg_tys.iter().flatten() {
                     if !matches!(at, RType::Str | RType::Any) {

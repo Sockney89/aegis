@@ -5,7 +5,7 @@ struct Encoding { }
 impl Encoding {
     fn base64_encode(self, s: Str) -> Str {
         let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let n = s.length()
         let mut i = 0
         while i < n {
@@ -55,13 +55,13 @@ impl Encoding {
     }
 
     fn base64_decode(self, s: Str) -> Str {
-        let mut table = StrBuf { parts: [] }
+        let mut table = StrBuf { handle: 0 }
         // build reverse lookup via linear search helper
         let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let n = s.length()
         // Simple implementation: decode 4-char groups
-        let mut out = StrBuf { parts: [] }
+        let mut out = StrBuf { handle: 0 }
         let mut k = 0
         while k < n {
             if k + 4 > n {
@@ -105,7 +105,7 @@ impl Encoding {
 
     fn hex_encode(self, s: Str) -> Str {
         let hex = "0123456789abcdef"
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let n = s.length()
         let mut i = 0
         while i < n {
@@ -117,7 +117,7 @@ impl Encoding {
     }
 
     fn hex_decode(self, s: Str) -> Str {
-        let mut out = StrBuf { parts: [] }
+        let mut out = StrBuf { handle: 0 }
         let n = s.length()
         let mut i = 0
         while i + 1 < n {
@@ -138,7 +138,7 @@ impl Encoding {
     }
 
     fn url_encode(self, s: Str) -> Str {
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let n = s.length()
         let mut i = 0
         while i < n {
@@ -169,7 +169,7 @@ impl Encoding {
     }
 
     fn url_decode(self, s: Str) -> Str {
-        let mut b = StrBuf { parts: [] }
+        let mut b = StrBuf { handle: 0 }
         let n = s.length()
         let mut i = 0
         while i < n {

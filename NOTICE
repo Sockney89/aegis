@@ -310,8 +310,12 @@ https://spdx.org/licenses/.
   bitflags           MIT OR Apache-2.0   (c) The Rust Project Developers
   cc                 MIT OR Apache-2.0   (c) Alex Crichton
   find-msvc-tools    MIT OR Apache-2.0   (c) Alex Crichton
+  equivalent         Apache-2.0 OR MIT   (c) SlightlyTechie
+  glob               MIT OR Apache-2.0   (c) The Rust Project Developers
+  hashbrown          MIT OR Apache-2.0   (c) Amanieu d'Antras
   inkwell            Apache-2.0          (c) Daniel Kolsoi
   inkwell_internals  Apache-2.0          (c) Daniel Kolsoi
+  indexmap           Apache-2.0 OR MIT   (c) Ulrik Sverdrup
   itoa               MIT OR Apache-2.0   (c) David Tolnay
   lazy_static        MIT OR Apache-2.0   (c) Marvin Lobel
   libc               MIT OR Apache-2.0   (c) The Rust Project Developers
@@ -325,10 +329,16 @@ https://spdx.org/licenses/.
   serde_core         MIT OR Apache-2.0   (c) Erick Tryzelaar, David Tolnay
   serde_derive       MIT OR Apache-2.0   (c) Erick Tryzelaar, David Tolnay
   serde_json         MIT OR Apache-2.0   (c) Erick Tryzelaar, David Tolnay
+  serde_spanned      MIT OR Apache-2.0   (c) Erick Tryzelaar, David Tolnay
   shlex              MIT OR Apache-2.0   (c) Nicholas Allegra (comex), et al.
   syn                MIT OR Apache-2.0   (c) David Tolnay
   thiserror          MIT OR Apache-2.0   (c) David Tolnay
   thiserror-impl     MIT OR Apache-2.0   (c) David Tolnay
+  toml               MIT OR Apache-2.0   (c) David Tolnay, et al.
+  toml_datetime      MIT OR Apache-2.0   (c) David Tolnay, et al.
+  toml_parser        MIT OR Apache-2.0   (c) David Tolnay, et al.
+  toml_writer        MIT OR Apache-2.0   (c) David Tolnay, et al.
+  winnow             MIT               (c) Ed Page
   unicode-ident      (MIT OR Apache-2.0) AND Unicode-3.0   (c) David Tolnay
   zmij               MIT                 (c) David Tolnay
 

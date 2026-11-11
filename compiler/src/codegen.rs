@@ -6756,6 +6756,33 @@ block_terminated: false,
                     .into_pointer_value();
                 return Ok((r.into(), RType::Str));
             }
+            (RType::Str, "byte_at") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                if args.len() != 1 {
+                    return Err(String::from("codegen: byte_at needs one Int index"));
+                }
+                let (a, at) = self.lower_expr(&args[0])?;
+                if at != RType::Int {
+                    return Err(format!("codegen: byte_at index must be an Int"));
+                }
+                let ai = a.into_int_value();
+                let f = self.ensure_function(
+                    "aegis_str_byte_at",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.i64_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), ai.into()], "byteat")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                return Ok((r.into(), RType::Int));
+            }
             (RType::Str, "replace") => {
                 let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
                 if args.len() != 2 {

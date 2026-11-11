@@ -2078,6 +2078,14 @@ char *aegis_str_char(const char *s, int64_t i) {
     return out;
 }
 
+/* Byte value at index i (0..255), or -1 if out of range / NULL. No allocation. */
+int64_t aegis_str_byte_at(const char *s, int64_t i) {
+    if (s == NULL || i < 0) return -1;
+    size_t n = strlen(s);
+    if ((size_t)i >= n) return -1;
+    return (int64_t)(unsigned char)s[i];
+}
+
 /* L3: ASCII-only case mapping; fresh copy, other bytes pass through. */
 static char *str_case_dup(const char *s, int upper) {
     if (s == NULL) {
@@ -2341,6 +2349,122 @@ static char *str_copy_n(const char *start, size_t n) {
     memcpy(out, start, n);
     out[n] = '\0';
     return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mutable byte buffer (StrBuf backing). A handle is a pointer to an  */
+/* aegis_buf struct; 0 (NULL) denotes an empty/uninitialised buffer.  */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    size_t len;
+    size_t cap;
+    char *data;
+} aegis_buf;
+
+int64_t aegis_buf_new(void) {
+    aegis_buf *b = (aegis_buf *)malloc(sizeof(aegis_buf));
+    if (b == NULL) return 0;
+    b->len = 0;
+    b->cap = 0;
+    b->data = NULL;
+    return (int64_t)(intptr_t)b;
+}
+
+static aegis_buf *buf_of(int64_t h) {
+    return (aegis_buf *)(intptr_t)h;
+}
+
+void aegis_buf_reserve(int64_t h, int64_t n) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL || n <= 0) return;
+    if ((size_t)n <= b->cap) return;
+    size_t cap = b->cap ? b->cap : 16;
+    while (cap < (size_t)n) cap *= 2;
+    char *nd = (char *)realloc(b->data, cap);
+    if (nd == NULL) return;
+    if (cap > b->cap) memset(nd + b->cap, 0, cap - b->cap);
+    b->data = nd;
+    b->cap = cap;
+}
+
+void aegis_buf_append_char(int64_t h, const char *c) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL) return;
+    if (b->len + 2 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + 16));
+    char ch = (c != NULL && c[0] != '\0') ? c[0] : '\0';
+    if (b->data == NULL) {
+        b->data = (char *)malloc(16);
+        if (b->data == NULL) return;
+        b->cap = 16;
+        b->len = 0;
+    }
+    b->data[b->len++] = ch;
+    b->data[b->len] = '\0';
+}
+
+void aegis_buf_append_str(int64_t h, const char *s) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL || s == NULL) return;
+    size_t sl = strlen(s);
+    if (sl == 0) return;
+    if (b->data == NULL) {
+        size_t cap = sl + 16;
+        b->data = (char *)malloc(cap);
+        if (b->data == NULL) return;
+        b->cap = cap;
+        b->len = 0;
+    }
+    if (b->len + sl + 1 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + sl + 1));
+    if (b->data == NULL) return;
+    memcpy(b->data + b->len, s, sl);
+    b->len += sl;
+    b->data[b->len] = '\0';
+}
+
+void aegis_buf_append_int(int64_t h, int64_t v) {
+    char tmp[24];
+    snprintf(tmp, sizeof(tmp), "%lld", (long long)v);
+    aegis_buf_append_str(h, tmp);
+}
+
+void aegis_buf_append_float(int64_t h, double v) {
+    char tmp[64];
+    snprintf(tmp, sizeof(tmp), "%g", v);
+    aegis_buf_append_str(h, tmp);
+}
+
+int64_t aegis_buf_len(int64_t h) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL) return 0;
+    return (int64_t)b->len;
+}
+
+void aegis_buf_clear(int64_t h) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL) return;
+    b->len = 0;
+    if (b->data != NULL) b->data[0] = '\0';
+}
+
+char *aegis_buf_to_str(int64_t h) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL || b->data == NULL || b->len == 0) {
+        return str_copy_n("", 0);
+    }
+    return str_copy_n(b->data, b->len);
+}
+
+int64_t aegis_buf_write_file(int64_t h, const char *path) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL || path == NULL) return -1;
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) return -1;
+    if (b->data != NULL && b->len > 0) {
+        if (fwrite(b->data, 1, b->len, f) != b->len) { fclose(f); return -1; }
+    }
+    if (fflush(f) != 0) { fclose(f); return -1; }
+    if (fclose(f) != 0) return -1;
+    return 0;
 }
 
 static int str_is_space(char c) {

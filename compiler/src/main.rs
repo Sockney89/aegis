@@ -463,7 +463,8 @@ fn main() {
     report::set_strip(strip);
 
     // Project manifest resolution (PE1): --manifest, or auto-detect aegis.toml/aegis.json.
-    if manifest_opt.is_none() && input_files.is_empty() {
+    // Skip in stream mode (input arrives on stdin).
+    if !stream_mode && manifest_opt.is_none() && input_files.is_empty() {
         for cand in ["aegis.toml", "aegis.json"] {
             if std::path::Path::new(cand).is_file() {
                 manifest_opt = Some(cand.to_string());
@@ -498,7 +499,7 @@ fn main() {
         }
     }
 
-    if input_files.is_empty() {
+    if !stream_mode && input_files.is_empty() && manifest_opt.is_none() {
         eprintln!("error: no input files (pass .aegis files or a manifest with sources)");
         process::exit(1);
     }

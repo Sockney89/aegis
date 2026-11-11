@@ -1,43 +1,74 @@
-// StrBuf: a growable string builder that avoids O(n^2) repeated concatenation.
-// Accumulates string chunks in a List[String]; materialise once with to_string().
+// StrBuf: a growable string builder backed by a mutable runtime buffer.
+// Avoids O(n^2) repeated concatenation and per-char Str allocations.
 
-struct StrBuf { mut parts: List[String] }
+extern "C" fn aegis_buf_new() -> Int
+extern "C" fn aegis_buf_reserve(buf: Int, n: Int)
+extern "C" fn aegis_buf_append_char(buf: Int, c: Str)
+extern "C" fn aegis_buf_append_str(buf: Int, s: Str)
+extern "C" fn aegis_buf_append_int(buf: Int, n: Int)
+extern "C" fn aegis_buf_append_float(buf: Int, f: Float)
+extern "C" fn aegis_buf_len(buf: Int) -> Int
+extern "C" fn aegis_buf_clear(buf: Int)
+extern "C" fn aegis_buf_to_str(buf: Int) -> Str
+extern "C" fn aegis_buf_write_file(buf: Int, path: Str) -> Int
+
+struct StrBuf { mut handle: Int }
 
 impl StrBuf {
-    fn append(mut self, s: String) -> Empty {
-        self.parts.append(s)
+    fn new() -> StrBuf {
+        return StrBuf { handle: aegis_buf_new() }
+    }
+
+    fn append(mut self, s: Str) -> Empty {
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_append_str(self.handle, s)
     }
 
     fn append_int(mut self, n: Int) -> Empty {
-        self.parts.append(str(n))
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_append_int(self.handle, n)
     }
 
     fn append_float(mut self, f: Float) -> Empty {
-        self.parts.append(str(f))
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_append_float(self.handle, f)
     }
 
-    fn append_char(mut self, c: String) -> Empty {
-        self.parts.append(c)
+    fn append_char(mut self, c: Str) -> Empty {
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_append_char(self.handle, c)
     }
 
     fn clear(mut self) -> Empty {
-        self.parts = []
+        if self.handle != 0 { aegis_buf_clear(self.handle) }
     }
 
     fn len(self) -> Int {
-        return self.parts.length()
+        if self.handle == 0 { return 0 }
+        return aegis_buf_len(self.handle)
     }
 
-    // Hint capacity for the backing list (no-op: List grows automatically).
     fn reserve(mut self, n: Int) -> Empty {
-        return
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_reserve(self.handle, n)
     }
 
-    fn to_string(self) -> String {
-        return self.parts.join("")
+    fn to_string(self) -> Str {
+        if self.handle == 0 { return "" }
+        return aegis_buf_to_str(self.handle)
     }
 
-    fn write_file(self, path: String) -> Result[Int, String] {
-        return write_file(path, self.to_string())
+    fn write_file(self, path: Str) -> Result[Int, Str] {
+        if self.handle == 0 {
+            match write_file(path, "") {
+                ok(x) => { return ok(0) }
+                err(e) => { return err(e) }
+            }
+        }
+        let rc = aegis_buf_write_file(self.handle, path)
+        if rc == 0 {
+            return ok(self.len())
+        }
+        return err("could not write file " + path)
     }
 }
