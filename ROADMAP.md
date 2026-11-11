@@ -522,3 +522,12 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [~] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) — deferred: init-once not hot path; document contract.
 - [x] Document non-reentrant mutex contract (aegis_mutex helpers are non-recursive).
 - [~] List/map locking strategy — documented as thread-unsafe for shared mutation; ARC atomics only protect refcount.
+
+## String/Char Performance (S-track, in progress)
+
+- [x] S1 - Mutable StrBuf buffer primitive: `aegis_buf_*` runtime (new, reserve, append_char/str/int/float, to_str, clear, len, write_file); StrBuf rewritten to use it; `reserve` now actually reserves.
+- [x] S2 - `Str.byte_at(i) -> Int` builtin: returns the byte value without allocating a 1-char Str.
+- [x] S3 - Documentation: `byte_at` in string.md builtins table; StrBuf.md updated to mutable buffer.
+- [ ] S4 - Perf micro-benchmark for tokenization (deferred).
+- [ ] S5 - Zero-copy string views (deferred, Tier 3).
+- [ ] S6 - ARC optimization in tight loops (deferred, Tier 3).
