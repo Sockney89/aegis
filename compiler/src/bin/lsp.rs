@@ -270,16 +270,34 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
     for (uri, text) in open_docs {
         files.push((uri.clone(), text.clone()));
     }
-    // add sibling .aegis files not already open
+    // add sibling .aegis files not already open. Dedup by decoded path (not by
+    // URI string) because drive-letter case / percent-encoding can differ
+    // between the open-doc URI and the URIs we build, which previously caused
+    // the same file to be analyzed twice (e.g. "extern fn defined twice").
     if let Some(first) = open_docs.keys().next() {
         let stripped = first.trim_start_matches("file:///");
         let decoded = percent_decode(stripped);
         let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
+        // normalized set of open doc paths
+        let mut open_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for uri in open_docs.keys() {
+            let s = uri.trim_start_matches("file:///");
+            let d = percent_decode(s);
+            open_paths.insert(d.replace('\\', "/").to_lowercase());
+        }
         if let Some(dir) = path.parent() {
             for (uri, text) in load_workspace_files(dir) {
-                if !open_docs.contains_key(&uri) {
-                    files.push((uri, text));
+                let sup = uri.trim_start_matches("file:///");
+                let sdec = percent_decode(sup);
+                let snorm = sdec.replace('\\', "/").to_lowercase();
+                if open_paths.contains(&snorm) {
+                    continue;
                 }
+                // also guard against raw URI string match
+                if open_docs.contains_key(&uri) {
+                    continue;
+                }
+                files.push((uri, text));
             }
         }
     }

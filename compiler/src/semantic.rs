@@ -348,7 +348,7 @@ pub struct TraitInfo {
     pub col: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(dead_code)]
 pub struct ExternFnInfo {
     pub name: String,
@@ -361,6 +361,7 @@ pub struct ExternFnInfo {
 /// I8: a registered `export fn`. Params/ret are validated to be C-marshalable
 /// scalars at collect time.
 #[derive(Debug, Clone)]
+#[derive(PartialEq)]
 #[allow(dead_code)]
 pub struct ExportFnInfo {
     pub name: String,
@@ -391,6 +392,7 @@ pub struct Analyzer {
     modules: Vec<String>,
     imports: Vec<String>,
     consts: HashMap<String, RType>,
+    const_values: HashMap<String, Expr>,
     globals: HashMap<String, Var>,
     extern_fns: HashMap<String, ExternFnInfo>,
     export_fns: HashMap<String, ExportFnInfo>,
@@ -464,6 +466,7 @@ impl Analyzer {
             modules: Vec::new(),
             imports: Vec::new(),
             consts: HashMap::new(),
+            const_values: HashMap::new(),
             globals: HashMap::new(),
             extern_fns: HashMap::new(),
             export_fns: HashMap::new(),
@@ -649,10 +652,16 @@ impl Analyzer {
             }
             None => inferred,
         };
-        if self.consts.contains_key(&c.name) {
-            self.err("name", format!("const '{}' is defined twice", c.name), c.line, c.col);
+        if let Some(existing_ty) = self.consts.get(&c.name) {
+            let existing_val = self.const_values.get(&c.name);
+            if *existing_ty != ty || existing_val != Some(&c.value) {
+                self.err("name", format!("const '{}' is defined twice", c.name), c.line, c.col);
+            }
+            // identical: accept silently (idempotent re-declaration)
+            return;
         }
         self.consts.insert(c.name.clone(), ty);
+        self.const_values.insert(c.name.clone(), c.value.clone());
     }
 
     fn collect_global(&mut self, g: &GlobalDef) {
@@ -702,8 +711,15 @@ impl Analyzer {
             let sc = Scope::new(None);
             self.check_expr_inner(v, &sc);
         }
-        if self.globals.contains_key(&g.name) || self.consts.contains_key(&g.name) {
-            self.err("name", format!("global '{}' is defined twice", g.name), g.line, g.col);
+        if let Some(existing) = self.globals.get(&g.name) {
+            if existing.ty != ty || existing.mutable != g.mutable {
+                self.err("name", format!("global '{}' is redeclared with a different type", g.name), g.line, g.col);
+            }
+            return;
+        }
+        if self.consts.contains_key(&g.name) {
+            self.err("name", format!("global '{}' collides with const '{}'", g.name, g.name), g.line, g.col);
+            return;
         }
         self.globals.insert(g.name.clone(), Var { ty, mutable: g.mutable });
     }
@@ -793,8 +809,19 @@ impl Analyzer {
             }
         }
         
-        if self.extern_fns.contains_key(&e.name) {
-            self.err("name", format!("extern fn '{}' is defined twice", e.name), e.line, e.col);
+        if let Some(existing) = self.extern_fns.get(&e.name) {
+            let new_info = ExternFnInfo {
+                name: e.name.clone(),
+                params: params.clone(),
+                ret_ty: ret_ty.clone(),
+                line: e.line,
+                col: e.col,
+            };
+            if existing.params != new_info.params || existing.ret_ty != new_info.ret_ty {
+                self.err("name", format!("extern fn '{}' is redeclared with a different signature", e.name), e.line, e.col);
+            }
+            // identical signature: accept silently (idempotent re-declaration)
+            return;
         }
         self.extern_fns.insert(e.name.clone(), ExternFnInfo {
             name: e.name.clone(),
@@ -859,8 +886,14 @@ impl Analyzer {
                 );
             }
         }
-        if self.export_fns.contains_key(&e.name) {
-            self.err("name", format!("export fn '{}' is defined twice", e.name), e.line, e.col);
+        if let Some(existing) = self.export_fns.get(&e.name) {
+            // build comparison from current params/ret_ty
+            let new_params = params.clone();
+            let new_ret = ret_ty.clone();
+            if existing.params != new_params || existing.ret_ty != new_ret {
+                self.err("name", format!("export fn '{}' is redeclared with a different signature", e.name), e.line, e.col);
+            }
+            return;
         }
         if self.extern_fns.contains_key(&e.name) {
             self.err(

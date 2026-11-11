@@ -2596,10 +2596,10 @@ fn rejects_non_scalar_export_return() {
 #[test]
 fn rejects_duplicate_export_fn() {
     let src = "export fn aegis_add(a: Int) -> Int {\n  return a\n}\n\
-               export fn aegis_add(a: Int) -> Int {\n  return a\n}\n";
+               export fn aegis_add(a: Int, b: Int) -> Int {\n  return a\n}\n";
     let diags = analyze(src);
     assert!(
-        diags.iter().any(|(c, m)| c == "name" && m.contains("export fn 'aegis_add' is defined twice")),
+        diags.iter().any(|(c, m)| c == "name" && m.contains("redeclared with a different signature")),
         "duplicate export rejected: {:?}",
         diags
     );

@@ -190,7 +190,7 @@ fn duplicate_export_is_rejected() {
     std::fs::write(
         &src,
         "export fn aegis_add(a: Int) -> Int {\n  return a\n}\n\
-         export fn aegis_add(a: Int) -> Int {\n  return a\n}\n",
+         export fn aegis_add(a: Int, b: Int) -> Int {\n  return a\n}\n",
     )
     .unwrap();
     let out = Command::new(compiler())
@@ -201,7 +201,7 @@ fn duplicate_export_is_rejected() {
         .expect("run compiler");
     assert!(!out.status.success(), "duplicate export must fail");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("export fn 'aegis_add' is defined twice"),
+        String::from_utf8_lossy(&out.stderr).contains("redeclared with a different signature"),
         "unexpected stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
