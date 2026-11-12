@@ -1,3 +1,7 @@
+## v0.5.0
+
+Self-update, mutable StrBuf, byte_at, LSP dedup, runtime hardening, stdlib passes, project ergonomics.
+
 ## v0.4.0
 
 Project ergonomics (manifest, build/run/check/new, LSP), runtime hardening (R1-R6), stdlib security/stability/performance passes.
