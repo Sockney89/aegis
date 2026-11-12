@@ -473,15 +473,15 @@ File-based imports (`mod foo;`) are deferred (see "Deferred" below).
 - [ ] Per-module incremental compilation and dependency tracking.
 
 ### PE6 - Toolchain self-update
-- [ ] `aegis update` / `aegis upgrade` checks the stable release, with `--check`,
+- [x] `aegis update` / `aegis upgrade` checks the stable release, with `--check`,
       `--dry-run`, `--version`, and `--force` modes.
-- [ ] Download the platform archive and checksums over HTTPS, verify SHA-256,
+- [x] Download the platform archive and checksums over HTTPS, verify SHA-256,
       validate the staged layout/version, then replace the local installation.
-- [ ] Windows uses an external updater helper because running executables cannot
+- [x] Windows uses an external updater helper because running executables cannot
       replace themselves; Linux uses the same staged replacement model.
-- [ ] Preserve PATH, `AEGIS_CC`, MCP/agent configuration, projects, and files
+- [x] Preserve PATH, `AEGIS_CC`, MCP/agent configuration, projects, and files
       outside the managed installation root; retain rollback on failure.
-- [ ] Add offline/local-base-url integration tests and document the update
+- [~] Add offline/local-base-url integration tests and document the update
       contract. `upgrade` remains an alias for `update`.
 
 ## Runtime Hardening (R-track, in progress)

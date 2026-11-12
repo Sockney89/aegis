@@ -8,6 +8,8 @@
 
 #[path = "../cliconfig.rs"]
 mod cliconfig;
+#[path = "../update.rs"]
+mod update;
 
 use cliconfig::Tool;
 
@@ -37,6 +39,7 @@ fn main() {
         "build" => cmd_build(&args[2..], bin_dir.as_deref()),
         "run" => cmd_run(&args[2..], bin_dir.as_deref()),
         "check" => cmd_check(&args[2..], bin_dir.as_deref()),
+        "update" | "upgrade" => cmd_update(&args[2..], bin_dir.as_deref()),
         "mcp" => run_tool(resolve(bin_dir.as_deref(), "aegis-mcp"), &args[2..]),
         "daemon" => run_tool(resolve(bin_dir.as_deref(), "aegis-daemon"), &args[2..]),
         "ws" => run_tool(resolve(bin_dir.as_deref(), "aegis-ws"), &args[2..]),
@@ -80,6 +83,11 @@ fn print_help() {
     println!("  aegis build [args...]    Build the project (reads aegis.toml)");
     println!("  aegis run [args...]      Build and run the project");
     println!("  aegis check [args...]    Type-check without codegen");
+    println!("  aegis update [options]   Update the installed toolchain");
+    println!("      --check             Check for a newer release only");
+    println!("      --dry-run           Resolve and display the update only");
+    println!("      --version VERSION   Install a specific release");
+    println!("      --force             Reinstall even when already current");
     println!("  aegis mcp [args...]      Start the MCP stdio server");
     println!("  aegis daemon [args...]   Start the streaming daemon");
     println!("  aegis ws [args...]       Start the WebSocket client");
@@ -278,6 +286,44 @@ fn cmd_check(args: &[String], bin_dir: Option<&Path>) {
     cmd_args.push("--check".to_string());
     let code = run_compiler(&cmd_args, bin_dir);
     process::exit(code);
+}
+
+fn cmd_update(args: &[String], _bin_dir: Option<&Path>) {
+    let mut options = update::UpdateOptions {
+        version: None,
+        check: false,
+        dry_run: false,
+        force: false,
+        base_url: env::var("AEGIS_UPDATE_BASE_URL").ok(),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--check" => options.check = true,
+            "--dry-run" => options.dry_run = true,
+            "--force" => options.force = true,
+            "--version" => {
+                i += 1;
+                if i >= args.len() { die("update: --version needs a value"); }
+                options.version = Some(args[i].clone());
+            }
+            "--base-url" => {
+                i += 1;
+                if i >= args.len() { die("update: --base-url needs a value"); }
+                options.base_url = Some(args[i].clone());
+            }
+            "-h" | "--help" => {
+                println!("Usage: aegis update [--check] [--dry-run] [--version VERSION] [--force]");
+                return;
+            }
+            other => die(&format!("update: unknown option: {}", other)),
+        }
+        i += 1;
+    }
+    let exe = env::current_exe().unwrap_or_else(|e| die(&format!("update: cannot locate executable: {}", e)));
+    if let Err(e) = update::run(&exe, options) {
+        die(&format!("update failed: {}", e));
+    }
 }
 
 fn cmd_run(args: &[String], bin_dir: Option<&Path>) {
