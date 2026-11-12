@@ -531,3 +531,23 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [ ] S4 - Perf micro-benchmark for tokenization (deferred).
 - [ ] S5 - Zero-copy string views (deferred, Tier 3).
 - [ ] S6 - ARC optimization in tight loops (deferred, Tier 3).
+
+## Post-0.4 Implementation Program
+
+The detailed execution plan for the nine requested areas is maintained in
+`docs/src/internals/post-0.4-roadmap.md`. The workstreams are intentionally
+ordered and release-gated:
+
+1. Runtime correctness and remaining hardening
+2. String/character performance
+3. Core collections and shared-state ergonomics
+4. Networking and HTTP maturity
+5. Data and serialization depth
+6. OS, process, and file-I/O depth
+7. Security and cryptography
+8. Observability and testing
+9. Language and tooling gaps
+
+Each workstream has milestones, acceptance gates, and explicit compatibility
+requirements. MT6 (multi-threaded hot-swap) is explicitly excluded from this
+program and remains a separate optional item.

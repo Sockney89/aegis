@@ -977,6 +977,19 @@ surface implications.
 - [x] MCP stream_file accepts a `path` to read source from disk
 - [ ] Match as an expression (currently statement-only) for ergonomic extraction
 
+## Post-0.4 Cross-Track Plan
+
+Language-facing work is sequenced with the nine-workstream implementation
+program in `ROADMAP.md` and `docs/src/internals/post-0.4-roadmap.md`:
+
+- W8 strengthens testing, fuzzing, diagnostics, and benchmark coverage before
+  language-surface changes.
+- W9 covers FFI expansion, index assignment, richer generic constraints,
+  reproducible builds, and a later review of file-based imports/incremental
+  compilation.
+- MT6 (multi-threaded hot-swap) is explicitly excluded from that program and
+  remains an independent optional item below.
+
 ## Hot-Swap (H-track)
 
 - [x] H1 - Dynamic module loading (runtime).

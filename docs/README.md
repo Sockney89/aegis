@@ -5,6 +5,7 @@ internals and planning notes that describe the private source layout.
 
 - `docs/src/internals/` - pipeline, targets, runtime ABI, streaming daemon, MCP server internals
 - `docs/src/backend-http-roadmap.md` - backend HTTP plan
+- `docs/src/internals/post-0.4-roadmap.md` - detailed implementation program for the nine post-0.4 workstreams
 
 The user-facing documentation lives in `public-docs/` and is the only tree that
 ships to the public site (`Sockney89/aegis-dist`), into the release archives,
