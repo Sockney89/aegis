@@ -134,6 +134,9 @@ void *aegis_box_alloc(int64_t n) {
     return p;
 }
 
+/* Lists hold untyped 64-bit slots. Nested container elements (List/Map/env/String)
+   are NOT released here; callers retain ownership or accept the leak, consistent
+   with the string-argument leak policy. Only env captures are kind-aware. */
 void aegis_list_free(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     if (l == NULL)
@@ -2501,6 +2504,10 @@ char *aegis_str_replace(const char *s, const char *from, const char *to) {
     size_t fl = strlen(from);
     size_t tl = strlen(to);
     size_t sl = strlen(s);
+    if (tl > 0 && sl > (SIZE_MAX - 1) / (tl + 1)) {
+        fprintf(stderr, "AEGIS: str_replace size overflow\n");
+        return NULL;
+    }
     size_t cap = sl + sl * tl + 1;
     char *out = (char *)malloc(cap);
     if (out == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
