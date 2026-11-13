@@ -1,4 +1,4 @@
-# Agent Feedback Assessment — v0.1.1 (aegis_3 sandbox)
+# Agent Feedback Assessment â€” v0.1.1 (aegis_3 sandbox)
 
 Source: `d:\dev\opencode\aegis-sandbox\aegis_3` (production-like todo app + benchmarks + stresser), feedback in `FEEDBACK.md`.
 
@@ -39,20 +39,20 @@ A real, non-trivial app (HTTP todo server with JSON persistence, HTML UI, CRUD, 
 
 ## Recommended roadmap (ordered)
 
-Phase 1 — quick, high-impact (1-2 weeks):
+Phase 1 â€” quick, high-impact (1-2 weeks):
 1. Index assignment (#2).
 2. Promote `to_int`/`to_float` to builtins (#6).
 3. `StringBuilder`/amortized string `+=` + docs idiom (#4).
 4. `;` separator (#8) and contextual `old` (#5).
 5. `stream_file` MCP tool + better trailing-content diagnostics.
 
-Phase 2 — unlocks real apps (2-4 weeks):
+Phase 2 â€” unlocks real apps (2-4 weeks):
 6. Structs in containers (#3) via heap/ARC boxing.
 7. Shared mutable state: module-level `mut` globals (#1, partial) + ARC captured structs.
 8. Stdlib type visibility across modules (#7).
 9. Better closure capture diagnostics (#9).
 
-Phase 3 — throughput/polish:
+Phase 3 â€” throughput/polish:
 10. Threading primitive in `stdlib/net` (#10).
 11. Sort/float/string perf (#sort, #net parsing).
 12. Raw strings (#11), async deferred.
@@ -60,7 +60,7 @@ Phase 3 — throughput/polish:
 ## What not to do
 
 - Do not expose raw pointers/unsafe; keep the safe-by-default contract.
-- Do not auto-load stdlib modules; explicit inputs is a feature (reproducibility).
+- Seed modules are auto-loaded by the compiler prelude; --no-prelude disables this for reproducibility.
 - Do not make the HTTP server async-by-default; single-threaded correctness first.
 
 ## Progress

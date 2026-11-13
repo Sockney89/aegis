@@ -5,15 +5,15 @@ Backend-first: add minimal cross-platform TCP in C Runtime, wrap in
 Rust interop as cdylib + `extern "C"` (no deep language binding generator
 required).
 
-## 1) Runtime (C) — cross-platform TCP
+## 1) Runtime (C) â€” cross-platform TCP
 
 Add to `compiler/runtime/runtime.c` (guarded by `#ifdef _WIN32` / `#else` POSIX):
 
-- `int aegis_tcp_init(void)` — WSAStartup on Windows, once; return 0 on success.
-- `void* aegis_tcp_listen(const char *host, int port)` — bind/listen, return listener handle or NULL.
-- `void* aegis_tcp_accept(void *listener)` — blocking accept, return conn handle or NULL.
-- `int64_t aegis_tcp_recv(void *conn, char *buf, int64_t len)` — bytes read, -1 on error, 0 on EOF.
-- `int64_t aegis_tcp_send(void *conn, const char *buf, int64_t len)` — bytes sent, -1 on error.
+- `int aegis_tcp_init(void)` â€” WSAStartup on Windows, once; return 0 on success.
+- `void* aegis_tcp_listen(const char *host, int port)` â€” bind/listen, return listener handle or NULL.
+- `void* aegis_tcp_accept(void *listener)` â€” blocking accept, return conn handle or NULL.
+- `int64_t aegis_tcp_recv(void *conn, char *buf, int64_t len)` â€” bytes read, -1 on error, 0 on EOF.
+- `int64_t aegis_tcp_send(void *conn, const char *buf, int64_t len)` â€” bytes sent, -1 on error.
 - `void aegis_tcp_close_conn(void *conn)`
 - `void aegis_tcp_close_listener(void *listener)`
 
@@ -30,15 +30,15 @@ falls back to `getaddrinfo(AF_INET, SOCK_STREAM)`. Both `listen` and `connect`
 route through it, so `net.connect("api.example.com", 80)` works. IPv6 is not
 handled yet (AF_INET only).
 
-## 2) Stdlib (Aegis) — net + http
+## 2) Stdlib (Aegis) â€” net + http
 
-- `stdlib/net.aegis` — Listener, Conn, `listen(host, port) -> Option[Listener]`,
+- `stdlib/net.aegis` â€” Listener, Conn, `listen(host, port) -> Option[Listener]`,
   `accept(l: Listener) -> Option[Conn]`, `recv(c: Conn, n: Int) -> Str`,
   `send(c: Conn, s: Str) -> Int`, `close_conn(c: Conn)`, `close_listener(l: Listener)`.
   Thin wrappers over `extern "C"` runtime fns (declared at top). Keep
   mutable/ownership simple (handles closed after close).
 
-- `stdlib/http.aegis` — minimal HTTP/1.1 server: `Request { method: Str, path:
+- `stdlib/http.aegis` â€” minimal HTTP/1.1 server: `Request { method: Str, path:
   Str, headers: Map[Str,Str], body: Str }`, `Response { status: Int, headers:
   Map[Str,Str], body: Str }`, `Server { routes: List[Route], ... }` or just
   closures; `route(method, path, handler)`;
