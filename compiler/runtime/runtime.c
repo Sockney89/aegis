@@ -4674,7 +4674,8 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
             got += (int)n;
         }
     }
-    if (plen > (uint64_t)max) plen = (uint64_t)max;
+    uint64_t return_len = plen;
+    if (return_len > (uint64_t)max) return_len = (uint64_t)max;
     char *payload = (char *)malloc((size_t)plen + 1);
     if (!payload) return str_copy_n("", 0);
     size_t total = 0;
@@ -4691,7 +4692,7 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     payload[plen] = '\0';
     /* handle close */
     if (opcode == 8) { free(payload); return str_copy_n("", 0); }
-    char *out = str_copy_n(payload, (size_t)plen);
+    char *out = str_copy_n(payload, (size_t)return_len);
     free(payload);
     return out;
 }
