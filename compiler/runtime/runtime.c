@@ -537,8 +537,8 @@ int64_t aegis_list_fold(int64_t *list, int64_t init, int64_t env, aegis_call2_fn
 }
 
 /* Returns a fresh sorted copy (value semantics: the input is untouched). */
-static int64_t g_sort_env;
-static aegis_call2_fn g_sort_cmp;
+_Thread_local static int64_t g_sort_env;
+_Thread_local static aegis_call2_fn g_sort_cmp;
 static int sort_cmp_wrapper(const void *a, const void *b) {
     int64_t va = *(const int64_t *)a;
     int64_t vb = *(const int64_t *)b;
@@ -2858,7 +2858,7 @@ static int aegis_tcp_resolve(const char *host, int64_t port, struct sockaddr_in 
 /*            plain-TCP program never gains a link-time libssl edge.   */
 /* ------------------------------------------------------------------ */
 
-static char g_tls_err[256];
+_Thread_local static char g_tls_err[256];
 
 static void tls_set_error(const char *msg) {
     snprintf(g_tls_err, sizeof(g_tls_err), "%s", msg == NULL ? "" : msg);
@@ -4901,9 +4901,9 @@ static int os_buf_append(os_buf *b, const char *src, size_t n) {
     return 0;
 }
 
-static char *g_exec_stdout = NULL;
-static char *g_exec_stderr = NULL;
-static char *g_exec_error = NULL;
+_Thread_local static char *g_exec_stdout = NULL;
+_Thread_local static char *g_exec_stderr = NULL;
+_Thread_local static char *g_exec_error = NULL;
 
 static void os_exec_reset(void) {
     if (g_exec_stdout != NULL) { free(g_exec_stdout); g_exec_stdout = NULL; }
