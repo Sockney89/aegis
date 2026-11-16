@@ -1264,8 +1264,7 @@ static _Atomic int64_t g_event_popped = 0;
 
 /* MT2: thread-safe event queue guard. */
 #ifdef _WIN32
-static CRITICAL_SECTION g_event_lock;
-static int g_event_lock_init = 0;
+static SRWLOCK g_event_lock = SRWLOCK_INIT;
 #else
 #include <pthread.h>
 static pthread_mutex_t g_event_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1273,8 +1272,7 @@ static pthread_mutex_t g_event_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void event_lock(void) {
 #ifdef _WIN32
-    if (!g_event_lock_init) { InitializeCriticalSection(&g_event_lock); g_event_lock_init = 1; }
-    EnterCriticalSection(&g_event_lock);
+    AcquireSRWLockExclusive(&g_event_lock);
 #else
     pthread_mutex_lock(&g_event_lock);
 #endif
@@ -1282,7 +1280,7 @@ static void event_lock(void) {
 
 static void event_unlock(void) {
 #ifdef _WIN32
-    LeaveCriticalSection(&g_event_lock);
+    ReleaseSRWLockExclusive(&g_event_lock);
 #else
     pthread_mutex_unlock(&g_event_lock);
 #endif
@@ -1457,7 +1455,8 @@ static int64_t aegis_time_ms(void) {
 
 /* Move ready timers to the event queue */
 static void aegis_timer_check(void) {
-    if (timer_len == 0) return;
+    event_lock();
+    if (timer_len == 0) { event_unlock(); return; }
     
     int64_t now = aegis_time_ms();
     size_t i = 0;
@@ -1478,6 +1477,7 @@ static void aegis_timer_check(void) {
             i++;
         }
     }
+    event_unlock();
 }
 
 void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
@@ -1514,6 +1514,7 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t 
         abort();
     }
     
+    event_lock();
     /* Grow timer queue if needed */
     if (timer_len == timer_cap) {
         size_t ncap = timer_cap ? timer_cap * 2 : 16;
@@ -1546,6 +1547,7 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t 
     slot->event.args[7] = a7;
     slot->fire_time_ms = aegis_time_ms() + delay_ms;
     timer_len++;
+    event_unlock();
 }
 
 /* Pop the front event into the current-event slot; 1 when one was popped. */
@@ -1620,6 +1622,9 @@ static void *aegis_thread_spawn_entry(void *p) {
     if (a && a->fn) {
         a->fn(a->env);
     }
+    if (a && a->env != NULL) {
+        aegis_env_release((int64_t *)a->env);
+    }
     free(a);
 #ifdef _WIN32
     return 0;
@@ -1629,17 +1634,31 @@ static void *aegis_thread_spawn_entry(void *p) {
 }
 
 int64_t aegis_thread_spawn(void *fn, void *env) {
+    if (env != NULL) {
+        aegis_env_retain((int64_t *)env);
+    }
     aegis_thread_spawn_arg *a = (aegis_thread_spawn_arg *)malloc(sizeof(*a));
-    if (!a) return -1;
+    if (!a) {
+        if (env != NULL) aegis_env_release((int64_t *)env);
+        return -1;
+    }
     a->fn = (void (*)(void *))fn;
     a->env = env;
 #ifdef _WIN32
     HANDLE h = CreateThread(NULL, 0, aegis_thread_spawn_entry, a, 0, NULL);
-    if (!h) { free(a); return -1; }
+    if (!h) {
+        if (env != NULL) aegis_env_release((int64_t *)env);
+        free(a);
+        return -1;
+    }
     CloseHandle(h);
 #else
     pthread_t t;
-    if (pthread_create(&t, NULL, aegis_thread_spawn_entry, a) != 0) { free(a); return -1; }
+    if (pthread_create(&t, NULL, aegis_thread_spawn_entry, a) != 0) {
+        if (env != NULL) aegis_env_release((int64_t *)env);
+        free(a);
+        return -1;
+    }
     pthread_detach(t);
 #endif
     return 0;
