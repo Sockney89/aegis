@@ -563,3 +563,13 @@ ordered and release-gated:
 Each workstream has milestones, acceptance gates, and explicit compatibility
 requirements. MT6 (multi-threaded hot-swap) is explicitly excluded from this
 program and remains a separate optional item.
+
+## Optional Formalization and FFI Research
+
+Formal language specification, typed CoreIR, a reference interpreter,
+mechanized preservation/progress proofs, compiler validation, ownership proofs,
+and the FFI alternatives study are intentionally **optional** and not release
+blockers. The detailed plan is in
+`docs/src/internals/formalization-roadmap.md`. Native FFI remains supported
+while that research track evaluates explicit unsafe boundaries and generated
+bindings; it is not being removed by default.

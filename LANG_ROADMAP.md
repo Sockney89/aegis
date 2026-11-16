@@ -990,6 +990,11 @@ program in `ROADMAP.md` and `docs/src/internals/post-0.4-roadmap.md`:
 - MT6 (multi-threaded hot-swap) is explicitly excluded from that program and
   remains an independent optional item below.
 
+Formal language proofs, CoreIR validation, and the FFI alternatives study are
+tracked separately as an optional research program in
+`docs/src/internals/formalization-roadmap.md`; they are not prerequisites for
+normal language releases.
+
 ## Hot-Swap (H-track)
 
 - [x] H1 - Dynamic module loading (runtime).
