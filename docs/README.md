@@ -7,6 +7,7 @@ internals and planning notes that describe the private source layout.
 - `docs/src/backend-http-roadmap.md` - backend HTTP plan
 - `docs/src/internals/post-0.4-roadmap.md` - detailed implementation program for the nine post-0.4 workstreams
 - `docs/src/internals/formalization-roadmap.md` - optional formal language, CoreIR, proof, and FFI research track
+- `docs/src/internals/agent-executable-reliability-roadmap.md` - build, runtime, packaging, and agent verification reliability program
 
 The user-facing documentation lives in `public-docs/` and is the only tree that
 ships to the public site (`Sockney89/aegis-dist`), into the release archives,

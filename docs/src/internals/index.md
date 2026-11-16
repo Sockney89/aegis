@@ -7,3 +7,4 @@
 - [Runtime ABI](abi.md)
 - [Post-0.4 implementation program](post-0.4-roadmap.md)
 - [Optional formalization and FFI roadmap](formalization-roadmap.md)
+- [Agent and executable reliability roadmap](agent-executable-reliability-roadmap.md)

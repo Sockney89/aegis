@@ -573,3 +573,21 @@ blockers. The detailed plan is in
 `docs/src/internals/formalization-roadmap.md`. Native FFI remains supported
 while that research track evaluates explicit unsafe boundaries and generated
 bindings; it is not being removed by default.
+
+## Agent and Executable Reliability
+
+The detailed reliability plan is maintained in
+`docs/src/internals/agent-executable-reliability-roadmap.md`. It addresses the
+gap between “compiled/linked” and “fresh executable launched and validated”:
+
+- AR1: fresh artifact and execution semantics
+- AR2: runtime provenance and ABI validation
+- AR3: Windows CRT/toolchain consistency
+- AR4: strict native test execution
+- AR5: runtime stress and sanitizer coverage
+- AR6: package and installer validation
+- AR7: agent corpus and workflow corrections
+
+This is a release-reliability program. It does not replace language/runtime
+feature roadmaps and does not claim that FFI or the C runtime are formally
+verified.
