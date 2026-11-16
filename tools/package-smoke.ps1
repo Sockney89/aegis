@@ -275,6 +275,17 @@ try {
             if (Test-Path -LiteralPath (Join-Path $installDir "bin\aegis.exe")) {
                 $v = Invoke-Captured (Join-Path $installDir "bin\aegis.exe") @("version") $installDir
                 Need ($v.Out -match '^aegis ') "installed aegis runs: $($v.Out.Trim())"
+                # Compile and run a trivial program from the installed toolchain.
+                $src = Join-Path $installDir "smoke.aegis"
+                Set-Content -LiteralPath $src -Value "struct App {}`nimpl App {`n  fn main(self) { println(`"installed ok`") }`n}`n" -Encoding ASCII
+                $out = Join-Path $installDir "smoke.exe"
+                $b = Invoke-Captured (Join-Path $installDir "bin\aegis.exe") @($src, "--main", "App::main", "--emit-exe", $out) $installDir
+                Need ($b.Code -eq 0) "installed aegis builds (got $($b.Code))"
+                if (Test-Path -LiteralPath $out) {
+                    $run = Invoke-Captured $out @() $installDir
+                    Need ($run.Code -eq 0 -and $run.Out -match "installed ok") "installed executable runs: $($run.Out.Trim())"
+                    Ok "installed toolchain compiles and runs an application"
+                }
             }
             $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
             Need (@($userPath -split ';') -contains (Join-Path $installDir "bin")) "installer added bin to user PATH"
