@@ -8,7 +8,7 @@ impl App {
         let mut total = 0
         let mut i = 0
         while i < 1000 {
-            thread_spawn(|| {
+            thread_spawn(| | {
                 let mut j = 0
                 while j < 100 {
                     j = j + 1
