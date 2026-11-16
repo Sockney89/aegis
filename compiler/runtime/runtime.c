@@ -1683,6 +1683,27 @@ typedef struct {
 
 static aegis_actor_slot actor_table[AEGIS_ACTOR_MAX];
 static int64_t actor_count = 0;
+#ifdef _WIN32
+static SRWLOCK actor_table_lock = SRWLOCK_INIT;
+#else
+static pthread_mutex_t actor_table_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static void actor_lock(void) {
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&actor_table_lock);
+#else
+    pthread_mutex_lock(&actor_table_lock);
+#endif
+}
+
+static void actor_unlock(void) {
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(&actor_table_lock);
+#else
+    pthread_mutex_unlock(&actor_table_lock);
+#endif
+}
 
 /* Returns the handle (table index) of a fresh actor instance. The
    runtime takes an owned heap copy so the source frame can unwind. */
@@ -1692,7 +1713,9 @@ int64_t aegis_actor_spawn(void *instance, int64_t size) {
         fflush(stderr);
         abort();
     }
+    actor_lock();
     if (actor_count >= AEGIS_ACTOR_MAX) {
+        actor_unlock();
         fprintf(stderr, "AEGIS ACTOR TABLE FULL: %d instances\n", (int)AEGIS_ACTOR_MAX);
         fflush(stderr);
         abort();
@@ -1708,16 +1731,22 @@ int64_t aegis_actor_spawn(void *instance, int64_t size) {
     actor_table[actor_count].version = 0;
     actor_table[actor_count].module = NULL;
     actor_worker[actor_count] = (g_nworkers > 0) ? (int)(actor_count % g_nworkers) : 0;
-    return actor_count++;
+    int64_t id = actor_count++;
+    actor_unlock();
+    return id;
 }
 
 void *aegis_actor_instance(int64_t id) {
+    actor_lock();
     if (id < 0 || id >= actor_count) {
+        actor_unlock();
         fprintf(stderr, "AEGIS ACTOR HANDLE OUT OF RANGE: %lld\n", (long long)id);
         fflush(stderr);
         abort();
     }
-    return actor_table[id].instance;
+    void *instance = actor_table[id].instance;
+    actor_unlock();
+    return instance;
 }
 
 int64_t aegis_event_count(void) {
@@ -5445,10 +5474,54 @@ int64_t aegis_module_call_migrate(void *handle, int64_t old_state) {
 #endif
 
 /* Hot-swap H2: actor state get/set and module-driven migration. */
-int64_t aegis_actor_get_state(int64_t id) { if (id < 0 || id >= actor_count) return 0; return (int64_t)(intptr_t)actor_table[id].instance; }
-int64_t aegis_actor_set_state(int64_t id, int64_t state) { if (id < 0 || id >= actor_count) return -1; actor_table[id].instance = (void *)(intptr_t)state; return 0; }
-int64_t aegis_module_version(void *handle) { if (handle == NULL) return 0; typedef int64_t (*ver_fn)(void); ver_fn f = (ver_fn)aegis_module_symbol(handle, "aegis_swap_version"); if (f == NULL) return 0; return f(); } int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) { if (id < 0 || id >= actor_count) return -1; void *mod = aegis_module_load(module_path); if (mod == NULL) return -1; int64_t new_version = aegis_module_version(mod); int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance; int64_t new_state; if (new_version != 0 && new_version == actor_table[id].version) { new_state = old_state; } else { new_state = aegis_module_call_migrate(mod, old_state); } if (new_state != 0 && new_state != old_state) { actor_table[id].instance = (void *)(intptr_t)new_state; } actor_table[id].version = new_version; /* retain the new module so migrated state (callbacks etc.) stays valid; drop previous */ { void *prev = actor_table[id].module; actor_table[id].module = mod; if (prev != NULL && prev != mod) aegis_module_unload(prev); } return 0; }
+int64_t aegis_actor_get_state(int64_t id) {
+    actor_lock();
+    if (id < 0 || id >= actor_count) { actor_unlock(); return 0; }
+    int64_t state = (int64_t)(intptr_t)actor_table[id].instance;
+    actor_unlock();
+    return state;
+}
 
+int64_t aegis_actor_set_state(int64_t id, int64_t state) {
+    actor_lock();
+    if (id < 0 || id >= actor_count) { actor_unlock(); return -1; }
+    actor_table[id].instance = (void *)(intptr_t)state;
+    actor_unlock();
+    return 0;
+}
+
+int64_t aegis_module_version(void *handle) {
+    if (handle == NULL) return 0;
+    typedef int64_t (*ver_fn)(void);
+    ver_fn f = (ver_fn)aegis_module_symbol(handle, "aegis_swap_version");
+    if (f == NULL) return 0;
+    return f();
+}
+
+int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) {
+    if (id < 0 || id >= actor_count) return -1;
+    void *mod = aegis_module_load(module_path);
+    if (mod == NULL) return -1;
+    actor_lock();
+    if (id < 0 || id >= actor_count) { actor_unlock(); aegis_module_unload(mod); return -1; }
+    int64_t old_version = actor_table[id].version;
+    int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance;
+    actor_unlock();
+    int64_t new_version = aegis_module_version(mod);
+    int64_t new_state = (new_version != 0 && new_version == old_version)
+        ? old_state
+        : aegis_module_call_migrate(mod, old_state);
+    actor_lock();
+    if (new_state != 0 && new_state != old_state) {
+        actor_table[id].instance = (void *)(intptr_t)new_state;
+    }
+    actor_table[id].version = new_version;
+    void *prev = actor_table[id].module;
+    actor_table[id].module = mod;
+    actor_unlock();
+    if (prev != NULL && prev != mod) aegis_module_unload(prev);
+    return 0;
+}
 /* H5: module verification (SHA-256) + swap audit log. */
 /* ------------------------------------------------------------------ */
 /* H5: module verification (SHA-256) + swap audit log.                  */
