@@ -180,3 +180,20 @@ The docs are split into two trees:
   so a fresh calculator test stays unspoiled).
 - `tests/e2e.ps1` - the Windows end-to-end gate. `tests/e2e.sh` - its Linux twin.
 - `LANG_ROADMAP.md` - language surface plan (L-track). `ROADMAP.md` - S-track.
+
+## Verification levels
+
+Use these levels to decide what a green result actually proves:
+
+- **V0 static consistency:** check-version-sync.ps1, check-docs-sync.ps1, check-public-docs.ps1
+- **V1 compiler build:** cargo build --release from compiler/
+- **V2 unit/integration:** cargo test (native tests may skip when clang/LLVM tools are absent)
+- **V3 native artifact sanity:** compile representative programs to object/archive/dylib and inspect format/symbols
+- **V4 full source-tree E2E:** 	ests/e2e.ps1 or ash tests/e2e.sh
+- **V5 sanitizer runtime:** 	ools/leak.ps1 plus equivalent Linux sanitizer jobs
+- **V6 package artifact:** build release assets, generate checksums, run both package-smoke scripts
+- **V7 installer:** run the real installer in an isolated HOME/profile and compile/run one program from the installed location
+- **V8 release candidate:** V2 + V4 + V5 + V6 + V7 on every target, with no required native test skipped
+
+Set AEGIS_STRICT_NATIVE=1 to make skipped native tests panic instead of
+returning. Use this in release CI to catch missing toolchains.

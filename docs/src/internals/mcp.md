@@ -36,7 +36,7 @@ aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compil
 & .\tools\package.ps1 [-Build] [-Version 0.1.0]
 ```
 
-The bundle is a folder that works from anywhere â€” `bin/` (all four binaries),
+The bundle is a folder that works from anywhere Ã¢â‚¬â€ `bin/` (all four binaries),
 `runtime/runtime.c`, `stdlib/`, `docs/src/`, `llms.txt`, `llms-full.txt`,
 `README.txt` and `register-opencode.ps1`. The binaries statically embed LLVM
 and the CRT, so there is nothing else to install; the only external
@@ -61,7 +61,7 @@ One JSON document per line on stdin, one JSON document per line on stdout
 Lifecycle: `initialize` (server advertises `tools` + `resources` capabilities),
 `notifications/initialized`, then `tools/*`, `resources/*`, `ping` calls;
 `shutdown` request, then the `exit` notification or stdin EOF. The server never
-initiates messages, so a client can talk lockstep â€” write a request, read one
+initiates messages, so a client can talk lockstep Ã¢â‚¬â€ write a request, read one
 response.
 
 Unknown methods answer JSON-RPC `-32601`; malformed tool input answers
@@ -77,7 +77,7 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 
 | Tool | Purpose |
 | --- | --- |
-| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) â†’ `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |
+| `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) Ã¢â€ â€™ `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |
 | `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
 | `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
@@ -112,12 +112,11 @@ can be streamed too, since the wire schema is shared.
 
 ### Stdlib preload
 
-Seed modules are not auto-loaded. Pass `stdlib` to `create_session` to have the
-server stream their items into the session up front: a comma-separated list
-(`"mathstr,stack"`) or `"all"`. The session note reports what was loaded
-(`preloaded stdlib [mathstr, stack]`), so a streaming agent gets
+Seed modules are auto-loaded by default. Pass `stdlib` to `create_session` to
+preload a subset or "all" for the full set; the session note reports what was
+loaded (`preloaded stdlib [mathstr, stack]`), so a streaming agent gets
 `String.is_digit`, `Stack`, `Set` and `Queue` without streaming the module by
-hand.
+hand. Pass `stdlib ""` to disable preloading.
 
 ### Project reopen (C-WAL quick load)
 
@@ -125,7 +124,7 @@ Every top-level item streamed through `stream_source`/`stream_item` is written
 to the project C-WAL (`<workspace>/.aegis/wal.log`, the S2 write-ahead log) as a
 `chunk` record carrying its S3 wire encoding, fsync'd before the item is taken
 in. Opening a session on a workspace that already has a WAL replays those
-records first, so an existing program is live immediately â€” its items are in the
+records first, so an existing program is live immediately Ã¢â‚¬â€ its items are in the
 session, its symbol table is populated, and only *new* changes need streaming.
 The session note reports `reopened from wal (N items)`.
 
@@ -164,7 +163,7 @@ that escape them.
 
 ## Registering with opencode
 
-Add to the project's `opencode.json` (prefixed with the repo root â€” the server
+Add to the project's `opencode.json` (prefixed with the repo root Ã¢â‚¬â€ the server
 needs absolute paths for the corpus):
 
 ```json
@@ -184,22 +183,22 @@ needs absolute paths for the corpus):
 }
 ```
 
-opencode reads MCP config once at startup â€” restart the editor/session after
+opencode reads MCP config once at startup Ã¢â‚¬â€ restart the editor/session after
 editing the file.
 
 ## Authoring flow through the agent
 
 1. `resources/read aegis://llms.txt` for the table of contents, then read the
-   parts you need â€” per-page `aegis://docs/*`, or `read_corpus` to page
+   parts you need Ã¢â‚¬â€ per-page `aegis://docs/*`, or `read_corpus` to page
    `llms-full.txt` (it is too large for one read).
 2. `create_session` with a workspace, `emit_obj` (`main` if the program has a
    non-top-level entry), and `stdlib` when the program uses seed methods. Use
    relative paths; the server resolves them against the workspace.
 3. `stream_source` each chunk with live reports; fix the warnings by streaming
    the missing implementations.
-4. `eos` â€” if it fails, stream the fix and `eos` again in the **same** session.
-5. `link_object` the emitted object, then `run_object` the executable â€” the
-   compile â†’ link â†’ run loop stays inside MCP, so a confined agent never needs
+4. `eos` Ã¢â‚¬â€ if it fails, stream the fix and `eos` again in the **same** session.
+5. `link_object` the emitted object, then `run_object` the executable Ã¢â‚¬â€ the
+   compile Ã¢â€ â€™ link Ã¢â€ â€™ run loop stays inside MCP, so a confined agent never needs
    a shell.
 
 ## Sandboxed / relocatable operation
@@ -209,7 +208,7 @@ With a packaged layout (`bin/aegis-mcp.exe` beside `docs/src`, `stdlib`,
 path, so an agent can work in a scratch directory with **no Aegis sources
 visible**. The compiler runs in-process inside the server and the produced
 executable is launched by `run_object`, so the only thing the agent needs is
-the MCP server â€” no shell and no repo checkout.
+the MCP server Ã¢â‚¬â€ no shell and no repo checkout.
 
 That path is validated end to end: from an empty workspace, read
 `aegis://llms-full.txt`, `create_session`, stream a `struct` + an `impl` that
