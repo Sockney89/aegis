@@ -318,9 +318,14 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
     // modified runtime.c against a shipped prebuilt object.
     if let Ok(p) = std::env::var("AEGIS_RUNTIME") {
         let p = std::path::PathBuf::from(p);
-        if p.exists() {
-            return Ok(p);
+        if !p.exists() {
+            return Err(format!("runtime: AEGIS_RUNTIME path does not exist: {}", p.display()));
         }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ext != "obj" && ext != "o" && ext != "c" {
+            eprintln!("runtime: warning: AEGIS_RUNTIME has unexpected extension '{}'", ext);
+        }
+        return Ok(p);
     }
     let roots = runtime_roots();
     // Prefer a prebuilt object for this target (X-track): no C source needed at
@@ -329,6 +334,38 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
         for ext in ["obj", "o"] {
             let c = base.join("runtime").join("prebuilt").join(format!("runtime-{}.{}", target, ext));
             if c.exists() {
+                // Validate object format magic bytes match the target.
+                if let Ok(bytes) = std::fs::read(&c) {
+                    if target.contains("windows") && (bytes.len() < 2 || bytes[0] != 0x64 || bytes[1] != 0x86) {
+                        return Err(format!("runtime: prebuilt {} is not a valid COFF object", c.display()));
+                    }
+                    if target.contains("linux") && (bytes.len() < 4 || bytes[0] != 0x7F || bytes[1] != b'E' || bytes[2] != b'L' || bytes[3] != b'F') {
+                        return Err(format!("runtime: prebuilt {} is not a valid ELF object", c.display()));
+                    }
+                }
+                // Validate companion metadata if present.
+                let meta = c.with_extension(format!("{}.json", ext));
+                if meta.exists() {
+                    if let Ok(text) = std::fs::read_to_string(&meta) {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if let Some(t) = val.get("target").and_then(|v| v.as_str()) {
+                                if t != target {
+                                    return Err(format!(
+                                        "runtime: prebuilt metadata target '{}' does not match requested '{}'",
+                                        t, target
+                                    ));
+                                }
+                            }
+                            if let Some(v) = val.get("abi_version").and_then(|v| v.as_i64()) {
+                                if v != 1 {
+                                    return Err(format!("runtime: prebuilt ABI version {} is not supported", v));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    eprintln!("runtime: warning: no metadata for prebuilt {} (stale?)", c.display());
+                }
                 return Ok(c);
             }
         }
@@ -1057,7 +1094,12 @@ pub fn finish_analysis(
             }
         }
         match &exe_artifact {
-            Some((p, len)) => eprintln!("Exe OK: {} ({} bytes)", p, len),
+            Some((p, len)) => {
+                eprintln!("Exe OK: {} ({} bytes)", p, len);
+                if let Ok(rt) = runtime_artifact(target) {
+                    eprintln!("Runtime: {} (target {})", rt.display(), target);
+                }
+            }
             None => match &emit_obj {
                 Some(p) if !p.is_empty() => eprintln!("Codegen OK: {} ({} bytes)", p, obj.len()),
                 None if !input_label.starts_with('<') => {

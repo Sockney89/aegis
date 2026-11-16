@@ -21,3 +21,13 @@ fi
 
 echo "Built prebuilt runtime objects in $prebuilt_dir"
 ls -lh "$prebuilt_dir"/runtime-* 2>/dev/null || true
+
+# Generate companion metadata for runtime provenance validation.
+cat > "$prebuilt_dir/runtime-x86_64-unknown-linux-gnu.o.json" <<'JSON'
+{
+    "target": "x86_64-unknown-linux-gnu",
+    "abi_version": 1,
+    "runtime_c": "runtime.c",
+    "build_mode": "clang -O2 -fPIC (prebuilt)"
+}
+JSON
