@@ -11,29 +11,28 @@ if (!(Test-Path $prebuiltDir)) {
     New-Item -ItemType Directory -Path $prebuiltDir | Out-Null
 }
 
-# x86_64-pc-windows-msvc
+# x86_64-pc-windows-msvc. Use the same clang driver and static CRT mode as
+# the emitted-program link path; cl.exe is not a supported runtime builder.
 $winMsvcObj = Join-Path $prebuiltDir "runtime-x86_64-pc-windows-msvc.obj"
 Write-Host "Building $winMsvcObj"
 
-$cl = $env:AEGIS_CL
-if ([string]::IsNullOrWhiteSpace($cl)) {
-    $cl = "cl.exe"
+$cc = $env:AEGIS_CC
+if ([string]::IsNullOrWhiteSpace($cc)) {
+    $cc = "C:\LLVM\bin\clang.exe"
 }
-
 $cmd = @(
-    "$cl",
-    "/nologo",
-    "/c",
-    "/O2",
-    "/MT",
-    "/D_CRT_SECURE_NO_WARNINGS",
-    "`"$runtimeSrc`"",
-    "/Fo`"$winMsvcObj`""
+    "--target=x86_64-pc-windows-msvc",
+    "-c",
+    "-O2",
+    "-fms-runtime-lib=static",
+    $runtimeSrc,
+    "-o",
+    $winMsvcObj
 )
 
-& cmd /c ($cmd -join " ") 2>&1
+& $cc @cmd 2>&1
 if ($LASTEXITCODE -ne 0) {
-    throw "Failed to build Windows MSVC runtime object (exit $LASTEXITCODE)"
+    throw "Failed to build Windows runtime object (exit $LASTEXITCODE); set AEGIS_CC to clang"
 }
 
 Write-Host "Built prebuilt runtime objects in $prebuiltDir"

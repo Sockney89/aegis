@@ -475,7 +475,7 @@ fn run_link(
         cmd.arg("-lm");
     } else {
         // M5: the TCP helpers in runtime.c resolve against WinSock.
-        cmd.arg("-lws2_32");
+        cmd.arg("-lws2_32").arg("-fms-runtime-lib=static");
     }
     cmd.arg(&shim_path).arg(&runtime);
     if get_strip() {
@@ -737,7 +737,7 @@ pub fn link_dylib(
         cmd.arg("-lm");
     } else {
         // M5: the TCP helpers in runtime.c resolve against WinSock.
-        cmd.arg("-lws2_32");
+        cmd.arg("-lws2_32").arg("-fms-runtime-lib=static");
     }
     cmd.arg(&runtime).arg(&obj_path);
     if get_strip() {
