@@ -206,6 +206,29 @@ if [ "$skip_install" = "0" ]; then
   if [ -x "$fakehome/.aegis/bin/aegis" ]; then
     v="$(HOME="$fakehome" "$fakehome/.aegis/bin/aegis" version)"
     case "$v" in aegis*) ok "installed aegis runs: $v" ;; *) fail "installed aegis: $v" ;; esac
+    cat > "$fakehome/.aegis/smoke.aegis" <<'AEGIS'
+struct App {}
+impl App {
+    fn main(self) {
+        println("installed ok")
+    }
+}
+AEGIS
+    installed_exe="$fakehome/.aegis/installed-smoke"
+    if AEGIS_CC="$cc" "$fakehome/.aegis/bin/aegis" "$fakehome/.aegis/smoke.aegis" --main App::main --emit-exe "$installed_exe" > "$tmp/installed-build.out" 2> "$tmp/installed-build.err"; then
+      ok "installed aegis builds an application"
+      if "$installed_exe" > "$tmp/installed-run.out" 2> "$tmp/installed-run.err"; then
+        if grep -qx "installed ok" "$tmp/installed-run.out"; then
+          ok "installed executable runs"
+        else
+          fail "installed executable output: $(cat "$tmp/installed-run.out")"
+        fi
+      else
+        fail "installed executable exit status"
+      fi
+    else
+      fail "installed aegis application build"
+    fi
   fi
 fi
 
