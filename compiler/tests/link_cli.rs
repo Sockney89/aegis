@@ -155,8 +155,7 @@ fn link_flags_require_emit_exe() {
 #[test]
 fn single_invocation_links_aegis_and_c_source() {
     if clang().is_none() {
-        eprintln!("SKIP single_invocation_links_aegis_and_c_source: no C driver");
-        return;
+        eprintln!("SKIP single_invocation_links_aegis_and_c_source: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: single_invocation_links_aegis_and_c_source: no C driver"); } return;
     }
     let dir = temp_dir();
     let src = dir.join("mix.aegis");
@@ -182,12 +181,10 @@ fn single_invocation_links_aegis_and_c_source() {
 #[test]
 fn dash_l_searches_dash_l_dirs() {
     let Some(cc) = clang() else {
-        eprintln!("SKIP dash_l_searches_dash_l_dirs: no C driver");
-        return;
+        eprintln!("SKIP dash_l_searches_dash_l_dirs: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: dash_l_searches_dash_l_dirs: no C driver"); } return;
     };
     let Some(ar) = llvm_ar() else {
-        eprintln!("SKIP dash_l_searches_dash_l_dirs: no llvm-ar");
-        return;
+        eprintln!("SKIP dash_l_searches_dash_l_dirs: no llvm-ar"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: dash_l_searches_dash_l_dirs: no llvm-ar"); } return;
     };
     let dir = temp_dir();
     let member = cc_obj(&dir, &cc, "helper", HELPER_C);
@@ -214,12 +211,10 @@ fn dash_l_searches_dash_l_dirs() {
 #[test]
 fn aegis_library_path_locates_lib_for_dash_l() {
     let Some(cc) = clang() else {
-        eprintln!("SKIP aegis_library_path_locates_lib_for_dash_l: no C driver");
-        return;
+        eprintln!("SKIP aegis_library_path_locates_lib_for_dash_l: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: aegis_library_path_locates_lib_for_dash_l: no C driver"); } return;
     };
     let Some(ar) = llvm_ar() else {
-        eprintln!("SKIP aegis_library_path_locates_lib_for_dash_l: no llvm-ar");
-        return;
+        eprintln!("SKIP aegis_library_path_locates_lib_for_dash_l: no llvm-ar"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: aegis_library_path_locates_lib_for_dash_l: no llvm-ar"); } return;
     };
     let dir = temp_dir();
     let member = cc_obj(&dir, &cc, "helper", HELPER_C);
@@ -245,12 +240,10 @@ fn aegis_library_path_locates_lib_for_dash_l() {
 #[test]
 fn pure_link_mode_accepts_dash_l() {
     let Some(cc) = clang() else {
-        eprintln!("SKIP pure_link_mode_accepts_dash_l: no C driver");
-        return;
+        eprintln!("SKIP pure_link_mode_accepts_dash_l: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: pure_link_mode_accepts_dash_l: no C driver"); } return;
     };
     let Some(ar) = llvm_ar() else {
-        eprintln!("SKIP pure_link_mode_accepts_dash_l: no llvm-ar");
-        return;
+        eprintln!("SKIP pure_link_mode_accepts_dash_l: no llvm-ar"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: pure_link_mode_accepts_dash_l: no llvm-ar"); } return;
     };
     let dir = temp_dir();
     let member = cc_obj(&dir, &cc, "helper", HELPER_C);

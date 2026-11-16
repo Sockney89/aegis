@@ -128,8 +128,7 @@ fn emit_exe_match_forms() {
     let build = Command::new(compiler()).arg(&file).arg("--emit-exe").arg(&exe).output().expect("build");
     let stderr = String::from_utf8_lossy(&build.stderr).to_string();
     if !build.status.success() && (stderr.contains("no C driver") || stderr.contains("runtime.c not found")) {
-        eprintln!("SKIP emit_exe_match_forms: no C driver");
-        return;
+        eprintln!("SKIP emit_exe_match_forms: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_exe_match_forms: no C driver"); } return;
     }
     assert!(build.status.success(), "build failed: {}{}", String::from_utf8_lossy(&build.stdout), stderr);
     let run = Command::new(&exe).output().expect("run");
@@ -147,8 +146,7 @@ fn emit_exe_const_globals() {
     let build = Command::new(compiler()).arg(&file).arg("--emit-exe").arg(&exe).output().expect("build");
     let stderr = String::from_utf8_lossy(&build.stderr).to_string();
     if !build.status.success() && (stderr.contains("no C driver") || stderr.contains("runtime.c not found")) {
-        eprintln!("SKIP emit_exe_const_globals: no C driver");
-        return;
+        eprintln!("SKIP emit_exe_const_globals: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_exe_const_globals: no C driver"); } return;
     }
     assert!(build.status.success(), "build failed: {}{}", String::from_utf8_lossy(&build.stdout), stderr);
     let run = Command::new(&exe).output().expect("run");

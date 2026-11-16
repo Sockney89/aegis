@@ -10,7 +10,7 @@
 # Run from anywhere:  bash tests/e2e.sh
 # Must end with the "E2E PASSED" line.
 
-set -u
+set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 compilerDir="$root/compiler"
 tmp="${TMPDIR:-/tmp}/aegis-e2e"

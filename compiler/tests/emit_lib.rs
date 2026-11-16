@@ -214,8 +214,7 @@ fn duplicate_export_is_rejected() {
 #[test]
 fn emit_lib_writes_archive_with_exact_symbol_names() {
     if llvm_ar().is_none() {
-        eprintln!("SKIP emit_lib_writes_archive_with_exact_symbol_names: no llvm-ar");
-        return;
+        eprintln!("SKIP emit_lib_writes_archive_with_exact_symbol_names: no llvm-ar"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_lib_writes_archive_with_exact_symbol_names: no llvm-ar"); } return;
     }
     let Some(ar) = llvm_ar() else { return };
     let dir = temp_dir();
@@ -248,8 +247,7 @@ fn emit_lib_writes_archive_with_exact_symbol_names() {
 #[test]
 fn emit_lib_defaults_to_lib_name_next_to_input() {
     if llvm_ar().is_none() {
-        eprintln!("SKIP emit_lib_defaults_to_lib_name_next_to_input: no llvm-ar");
-        return;
+        eprintln!("SKIP emit_lib_defaults_to_lib_name_next_to_input: no llvm-ar"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_lib_defaults_to_lib_name_next_to_input: no llvm-ar"); } return;
     }
     let dir = temp_dir();
     let src = dir.join("deflt.aegis");
@@ -267,8 +265,7 @@ fn emit_lib_defaults_to_lib_name_next_to_input() {
 #[test]
 fn host_links_against_emit_lib_and_calls_exports() {
     let Some(cc) = clang() else {
-        eprintln!("SKIP host_links_against_emit_lib_and_calls_exports: no C driver");
-        return;
+        eprintln!("SKIP host_links_against_emit_lib_and_calls_exports: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: host_links_against_emit_lib_and_calls_exports: no C driver"); } return;
     };
     let dir = temp_dir();
     let src = dir.join("hostlib.aegis");
@@ -297,8 +294,7 @@ fn host_links_against_emit_lib_and_calls_exports() {
             p.exists().then_some(p)
         });
     let Some(runtime) = runtime else {
-        eprintln!("SKIP host_links_against_emit_lib_and_calls_exports: no runtime.c");
-        return;
+        eprintln!("SKIP host_links_against_emit_lib_and_calls_exports: no runtime.c"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: host_links_against_emit_lib_and_calls_exports: no runtime.c"); } return;
     };
     let runtime_obj = cc_obj_path(&dir, &cc, "aegis_runtime", &runtime);
 
@@ -335,8 +331,7 @@ fn host_links_against_emit_lib_and_calls_exports() {
 #[test]
 fn emit_dylib_builds_shared_library_and_host_calls_through_it() {
     let Some(cc) = clang() else {
-        eprintln!("SKIP emit_dylib_builds_shared_library_and_host_calls_through_it: no C driver");
-        return;
+        eprintln!("SKIP emit_dylib_builds_shared_library_and_host_calls_through_it: no C driver"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_dylib_builds_shared_library_and_host_calls_through_it: no C driver"); } return;
     };
     if cfg!(windows) {
         let has = ["LLVM_SYS_221_PREFIX", "LLVM_DIR"].iter().any(|v| {
@@ -346,8 +341,7 @@ fn emit_dylib_builds_shared_library_and_host_calls_through_it() {
                 .unwrap_or(false)
         }) || Command::new("llvm-dlltool").arg("--version").output().is_ok();
         if !has {
-            eprintln!("SKIP emit_dylib_...: no llvm-dlltool for the import lib");
-            return;
+            eprintln!("SKIP emit_dylib_...: no llvm-dlltool for the import lib"); if std::env::var("AEGIS_STRICT_NATIVE").is_ok() { panic!("strict native mode: emit_dylib_...: no llvm-dlltool for the import lib"); } return;
         }
     }
     let dir = temp_dir();
