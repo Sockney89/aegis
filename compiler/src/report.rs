@@ -254,6 +254,48 @@ pub fn default_entry(program: &Program) -> Option<(String, String)> {
     None
 }
 
+/// Validate that the selected C driver supports the requested target. Returns an
+/// error with a human-readable reason on failure.
+pub fn validate_toolchain(target: &str) -> Result<(), String> {
+    let cc = find_clang().ok_or_else(|| {
+        "toolchain: no clang-compatible driver found (set AEGIS_CC)".to_string()
+    })?;
+    let version = std::process::Command::new(&cc)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("toolchain: cannot run '{}': {}", cc.display(), e))?;
+    let version_text = String::from_utf8_lossy(&version.stdout);
+    if !version_text.contains("clang") && !version_text.contains("LLVM") {
+        return Err(format!(
+            "toolchain: '{}' does not appear to be clang-compatible (AEGIS_CC must name clang)",
+            cc.display()
+        ));
+    }
+    let tmp = std::env::temp_dir().join(format!("aegis-probe-{}.o", std::process::id()));
+    let probe = std::process::Command::new(&cc)
+        .args([
+            format!("--target={}", target).as_str(),
+            "-x",
+            "c",
+            "-c",
+            "-o",
+        ])
+        .arg(&tmp)
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .output();
+    let _ = std::fs::remove_file(&tmp);
+    match probe {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!(
+            "toolchain: '{}' does not support target '{}' ({})",
+            cc.display(),
+            target,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => Err(format!("toolchain: probe failed: {}", e)),
+    }
+}
 /// Locate the C driver (clang) used for the one-shot `--emit-exe` link step.
 pub fn find_clang() -> Option<std::path::PathBuf> {
     if let Ok(p) = std::env::var("AEGIS_CC") {

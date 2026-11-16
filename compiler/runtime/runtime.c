@@ -5638,3 +5638,20 @@ void aegis_mutex_free(void *m) {
     free(m);
 }
 #endif
+
+/* ------------------------------------------------------------------ */
+/* Runtime ABI identity.                                               */
+/* ------------------------------------------------------------------ */
+#define AEGIS_RUNTIME_ABI_VERSION 1
+
+int64_t aegis_runtime_abi_version(void) {
+    return AEGIS_RUNTIME_ABI_VERSION;
+}
+
+const char *aegis_runtime_target(void) {
+#ifdef _WIN32
+    return "x86_64-pc-windows-msvc";
+#else
+    return "x86_64-unknown-linux-gnu";
+#endif
+}

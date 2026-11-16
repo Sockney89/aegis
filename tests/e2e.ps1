@@ -11,7 +11,7 @@ $env:LLVM_SYS_221_PREFIX = "C:\LLVM"
 $compiler = Join-Path $compilerDir "target\debug\compiler.exe"
 
 if (-not (Test-Path $compiler)) {
-    cargo build --manifest-path (Join-Path $compilerDir "Cargo.toml") | Out-Null
+    Push-Location $compilerDir; try { cargo build 2>&1 | Out-Null } finally { Pop-Location }
 }
 
 $obj = Join-Path $tmp "demo.o"

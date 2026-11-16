@@ -507,6 +507,18 @@ fn main() {
     // X-track: effective target (CLI --target > AEGIS_TARGET env > host).
     let target = codegen::resolve_target(target_opt.as_deref());
 
+    // AR3: validate the C toolchain supports the requested target before linking.
+    if emit_exe.is_some() || emit_dylib.is_some() {
+        if let Err(e) = report::validate_toolchain(&target) {
+            if json_mode {
+                eprintln!("{}", e);
+            } else {
+                eprintln!("error: {}", e);
+            }
+            process::exit(1);
+        }
+    }
+
     if stream_mode {
         run_stream(
             json_mode,
