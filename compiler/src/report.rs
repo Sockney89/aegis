@@ -438,6 +438,9 @@ pub fn link_exe(
     target: &str,
 ) -> Result<usize, String> {
     use std::io::Write;
+    // Remove any stale executable before linking so a failed link cannot leave
+    // an older binary that tooling might mistake for a successful build.
+    let _ = fs::remove_file(exe_path);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())

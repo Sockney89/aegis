@@ -272,12 +272,18 @@ fn run_compiler(args: &[String], bin_dir: Option<&Path>) -> i32 {
 fn cmd_build(args: &[String], bin_dir: Option<&Path>) {
     let mut cmd_args: Vec<String> = args.to_vec();
     let has_emit = cmd_args.iter().any(|a| a.starts_with("--emit-"));
-    if !has_emit {
-        let name = manifest_name();
+    let target_name = if !has_emit { Some(exe_name(&manifest_name())) } else { None };
+    if let Some(name) = &target_name {
         cmd_args.push("--emit-exe".to_string());
-        cmd_args.push(exe_name(&name));
+        cmd_args.push(name.clone());
     }
     let code = run_compiler(&cmd_args, bin_dir);
+    if code == 0 {
+        if let Some(name) = &target_name {
+            let abs = std::env::current_dir().unwrap_or_default().join(name);
+            println!("aegis: built {}", abs.display());
+        }
+    }
     process::exit(code);
 }
 
@@ -329,24 +335,52 @@ fn cmd_update(args: &[String], _bin_dir: Option<&Path>) {
 fn cmd_run(args: &[String], bin_dir: Option<&Path>) {
     let mut cmd_args: Vec<String> = args.to_vec();
     let has_emit = cmd_args.iter().any(|a| a.starts_with("--emit-"));
-    if !has_emit {
-        let name = manifest_name();
+    let name = if !has_emit { Some(exe_name(&manifest_name())) } else { None };
+    if let Some(n) = &name {
         cmd_args.push("--emit-exe".to_string());
-        cmd_args.push(exe_name(&name));
+        cmd_args.push(n.clone());
     }
     let code = run_compiler(&cmd_args, bin_dir);
     if code != 0 {
         process::exit(code);
     }
-    let name = manifest_name();
-    let exe = exe_name(&name);
-    let candidates = [PathBuf::from(&exe), PathBuf::from("target").join(&exe)];
-    let bin = candidates.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| PathBuf::from(&exe));
-    let abs = std::env::current_dir().unwrap_or_default().join(&bin);
-    let status = Command::new(&abs).status();
-    match status {
-        Ok(s) => process::exit(s.code().unwrap_or(1)),
-        Err(e) => { eprintln!("aegis: failed to run {}: {}", bin.display(), e); process::exit(127); }
+    let exe = name.unwrap_or_else(|| "aegis".to_string());
+    let abs = std::env::current_dir().unwrap_or_default().join(&exe);
+    if !abs.exists() {
+        die(&format!("run: built executable not found: {}", abs.display()));
+    }
+    println!("aegis: running {}", abs.display());
+    // Launch with a 30s timeout, capturing output.
+    let mut child = match Command::new(&abs)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => { die(&format!("run: cannot launch {}: {}", abs.display(), e)); }
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        if let Some(mut s) = stdout { use std::io::Read; let _ = s.read_to_string(&mut out); }
+        let mut err = String::new();
+        if let Some(mut s) = stderr { use std::io::Read; let _ = s.read_to_string(&mut err); }
+        let status = child.wait().ok();
+        let _ = tx.send((out, err, status));
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+        Ok((out, err, status)) => {
+            if !out.is_empty() { print!("{}", out); }
+            if !err.is_empty() { eprint!("{}", err); }
+            let code = status.and_then(|s| s.code()).unwrap_or(1);
+            process::exit(code);
+        }
+        Err(_) => {
+            eprintln!("aegis: run timed out after 30s");
+            process::exit(124);
+        }
     }
 }
 
