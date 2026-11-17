@@ -16,7 +16,7 @@ fn update_dry_run_reads_local_release_metadata() {
     let dir = temp_dir();
     std::fs::write(
         dir.join("release.json"),
-        r#"{"version":"0.5.0","target":"x86_64-pc-windows-msvc"}"#,
+        r#"{"version":"0.5.1","target":"x86_64-pc-windows-msvc"}"#,
     )
     .unwrap();
     let base = format!("file:///{}", dir.to_string_lossy().replace('\\', "/"));
@@ -26,6 +26,6 @@ fn update_dry_run_reads_local_release_metadata() {
         .expect("run aegis update");
     assert!(output.status.success(), "update failed: {}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("0.5.0 -> 0.5.0"), "unexpected output: {}", stdout);
+    assert!(stdout.contains("0.5.1 -> 0.5.1"), "unexpected output: {}", stdout);
     let _ = std::fs::remove_dir_all(dir);
 }
