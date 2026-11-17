@@ -97,8 +97,10 @@ exe="$tmp/aegis_e2e"
 run_ok e2e-positive "$exe"
 [ "$(out_of e2e-positive | tail -n1)" = "ALL TESTS PASSED" ] || die "e2e-positive unexpected output"
 
-"$exe" "fail-requires" >/dev/null 2>&1 || true
+set +e
+"$exe" "fail-requires" >/dev/null 2>&1
 failCode=$?
+set -e
 if [ "$failCode" -eq 90 ]; then
     die "requires contract did not abort the call"
 fi
@@ -129,8 +131,10 @@ obj4="$tmp/loopbad.o"
 run_ok compile-loopbad "$compiler" "$root/tests/e2e/loopbad.aegis" --main Pip::run --emit-obj "$obj4"
 
 "$CLANG" --target="$TRIPLE" -fuse-ld=lld -lm "$tmp/runtime.o" "$tmp/loopmain.o" "$obj4" -o "$tmp/loopbad_e2e"
-"$tmp/loopbad_e2e" >/dev/null 2>&1 || true
+set +e
+"$tmp/loopbad_e2e" >/dev/null 2>&1
 loopBadCode=$?
+set -e
 if [ "$loopBadCode" -eq 0 ]; then
     die "loopbad requires violation did not abort (exit 0)"
 fi
@@ -825,8 +829,10 @@ cat "$root/stdlib/mathstr.aegis" "$root/tests/e2e/main_result_suite.aegis" >"$tm
 run_ok compile-main-result "$compiler" "$tmp/main_result_combined.aegis" --emit-exe "$mrExe"
 run_ok run-main-result-ok "$mrExe" "0"
 [ "$(out_of run-main-result-ok)" = "main result OK" ] || die "main_result ok path unexpected output: $(out_of run-main-result-ok)"
-"$mrExe" "42" >/dev/null 2>&1 || true
+set +e
+"$mrExe" "42" >/dev/null 2>&1
 code=$?
+set -e
 [ "$code" -eq 42 ] || die "main_result err(42) must exit 42, got $code"
 echo "ok: main result exit codes"
 
