@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 Remove-Item (Join-Path $tmp "aegis_e2e.exe") -ErrorAction SilentlyContinue
 
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-$env:LLVM_SYS_221_PREFIX = "C:\LLVM"
+$env:LLVM_SYS_221_PREFIX = if ($env:LLVM_PREFIX) { $env:LLVM_PREFIX } else { "C:\LLVM" }
 $compiler = Join-Path $compilerDir "target\debug\compiler.exe"
 
 if (-not (Test-Path $compiler)) {
@@ -18,11 +18,11 @@ $obj = Join-Path $tmp "demo.o"
 & $compiler (Join-Path $root "examples\demo.aegis") --emit-obj $obj | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis compile failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "compiler\runtime\runtime.c") -o (Join-Path $tmp "runtime.obj")
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\main.c") -o (Join-Path $tmp "main.obj")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "compiler\runtime\runtime.c") -o (Join-Path $tmp "runtime.obj")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\main.c") -o (Join-Path $tmp "main.obj")
 if ($LASTEXITCODE -ne 0) { throw "clang compile failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "main.obj") $obj -o (Join-Path $tmp "aegis_e2e.exe")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "main.obj") $obj -o (Join-Path $tmp "aegis_e2e.exe")
 if ($LASTEXITCODE -ne 0) { throw "link failed" }
 
 $exe = Join-Path $tmp "aegis_e2e.exe"
@@ -39,10 +39,10 @@ $obj2 = Join-Path $tmp "test.o"
 & $compiler (Join-Path $root "tests\e2e\test.aegis") --emit-obj $obj2 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis compile (test.aegis) failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\testmain.c") -o (Join-Path $tmp "testmain.obj")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\testmain.c") -o (Join-Path $tmp "testmain.obj")
 if ($LASTEXITCODE -ne 0) { throw "clang compile (testmain.c) failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "testmain.obj") $obj2 -o (Join-Path $tmp "test_e2e.exe")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "testmain.obj") $obj2 -o (Join-Path $tmp "test_e2e.exe")
 if ($LASTEXITCODE -ne 0) { throw "link failed (test.e2e)" }
 
 $exe2 = Join-Path $tmp "test_e2e.exe"
@@ -55,10 +55,10 @@ $obj3 = Join-Path $tmp "loop.o"
 & $compiler (Join-Path $root "tests\e2e\loop.aegis") --main Pip::run --emit-obj $obj3 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis compile (loop.aegis) failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\loopmain.c") -o (Join-Path $tmp "loopmain.obj")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\loopmain.c") -o (Join-Path $tmp "loopmain.obj")
 if ($LASTEXITCODE -ne 0) { throw "clang compile (loopmain.c) failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj3 -o (Join-Path $tmp "loop_e2e.exe")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj3 -o (Join-Path $tmp "loop_e2e.exe")
 if ($LASTEXITCODE -ne 0) { throw "link failed (loop.e2e)" }
 
 $exe3 = Join-Path $tmp "loop_e2e.exe"
@@ -69,7 +69,7 @@ $obj4 = Join-Path $tmp "loopbad.o"
 & $compiler (Join-Path $root "tests\e2e\loopbad.aegis") --main Pip::run --emit-obj $obj4 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis compile (loopbad.aegis) failed" }
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj4 -o (Join-Path $tmp "loopbad_e2e.exe")
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") (Join-Path $tmp "loopmain.obj") $obj4 -o (Join-Path $tmp "loopbad_e2e.exe")
 if ($LASTEXITCODE -ne 0) { throw "link failed (loopbad.e2e)" }
 
 & (Join-Path $tmp "loopbad_e2e.exe")
@@ -78,7 +78,7 @@ if ($loopBadCode -eq 0) { throw "loopbad requires violation did not abort (exit 
 
 # --- L1 scenario: observable programs, ONE compiler command, zero hand-written C ---
 
-$env:AEGIS_CC = "C:\LLVM\bin\clang.exe"
+$env:AEGIS_CC = (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe")
 
 $helloExe = Join-Path $tmp "hello.exe"
 Remove-Item $helloExe -ErrorAction SilentlyContinue
@@ -649,7 +649,7 @@ $externExe = Join-Path $tmp "extern_suite.exe"
 Remove-Item $externC, $externAegis, $externMain, $externExe -ErrorAction SilentlyContinue
 
 # Compile C functions
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $externC
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $externC
 if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_test.c) failed" }
 
 # Compile Aegis to object
@@ -657,11 +657,11 @@ if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_test.c) failed" }
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (extern_suite.aegis) failed" }
 
 # Compile main driver
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_main.c") -o $externMain
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_main.c") -o $externMain
 if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_main.c) failed" }
 
 # Link everything
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") $externC $externAegis $externMain -o $externExe
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld (Join-Path $tmp "runtime.obj") $externC $externAegis $externMain -o $externExe
 if ($LASTEXITCODE -ne 0) { throw "link (extern suite) failed" }
 
 $externOut = & $externExe
@@ -843,11 +843,11 @@ if ($LASTEXITCODE -ne 0) { throw "aegis --emit-lib (export_lib.aegis) failed" }
 if (-not (Test-Path $staticLib)) { throw "static lib not produced: $staticLib" }
 
 # (b) a C host links the static lib (it supplies main + runtime) and calls the exports
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $expHelper
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\extern_test.c") -o $expHelper
 if ($LASTEXITCODE -ne 0) { throw "clang compile (extern_test.c) failed" }
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\export_lib_host.c") -o $expHost
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\export_lib_host.c") -o $expHost
 if ($LASTEXITCODE -ne 0) { throw "clang compile (export_lib_host.c) failed" }
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $staticLib $expHelper (Join-Path $tmp "runtime.obj") -o $expStaticExe
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $staticLib $expHelper (Join-Path $tmp "runtime.obj") -o $expStaticExe
 if ($LASTEXITCODE -ne 0) { throw "link (static export lib host) failed" }
 $expStaticOut = & $expStaticExe
 if ($LASTEXITCODE -ne 0) { throw "export_static.exe failed with exit $LASTEXITCODE" }
@@ -864,7 +864,7 @@ if (-not (Test-Path $expImportLib)) { throw "import lib not produced next to $ex
 
 # (d) a C host links the import library and calls through the DLL at load time
 $env:PATH = "$tmp;$env:PATH"
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $expImportLib -o $expHostExe
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -fuse-ld=lld $expHost $expImportLib -o $expHostExe
 if ($LASTEXITCODE -ne 0) { throw "link (dylib import lib host) failed" }
 $expDylibOut = & $expHostExe
 if ($LASTEXITCODE -ne 0) { throw "export_dylib.exe failed with exit $LASTEXITCODE" }
@@ -884,7 +884,7 @@ $widthObj = Join-Path $tmp "width_suite.o"
 $widthExe = Join-Path $tmp "width_suite.exe"
 Remove-Item $widthC, $widthObj, $widthExe -ErrorAction SilentlyContinue
 
-& "C:\LLVM\bin\clang.exe" --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\width_test.c") -o $widthC
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\clang.exe") --target=x86_64-pc-windows-msvc -c (Join-Path $root "tests\e2e\width_test.c") -o $widthC
 if ($LASTEXITCODE -ne 0) { throw "clang compile (width_test.c) failed" }
 
 & $compiler (Join-Path $root "tests\e2e\width_suite.aegis") --main WidthSuite::run --emit-obj $widthObj | Out-Null
