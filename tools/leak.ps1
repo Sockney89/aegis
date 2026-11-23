@@ -81,7 +81,8 @@ $manifest = @(
     @{ Name = "mathstr_suite";   Sources = @("stdlib\mathstr.aegis", "tests\e2e\mathstr_suite.aegis"); Main = "Suite::run" },
     @{ Name = "calc";            Sources = @("examples\calc.aegis");                                  Main = "Calc::main" },
     @{ Name = "stress_thread";  Sources = @("tests\e2e\stress_thread.aegis");                    Main = "App::main" },
-    @{ Name = "async_io";       Sources = @("stdlib\net.aegis", "tests\e2e\async_io_suite.aegis"); Main = "Suite::run" }
+    @{ Name = "async_io";       Sources = @("stdlib\net.aegis", "tests\e2e\async_io_suite.aegis");                    Main = "Suite::run" },
+    @{ Name = "http_client";   Sources = @("stdlib\strbuf.aegis", "stdlib\net.aegis", "stdlib\http.aegis", "tests\e2e\http_client_suite.aegis"); Main = "Suite::run" }
 )
 
 if ($Only.Count -gt 0) {
@@ -201,3 +202,4 @@ if ($failures.Count -gt 0) {
 if (!$Keep) { Remove-Item -Recurse -Force $WorkDir -ErrorAction SilentlyContinue }
 Write-Output ("LEAK PASSED ({0} program(s))" -f $manifest.Count)
 exit 0
+

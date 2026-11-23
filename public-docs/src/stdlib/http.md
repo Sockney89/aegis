@@ -159,3 +159,79 @@ state must use `SharedList`/`SharedMap` or actor state.
 - Http.static_file now sets Content-Type.
 - Http.static_file rejects paths containing `..` (returns 404).
 - Http.ws_send_binary(conn, data) - binary WebSocket frames.
+## Client maturity (cookies, redirects, multipart, chunked, timeouts, proxy)
+
+### Cookies
+
+`parse_set_cookie` / `parse_set_cookies` extract a `Map[Str, Str]` from a
+response's `Set-Cookie` header (attributes after `;` are ignored). `cookie_header`
+joins a jar into a `Cookie:` header value. `client_request_cookies` sends that
+header. Cookies are managed explicitly (no hidden jar state):
+
+```aegis
+let r1 = http.client_request("GET", host, port, "/cookie", "")
+let jar = http.parse_set_cookies(r1)
+let r2 = http.client_request_cookies("GET", host, port, "/cookie", "", jar)
+```
+
+### Redirects
+
+`client_follow(method, host, port, path, body, max)` follows up to `max`
+redirects with proper method/body rules: 301/302/303 switch to GET and drop the
+body; 307/308 preserve method and body. Relative `Location` values are resolved
+against the current URL. `client_get_follow`, `client_get_follow_n`,
+`client_follow_url` and `client_request_follow_url` are convenience wrappers.
+
+### Multipart form-data
+
+```aegis
+let mut fields: Map[Str, Str] = {}
+fields.insert("name", "alice")
+let body = http.multipart_body(fields)          // body text
+let ct   = http.multipart_content_type()       // Content-Type header value
+```
+
+Text fields only in v1 (binary file parts need byte arrays, see W6).
+
+### Chunked transfer encoding
+
+`encode_chunked(data)` wraps a body in chunked TE; `decode_chunked(raw)`
+decodes a chunked response. `read_request` auto-detects
+`Transfer-Encoding: chunked` and `exchange` decodes chunked responses, so
+`client_request` returns the decoded body.
+
+### Timeouts and retries
+
+- `client_request_timeout(method, host, port, path, body, timeout_ms)` sets
+  recv/send timeouts before the exchange.
+- `client_request_retry(method, host, port, path, body, attempts, delay_ms)`
+  retries on connect failure or empty response, sleeping `delay_ms` between
+  attempts.
+
+### Proxy
+
+`client_request_proxy(method, host, port, path, body, proxy_host, proxy_port)`
+sends an absolute URI to an HTTP proxy. HTTPS via CONNECT tunnel is deferred.
+
+### New helpers
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `parse_set_cookie(value)` | `Map[Str, Str]` | parse one `Set-Cookie` value |
+| `parse_set_cookies(resp)` | `Map[Str, Str]` | from a response |
+| `cookie_header(jar)` | `Str` | join jar into a `Cookie:` value |
+| `client_request_cookies(..., jar)` | `Response` | send a cookie jar |
+| `client_request_timeout(..., timeout_ms)` | `Response` | recv/send timeout |
+| `client_request_retry(..., attempts, delay_ms)` | `Response` | retry on failure |
+| `client_request_proxy(..., proxy_host, proxy_port)` | `Response` | HTTP proxy |
+| `client_follow(method, host, port, path, body, max)` | `Response` | redirect-following request |
+| `client_get_follow_n(host, port, path, max)` | `Response` | GET with redirect limit |
+| `client_follow_url(url, max)` | `Response` | GET URL with redirects |
+| `client_request_follow_url(method, url, body, max)` | `Response` | any method, URL, redirects |
+| `multipart_boundary()` | `Str` | fixed boundary |
+| `multipart_body(fields)` | `Str` | multipart/form-data body |
+| `multipart_content_type()` | `Str` | matching Content-Type |
+| `encode_chunked(data)` | `Str` | chunked TE encoder |
+| `decode_chunked(raw)` | `Str` | chunked TE decoder |
+| `to_hex(n)` | `Str` | lowercase hex |
+| `serve_one(net, listener, handler)` | `Int` | handle one connection, keep listener open |

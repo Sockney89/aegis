@@ -107,6 +107,7 @@ pub const BUILTIN_CALLS: &[&str] = &[
     "secure_rand",
     "io_watch",
     "io_unwatch",
+    "sleep",
 ];
 
 /// Whether `name` is a compiler builtin free function (see `BUILTIN_CALLS`).

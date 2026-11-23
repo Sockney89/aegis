@@ -1,0 +1,213 @@
+// HTTP client maturity smoke.
+
+struct Router { }
+
+impl Router {
+    fn route(self, req: Request) -> Response {
+        let http = Http { }
+        if req.method == "GET" && req.path == "/cookie" {
+            if req.headers.contains("Cookie") {
+                return http.respond_ok(req.headers["Cookie"])
+            }
+            let mut r = http.respond_ok("set")
+            r = http.with_header(r, "Set-Cookie", "sid=abc")
+            return r
+        }
+        if req.method == "GET" && req.path == "/target" {
+            return http.respond_ok("landed")
+        }
+        if req.method == "GET" && req.path == "/redir301" {
+            let mut r = http.respond_ok("")
+            r = http.with_header(r, "Location", "/target")
+            return Response { status: 301, headers: r.headers, body: r.body }
+        }
+        if req.method == "POST" && req.path == "/redir307" {
+            let mut r = http.respond_ok("")
+            r = http.with_header(r, "Location", "/echo")
+            return Response { status: 307, headers: r.headers, body: r.body }
+        }
+        if req.path == "/echo" {
+            return http.respond_ok(req.body)
+        }
+        if req.method == "GET" && req.path == "/chunked" {
+            let body = http.encode_chunked("hello chunked")
+            let mut r = Response { status: 200, headers: {}, body: body }
+            r = http.with_header(r, "Transfer-Encoding", "chunked")
+            r = http.with_header(r, "Connection", "close")
+            return r
+        }
+        if req.method == "POST" && req.path == "/mp" {
+            return http.respond_ok(req.body)
+        }
+        return http.respond_404()
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    fn expect(self, cond: Bool) -> Empty {
+        if !cond {
+            println("ASSERT FAILED")
+        }
+    }
+
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        let parts = hay.split(needle)
+        return parts.length() > 1
+    }
+
+    fn handler(self) -> fn(Request) -> Response {
+        return |req: Request| -> Response {
+            let r = Router { }
+            return r.route(req)
+        }
+    }
+
+    fn run(self) -> Int {
+        println("START")
+        let http = Http { }
+        let net = Net { }
+        if net.init() != 0 { println("init fail"); return 1 }
+
+        // --- pure helper checks ---
+        let jar = http.parse_set_cookie("sid=abc")
+        self.expect(jar.contains("sid"))
+        self.expect(jar["sid"] == "abc")
+        let hdr = http.cookie_header(jar)
+        self.expect(self.has(hdr, "sid=abc"))
+        let mut fields: Map[Str, Str] = {}
+        fields.insert("name", "alice")
+        let mb = http.multipart_body(fields)
+        self.expect(self.has(mb, "alice"))
+        self.expect(self.has(http.multipart_content_type(), "multipart/form-data"))
+        let enc = http.encode_chunked("hi")
+        self.expect(self.has(enc, "2\r\nhi"))
+        let fake_resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n"
+        let dec = http.decode_chunked(fake_resp)
+        self.expect(dec == "hi")
+        self.expect(http.to_hex(255) == "ff")
+        let u = http.parse_url("http://example.com:8080/a/b")
+        self.expect(u.host == "example.com")
+        self.expect(u.port == 8080)
+        self.expect(u.path == "/a/b")
+
+        let h = self.handler()
+
+        // --- cookie round trip (single conn) ---
+        let l = net.listen("127.0.0.1", 0)
+        if l == null { println("listen fail"); return 2 }
+        let port = net.port(l)
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            http.serve_on(n2, l, h)
+        })
+        sleep(50)
+        let r1 = http.client_request("GET", "127.0.0.1", port, "/cookie", "")
+        println("r1 status=" + str(r1.status) + " body=" + r1.body)
+        self.expect(r1.status == 200)
+        self.expect(r1.body == "set")
+        let jar2 = http.parse_set_cookies(r1)
+        self.expect(jar2.contains("sid"))
+
+        // second request with cookie
+        let l2 = net.listen("127.0.0.1", 0)
+        let port2 = net.port(l2)
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            http.serve_on(n2, l2, h)
+        })
+        sleep(50)
+        let mut jar3: Map[Str, Str] = {}
+        jar3.insert("sid", "abc")
+        let r2 = http.client_request_cookies("GET", "127.0.0.1", port2, "/cookie", "", jar3)
+        println("r2 status=" + str(r2.status) + " body=" + r2.body)
+        self.expect(r2.status == 200)
+        self.expect(r2.body == "sid=abc")
+
+        // --- redirect 301 (two conns) ---
+        let l3 = net.listen("127.0.0.1", 0)
+        let port3 = net.port(l3)
+        thread_spawn(| | {
+            sleep(100)
+            let r3 = http.client_follow("GET", "127.0.0.1", port3, "/redir301", "", 5)
+            println("r3 status=" + str(r3.status) + " body=" + r3.body)
+        })
+        sleep(50)
+        let rc3a = http.serve_one(net, l3, h)
+        let rc3b = http.serve_one(net, l3, h)
+        println("serve_one3 rc=" + str(rc3a) + "," + str(rc3b))
+        sleep(200)
+        net.close_listener(l3)
+
+        // --- redirect 307 (two conns) ---
+        let l4 = net.listen("127.0.0.1", 0)
+        let port4 = net.port(l4)
+        thread_spawn(| | {
+            sleep(100)
+            let r4 = http.client_follow("POST", "127.0.0.1", port4, "/redir307", "hello", 5)
+            println("r4 status=" + str(r4.status) + " body=" + r4.body)
+        })
+        sleep(50)
+        let rc4a = http.serve_one(net, l4, h)
+        let rc4b = http.serve_one(net, l4, h)
+        println("serve_one4 rc=" + str(rc4a) + "," + str(rc4b))
+        sleep(200)
+        net.close_listener(l4)
+
+        // --- chunked response ---
+        let l5 = net.listen("127.0.0.1", 0)
+        let port5 = net.port(l5)
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            http.serve_on(n2, l5, h)
+        })
+        sleep(50)
+        let r5 = http.client_request("GET", "127.0.0.1", port5, "/chunked", "")
+        println("r5 status=" + str(r5.status) + " body=" + r5.body)
+        self.expect(r5.status == 200)
+        self.expect(r5.body == "hello chunked")
+
+        // --- multipart ---
+        let l6 = net.listen("127.0.0.1", 0)
+        let port6 = net.port(l6)
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            http.serve_on(n2, l6, h)
+        })
+        sleep(50)
+        let mut mfields: Map[Str, Str] = {}
+        mfields.insert("name", "alice")
+        let mbody = http.multipart_body(mfields)
+        let r6 = http.client_request("POST", "127.0.0.1", port6, "/mp", mbody)
+        println("r6 status=" + str(r6.status) + " body=" + r6.body)
+        self.expect(r6.status == 200)
+        self.expect(self.has(r6.body, "alice"))
+
+        // --- retry (404, single attempt) ---
+        let l7 = net.listen("127.0.0.1", 0)
+        let port7 = net.port(l7)
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            http.serve_on(n2, l7, h)
+        })
+        sleep(50)
+        let r7 = http.client_request_retry("GET", "127.0.0.1", port7, "/nope", "", 1, 1)
+        println("r7 status=" + str(r7.status))
+        self.expect(r7.status == 404)
+
+        // --- URL helpers ---
+        let u = http.parse_url("http://example.com:8080/a/b")
+        self.expect(u.host == "example.com")
+        self.expect(u.port == 8080)
+        self.expect(u.path == "/a/b")
+
+        println("http client OK")
+        return 0
+    }
+}

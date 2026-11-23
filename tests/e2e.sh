@@ -688,6 +688,15 @@ run_ok run-http-smoke "$httpExe"
 [ "$(out_of run-http-smoke)" = "http smoke OK" ] || die "http_smoke unexpected output: $(out_of run-http-smoke)"
 echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
 
+# http client maturity suite
+httpClientExe=$tmp/http_client
+rm -f "$httpClientExe"
+run_ok compile-http-client "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/http_client_suite.aegis" --main Suite::run --emit-exe "$httpClientExe"
+run_ok run-http-client "$httpClientExe"
+[ "$(out_of run-http-client | tail -n1)" = "http client OK" ] || die "http_client unexpected output: $(out_of run-http-client)"
+echo "ok: http client maturity suite"
+
+
 # (c) negative: wrong handler type
 must_not_compile httpbad "$netFile" "$httpFile" "$root/tests/e2e/httpbad.aegis" --emit-obj "$tmp/httpbad.o"
 echo "ok: httpbad rejected (handler type)"
