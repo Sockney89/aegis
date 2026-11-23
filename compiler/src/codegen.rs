@@ -5773,6 +5773,12 @@ block_terminated: false,
                     if n == "thread_spawn" {
                         return self.lower_thread_spawn(args);
                     }
+                    if n == "io_watch" {
+                        return self.lower_io_watch(args);
+                    }
+                    if n == "io_unwatch" {
+                        return self.lower_io_unwatch(args);
+                    }
                     if matches!(
                         n.as_str(),
                         "print" | "println" | "str" | "argc" | "arg" | "read_file"
@@ -8110,6 +8116,77 @@ block_terminated: false,
             )
             .map_err(|e| e.to_string())?;
         Ok((i64t.const_zero().into(), RType::Empty))
+    }
+
+    fn lower_io_watch(&mut self, args: &[Expr]) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        if args.len() != 3 {
+            return Err(format!("codegen: io_watch takes 3 args, got {}", args.len()));
+        }
+        // arg0: handle
+        let (hv, hrt) = self.lower_expr(&args[0])?;
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        let handle_ptr = match hv {
+            BasicValueEnum::PointerValue(p) => p,
+            BasicValueEnum::IntValue(iv) => self.builder.build_int_to_ptr(iv, ptr_ty, "iow").map_err(|e| e.to_string())?,
+            _ => return Err(String::from("codegen: io_watch handle is not a pointer")),
+        };
+        // arg1: events int
+        let (ev, _) = self.lower_expr(&args[1])?;
+        let ev_i = match ev {
+            BasicValueEnum::IntValue(iv) => iv,
+            _ => return Err(String::from("codegen: io_watch events must be Int")),
+        };
+        // arg2: closure
+        let (cv, crt) = self.lower_expr(&args[2])?;
+        let RType::Func(_, _) = crt else {
+            return Err(format!("codegen: io_watch requires a closure, got {:?}", describe_rt(&crt)));
+        };
+        let i64t = self.ctx.i64_type();
+        let env_ptr = match cv {
+            BasicValueEnum::PointerValue(p) => p,
+            BasicValueEnum::IntValue(iv) => self.builder.build_int_to_ptr(iv, ptr_ty, "iowe").map_err(|e| e.to_string())?,
+            _ => return Err(String::from("codegen: io_watch closure is not a pointer")),
+        };
+        let tramp = self.module.get_function("aegis_thread_entry")
+            .ok_or(String::from("codegen: missing thread trampoline"))?;
+        let watch_fn = self.ensure_function(
+            "aegis_io_watch",
+            vec![ptr_ty.into(), i64t.into(), ptr_ty.into(), ptr_ty.into()],
+            Some(i64t.into()),
+        )?;
+        let r = self.builder.build_call(
+            watch_fn,
+            &[
+                handle_ptr.into(),
+                ev_i.into(),
+                tramp.as_global_value().as_pointer_value().into(),
+                env_ptr.into(),
+            ],
+            "io_watch",
+        ).map_err(|e| e.to_string())?
+         .try_as_basic_value().unwrap_basic();
+        Ok((r, RType::Int))
+    }
+
+    fn lower_io_unwatch(&mut self, args: &[Expr]) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        if args.len() != 1 { return Err(format!("codegen: io_unwatch takes 1 arg, got {}", args.len())); }
+        let (hv, _) = self.lower_expr(&args[0])?;
+        let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
+        let handle_ptr = match hv {
+            BasicValueEnum::PointerValue(p) => p,
+            BasicValueEnum::IntValue(iv) => self.builder.build_int_to_ptr(iv, ptr_ty, "iou").map_err(|e| e.to_string())?,
+            _ => return Err(String::from("codegen: io_unwatch handle is not a pointer")),
+        };
+        let i64t = self.ctx.i64_type();
+        let unwatch_fn = self.ensure_function(
+            "aegis_io_unwatch",
+            vec![ptr_ty.into()],
+            Some(i64t.into()),
+        )?;
+        let r = self.builder.build_call(unwatch_fn, &[handle_ptr.into()], "io_unwatch")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value().unwrap_basic();
+        Ok((r, RType::Empty))
     }
 
     fn insert_struct<AV: AggregateValue<'ctx>>(

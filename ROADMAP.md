@@ -332,7 +332,7 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 - [x] JSON builder convenience (construct objects/arrays without manual string building) - `JsonBuilder` in `stdlib/json.aegis`.
 - [x] TLS renegotiation support in the SChannel client (ApplyControlToken path)
 
-## Improvement surface (post-v0.5.1)
+## Improvement surface (post-v0.6.0)
 
 Addressed in this batch (stdlib, no package manager):
 - [x] TOML reader/writer (stdlib/toml.aegis)
@@ -345,7 +345,7 @@ Addressed in this batch (stdlib, no package manager):
 Planned (runtime / larger work), grouped by assessment area:
 
 ### Concurrency
-- [ ] Async I/O and event-loop integration so stdlib can offer non-blocking APIs.
+- [x] Async I/O and event-loop integration so stdlib can offer non-blocking APIs. (AIO: runtime reactor, io_watch/io_unwatch builtins, Net.watch_*, async_io E2E)
 - [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels.
 - [ ] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5.
 - [ ] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present).
@@ -425,7 +425,7 @@ Excluded (per request): package manager.
 - [ ] Profiling/debug hooks and better diagnostics (stack traces).
 
 ### Language/tooling gaps that limit stdlib
-- [ ] Async I/O and event-loop integration so stdlib can offer non-blocking APIs.
+- [x] Async I/O and event-loop integration so stdlib can offer non-blocking APIs. (AIO: runtime reactor, io_watch/io_unwatch builtins, Net.watch_*, async_io E2E)
 - [ ] Package manager/registry and versioning for third-party stdlib modules. (excluded per request)
 - [ ] FFI improvements: Str/structs in export fn, structs/handles in callbacks, varargs.
 - [ ] True hot-swap (in-place code replacement, richer marshaling) and plugin ABI for skill modules.

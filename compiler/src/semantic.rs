@@ -2770,6 +2770,57 @@ impl Analyzer {
                             }
                             ty = RType::Empty;
                         }
+                        "io_watch" => {
+                            builtin = true;
+                            if args.len() != 3 {
+                                self.err_at(
+                                    "type",
+                                    format!("io_watch takes 3 arguments (handle, events, closure), got {}", args.len()),
+                                );
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Handle(_)) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("io_watch handle must be a Handle, got {:?}", other),
+                                    ),
+                                }
+                                match self.check_expr_inner(&args[1], scope) {
+                                    None | Some(RType::Int) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("io_watch events must be an Int, got {:?}", other),
+                                    ),
+                                }
+                                match self.check_expr_inner(&args[2], scope) {
+                                    Some(RType::Func(_, _)) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("io_watch requires a closure, got {:?}", other),
+                                    ),
+                                    None => {}
+                                }
+                            }
+                            ty = RType::Int;
+                        }
+                        "io_unwatch" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at(
+                                    "type",
+                                    format!("io_unwatch takes one handle argument, got {}", args.len()),
+                                );
+                            } else {
+                                match self.check_expr_inner(&args[0], scope) {
+                                    None | Some(RType::Handle(_)) => {}
+                                    Some(other) => self.err_at(
+                                        "type",
+                                        format!("io_unwatch handle must be a Handle, got {:?}", other),
+                                    ),
+                                }
+                            }
+                            ty = RType::Empty;
+                        }
                         "argc" => {
                             builtin = true;
                             if !args.is_empty() {

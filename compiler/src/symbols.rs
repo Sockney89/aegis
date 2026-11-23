@@ -105,6 +105,8 @@ pub const BUILTIN_CALLS: &[&str] = &[
     "str_from_chars",
     "str_to_int",
     "secure_rand",
+    "io_watch",
+    "io_unwatch",
 ];
 
 /// Whether `name` is a compiler builtin free function (see `BUILTIN_CALLS`).

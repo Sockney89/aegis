@@ -1,3 +1,7 @@
+## v0.6.0
+
+
+
 ## v0.5.0
 
 Self-update, mutable StrBuf, byte_at, LSP dedup, runtime hardening, stdlib passes, project ergonomics.

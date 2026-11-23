@@ -1227,6 +1227,14 @@ on DomainEvent.Action(payload) {
 The runtime event loop dispatches emitted events to `on` handlers; emit/on
 round-trips are exercised by the test suite.
 
+## Async I/O
+
+I/O readiness can drive work through `io_watch` (see `stdlib/net.md`): a
+watched socket's retained closure runs when it becomes ready and may `emit`
+events into the actor loop. These callbacks are not event handlers - they run
+on the main thread with no current event, so `event_arg`/`event_id` are not
+meaningful there; capture needed data through the closure.
+
 ## Native state machines
 
 `state` declares a set of named variants; an `impl` can be pinned to a state
@@ -2185,6 +2193,20 @@ A `match` on a `Result` binds its payload by reference, so a bound `String`
 supports the full string surface. The test suite verifies these behaviors
 against scratch files and directories, including the `err` path on a missing
 file.
+## Async I/O reactor builtins
+
+These are compiler builtins (no module import) that integrate with the runtime
+event loop:
+
+| Function | Returns | Notes |
+| --- | --- | --- |
+| `io_watch(handle, events, closure)` | `Int` | register readiness interest; `events` uses the poll bitmask (1 = readable, 2 = writable, 4 = error/hup); closure is retained until unwatch/close; 0 on success |
+| `io_unwatch(handle)` | `Empty` | remove interest and release the retained closure |
+
+`Net.watch_conn` / `watch_listener` / `watch_udp` (in `net.aegis`) are thin
+wrappers over `io_watch` typed for each handle kind. See `net.md` for the
+async pattern and exit semantics.
+
 Compiler builtins (layer 1) need no file. Seed-module methods (for example
 `String.replace`) are available automatically because the compiler preloads
 
@@ -2671,6 +2693,70 @@ net.udp_close(s)
 
 `UdpPacket` has fields `data: Str`, `host: Str`, `port: Int`. Polling uses the
 same event bitmask as TCP (`1` = readable, `2` = writable).
+## Async I/O (reactor)
+
+Aegis has no `async`/`await`. Concurrency is the actor/event model, and I/O
+integrates into the same runtime event loop through a **main-thread reactor**:
+a socket is *watched* for readiness, and a retained closure runs when it becomes
+ready. The closure captures whatever state it needs (including `Net` and the
+handle) and may `emit` events into the actor loop.
+
+```aegis
+let net = Net {}
+net.init()
+let l = net.listen("127.0.0.1", 0)
+net.listener_set_nonblocking(l, true)
+let port = net.port(l)
+
+net.watch_listener(l, 1, | | {
+    let c = net.accept(l)
+    if c != null {
+        net.set_nonblocking(c, true)
+        let raw = net.recv(c, 4096)
+        net.send(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        net.close_conn(c)
+    }
+    net.unwatch_listener(l)
+    println("async io OK")
+})
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `watch_conn(conn, events, handler)` | `Int` | register a connection; 0 on success |
+| `unwatch_conn(conn)` | | remove interest |
+| `watch_listener(l, events, handler)` | `Int` | register a listener |
+| `unwatch_listener(l)` | | remove interest |
+| `watch_udp(sock, events, handler)` | `Int` | register a UDP socket |
+| `unwatch_udp(sock)` | | remove interest |
+
+`events` uses the same bitmask as `poll`: `1` = readable, `2` = writable,
+`4` = error/hup. `io_watch` / `io_unwatch` are the underlying builtins and
+accept any handle kind.
+
+### Contract and pitfalls
+
+- **Callbacks must be non-blocking.** A blocking `recv`/`accept` stalls the
+  whole reactor. Put the socket in non-blocking mode (`set_nonblocking`) and
+  drain in a loop until `recv` returns `""`.
+- **Level-triggered readiness.** A ready socket stays ready until drained, so a
+  writable socket whose buffer always has space will re-fire every iteration.
+  Watch for writability only while there is pending output, and unwatch once
+  drained.
+- **Callbacks are not event handlers.** They run on the main thread with no
+  current event, so `event_arg` / `event_id` are not meaningful; capture
+  needed data through the closure.
+- **Exit semantics.** The program (and the event loop) exits only when the
+  watch set is empty **and** there are no queued events, timers, or in-flight
+  handlers. A long-lived server therefore runs until the process is killed;
+  one-shot tests must call the matching `unwatch_*`. Forgetting to unwatch is
+  the most common cause of a hang.
+- **Env lifetime.** The closure environment is retained on watch and released
+  on unwatch or on socket close, so captures (including containers) stay alive
+  for the lifetime of the watch.
+- **TLS.** Watched TLS connections poll through the same readiness path; the
+  TLS pending-data case is handled inside `poll`.
+
 
 
 # stdlib/http

@@ -1,0 +1,45 @@
+// Async I/O smoke: a listener is watched for readability; the callback
+// accepts the pending connection, sends "hi", and unwatches. The program
+// exits once the watch set is empty.
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            println("async io fail: init")
+            return 1
+        }
+        let l = net.listen("127.0.0.1", 0)
+        if l == null {
+            println("async io fail: listen")
+            return 2
+        }
+        let port = net.port(l)
+        if port <= 0 {
+            println("async io fail: port")
+            return 3
+        }
+        net.listener_set_nonblocking(l, true)
+
+        let client = net.connect("127.0.0.1", port)
+        if client == null {
+            println("async io fail: connect")
+            return 4
+        }
+        net.set_nonblocking(client, true)
+
+        net.watch_listener(l, 1, | | {
+            let c = net.accept(l)
+            if c != null {
+                net.send(c, "hi")
+                net.close_conn(c)
+            }
+            net.unwatch_listener(l)
+            println("async io OK")
+        })
+
+        return 0
+    }
+}

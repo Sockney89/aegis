@@ -1817,6 +1817,227 @@ static void *aegis_worker_main(void *arg) {
 #endif
 }
 
+/* ------------------------------------------------------------------ */
+/* Async I/O reactor (AIO)                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct aegis_sock aegis_sock;
+
+/* accessors defined after aegis_sock is fully declared */
+long long aegis_sock_fd_of(void *k);
+int aegis_sock_is_tls(void *k);
+
+#define AIO_MASK_READ  1
+#define AIO_MASK_WRITE 2
+#define AIO_MASK_ERR   4
+
+typedef struct {
+    void *sock;
+    int mask;
+    void (*fn)(void *);
+    void *env;
+    int active;
+} aegis_io_watch_entry;
+
+static aegis_io_watch_entry *io_watches = NULL;
+static size_t io_watch_count = 0;
+static size_t io_watch_cap = 0;
+
+#ifdef _WIN32
+static SRWLOCK io_watch_lock = SRWLOCK_INIT;
+#else
+static pthread_mutex_t io_watch_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+static void io_watch_lock_acquire(void) {
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&io_watch_lock);
+#else
+    pthread_mutex_lock(&io_watch_lock);
+#endif
+}
+static void io_watch_lock_release(void) {
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(&io_watch_lock);
+#else
+    pthread_mutex_unlock(&io_watch_lock);
+#endif
+}
+
+int64_t aegis_io_watch_count(void) {
+    io_watch_lock_acquire();
+    size_t n = 0;
+    for (size_t i = 0; i < io_watch_count; i++) if (io_watches[i].active) n++;
+    io_watch_lock_release();
+    return (int64_t)n;
+}
+
+int64_t aegis_io_watch(void *sock, int64_t events, void *fn, void *env) {
+    if (sock == NULL) return -1;
+    io_watch_lock_acquire();
+    /* update existing entry */
+    for (size_t i = 0; i < io_watch_count; i++) {
+        if (io_watches[i].sock == sock && io_watches[i].active) {
+            void *oldenv = io_watches[i].env;
+            io_watches[i].mask = (int)events;
+            io_watches[i].fn = (void (*)(void *))fn;
+            io_watches[i].env = env;
+            if (env != NULL) {
+                /* retain new env */
+            }
+            io_watch_lock_release();
+            if (oldenv != NULL && oldenv != env) {
+                aegis_env_release((int64_t *)oldenv);
+            }
+            if (env != NULL) aegis_env_retain((int64_t *)env);
+            /* note: retain counted once on watch; release on unwatch */
+            return 0;
+        }
+    }
+    /* grow */
+    if (io_watch_count == io_watch_cap) {
+        size_t ncap = io_watch_cap ? io_watch_cap * 2 : 16;
+        aegis_io_watch_entry *grown = (aegis_io_watch_entry *)realloc(io_watches, ncap * sizeof(*grown));
+        if (!grown) { io_watch_lock_release(); return -1; }
+        io_watches = grown;
+        io_watch_cap = ncap;
+    }
+    io_watches[io_watch_count].sock = sock;
+    io_watches[io_watch_count].mask = (int)events;
+    io_watches[io_watch_count].fn = (void (*)(void *))fn;
+    io_watches[io_watch_count].env = env;
+    io_watches[io_watch_count].active = 1;
+    io_watch_count++;
+    io_watch_lock_release();
+    if (env != NULL) aegis_env_retain((int64_t *)env);
+    return 0;
+}
+
+int64_t aegis_io_unwatch(void *sock) {
+    if (sock == NULL) return -1;
+    io_watch_lock_acquire();
+    for (size_t i = 0; i < io_watch_count; i++) {
+        if (io_watches[i].sock == sock && io_watches[i].active) {
+            void *env = io_watches[i].env;
+            io_watches[i].active = 0;
+            io_watches[i].sock = NULL;
+            io_watches[i].env = NULL;
+            io_watches[i].fn = NULL;
+            io_watch_lock_release();
+            if (env != NULL) aegis_env_release((int64_t *)env);
+            return 0;
+        }
+    }
+    io_watch_lock_release();
+    return 0;
+}
+
+/* Compact inactive entries (call under lock). */
+static void io_watch_compact(void) {
+    size_t w = 0;
+    for (size_t i = 0; i < io_watch_count; i++) {
+        if (io_watches[i].active) {
+            if (w != i) io_watches[w] = io_watches[i];
+            w++;
+        }
+    }
+    io_watch_count = w;
+}
+
+void aegis_io_reactor_step(int timeout_ms) {
+    /* snapshot active watches */
+    io_watch_lock_acquire();
+    size_t n = 0;
+    for (size_t i = 0; i < io_watch_count; i++) if (io_watches[i].active) n++;
+    /* build arrays */
+    /* use heap buffers */
+    aegis_io_watch_entry *snap = NULL;
+    struct pollfd *pfds = NULL;
+    if (n > 0) {
+        snap = (aegis_io_watch_entry *)malloc(n * sizeof(*snap));
+        pfds = (struct pollfd *)malloc(n * sizeof(*pfds));
+        size_t idx = 0;
+        for (size_t i = 0; i < io_watch_count; i++) {
+            if (!io_watches[i].active) continue;
+            snap[idx] = io_watches[i];
+            void *k = snap[idx].sock;
+            pfds[idx].fd = 0;
+            pfds[idx].events = 0;
+            pfds[idx].revents = 0;
+            if (k != NULL) {
+                pfds[idx].fd = (int)aegis_sock_fd_of(k);
+            }
+            if (snap[idx].mask & AIO_MASK_READ) {
+#ifdef _WIN32
+                pfds[idx].events |= POLLIN;
+#else
+                pfds[idx].events |= POLLIN;
+#endif
+            }
+            if (snap[idx].mask & AIO_MASK_WRITE) pfds[idx].events |= POLLOUT;
+            idx++;
+        }
+    }
+    io_watch_lock_release();
+
+    if (n == 0) {
+        /* nothing to watch; sleep */
+#ifdef _WIN32
+        Sleep(timeout_ms < 0 ? 10 : (timeout_ms > 0 ? (DWORD)timeout_ms : 10));
+#else
+        usleep((timeout_ms < 0 ? 10 : (timeout_ms > 0 ? timeout_ms : 10)) * 1000);
+#endif
+        if (snap) free(snap);
+        if (pfds) free(pfds);
+        return;
+    }
+
+    /* poll */
+#ifdef _WIN32
+    int rc = WSAPoll(pfds, (ULONG)n, timeout_ms < 0 ? -1 : (int)timeout_ms);
+#else
+    int rc = poll(pfds, (nfds_t)n, timeout_ms < 0 ? -1 : (int)timeout_ms);
+#endif
+    (void)rc;
+
+    /* invoke ready callbacks */
+    int any_ran = 0;
+    for (size_t i = 0; i < n; i++) {
+        int ready = 0;
+        if (pfds[i].revents & POLLIN) ready |= AIO_MASK_READ;
+        if (pfds[i].revents & POLLOUT) ready |= AIO_MASK_WRITE;
+        if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) ready |= AIO_MASK_ERR;
+        /* TLS pending read */
+        /* tls pending check omitted in v1; poll handles TLS via aegis_tcp_poll path */
+        if (ready == 0) continue;
+        /* check still active */
+        io_watch_lock_acquire();
+        int still = 0;
+        for (size_t j = 0; j < io_watch_count; j++) {
+            if (io_watches[j].sock == snap[i].sock && io_watches[j].active) { still = 1; break; }
+        }
+        io_watch_lock_release();
+        if (!still) continue;
+        if (snap[i].fn) {
+            g_inflight++;
+            snap[i].fn(snap[i].env);
+            g_inflight--;
+            any_ran = 1;
+        }
+    }
+
+    free(snap);
+    free(pfds);
+
+    if (any_ran) {
+        /* tiny yield to avoid tight loop */
+#ifdef _WIN32
+        Sleep(1);
+#else
+        usleep(1000);
+#endif
+    }
+}
+
 void aegis_event_loop(void) {
     if (g_nworkers <= 0) ensure_workers((int)g_thread_count);
     if (g_nworkers <= 1) {
@@ -1828,7 +2049,11 @@ void aegis_event_loop(void) {
             wq_lock(Q);
             if (Q->len == 0) {
                 wq_unlock(Q);
-                if (aegis_timer_count() == 0 && g_inflight == 0) break;
+                if (aegis_io_watch_count() > 0) {
+                    aegis_io_reactor_step(50);
+                    continue;
+                }
+                if (aegis_timer_count() == 0 && g_inflight == 0 && aegis_io_watch_count() == 0) break;
 #ifdef _WIN32
                 Sleep(10);
 #else
@@ -1883,7 +2108,8 @@ void aegis_event_loop(void) {
             wq_unlock(&g_workers[i]);
         }
         int64_t timers = aegis_timer_count();
-        if (busy == 0 && queued == 0 && timers == 0) {
+        int64_t watches = aegis_io_watch_count();
+        if (busy == 0 && queued == 0 && timers == 0 && watches == 0) {
             /* grace period */
 #ifdef _WIN32
             Sleep(20);
@@ -1897,13 +2123,17 @@ void aegis_event_loop(void) {
                 queued += g_workers[i].len;
                 wq_unlock(&g_workers[i]);
             }
-            if (g_inflight == 0 && queued == 0 && aegis_timer_count() == 0) break;
+            if (g_inflight == 0 && queued == 0 && aegis_timer_count() == 0 && aegis_io_watch_count() == 0) break;
         }
+        if (watches > 0) {
+            aegis_io_reactor_step(50);
+        } else {
 #ifdef _WIN32
-        Sleep(10);
+            Sleep(10);
 #else
-        usleep(10000);
+            usleep(10000);
 #endif
+        }
     }
 
     g_workers_running = 0;
@@ -2805,6 +3035,7 @@ typedef struct aegis_sock {
     int owns_tls_ctx;
 } aegis_sock;
 
+
 static int g_wsa_init = 0;
 
 static int aegis_tcp_ensure_wsa(void) {
@@ -2815,8 +3046,14 @@ static int aegis_tcp_ensure_wsa(void) {
     return 0;
 }
 
+/* forward declaration; defined in the async I/O reactor section */
+int64_t aegis_io_unwatch(void *sock);
+int64_t aegis_io_watch_count(void);
+void aegis_io_reactor_step(int timeout_ms);
+
 static void aegis_sock_close(aegis_sock *k) {
     if (k == NULL) return;
+    aegis_io_unwatch((void *)k);
     aegis_tls_dispose(k);
     if (k->s != INVALID_SOCKET) closesocket(k->s);
     free(k->buf);
@@ -2843,12 +3080,25 @@ typedef struct aegis_sock {
 
 static void aegis_sock_close(aegis_sock *k) {
     if (k == NULL) return;
+    aegis_io_unwatch((void *)k);
     aegis_tls_dispose(k);
     if (k->fd >= 0) close(k->fd);
     free(k->buf);
     free(k);
 }
+
 #endif
+
+/* helper used by async reactor */
+long long aegis_sock_fd_of(void *p) {
+    aegis_sock *k = (aegis_sock *)p;
+    if (k == NULL) return -1;
+#ifdef _WIN32
+    return (long long)k->s;
+#else
+    return (long long)k->fd;
+#endif
+}
 
 static aegis_sock *aegis_sock_new(int is_listener) {
     aegis_sock *k = (aegis_sock *)calloc(1, sizeof(aegis_sock));

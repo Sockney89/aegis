@@ -1,0 +1,35 @@
+// Async echo server: a listener is watched for readability; the callback
+// accepts ready connections, replies, and unwatches. Runs until killed
+// (remove the unwatch to keep it alive as a long-lived server).
+
+struct Server { }
+
+impl Server {
+    fn run(self) -> Int {
+        let net = Net {}
+        if net.init() != 0 {
+            println("init failed")
+            return 1
+        }
+        let l = net.listen("127.0.0.1", 0)
+        if l == null {
+            println("listen failed")
+            return 2
+        }
+        let port = net.port(l)
+        println("listening on " + str(port))
+        net.listener_set_nonblocking(l, true)
+
+        net.watch_listener(l, 1, | | {
+            let c = net.accept(l)
+            if c != null {
+                net.set_nonblocking(c, true)
+                let raw = net.recv(c, 4096)
+                net.send(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                net.close_conn(c)
+            }
+        })
+
+        return 0
+    }
+}

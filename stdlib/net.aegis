@@ -198,4 +198,33 @@ impl Net {
     fn listen_tls(self, host: Str, port: Int, cert_path: Str, key_path: Str) -> Handle[TcpListener] {
         return aegis_tcp_listen_tls(host, port, cert_path, key_path)
     }
+
+    // --- async I/O reactor (AIO) ---
+    // Register interest in readiness on a handle. `events` uses the same
+    // bitmask as poll (1 = readable, 2 = writable, 4 = error/hup). The
+    // handler is a no-arg closure capturing whatever it needs; it is
+    // retained until unwatch/close. Returns 0 on success.
+    fn watch_conn(self, conn: Handle[TcpConn], events: Int, handler: fn() -> Empty) -> Int {
+        return io_watch(conn, events, handler)
+    }
+
+    fn unwatch_conn(self, conn: Handle[TcpConn]) {
+        io_unwatch(conn)
+    }
+
+    fn watch_listener(self, l: Handle[TcpListener], events: Int, handler: fn() -> Empty) -> Int {
+        return io_watch(l, events, handler)
+    }
+
+    fn unwatch_listener(self, l: Handle[TcpListener]) {
+        io_unwatch(l)
+    }
+
+    fn watch_udp(self, s: Handle[UdpSocket], events: Int, handler: fn() -> Empty) -> Int {
+        return io_watch(s, events, handler)
+    }
+
+    fn unwatch_udp(self, s: Handle[UdpSocket]) {
+        io_unwatch(s)
+    }
 }
