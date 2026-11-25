@@ -1,0 +1,55 @@
+// IPv6 smoke: listen on ::1, connect, echo one line.
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty { }
+
+    fn run(self) -> Int {
+        let net = Net { }
+        if net.init() != 0 { println("init fail"); return 1 }
+
+        // DNS resolve sanity
+        let ip = net.dns_resolve("localhost")
+        println("dns=" + ip)
+
+        let l = net.listen("::1", 0)
+        if l == null { println("listen fail"); return 2 }
+        let port = net.port(l)
+        if port <= 0 { println("port fail"); return 3 }
+
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            let conn = net.accept(l)
+            if conn == null { return }
+            let raw = n2.recv(conn, 4096)
+            n2.send(conn, "echo:" + raw)
+            n2.close_conn(conn)
+            net.close_listener(l)
+        })
+
+        sleep(50)
+        let conn = net.connect("::1", port)
+        if conn == null { println("connect fail"); return 4 }
+        net.send(conn, "hi6")
+        let resp = net.recv(conn, 4096)
+        println("resp=" + resp)
+        self.expect(resp == "echo:hi6")
+        net.close_conn(conn)
+
+        // connect_timeout sanity
+        let c2 = net.connect_timeout("::1", port, 1000)
+        // port may be closed now; just report
+        if c2 == null {
+            println("connect_timeout: refused (ok)")
+        } else {
+            net.close_conn(c2)
+            println("connect_timeout: connected")
+        }
+
+        println("ipv6 OK")
+        return 0
+    }
+}

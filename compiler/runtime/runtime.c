@@ -37,6 +37,7 @@ static int ws_last_close_code = -1;
 #else
 #include <pthread.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <sys/types.h>
@@ -3068,6 +3069,7 @@ static void aegis_sock_close(aegis_sock *k) {
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 typedef struct aegis_sock {
     int fd;
@@ -3123,25 +3125,78 @@ int64_t aegis_tcp_init(void) {
 #endif
 }
 
-/* Resolve host/port to a sockaddr. Numeric IPv4 is tried first (no resolver
- * round trip for 127.0.0.1), then DNS via getaddrinfo. */
-static int aegis_tcp_resolve(const char *host, int64_t port, struct sockaddr_in *out) {
-    memset(out, 0, sizeof(*out));
-    out->sin_family = AF_INET;
-    out->sin_port = htons((unsigned short)port);
-    if (host == NULL || host[0] == '\0') {
-        out->sin_addr.s_addr = htonl(INADDR_ANY);
-        return 0;
-    }
-    if (inet_pton(AF_INET, host, &out->sin_addr) == 1) return 0;
+/* Synchronous DNS resolution: returns a heap-allocated string with the first
+ * resolved address (IPv4 preferred), or NULL on failure. */
+char *aegis_dns_resolve(const char *host) {
+    if (host == NULL || host[0] == '\0') return NULL;
+    struct in_addr a4;
+    if (inet_pton(AF_INET, host, &a4) == 1) return str_copy_n(host, strlen(host));
+    struct in6_addr a6;
+    if (inet_pton(AF_INET6, host, &a6) == 1) return str_copy_n(host, strlen(host));
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return NULL;
+    char buf[128];
+    void *ptr = NULL;
+    int fam = res->ai_family;
+    if (fam == AF_INET) ptr = &((struct sockaddr_in *)res->ai_addr)->sin_addr;
+    else if (fam == AF_INET6) ptr = &((struct sockaddr_in6 *)res->ai_addr)->sin6_addr;
+    if (ptr == NULL || inet_ntop(fam, ptr, buf, sizeof(buf)) == NULL) { freeaddrinfo(res); return NULL; }
+    freeaddrinfo(res);
+    return str_copy_n(buf, strlen(buf));
+}
+
+/* Resolve host/port to a sockaddr_storage. Supports IPv4 and IPv6. family is
+ * AF_INET, AF_INET6, or AF_UNSPEC (try both). Numeric addresses are tried
+ * first (no resolver round trip), then DNS via getaddrinfo. */
+static int aegis_addr_resolve(const char *host, int64_t port, int family, struct sockaddr_storage *out, socklen_t *outlen) {
+    memset(out, 0, sizeof(*out));
+    if (host == NULL || host[0] == '\0') {
+        if (family == AF_INET6) {
+            struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)out;
+            a6->sin6_family = AF_INET6;
+            a6->sin6_port = htons((unsigned short)port);
+            a6->sin6_addr = in6addr_any;
+            *outlen = (socklen_t)sizeof(*a6);
+        } else {
+            struct sockaddr_in *a4 = (struct sockaddr_in *)out;
+            a4->sin_family = AF_INET;
+            a4->sin_port = htons((unsigned short)port);
+            a4->sin_addr.s_addr = htonl(INADDR_ANY);
+            *outlen = (socklen_t)sizeof(*a4);
+        }
+        return 0;
+    }
+    struct in_addr a4;
+    if (inet_pton(AF_INET, host, &a4) == 1) {
+        struct sockaddr_in *s = (struct sockaddr_in *)out;
+        s->sin_family = AF_INET;
+        s->sin_port = htons((unsigned short)port);
+        s->sin_addr = a4;
+        *outlen = (socklen_t)sizeof(*s);
+        return 0;
+    }
+    struct in6_addr a6;
+    if (inet_pton(AF_INET6, host, &a6) == 1) {
+        struct sockaddr_in6 *s = (struct sockaddr_in6 *)out;
+        s->sin6_family = AF_INET6;
+        s->sin6_port = htons((unsigned short)port);
+        s->sin6_addr = a6;
+        *outlen = (socklen_t)sizeof(*s);
+        return 0;
+    }
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = family;
     hints.ai_socktype = SOCK_STREAM;
     char portbuf[16];
     snprintf(portbuf, sizeof(portbuf), "%d", (int)port);
     if (getaddrinfo(host, portbuf, &hints, &res) != 0 || res == NULL) return -1;
-    memcpy(out, res->ai_addr, sizeof(*out));
+    if (res->ai_addrlen > (int)sizeof(*out)) { freeaddrinfo(res); return -1; }
+    memcpy(out, res->ai_addr, res->ai_addrlen);
+    *outlen = (socklen_t)res->ai_addrlen;
     freeaddrinfo(res);
     return 0;
 }
@@ -4318,29 +4373,31 @@ char *aegis_tls_version(void *conn) {
 
 /* port 0 asks the OS for an ephemeral port; read it back with aegis_tcp_port. */
 static aegis_sock *aegis_tcp_listen_impl(const char *host, int64_t port) {
+    struct sockaddr_storage addr;
+    socklen_t addrlen = 0;
+    if (aegis_addr_resolve(host, port, AF_UNSPEC, &addr, &addrlen) != 0) return NULL;
+    int family = addr.ss_family;
 #ifdef _WIN32
     if (aegis_tcp_ensure_wsa() != 0) return NULL;
 #endif
     aegis_sock *k = aegis_sock_new(1);
     if (k == NULL) return NULL;
 #ifdef _WIN32
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
     k->s = s;
 #else
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) { aegis_sock_close(k); return NULL; }
     k->fd = fd;
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 #endif
-    struct sockaddr_in addr;
-    if (aegis_tcp_resolve(host, port, &addr) != 0) { aegis_sock_close(k); return NULL; }
 #ifdef _WIN32
-    if (bind(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (bind(k->s, (struct sockaddr *)&addr, addrlen) != 0) { aegis_sock_close(k); return NULL; }
     if (listen(k->s, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
 #else
-    if (bind(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (bind(k->fd, (struct sockaddr *)&addr, addrlen) != 0) { aegis_sock_close(k); return NULL; }
     if (listen(k->fd, SOMAXCONN) != 0) { aegis_sock_close(k); return NULL; }
 #endif
     return k;
@@ -4368,7 +4425,7 @@ void *aegis_tcp_listen_tls(const char *host, int64_t port, const char *cert_path
 int64_t aegis_tcp_port(void *listener) {
     aegis_sock *k = (aegis_sock *)listener;
     if (k == NULL || !k->is_listener) return -1;
-    struct sockaddr_in addr;
+    struct sockaddr_storage addr;
     memset(&addr, 0, sizeof(addr));
 #ifdef _WIN32
     int alen = (int)sizeof(addr);
@@ -4377,35 +4434,87 @@ int64_t aegis_tcp_port(void *listener) {
     socklen_t alen = (socklen_t)sizeof(addr);
     if (getsockname(k->fd, (struct sockaddr *)&addr, &alen) != 0) return -1;
 #endif
-    return (int64_t)ntohs(addr.sin_port);
+    if (addr.ss_family == AF_INET6) {
+        return (int64_t)ntohs(((struct sockaddr_in6 *)&addr)->sin6_port);
+    }
+    return (int64_t)ntohs(((struct sockaddr_in *)&addr)->sin_port);
 }
 
 /* Client side: connect to a listener. Same blocking model as accept. */
 static aegis_sock *aegis_tcp_connect_impl(const char *host, int64_t port) {
     if (host == NULL || host[0] == '\0') return NULL;
+    struct sockaddr_storage addr;
+    socklen_t addrlen = 0;
+    if (aegis_addr_resolve(host, port, AF_UNSPEC, &addr, &addrlen) != 0) return NULL;
+    int family = addr.ss_family;
 #ifdef _WIN32
     if (aegis_tcp_ensure_wsa() != 0) return NULL;
 #endif
     aegis_sock *k = aegis_sock_new(0);
     if (k == NULL) return NULL;
-    struct sockaddr_in addr;
-    if (aegis_tcp_resolve(host, port, &addr) != 0) { aegis_sock_close(k); return NULL; }
 #ifdef _WIN32
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
     k->s = s;
-    if (connect(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (connect(k->s, (struct sockaddr *)&addr, addrlen) != 0) { aegis_sock_close(k); return NULL; }
 #else
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) { aegis_sock_close(k); return NULL; }
     k->fd = fd;
-    if (connect(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { aegis_sock_close(k); return NULL; }
+    if (connect(k->fd, (struct sockaddr *)&addr, addrlen) != 0) { aegis_sock_close(k); return NULL; }
 #endif
     return k;
 }
 
 void *aegis_tcp_connect(const char *host, int64_t port) {
     return aegis_tcp_connect_impl(host, port);
+}
+
+void *aegis_tcp_connect_timeout(const char *host, int64_t port, int64_t timeout_ms) {
+    if (host == NULL || host[0] == '\0') return NULL;
+    struct sockaddr_storage addr;
+    socklen_t addrlen = 0;
+    if (aegis_addr_resolve(host, port, AF_UNSPEC, &addr, &addrlen) != 0) return NULL;
+    int family = addr.ss_family;
+#ifdef _WIN32
+    if (aegis_tcp_ensure_wsa() != 0) return NULL;
+#endif
+    aegis_sock *k = aegis_sock_new(0);
+    if (k == NULL) return NULL;
+#ifdef _WIN32
+    SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
+    k->s = s;
+    u_long mode = 1;
+    ioctlsocket(s, FIONBIO, &mode);
+    int rc = connect(s, (struct sockaddr *)&addr, addrlen);
+    if (rc != 0 && WSAGetLastError() != WSAEWOULDBLOCK) { aegis_sock_close(k); return NULL; }
+    if (rc != 0) {
+        WSAPOLLFD pfd; pfd.fd = s; pfd.events = POLLOUT; pfd.revents = 0;
+        int pr = WSAPoll(&pfd, 1, (int)(timeout_ms < 0 ? -1 : timeout_ms));
+        if (pr <= 0) { aegis_sock_close(k); return NULL; }
+    }
+    mode = 0;
+    ioctlsocket(s, FIONBIO, &mode);
+#else
+    int fd = socket(family, SOCK_STREAM, 0);
+    if (fd < 0) { aegis_sock_close(k); return NULL; }
+    k->fd = fd;
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(fd, (struct sockaddr *)&addr, addrlen);
+    if (rc != 0 && errno != EINPROGRESS) { aegis_sock_close(k); return NULL; }
+    if (rc != 0) {
+        struct pollfd pfd; pfd.fd = fd; pfd.events = POLLOUT; pfd.revents = 0;
+        int pr = poll(&pfd, 1, (int)(timeout_ms < 0 ? -1 : timeout_ms));
+        if (pr <= 0) { aegis_sock_close(k); return NULL; }
+        int soerr = 0; socklen_t slen = sizeof(soerr);
+        getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen);
+        if (soerr != 0) { aegis_sock_close(k); return NULL; }
+    }
+    fcntl(fd, F_SETFL, flags);
+#endif
+    return k;
 }
 
 /* TLS client: TCP connect then handshake. `server_name` drives SNI and
@@ -4591,7 +4700,7 @@ int64_t aegis_tcp_poll(void *sock, int64_t events, int64_t timeout_ms) {
 int64_t aegis_tcp_peer_name(void *sock, char **out_host, int64_t *out_port) {
     aegis_sock *k = (aegis_sock *)sock;
     if (k == NULL) return -1;
-    struct sockaddr_in addr;
+    struct sockaddr_storage addr;
     memset(&addr, 0, sizeof(addr));
 #ifdef _WIN32
     int alen = (int)sizeof(addr);
@@ -4600,10 +4709,15 @@ int64_t aegis_tcp_peer_name(void *sock, char **out_host, int64_t *out_port) {
     socklen_t alen = (socklen_t)sizeof(addr);
     if (getpeername(k->fd, (struct sockaddr *)&addr, &alen) != 0) return -1;
 #endif
-    char buf[64];
-    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == NULL) return -1;
+    char buf[128];
+    if (addr.ss_family == AF_INET6) {
+        if (inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&addr)->sin6_addr, buf, sizeof(buf)) == NULL) return -1;
+        if (out_port) *out_port = (int64_t)ntohs(((struct sockaddr_in6 *)&addr)->sin6_port);
+    } else {
+        if (inet_ntop(AF_INET, &((struct sockaddr_in *)&addr)->sin_addr, buf, sizeof(buf)) == NULL) return -1;
+        if (out_port) *out_port = (int64_t)ntohs(((struct sockaddr_in *)&addr)->sin_port);
+    }
     if (out_host) *out_host = str_copy_n(buf, strlen(buf));
-    if (out_port) *out_port = (int64_t)ntohs(addr.sin_port);
     return 0;
 }
 
@@ -4649,12 +4763,14 @@ void *aegis_udp_socket(void) {
 int64_t aegis_udp_bind(void *sock, const char *host, int64_t port) {
     aegis_sock *k = (aegis_sock *)sock;
     if (k == NULL || !k->is_udp) return -1;
-    struct sockaddr_in addr;
-    if (aegis_tcp_resolve(host, port, &addr) != 0) return -1;
+    struct sockaddr_storage addr;
+    socklen_t addrlen = 0;
+    if (aegis_addr_resolve(host, port, AF_UNSPEC, &addr, &addrlen) != 0) return -1;
+    if (addr.ss_family != AF_INET) return -1; /* UDP IPv6 not yet supported */
 #ifdef _WIN32
-    if (bind(k->s, (struct sockaddr *)&addr, sizeof(addr)) != 0) return -1;
+    if (bind(k->s, (struct sockaddr *)&addr, addrlen) != 0) return -1;
 #else
-    if (bind(k->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) return -1;
+    if (bind(k->fd, (struct sockaddr *)&addr, addrlen) != 0) return -1;
 #endif
     return 0;
 }
@@ -4662,15 +4778,17 @@ int64_t aegis_udp_bind(void *sock, const char *host, int64_t port) {
 int64_t aegis_udp_sendto(void *sock, const char *data, const char *host, int64_t port) {
     aegis_sock *k = (aegis_sock *)sock;
     if (k == NULL || !k->is_udp || data == NULL) return -1;
-    struct sockaddr_in addr;
-    if (aegis_tcp_resolve(host, port, &addr) != 0) return -1;
+    struct sockaddr_storage addr;
+    socklen_t addrlen = 0;
+    if (aegis_addr_resolve(host, port, AF_UNSPEC, &addr, &addrlen) != 0) return -1;
+    if (addr.ss_family != AF_INET) return -1;
     int64_t len = (int64_t)strlen(data);
     if (len == 0) return 0;
 #ifdef _WIN32
-    int n = sendto(k->s, data, (int)len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    int n = sendto(k->s, data, (int)len, 0, (struct sockaddr *)&addr, addrlen);
     return n == SOCKET_ERROR ? -1 : (int64_t)n;
 #else
-    ssize_t n = sendto(k->fd, data, (size_t)len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    ssize_t n = sendto(k->fd, data, (size_t)len, 0, (struct sockaddr *)&addr, addrlen);
     return n < 0 ? -1 : (int64_t)n;
 #endif
 }
@@ -4689,7 +4807,7 @@ char *aegis_udp_recvfrom(void *sock, int64_t max, char **out_host, int64_t *out_
         if (nb == NULL) return str_copy_n("", 0);
         k->buf = nb; k->cap = (size_t)max + 1;
     }
-    struct sockaddr_in addr;
+    struct sockaddr_storage addr;
     memset(&addr, 0, sizeof(addr));
     socklen_t alen = sizeof(addr);
 #ifdef _WIN32
@@ -4699,9 +4817,14 @@ char *aegis_udp_recvfrom(void *sock, int64_t max, char **out_host, int64_t *out_
 #endif
     if (n <= 0) return str_copy_n("", 0);
     char buf[64];
-    if (inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf)) == NULL) buf[0] = '\0';
+    if (addr.ss_family == AF_INET6) {
+        if (inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&addr)->sin6_addr, buf, sizeof(buf)) == NULL) buf[0] = '\0';
+        if (out_port) *out_port = (int64_t)ntohs(((struct sockaddr_in6 *)&addr)->sin6_port);
+    } else {
+        if (inet_ntop(AF_INET, &((struct sockaddr_in *)&addr)->sin_addr, buf, sizeof(buf)) == NULL) buf[0] = '\0';
+        if (out_port) *out_port = (int64_t)ntohs(((struct sockaddr_in *)&addr)->sin_port);
+    }
     if (out_host) *out_host = str_copy_n(buf, strlen(buf));
-    if (out_port) *out_port = (int64_t)ntohs(addr.sin_port);
     return str_copy_n(k->buf, (size_t)n);
 }
 
@@ -5302,6 +5425,158 @@ int64_t aegis_ws_close_code(void *conn) {
     return ws_last_close_code;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Connection pool (W4.3)                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct { void *conn; char *host; int64_t port; int64_t idle_since; } aegis_pool_entry;
+
+typedef struct {
+    aegis_pool_entry *entries;
+    size_t count;
+    size_t cap;
+    int max_idle;
+    int64_t idle_timeout_ms;
+#ifdef _WIN32
+    SRWLOCK lock;
+#else
+    pthread_mutex_t lock;
+#endif
+} aegis_pool;
+
+#ifdef _WIN32
+static void pool_lock(aegis_pool *p) { AcquireSRWLockExclusive(&p->lock); }
+static void pool_unlock(aegis_pool *p) { ReleaseSRWLockExclusive(&p->lock); }
+#else
+static void pool_lock(aegis_pool *p) { pthread_mutex_lock(&p->lock); }
+static void pool_unlock(aegis_pool *p) { pthread_mutex_unlock(&p->lock); }
+#endif
+
+void *aegis_pool_new(int64_t max_idle, int64_t idle_timeout_ms) {
+    if (max_idle < 1) max_idle = 1;
+    if (idle_timeout_ms < 0) idle_timeout_ms = 0;
+    aegis_pool *p = (aegis_pool *)calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    p->max_idle = (int)max_idle;
+    p->idle_timeout_ms = idle_timeout_ms;
+#ifdef _WIN32
+    /* calloc zero-initializes to SRWLOCK_INIT */
+#else
+    pthread_mutex_init(&p->lock, NULL);
+#endif
+    return p;
+}
+
+void *aegis_pool_acquire(void *pool, const char *host, int64_t port) {
+    aegis_pool *p = (aegis_pool *)pool;
+    if (!p || !host) return aegis_tcp_connect(host, port);
+    pool_lock(p);
+    int64_t now = aegis_time_ms();
+    for (size_t i = 0; i < p->count; i++) {
+        aegis_pool_entry *e = &p->entries[i];
+        if (e->conn && e->host && strcmp(e->host, host) == 0 && e->port == port) {
+            if (p->idle_timeout_ms > 0 && (now - e->idle_since) > p->idle_timeout_ms) {
+                aegis_sock_close((aegis_sock *)e->conn);
+                free(e->host);
+                p->entries[i] = p->entries[p->count - 1];
+                p->count--;
+                i--;
+                continue;
+            }
+            aegis_sock *c = (aegis_sock *)e->conn;
+            free(e->host);
+            p->entries[i] = p->entries[p->count - 1];
+            p->count--;
+            pool_unlock(p);
+            return c;
+        }
+    }
+    pool_unlock(p);
+    return aegis_tcp_connect(host, port);
+}
+
+int64_t aegis_pool_release(void *pool, void *conn) {
+    aegis_pool *p = (aegis_pool *)pool;
+    aegis_sock *k = (aegis_sock *)conn;
+    if (!p || !k) { if (k) aegis_sock_close(k); return -1; }
+    pool_lock(p);
+    if ((int)p->count >= p->max_idle) {
+        pool_unlock(p);
+        aegis_sock_close(k);
+        return 0;
+    }
+    if (p->count == p->cap) {
+        size_t ncap = p->cap ? p->cap * 2 : 8;
+        aegis_pool_entry *grown = (aegis_pool_entry *)realloc(p->entries, ncap * sizeof(*grown));
+        if (!grown) { pool_unlock(p); aegis_sock_close(k); return -1; }
+        p->entries = grown;
+        p->cap = ncap;
+    }
+    p->entries[p->count].conn = k;
+    p->entries[p->count].host = NULL;
+    p->entries[p->count].port = 0;
+    p->entries[p->count].idle_since = aegis_time_ms();
+    p->count++;
+    pool_unlock(p);
+    return 0;
+}
+
+int64_t aegis_pool_release_host(void *pool, void *conn, const char *host, int64_t port) {
+    aegis_pool *p = (aegis_pool *)pool;
+    aegis_sock *k = (aegis_sock *)conn;
+    if (!p || !k || !host) { if (k) aegis_sock_close(k); return -1; }
+    pool_lock(p);
+    if ((int)p->count >= p->max_idle) {
+        pool_unlock(p);
+        aegis_sock_close(k);
+        return 0;
+    }
+    if (p->count == p->cap) {
+        size_t ncap = p->cap ? p->cap * 2 : 8;
+        aegis_pool_entry *grown = (aegis_pool_entry *)realloc(p->entries, ncap * sizeof(*grown));
+        if (!grown) { pool_unlock(p); aegis_sock_close(k); return -1; }
+        p->entries = grown;
+        p->cap = ncap;
+    }
+    p->entries[p->count].conn = k;
+    p->entries[p->count].host = (char *)malloc(strlen(host) + 1);
+    if (p->entries[p->count].host) strcpy(p->entries[p->count].host, host);
+    p->entries[p->count].port = port;
+    p->entries[p->count].idle_since = aegis_time_ms();
+    p->count++;
+    pool_unlock(p);
+    return 0;
+}
+
+int64_t aegis_pool_close(void *pool) {
+    aegis_pool *p = (aegis_pool *)pool;
+    if (!p) return -1;
+    pool_lock(p);
+    for (size_t i = 0; i < p->count; i++) {
+        if (p->entries[i].conn) aegis_sock_close((aegis_sock *)p->entries[i].conn);
+        free(p->entries[i].host);
+    }
+    free(p->entries);
+    p->entries = NULL;
+    p->count = 0;
+    p->cap = 0;
+    pool_unlock(p);
+#ifndef _WIN32
+    pthread_mutex_destroy(&p->lock);
+#endif
+    free(p);
+    return 0;
+}
+
+int64_t aegis_pool_size(void *pool) {
+    aegis_pool *p = (aegis_pool *)pool;
+    if (!p) return 0;
+    pool_lock(p);
+    size_t n = p->count;
+    pool_unlock(p);
+    return (int64_t)n;
+}
 
 /* ------------------------------------------------------------------ */
 /* OS layer: environment, working directory, filesystem mutations,     */

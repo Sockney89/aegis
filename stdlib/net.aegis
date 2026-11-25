@@ -40,6 +40,8 @@ extern "C" fn aegis_tls_last_error() -> Str
 extern "C" fn aegis_tls_version(conn: Handle[TcpConn]) -> Str
 extern "C" fn aegis_tcp_connect_tls(host: Str, port: Int, server_name: Str, ca_path: Str, insecure: Int) -> Handle[TcpConn]
 extern "C" fn aegis_tcp_listen_tls(host: Str, port: Int, cert_path: Str, key_path: Str) -> Handle[TcpListener]
+extern "C" fn aegis_tcp_connect_timeout(host: Str, port: Int, timeout_ms: Int) -> Handle[TcpConn]
+extern "C" fn aegis_dns_resolve(host: Str) -> Str
 
 struct UdpPacket { data: Str, host: Str, port: Int }
 
@@ -199,11 +201,16 @@ impl Net {
         return aegis_tcp_listen_tls(host, port, cert_path, key_path)
     }
 
+    // --- IPv6 / DNS / pooling (W4.3) ---
+    fn connect_timeout(self, host: Str, port: Int, timeout_ms: Int) -> Handle[TcpConn] {
+        return aegis_tcp_connect_timeout(host, port, timeout_ms)
+    }
+
+    fn dns_resolve(self, host: Str) -> Str {
+        return aegis_dns_resolve(host)
+    }
+
     // --- async I/O reactor (AIO) ---
-    // Register interest in readiness on a handle. `events` uses the same
-    // bitmask as poll (1 = readable, 2 = writable, 4 = error/hup). The
-    // handler is a no-arg closure capturing whatever it needs; it is
-    // retained until unwatch/close. Returns 0 on success.
     fn watch_conn(self, conn: Handle[TcpConn], events: Int, handler: fn() -> Empty) -> Int {
         return io_watch(conn, events, handler)
     }
@@ -226,5 +233,44 @@ impl Net {
 
     fn unwatch_udp(self, s: Handle[UdpSocket]) {
         io_unwatch(s)
+    }}
+
+// Connection pool
+extern "C" fn aegis_pool_new(max_idle: Int, idle_timeout_ms: Int) -> Handle[Pool]
+extern "C" fn aegis_pool_acquire(pool: Handle[Pool], host: Str, port: Int) -> Handle[TcpConn]
+extern "C" fn aegis_pool_release(pool: Handle[Pool], conn: Handle[TcpConn]) -> Int
+extern "C" fn aegis_pool_release_host(pool: Handle[Pool], conn: Handle[TcpConn], host: Str, port: Int) -> Int
+extern "C" fn aegis_pool_close(pool: Handle[Pool]) -> Int
+extern "C" fn aegis_pool_size(pool: Handle[Pool]) -> Int
+
+struct Pool { }
+
+impl Pool {
+    fn new(self, max_idle: Int, idle_timeout_ms: Int) -> Handle[Pool] {
+        return aegis_pool_new(max_idle, idle_timeout_ms)
+    }
+
+    fn acquire(self, pool: Handle[Pool], host: Str, port: Int) -> Handle[TcpConn] {
+        return aegis_pool_acquire(pool, host, port)
+    }
+
+    fn release(self, pool: Handle[Pool], conn: Handle[TcpConn]) {
+        aegis_pool_release(pool, conn)
+    }
+
+    fn release_host(self, pool: Handle[Pool], conn: Handle[TcpConn], host: Str, port: Int) {
+        aegis_pool_release_host(pool, conn, host, port)
+    }
+
+    fn close(self, pool: Handle[Pool]) {
+        aegis_pool_close(pool)
+    }
+
+    fn size(self, pool: Handle[Pool]) -> Int {
+        return aegis_pool_size(pool)
     }
 }
+
+
+
+

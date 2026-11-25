@@ -352,7 +352,7 @@ Planned (runtime / larger work), grouped by assessment area:
 
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).
-- [ ] IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling.
+- [x] IPv6 (TCP), DNS sync resolve, connect_timeout, connection pooling. (W4.3; UDS and DNS-async deferred)
 - [ ] Streaming request/response bodies; cookies/multipart client maturity.
 - [ ] WebSocket: binary frames, ping/pong, client support, close codes; SSE helpers.
 

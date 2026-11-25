@@ -1,0 +1,65 @@
+// Connection pool smoke.
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty { }
+
+    fn run(self) -> Int {
+        let net = Net { }
+        if net.init() != 0 { println("init fail"); return 1 }
+
+        let l = net.listen("127.0.0.1", 0)
+        if l == null { println("listen fail"); return 2 }
+        let port = net.port(l)
+        if port <= 0 { println("port fail"); return 3 }
+
+        // server: accept one connection, echo in a loop until client closes
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            let conn = net.accept(l)
+            if conn == null { net.close_listener(l); return }
+            let mut keep = true
+            while keep {
+                let raw = n2.recv(conn, 4096)
+                if raw == "" {
+                    keep = false
+                } else {
+                    n2.send(conn, "echo:" + raw)
+                }
+            }
+            n2.close_conn(conn)
+            net.close_listener(l)
+        })
+
+        sleep(50)
+        let pool = Pool { }
+        let p = pool.new(2, 1000)
+        self.expect(pool.size(p) == 0)
+
+        // acquire, use, release_host
+        let c1 = pool.acquire(p, "127.0.0.1", port)
+        if c1 == null { println("acquire1 fail"); return 4 }
+        net.send(c1, "a")
+        let r1 = net.recv(c1, 4096)
+        println("r1=" + r1)
+        self.expect(r1 == "echo:a")
+        pool.release_host(p, c1, "127.0.0.1", port)
+        self.expect(pool.size(p) == 1)
+
+        // second acquire should reuse
+        let c2 = pool.acquire(p, "127.0.0.1", port)
+        if c2 == null { println("acquire2 fail"); return 5 }
+        net.send(c2, "b")
+        let r2 = net.recv(c2, 4096)
+        println("r2=" + r2)
+        self.expect(r2 == "echo:b")
+        pool.release_host(p, c2, "127.0.0.1", port)
+
+        pool.close(p)
+        println("pool OK")
+        return 0
+    }
+}

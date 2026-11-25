@@ -705,6 +705,30 @@ run_ok run-ws-client "$wsClientExe"
 [ "$(out_of run-ws-client | tail -n1)" = "ws client OK" ] || die "ws_client unexpected output: $(out_of run-ws-client)"
 echo "ok: ws client suite"
 
+# async io suite
+asyncIoExe=$tmp/async_io
+rm -f "$asyncIoExe"
+run_ok compile-async-io "$compiler" "$netFile" "$root/tests/e2e/async_io_suite.aegis" --main Suite::run --emit-exe "$asyncIoExe"
+run_ok run-async-io "$asyncIoExe"
+echo "ok: async io suite"
+
+# ipv6 suite
+ipv6Exe=$tmp/ipv6
+rm -f "$ipv6Exe"
+run_ok compile-ipv6 "$compiler" "$netFile" "$root/tests/e2e/ipv6_suite.aegis" --main Suite::run --emit-exe "$ipv6Exe"
+run_ok run-ipv6 "$ipv6Exe"
+[ "$(out_of run-ipv6 | tail -n1)" = "ipv6 OK" ] || die "ipv6 unexpected output: $(out_of run-ipv6)"
+echo "ok: ipv6 suite"
+
+# pool suite
+poolExe=$tmp/pool
+rm -f "$poolExe"
+run_ok compile-pool "$compiler" "$netFile" "$root/tests/e2e/pool_suite.aegis" --main Suite::run --emit-exe "$poolExe"
+run_ok run-pool "$poolExe"
+[ "$(out_of run-pool | tail -n1)" = "pool OK" ] || die "pool unexpected output: $(out_of run-pool)"
+echo "ok: pool suite"
+
+
 
 
 # (c) negative: wrong handler type
