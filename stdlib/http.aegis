@@ -24,6 +24,11 @@ extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
 extern "C" fn aegis_ws_send_ping(conn: Handle[TcpConn], text: Str) -> Int
 extern "C" fn aegis_ws_send_pong(conn: Handle[TcpConn], text: Str) -> Int
 extern "C" fn aegis_ws_send_close(conn: Handle[TcpConn], code: Int) -> Int
+extern "C" fn aegis_ws_connect(host: Str, port: Int, path: Str) -> Handle[TcpConn]
+extern "C" fn aegis_ws_connect_tls(host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn]
+extern "C" fn aegis_ws_recv_binary(conn: Handle[TcpConn], max: Int) -> Str
+extern "C" fn aegis_ws_recv_frame(conn: Handle[TcpConn], max: Int, out opcode: Int, out close_code: Int) -> Str
+extern "C" fn aegis_ws_close_code(conn: Handle[TcpConn]) -> Int
 
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
@@ -1096,6 +1101,10 @@ impl Http {
         return aegis_ws_recv_text(conn, max)
     }
 
+    fn ws_recv_binary(self, conn: Handle[TcpConn], max: Int) -> Str {
+        return aegis_ws_recv_binary(conn, max)
+    }
+
     fn ws_ping(self, conn: Handle[TcpConn], text: Str) -> Int {
         return aegis_ws_send_ping(conn, text)
     }
@@ -1106,6 +1115,28 @@ impl Http {
 
     fn ws_close(self, conn: Handle[TcpConn], code: Int) -> Int {
         return aegis_ws_send_close(conn, code)
+    }
+
+    // WebSocket client connect (masked frames are handled by the runtime).
+    fn ws_connect(self, host: Str, port: Int, path: Str) -> Handle[TcpConn] {
+        return aegis_ws_connect(host, port, path)
+    }
+
+    fn ws_connect_tls(self, host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn] {
+        return aegis_ws_connect_tls(host, port, path, server_name, ca_path)
+    }
+
+    // SSE helpers
+    fn sse_headers(self) -> Map[Str, Str] {
+        let mut m: Map[Str, Str] = {}
+        m.insert("Content-Type", "text/event-stream")
+        m.insert("Cache-Control", "no-cache")
+        m.insert("Connection", "keep-alive")
+        return m
+    }
+
+    fn sse_format(self, event: Str, data: Str) -> Str {
+        return self.sse_event(event, data)
     }
 
     // Answer exactly one connection on a listener the caller already bound,

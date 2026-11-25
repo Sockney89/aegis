@@ -1,0 +1,68 @@
+// ws: WebSocket client + framing helpers over the runtime's RFC 6455 support.
+// Server-side upgrade helpers live in http.aegis (ws_is_upgrade, ws_accept,
+// ws_upgrade_response); this module adds the client side and rich receive.
+
+extern "C" fn aegis_ws_connect(host: Str, port: Int, path: Str) -> Handle[TcpConn]
+extern "C" fn aegis_ws_connect_tls(host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn]
+extern "C" fn aegis_ws_send_text(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_binary(conn: Handle[TcpConn], data: Str, len: Int) -> Int
+extern "C" fn aegis_ws_send_ping(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_pong(conn: Handle[TcpConn], text: Str) -> Int
+extern "C" fn aegis_ws_send_close(conn: Handle[TcpConn], code: Int) -> Int
+extern "C" fn aegis_ws_recv_text(conn: Handle[TcpConn], max: Int) -> Str
+extern "C" fn aegis_ws_recv_binary(conn: Handle[TcpConn], max: Int) -> Str
+extern "C" fn aegis_ws_recv_frame(conn: Handle[TcpConn], max: Int, out opcode: Int, out close_code: Int) -> Str
+extern "C" fn aegis_ws_close_code(conn: Handle[TcpConn]) -> Int
+
+struct WsFrame { payload: Str, opcode: Int, close_code: Int }
+
+struct Ws { }
+
+impl Ws {
+    fn connect(self, host: Str, port: Int, path: Str) -> Handle[TcpConn] {
+        return aegis_ws_connect(host, port, path)
+    }
+
+    fn connect_tls(self, host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn] {
+        return aegis_ws_connect_tls(host, port, path, server_name, ca_path)
+    }
+
+    fn send_text(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_text(conn, text)
+    }
+
+    fn send_binary(self, conn: Handle[TcpConn], data: Str) -> Int {
+        return aegis_ws_send_binary(conn, data, data.length())
+    }
+
+    fn recv_text(self, conn: Handle[TcpConn], max: Int) -> Str {
+        return aegis_ws_recv_text(conn, max)
+    }
+
+    fn recv_binary(self, conn: Handle[TcpConn], max: Int) -> Str {
+        return aegis_ws_recv_binary(conn, max)
+    }
+
+    // Returns a frame: payload + opcode (0=text,1=binary,2=close,3=ping,4=pong)
+    // + close_code (>=0 on close frames).
+    fn recv_frame(self, conn: Handle[TcpConn], max: Int) -> WsFrame {
+        let p = aegis_ws_recv_frame(conn, max, out op, out cc)
+        return WsFrame { payload: p, opcode: op, close_code: cc }
+    }
+
+    fn ping(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_ping(conn, text)
+    }
+
+    fn pong(self, conn: Handle[TcpConn], text: Str) -> Int {
+        return aegis_ws_send_pong(conn, text)
+    }
+
+    fn close(self, conn: Handle[TcpConn], code: Int) -> Int {
+        return aegis_ws_send_close(conn, code)
+    }
+
+    fn close_code(self, conn: Handle[TcpConn]) -> Int {
+        return aegis_ws_close_code(conn)
+    }
+}

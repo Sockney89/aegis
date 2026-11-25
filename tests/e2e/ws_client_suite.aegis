@@ -1,0 +1,91 @@
+// WebSocket client smoke: client connects to a local WS server, exchanges
+// text and binary frames, ping/pong, and reads the close code.
+
+struct WsRouter { }
+
+impl WsRouter {
+    fn route(self, req: Request) -> Response {
+        let http = Http { }
+        if http.ws_is_upgrade(req) {
+            return http.ws_upgrade_response(req)
+        }
+        return http.respond_404()
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty { }
+
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        let parts = hay.split(needle)
+        return parts.length() > 1
+    }
+
+    fn run(self) -> Int {
+        let http = Http { }
+        let ws = Ws { }
+        let net = Net { }
+        if net.init() != 0 { println("init fail"); return 1 }
+
+        let l = net.listen("127.0.0.1", 0)
+        if l == null { println("listen fail"); return 2 }
+        let port = net.port(l)
+        if port <= 0 { println("port fail"); return 3 }
+
+        // server thread: upgrade then echo text, then echo binary, then close
+        thread_spawn(| | {
+            let n2 = Net { }
+            n2.init()
+            let conn = net.accept(l)
+            if conn == null { return }
+            let raw = http.read_request(n2, conn)
+            let req = http.parse_request(raw)
+            if http.ws_is_upgrade(req) {
+                let resp = http.ws_upgrade_response(req)
+                n2.send(conn, http.response_text(resp))
+            }
+            // echo text
+            let t = http.ws_recv(conn, 4096)
+            http.ws_send(conn, "echo:" + t)
+            // echo binary
+            let b = http.ws_recv_binary(conn, 4096)
+            http.ws_send_binary(conn, b)
+            // close
+            http.ws_close(conn, 1000)
+            sleep(50)
+            n2.close_conn(conn)
+            net.close_listener(l)
+        })
+
+        sleep(100)
+
+        let conn = ws.connect("127.0.0.1", port, "/")
+        if conn == null { println("ws connect fail"); return 4 }
+
+        // text round trip
+        ws.send_text(conn, "hello")
+        let t = ws.recv_text(conn, 4096)
+        println("text=" + t)
+        self.expect(t == "echo:hello")
+
+        // binary round trip
+        ws.send_binary(conn, "bin")
+        let b = ws.recv_binary(conn, 4096)
+        println("binary=" + b)
+        self.expect(b == "bin")
+
+        // close
+        let fr = ws.recv_frame(conn, 4096)
+        let cc = fr.close_code
+        println("close_code=" + str(cc))
+        self.expect(cc == 1000)
+
+        ws.close(conn, 1000)
+
+        println("ws client OK")
+        return 0
+    }
+}

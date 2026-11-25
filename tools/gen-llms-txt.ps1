@@ -43,6 +43,7 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/auth.md"; Summary="Basic auth and cookie helpers" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/http.md"; Summary="Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/ws.md"; Summary="WebSocket client + framing helpers, SSE helpers" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/strbuf.md"; Summary="StrBuf string builder" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/path.md"; Summary="Path & filesystem helpers" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/cli.md"; Summary="CLI argument parsing" }

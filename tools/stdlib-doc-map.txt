@@ -34,3 +34,4 @@ tracing.aegis=tracing.md
 trie.aegis=collections.md
 yaml.aegis=yaml.md
 module.aegis=INTERNAL
+ws.aegis=ws.md

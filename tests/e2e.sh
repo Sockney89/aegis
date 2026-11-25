@@ -672,6 +672,7 @@ echo "ok: bitwisebad rejected (f32 & f32)"
 
 netFile="$root/stdlib/net.aegis"
 httpFile="$root/stdlib/http.aegis"
+encodingFile="$root/stdlib/encoding.aegis"
 strbufFile="$root/stdlib/strbuf.aegis"
 pathFile="$root/stdlib/path.aegis"
 cliFile="$root/stdlib/cli.aegis"
@@ -695,6 +696,15 @@ run_ok compile-http-client "$compiler" "$strbufFile" "$netFile" "$httpFile" "$ro
 run_ok run-http-client "$httpClientExe"
 [ "$(out_of run-http-client | tail -n1)" = "http client OK" ] || die "http_client unexpected output: $(out_of run-http-client)"
 echo "ok: http client maturity suite"
+
+# ws client suite
+wsClientExe=$tmp/ws_client
+rm -f "$wsClientExe"
+run_ok compile-ws-client "$compiler" "$strbufFile" "$netFile" "$encodingFile" "$httpFile" "$root/stdlib/ws.aegis" "$root/tests/e2e/ws_client_suite.aegis" --main Suite::run --emit-exe "$wsClientExe"
+run_ok run-ws-client "$wsClientExe"
+[ "$(out_of run-ws-client | tail -n1)" = "ws client OK" ] || die "ws_client unexpected output: $(out_of run-ws-client)"
+echo "ok: ws client suite"
+
 
 
 # (c) negative: wrong handler type

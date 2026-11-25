@@ -923,6 +923,7 @@ if ($LASTEXITCODE -eq 0) { throw "bitwise_bad.aegis (f32 & f32) must NOT compile
 
 $netFile = Join-Path $root "stdlib\net.aegis"
 $httpFile = Join-Path $root "stdlib\http.aegis"
+$encodingFile = Join-Path $root "stdlib\encoding.aegis"
 
 # (a) both modules compile standalone
 $netStdObj = Join-Path $tmp "net_std.o"
@@ -958,6 +959,15 @@ if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (async_io_suite) failed" }
 $asyncIoOut = & $asyncIoExe
 if ($LASTEXITCODE -ne 0) { throw "async_io.exe failed with exit $LASTEXITCODE" }
 if (($asyncIoOut -join ",") -ne "async io OK") { throw "async_io.exe unexpected output: $asyncIoOut" }
+
+# --- WebSocket client suite ---
+$wsClientExe = Join-Path $tmp "ws_client.exe"
+Remove-Item $wsClientExe -ErrorAction SilentlyContinue
+& $compiler $strbufFile $netFile $encodingFile $httpFile (Join-Path $root "stdlib\ws.aegis") (Join-Path $root "tests\e2e\ws_client_suite.aegis") --main Suite::run --emit-exe $wsClientExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (ws_client_suite) failed" }
+$wsClientOut = & $wsClientExe
+if ($LASTEXITCODE -ne 0) { throw "ws_client.exe failed with exit $LASTEXITCODE" }
+if (($wsClientOut -join ",") -notmatch "ws client OK") { throw "ws_client.exe unexpected output: $wsClientOut" }
 
 # --- TLS (Phase F): ephemeral TLS listener, wrong-root rejection, verified GET ---
 # Two processes: the server publishes its ephemeral port through a file, the
@@ -1420,5 +1430,7 @@ if ($LASTEXITCODE -ne 0) { throw "platform.exe failed with exit $LASTEXITCODE" }
 echo "ok: platform suite"
 
 Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad, ARC leak suite ok)"
+
+
 
 

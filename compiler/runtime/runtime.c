@@ -1,3 +1,4 @@
+static int ws_last_close_code = -1;
 #ifdef _WIN32
 #define _CRT_RAND_S
 #define _CRT_SECURE_NO_WARNINGS
@@ -3033,6 +3034,7 @@ typedef struct aegis_sock {
     void *tls;
     void *tls_ctx;
     int owns_tls_ctx;
+    int ws_client; /* 1 when this conn is a WS client (outgoing frames must be masked) */
 } aegis_sock;
 
 
@@ -3076,6 +3078,7 @@ typedef struct aegis_sock {
     void *tls;
     void *tls_ctx;
     int owns_tls_ctx;
+    int ws_client; /* 1 when this conn is a WS client (outgoing frames must be masked) */
 } aegis_sock;
 
 static void aegis_sock_close(aegis_sock *k) {
@@ -4822,24 +4825,35 @@ int64_t aegis_ws_send_text(void *conn, const char *text) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL || text == NULL) return -1;
     size_t len = strlen(text);
-    /* build frame in a buffer */
-    size_t cap = len + 16;
+    int masked = k->ws_client;
+    unsigned char mask[4];
+    if (masked) {
+        uint64_t r = (uint64_t)aegis_secure_rand();
+        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
+    }
+    size_t cap = len + 32;
     unsigned char *buf = (unsigned char *)malloc(cap);
     if (!buf) return -1;
     size_t pos = 0;
     buf[pos++] = 0x81; /* FIN + text */
+    unsigned char b1 = masked ? 0x80 : 0;
     if (len < 126) {
-        buf[pos++] = (unsigned char)len;
+        buf[pos++] = (unsigned char)(b1 | len);
     } else if (len < 65536) {
-        buf[pos++] = 126;
+        buf[pos++] = (unsigned char)(b1 | 126);
         buf[pos++] = (unsigned char)((len>>8)&0xFF);
         buf[pos++] = (unsigned char)(len&0xFF);
     } else {
         free(buf); return -1;
     }
-    memcpy(buf+pos, text, len);
+    if (masked) {
+        memcpy(buf + pos, mask, 4);
+        pos += 4;
+        for (size_t i = 0; i < len; i++) buf[pos + i] = (unsigned char)(text[i] ^ mask[i % 4]);
+    } else {
+        memcpy(buf + pos, text, len);
+    }
     pos += len;
-    /* send all */
     int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
@@ -4848,61 +4862,91 @@ int64_t aegis_ws_send_text(void *conn, const char *text) {
 int64_t aegis_ws_send_binary(void *conn, const char *data, int64_t len) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL || data == NULL || len < 0) return -1;
-    size_t cap = (size_t)len + 16;
+    int masked = k->ws_client;
+    unsigned char mask[4];
+    if (masked) {
+        uint64_t r = (uint64_t)aegis_secure_rand();
+        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
+    }
+    size_t cap = (size_t)len + 32;
     unsigned char *buf = (unsigned char *)malloc(cap);
     if (!buf) return -1;
     size_t pos = 0;
     buf[pos++] = 0x82; /* FIN + binary */
+    unsigned char b1 = masked ? 0x80 : 0;
     if ((size_t)len < 126) {
-        buf[pos++] = (unsigned char)len;
+        buf[pos++] = (unsigned char)(b1 | (size_t)len);
     } else if ((size_t)len < 65536) {
-        buf[pos++] = 126;
+        buf[pos++] = (unsigned char)(b1 | 126);
         buf[pos++] = (unsigned char)(((size_t)len>>8)&0xFF);
         buf[pos++] = (unsigned char)((size_t)len&0xFF);
     } else {
         free(buf); return -1;
     }
-    memcpy(buf+pos, data, (size_t)len);
+    if (masked) {
+        memcpy(buf + pos, mask, 4);
+        pos += 4;
+        for (size_t i = 0; i < (size_t)len; i++) buf[pos + i] = (unsigned char)(data[i] ^ mask[i % 4]);
+    } else {
+        memcpy(buf + pos, data, (size_t)len);
+    }
     pos += (size_t)len;
     int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
 }
 
-static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *text) {
+static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *text, int masked) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL) return -1;
     size_t len = text ? strlen(text) : 0;
-    size_t cap = len + 16;
+    unsigned char mask[4];
+    if (masked) {
+        uint64_t r = (uint64_t)aegis_secure_rand();
+        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
+    }
+    size_t cap = len + 32;
     unsigned char *buf = (unsigned char *)malloc(cap);
     if (!buf) return -1;
     size_t pos = 0;
     buf[pos++] = (unsigned char)(0x80 | opcode);
+    unsigned char b1 = masked ? 0x80 : 0;
     if (len < 126) {
-        buf[pos++] = (unsigned char)len;
+        buf[pos++] = (unsigned char)(b1 | len);
     } else if (len < 65536) {
-        buf[pos++] = 126;
+        buf[pos++] = (unsigned char)(b1 | 126);
         buf[pos++] = (unsigned char)((len>>8)&0xFF);
         buf[pos++] = (unsigned char)(len&0xFF);
     } else {
         free(buf); return -1;
     }
-    if (len && text) memcpy(buf+pos, text, len);
+    if (masked) {
+        memcpy(buf + pos, mask, 4);
+        pos += 4;
+    }
+    if (len && text) {
+        if (masked) {
+            for (size_t i = 0; i < len; i++) buf[pos + i] = (unsigned char)(text[i] ^ mask[i % 4]);
+        } else {
+            memcpy(buf + pos, text, len);
+        }
+    }
     pos += len;
     int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
 }
 
-int64_t aegis_ws_send_ping(void *conn, const char *text) { return ws_send_frame(conn, 0x09, text); }
-int64_t aegis_ws_send_pong(void *conn, const char *text) { return ws_send_frame(conn, 0x0A, text); }
+int64_t aegis_ws_send_ping(void *conn, const char *text) { aegis_sock *k = (aegis_sock *)conn; return ws_send_frame(conn, 0x09, text, k && k->ws_client); }
+int64_t aegis_ws_send_pong(void *conn, const char *text) { aegis_sock *k = (aegis_sock *)conn; return ws_send_frame(conn, 0x0A, text, k && k->ws_client); }
 int64_t aegis_ws_send_close(void *conn, int64_t code) {
     char buf[4];
     if (code <= 0) code = 1000;
     buf[0] = (char)((code>>8)&0xFF);
     buf[1] = (char)(code&0xFF);
     buf[2] = '\0';
-    return ws_send_frame(conn, 0x08, buf);
+    aegis_sock *k = (aegis_sock *)conn;
+    return ws_send_frame(conn, 0x08, buf, k && k->ws_client);
 }
 
 /* Read one (possibly fragmented? no) text frame and return its payload. */
@@ -4970,11 +5014,294 @@ char *aegis_ws_recv_text(void *conn, int64_t max) {
     }
     payload[plen] = '\0';
     /* handle close */
-    if (opcode == 8) { free(payload); return str_copy_n("", 0); }
+    if (opcode == 8) {
+        if (plen >= 2) ws_last_close_code = ((unsigned char)payload[0] << 8) | (unsigned char)payload[1];
+        free(payload); return str_copy_n("", 0);
+    }
     char *out = str_copy_n(payload, (size_t)return_len);
     free(payload);
     return out;
 }
+
+#include <ctype.h>
+
+static char *ws_strcasestr(const char *hay, const char *needle) {
+    if (!hay || !needle) return NULL;
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return (char *)hay;
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nlen) return (char *)p;
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* WebSocket client handshake + rich receive (W4.4)                    */
+/* ------------------------------------------------------------------ */
+
+static char *ws_base64_encode(const unsigned char *in, size_t n) {
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t outlen = ((n + 2) / 3) * 4;
+    char *out = (char *)malloc(outlen + 1);
+    if (!out) return NULL;
+    size_t i = 0, j = 0;
+    while (i + 2 < n) {
+        uint32_t v = (in[i] << 16) | (in[i+1] << 8) | in[i+2];
+        out[j++] = T[(v >> 18) & 63];
+        out[j++] = T[(v >> 12) & 63];
+        out[j++] = T[(v >> 6) & 63];
+        out[j++] = T[v & 63];
+        i += 3;
+    }
+    if (i < n) {
+        uint32_t v = in[i] << 16;
+        if (i + 1 < n) v |= in[i+1] << 8;
+        out[j++] = T[(v >> 18) & 63];
+        out[j++] = T[(v >> 12) & 63];
+        if (i + 1 < n) out[j++] = T[(v >> 6) & 63]; else out[j++] = '=';
+        out[j++] = '=';
+    }
+    out[j] = '\0';
+    return out;
+}
+
+void *aegis_ws_connect(const char *host, int64_t port, const char *path) {
+    if (host == NULL || host[0] == '\0') host = "127.0.0.1";
+    if (path == NULL || path[0] == '\0') path = "/";
+    void *conn = aegis_tcp_connect(host, port);
+    if (conn == NULL) return NULL;
+    aegis_sock *k = (aegis_sock *)conn;
+
+    unsigned char rbytes[16];
+    for (int i = 0; i < 2; i++) {
+        int64_t rv = aegis_secure_rand();
+        for (int b = 0; b < 8; b++) rbytes[i*8 + b] = (unsigned char)((rv >> (b*8)) & 0xFF);
+    }
+    char *key = ws_base64_encode(rbytes, 16);
+    if (key == NULL) { aegis_tcp_close_conn(conn); return NULL; }
+
+    char req[1024];
+    snprintf(req, sizeof(req),
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s:%lld\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: %s\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        "\r\n",
+        path, host, (long long)port, key);
+
+    int64_t sent = aegis_tcp_send(conn, req);
+    if (sent <= 0) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+
+    char buf[4096];
+    size_t total = 0;
+    int found = 0;
+    while (total < sizeof(buf) - 1) {
+        int n = ws_recv_raw(k, buf + total, (int)(sizeof(buf) - 1 - total));
+        if (n <= 0) break;
+        total += (size_t)n;
+        buf[total] = '\0';
+        if (strstr(buf, "\r\n\r\n") != NULL) { found = 1; break; }
+    }
+    if (!found) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+
+    if (strstr(buf, "101") == NULL) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+
+    char *acc = NULL;
+    char *p = ws_strcasestr(buf, "Sec-WebSocket-Accept:");
+    if (p) {
+        p += strlen("Sec-WebSocket-Accept:");
+        while (*p == ' ') p++;
+        char *end = strstr(p, "\r\n");
+        if (end) {
+            size_t alen = (size_t)(end - p);
+            acc = (char *)malloc(alen + 1);
+            memcpy(acc, p, alen);
+            acc[alen] = '\0';
+        }
+    }
+    char *expected = aegis_ws_accept_key(key);
+    free(key);
+    if (acc == NULL || expected == NULL || strcmp(acc, expected) != 0) {
+        free(acc); free(expected); aegis_tcp_close_conn(conn); return NULL;
+    }
+    free(acc); free(expected);
+
+    k->ws_client = 1;
+    return conn;
+}
+
+void *aegis_ws_connect_tls(const char *host, int64_t port, const char *path,
+                           const char *server_name, const char *ca_path) {
+    if (host == NULL || host[0] == '\0') host = "127.0.0.1";
+    if (path == NULL || path[0] == '\0') path = "/";
+    if (server_name == NULL || server_name[0] == '\0') server_name = host;
+    void *conn = aegis_tcp_connect_tls(host, port, server_name, ca_path ? ca_path : "", 0);
+    if (conn == NULL) return NULL;
+    aegis_sock *k = (aegis_sock *)conn;
+
+    unsigned char rbytes[16];
+    for (int i = 0; i < 2; i++) {
+        int64_t rv = aegis_secure_rand();
+        for (int b = 0; b < 8; b++) rbytes[i*8 + b] = (unsigned char)((rv >> (b*8)) & 0xFF);
+    }
+    char *key = ws_base64_encode(rbytes, 16);
+    if (key == NULL) { aegis_tcp_close_conn(conn); return NULL; }
+
+    char req[1024];
+    snprintf(req, sizeof(req),
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s:%lld\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: %s\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        "\r\n",
+        path, host, (long long)port, key);
+
+    int64_t sent = aegis_tcp_send(conn, req);
+    if (sent <= 0) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+
+    char buf[4096];
+    size_t total = 0;
+    int found = 0;
+    while (total < sizeof(buf) - 1) {
+        int n = ws_recv_raw(k, buf + total, (int)(sizeof(buf) - 1 - total));
+        if (n <= 0) break;
+        total += (size_t)n;
+        buf[total] = '\0';
+        if (strstr(buf, "\r\n\r\n") != NULL) { found = 1; break; }
+    }
+    if (!found) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+    if (strstr(buf, "101") == NULL) { free(key); aegis_tcp_close_conn(conn); return NULL; }
+
+    char *acc = NULL;
+    char *p = ws_strcasestr(buf, "Sec-WebSocket-Accept:");
+    if (p) {
+        p += strlen("Sec-WebSocket-Accept:");
+        while (*p == ' ') p++;
+        char *end = strstr(p, "\r\n");
+        if (end) {
+            size_t alen = (size_t)(end - p);
+            acc = (char *)malloc(alen + 1);
+            memcpy(acc, p, alen);
+            acc[alen] = '\0';
+        }
+    }
+    char *expected = aegis_ws_accept_key(key);
+    free(key);
+    if (acc == NULL || expected == NULL || strcmp(acc, expected) != 0) {
+        free(acc); free(expected); aegis_tcp_close_conn(conn); return NULL;
+    }
+    free(acc); free(expected);
+
+    k->ws_client = 1;
+    return conn;
+}
+
+char *aegis_ws_recv_frame(void *conn, int64_t max, int64_t *out_opcode, int64_t *out_close_code) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (out_opcode) *out_opcode = 0;
+    if (out_close_code) *out_close_code = -1;
+    if (k == NULL || max <= 0) return str_copy_n("", 0);
+
+    unsigned char hdr[2];
+    int got = 0;
+    while (got < 2) {
+        int n = ws_recv_raw(k, (char *)hdr + got, 2 - got);
+        if (n <= 0) return str_copy_n("", 0);
+        got += n;
+    }
+    int opcode = hdr[0] & 0x0F;
+    int masked = (hdr[1] & 0x80) != 0;
+    uint64_t plen = hdr[1] & 0x7F;
+    if (plen == 126) {
+        unsigned char ext[2];
+        got = 0;
+        while (got < 2) {
+            int n = ws_recv_raw(k, (char *)ext + got, 2 - got);
+            if (n <= 0) return str_copy_n("", 0);
+            got += n;
+        }
+        plen = ((uint64_t)ext[0] << 8) | ext[1];
+    } else if (plen == 127) {
+        return str_copy_n("", 0);
+    }
+    unsigned char mask[4];
+    if (masked) {
+        got = 0;
+        while (got < 4) {
+            int n = ws_recv_raw(k, (char *)mask + got, 4 - got);
+            if (n <= 0) return str_copy_n("", 0);
+            got += n;
+        }
+    }
+    uint64_t return_len = plen;
+    if (return_len > (uint64_t)max) return_len = (uint64_t)max;
+    char *payload = (char *)malloc((size_t)plen + 1);
+    if (!payload) return str_copy_n("", 0);
+    size_t total = 0;
+    while (total < plen) {
+        size_t want = plen - total;
+        if (want > (size_t)INT_MAX) want = INT_MAX;
+        int n = ws_recv_raw(k, payload + total, (int)want);
+        if (n <= 0) { free(payload); return str_copy_n("", 0); }
+        total += (size_t)n;
+    }
+    if (masked) {
+        for (size_t i = 0; i < plen; i++) payload[i] ^= mask[i % 4];
+    }
+    payload[plen] = '\0';
+
+    int close_code = -1;
+    if (opcode == 8) {
+        if (plen >= 2) close_code = ((unsigned char)payload[0] << 8) | (unsigned char)payload[1];
+    }
+    if (opcode == 9) {
+        ws_send_frame(conn, 0x0A, payload, k->ws_client);
+    }
+    if (opcode == 8 && close_code >= 0) {
+        ws_last_close_code = close_code;
+    }
+
+    int op_out = 0;
+    if (opcode == 1) op_out = 0;
+    else if (opcode == 2) op_out = 1;
+    else if (opcode == 8) op_out = 2;
+    else if (opcode == 9) op_out = 3;
+    else if (opcode == 10) op_out = 4;
+    else op_out = 5;
+
+    if (out_opcode) *out_opcode = op_out;
+    if (out_close_code) *out_close_code = close_code;
+
+    if (opcode == 8) {
+        free(payload);
+        return str_copy_n("", 0);
+    }
+    char *out = str_copy_n(payload, (size_t)return_len);
+    free(payload);
+    return out;
+}
+
+char *aegis_ws_recv_binary(void *conn, int64_t max) {
+    int64_t opcode = 0, cc = -1;
+    while (1) {
+        char *p = aegis_ws_recv_frame(conn, max, &opcode, &cc);
+        if (opcode == 1) return p;
+        free(p);
+        if (opcode == 2) return str_copy_n("", 0);
+    }
+}
+
+int64_t aegis_ws_close_code(void *conn) {
+    (void)conn;
+    return ws_last_close_code;
+}
+
 
 /* ------------------------------------------------------------------ */
 /* OS layer: environment, working directory, filesystem mutations,     */

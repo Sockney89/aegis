@@ -82,7 +82,8 @@ $manifest = @(
     @{ Name = "calc";            Sources = @("examples\calc.aegis");                                  Main = "Calc::main" },
     @{ Name = "stress_thread";  Sources = @("tests\e2e\stress_thread.aegis");                    Main = "App::main" },
     @{ Name = "async_io";       Sources = @("stdlib\net.aegis", "tests\e2e\async_io_suite.aegis");                    Main = "Suite::run" },
-    @{ Name = "http_client";   Sources = @("stdlib\strbuf.aegis", "stdlib\net.aegis", "stdlib\http.aegis", "tests\e2e\http_client_suite.aegis"); Main = "Suite::run" }
+    @{ Name = "http_client";   Sources = @("stdlib\strbuf.aegis", "stdlib\net.aegis", "stdlib\http.aegis", "tests\e2e\http_client_suite.aegis"); Main = "Suite::run" },
+    @{ Name = "ws_client";     Sources = @("stdlib\strbuf.aegis", "stdlib\net.aegis", "stdlib\encoding.aegis", "stdlib\http.aegis", "stdlib\ws.aegis", "tests\e2e\ws_client_suite.aegis"); Main = "Suite::run" }
 )
 
 if ($Only.Count -gt 0) {
