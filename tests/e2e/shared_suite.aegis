@@ -1,0 +1,82 @@
+// Shared collections suite.
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty { }
+
+    fn run(self) -> Int {
+        // SharedList[Int]
+        let mut sl = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        sl.push(1)
+        sl.push(2)
+        self.expect(sl.len() == 2)
+        match sl.pop() {
+            some(v) => { self.expect(v == 1) }
+            none => { self.expect(false) }
+        }
+        self.expect(sl.len() == 1)
+
+        // SharedList[Str]
+        let mut sls = SharedList[Str] { items: [], head: 0, lock: aegis_mutex_new() }
+        sls.push("a")
+        sls.push("b")
+        self.expect(sls.len() == 2)
+        match sls.pop() {
+            some(v) => { self.expect(v == "a") }
+            none => { self.expect(false) }
+        }
+
+        // SharedMap[Int]
+        let mut sm = SharedMap[Int] { items: {}, lock: aegis_mutex_new() }
+        sm.insert("x", 5)
+        self.expect(sm.get_or("x", 0) == 5)
+        self.expect(sm.get_or("y", 9) == 9)
+        self.expect(sm.remove("x"))
+        self.expect(sm.get_or("x", 0) == 0)
+
+        // SharedMap[Str]
+        let mut sms = SharedMap[Str] { items: {}, lock: aegis_mutex_new() }
+        sms.insert("k", "v")
+        self.expect(sms.get_or("k", "") == "v")
+
+        // SharedQueue blocking dequeue
+        let mut sq = SharedQueue[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        thread_spawn(| | {
+            sleep(100)
+            sq.enqueue(7)
+        })
+        match sq.dequeue() {
+            some(v) => { self.expect(v == 7) }
+            none => { self.expect(false) }
+        }
+
+        // try_dequeue on empty
+        match sq.try_dequeue() {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+
+        // close wakes waiters
+        let mut sq2 = SharedQueue[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        thread_spawn(| | {
+            sleep(50)
+            sq2.close()
+        })
+        match sq2.dequeue() {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+
+        sl.free()
+        sls.free()
+        sm.free()
+        sms.free()
+        sq.free()
+        sq2.free()
+
+        println("shared OK")
+        return 0
+    }
+}

@@ -1819,19 +1819,24 @@ result to a name before calling further methods on it.
 
 ## Shared collections (threaded builds)
 
-`stdlib/shared.aegis` wraps `List[Int]` and `Map[Str, Int]` in a mutex for use
-with `--threads N`. The public methods lock and unlock internally; callers do
-not manually bracket `push`, `len`, `insert`, or `get_or`.
+`stdlib/shared.aegis` provides generic, mutex-protected (and condition-variable-
+backed) collections for use with `--threads N`. The public methods lock and
+unlock internally.
 
 ```aegis
-struct SharedList { mut items: List[Int], mut lock: Handle[Mutex] }
-struct SharedMap  { mut items: Map[Str, Int], mut lock: Handle[Mutex] }
+struct SharedList[T] { mut items: List[T], mut lock: Handle[Mutex] }
+struct SharedMap[V]   { mut items: Map[Str, V], mut lock: Handle[Mutex] }
+struct SharedQueue[T] { mut items: List[T], mut closed: Bool, mut lock: Handle[Mutex], mut cond: Handle[Cond] }
 ```
 
 | Type | Methods |
 | --- | --- |
-| `SharedList` | `new()`, `push(v)`, `len()`, `free()` |
-| `SharedMap` | `new()`, `insert(k, v)`, `get_or(k, d)`, `free()` |
+| `SharedList[T]` | `push(v)`, `pop() -> Option[T]`, `len()`, `free()` |
+| `SharedMap[V]` | `insert(k, v)`, `get_or(k, d)`, `remove(k)`, `free()` |
+| `SharedQueue[T]` | `enqueue(v)`, `try_dequeue() -> Option[T]`, `dequeue() -> Option[T]` (blocking), `close()`, `len()`, `free()` |
+
+`SharedQueue.dequeue()` blocks until an item is available or the queue is
+closed. `SharedList`/`SharedMap` are generic over their element/value type.
 
 In single-threaded builds the mutex is uncontended overhead; the wrappers are
 only useful when `--threads N` is passed.

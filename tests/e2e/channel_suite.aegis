@@ -1,0 +1,57 @@
+// Channel suite: basic + blocking recv.
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty { }
+
+    fn run(self) -> Int {
+        // basic non-blocking
+        let mut ch = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        ch.send(10)
+        ch.send(20)
+        match ch.try_recv() {
+            some(n) => { self.expect(n == 10) }
+            none => { self.expect(false) }
+        }
+        self.expect(ch.len() == 1)
+        ch.close()
+        self.expect(ch.is_closed())
+        match ch.recv() {
+            some(n) => { self.expect(n == 20) }
+            none => { self.expect(false) }
+        }
+        match ch.recv() {
+            some(n) => { self.expect(false) }
+            none => { }
+        }
+
+        // blocking recv in a thread
+        let mut ch2 = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        thread_spawn(| | {
+            sleep(100)
+            ch2.send(42)
+        })
+        let v = ch2.recv()
+        match v {
+            some(n) => { self.expect(n == 42) }
+            none => { self.expect(false) }
+        }
+
+        // closed channel recv returns none immediately
+        let mut ch3 = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        ch3.close()
+        match ch3.recv() {
+            some(n) => { self.expect(false) }
+            none => { }
+        }
+
+        ch.free()
+        ch2.free()
+        ch3.free()
+
+        println("channel OK")
+        return 0
+    }
+}

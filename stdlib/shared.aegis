@@ -1,5 +1,5 @@
-// shared: thread-safe wrappers around List and Map (MT7).
-// Each collection owns a mutex; lock/unlock are manual (Aegis has no RAII).
+// shared: thread-safe wrappers around List, Map, and Queue (MT7/W3).
+// Each collection owns a mutex (+ condvar for queues); lock/unlock are internal.
 // Only useful in --threads N builds; in single-threaded builds the mutex
 // is uncontended overhead.
 
@@ -8,33 +8,56 @@ extern "C" fn aegis_mutex_lock(m: Handle[Mutex])
 extern "C" fn aegis_mutex_unlock(m: Handle[Mutex])
 extern "C" fn aegis_mutex_free(m: Handle[Mutex])
 
+extern "C" fn aegis_cond_new() -> Handle[Cond]
+extern "C" fn aegis_cond_wait(c: Handle[Cond], m: Handle[Mutex])
+extern "C" fn aegis_cond_signal(c: Handle[Cond])
+extern "C" fn aegis_cond_broadcast(c: Handle[Cond])
+extern "C" fn aegis_cond_free(c: Handle[Cond])
+
 struct Mutex { }
+struct Cond { }
 
-struct SharedList {
-    mut items: List[Int]
+struct SharedList[T] {
+    mut items: List[T]
+    mut head: Int
     mut lock: Handle[Mutex]
 }
 
-struct SharedMap {
-    mut items: Map[Str, Int]
+struct SharedMap[V] {
+    mut items: Map[Str, V]
     mut lock: Handle[Mutex]
 }
 
-impl SharedList {
-    fn new(self) -> SharedList {
-        let m = aegis_mutex_new()
-        return SharedList { items: [], lock: m }
-    }
+struct SharedQueue[T] {
+    mut items: List[T]
+    mut closed: List[Int]
+    mut head: Int
+    mut lock: Handle[Mutex]
+    mut cond: Handle[Cond]
+}
 
-    fn push(mut self, v: Int) {
+impl SharedList[T] {
+    fn push(mut self, v: T) {
         aegis_mutex_lock(self.lock)
         self.items.append(v)
         aegis_mutex_unlock(self.lock)
     }
 
+    fn pop(mut self) -> Option[T] {
+        aegis_mutex_lock(self.lock)
+        let mut r = none
+        if self.head < self.items.length() {
+            let v = self.items[self.head]
+            self.head = self.head + 1
+            r = some(v)
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
     fn len(self) -> Int {
         aegis_mutex_lock(self.lock)
-        let n = self.items.length()
+        let n = self.items.length() - self.head
         aegis_mutex_unlock(self.lock)
         return n
     }
@@ -44,27 +67,86 @@ impl SharedList {
     }
 }
 
-impl SharedMap {
-    fn new(self) -> SharedMap {
-        let m = aegis_mutex_new()
-        return SharedMap { items: {}, lock: m }
-    }
-
-    fn insert(mut self, k: Str, v: Int) -> Int {
+impl SharedMap[V] {
+    fn insert(mut self, k: Str, v: V) -> Int {
         aegis_mutex_lock(self.lock)
         let r = self.items.insert(k, v)
         aegis_mutex_unlock(self.lock)
         return r
     }
 
-    fn get_or(self, k: Str, d: Int) -> Int {
+    fn get_or(self, k: Str, d: V) -> V {
         aegis_mutex_lock(self.lock)
         let r = self.items.get_or(k, d)
         aegis_mutex_unlock(self.lock)
         return r
     }
 
+    fn remove(mut self, k: Str) -> Bool {
+        aegis_mutex_lock(self.lock)
+        let r = self.items.remove(k)
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
     fn free(self) {
         aegis_mutex_free(self.lock)
+    }
+}
+
+impl SharedQueue[T] {
+    fn enqueue(mut self, v: T) {
+        aegis_mutex_lock(self.lock)
+        self.items.append(v)
+        aegis_cond_signal(self.cond)
+        aegis_mutex_unlock(self.lock)
+    }
+
+    fn try_dequeue(mut self) -> Option[T] {
+        aegis_mutex_lock(self.lock)
+        let mut r = none
+        if self.head < self.items.length() {
+            let v = self.items[self.head]
+            self.head = self.head + 1
+            r = some(v)
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn dequeue(mut self) -> Option[T] {
+        aegis_mutex_lock(self.lock)
+        while self.head >= self.items.length() && self.closed.length() == 0 {
+            aegis_cond_wait(self.cond, self.lock)
+        }
+        let mut r = none
+        if self.head < self.items.length() {
+            let v = self.items[self.head]
+            self.head = self.head + 1
+            r = some(v)
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn close(mut self) {
+        aegis_mutex_lock(self.lock)
+        if self.closed.length() == 0 {
+            self.closed.append(1)
+        }
+        aegis_cond_broadcast(self.cond)
+        aegis_mutex_unlock(self.lock)
+    }
+
+    fn len(self) -> Int {
+        aegis_mutex_lock(self.lock)
+        let n = self.items.length() - self.head
+        aegis_mutex_unlock(self.lock)
+        return n
+    }
+
+    fn free(self) {
+        aegis_mutex_free(self.lock)
+        aegis_cond_free(self.cond)
     }
 }

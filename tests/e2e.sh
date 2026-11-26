@@ -712,6 +712,23 @@ run_ok compile-async-io "$compiler" "$netFile" "$root/tests/e2e/async_io_suite.a
 run_ok run-async-io "$asyncIoExe"
 echo "ok: async io suite"
 
+# channel suite
+channelExe=$tmp/channel
+rm -f "$channelExe"
+run_ok compile-channel "$compiler" "$strbufFile" "$root/stdlib/channel.aegis" "$root/stdlib/shared.aegis" "$root/tests/e2e/channel_suite.aegis" --main Suite::run --emit-exe "$channelExe"
+run_ok run-channel "$channelExe"
+[ "$(out_of run-channel | tail -n1)" = "channel OK" ] || die "channel unexpected output: $(out_of run-channel)"
+echo "ok: channel suite"
+
+# shared suite
+sharedExe=$tmp/shared
+rm -f "$sharedExe"
+run_ok compile-shared "$compiler" "$strbufFile" "$root/stdlib/channel.aegis" "$root/stdlib/shared.aegis" "$root/tests/e2e/shared_suite.aegis" --main Suite::run --emit-exe "$sharedExe"
+run_ok run-shared "$sharedExe"
+[ "$(out_of run-shared | tail -n1)" = "shared OK" ] || die "shared unexpected output: $(out_of run-shared)"
+echo "ok: shared suite"
+
+
 # ipv6 suite
 ipv6Exe=$tmp/ipv6
 rm -f "$ipv6Exe"

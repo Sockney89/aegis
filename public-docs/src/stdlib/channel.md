@@ -1,12 +1,11 @@
 # Channels
 
-`Channel[T]` is a small FIFO container for passing values between parts of an
-application. Its current API is non-blocking: `try_recv` returns immediately
-with `none` when the channel is empty. It does not wait for another thread and
-does not provide a blocking receive operation.
+`Channel[T]` is a thread-safe FIFO queue for passing values between threads.
+It now supports a **blocking** `recv`: `recv()` blocks until a value is
+available or the channel is closed. `try_recv` remains non-blocking.
 
 ```aegis
-let mut ch = Channel[Int] { items: [], closed: false }
+let mut ch = Channel[Int] { items: [], closed: [], head: 0, lock: <mutex>, cond: <cond> }
 ch.send(10)
 ch.send(20)
 
@@ -14,19 +13,32 @@ match ch.try_recv() {
     some(n) => { println(str(n)) } // 10
     none => { println("empty") }
 }
-println(str(ch.len())) // 1
+
+// blocking receive (waits until a value or close)
+match ch.recv() {
+    some(n) => { println(str(n)) } // 20
+    none => { println("closed/empty") }
+}
+
 ch.close()
 println(str(ch.is_closed())) // true
+ch.free()
 ```
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
-| `send(value)` | `Empty` | Appends a value to the FIFO queue. |
-| `try_recv()` | `Option[T]` | Removes and returns the oldest value, or `none`. |
-| `close()` | `Empty` | Marks the channel closed; existing values remain readable. |
+| `send(value)` | `Empty` | Appends a value and wakes one waiter. |
+| `try_recv()` | `Option[T]` | Removes and returns the oldest value, or `none`. Non-blocking. |
+| `recv()` | `Option[T]` | Blocks until a value is available or the channel is closed. Returns `none` when closed and empty. |
+| `close()` | `Empty` | Marks the channel closed and wakes all waiters. |
 | `is_closed()` | `Bool` | Reports the closed flag. |
 | `len()` | `Int` | Number of queued values. |
+| `free()` | `Empty` | Releases the mutex and condition variable. |
 
-The implementation is a simple list-backed queue. Repeated receives copy the
-remaining list, so it is best suited to small control-message queues until a
-runtime-backed blocking channel is added.
+`Channel[T]` is generic. Construct with all fields; `lock` and `cond` must be
+fresh handles. Use `free()` when done to avoid leaking the handles.
+
+The implementation uses a mutex + condition variable; `send` signals one waiter,
+`close` broadcasts. Repeated receives no longer copy the whole list in the
+blocking path? Actually `recv` still slices the list; for high-throughput use
+`SharedQueue` instead.

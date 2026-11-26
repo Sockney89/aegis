@@ -6585,6 +6585,69 @@ void aegis_mutex_free(void *m) {
 #endif
 
 /* ------------------------------------------------------------------ */
+/* MT7: condition variable helpers for blocking channels.               */
+/* ------------------------------------------------------------------ */
+
+#ifdef _WIN32
+void *aegis_cond_new(void) {
+    CONDITION_VARIABLE *cv = (CONDITION_VARIABLE *)malloc(sizeof(CONDITION_VARIABLE));
+    if (cv == NULL) return NULL;
+    InitializeConditionVariable(cv);
+    return (void *)cv;
+}
+
+void aegis_cond_wait(void *c, void *m) {
+    if (c == NULL || m == NULL) return;
+    SleepConditionVariableCS((CONDITION_VARIABLE *)c, (CRITICAL_SECTION *)m, INFINITE);
+}
+
+void aegis_cond_signal(void *c) {
+    if (c == NULL) return;
+    WakeConditionVariable((CONDITION_VARIABLE *)c);
+}
+
+void aegis_cond_broadcast(void *c) {
+    if (c == NULL) return;
+    WakeAllConditionVariable((CONDITION_VARIABLE *)c);
+}
+
+void aegis_cond_free(void *c) {
+    if (c == NULL) return;
+    free(c);
+}
+#else
+#include <pthread.h>
+#include <stdlib.h>
+void *aegis_cond_new(void) {
+    pthread_cond_t *cv = (pthread_cond_t *)malloc(sizeof(pthread_cond_t));
+    if (cv == NULL) return NULL;
+    if (pthread_cond_init(cv, NULL) != 0) { free(cv); return NULL; }
+    return (void *)cv;
+}
+
+void aegis_cond_wait(void *c, void *m) {
+    if (c == NULL || m == NULL) return;
+    pthread_cond_wait((pthread_cond_t *)c, (pthread_mutex_t *)m);
+}
+
+void aegis_cond_signal(void *c) {
+    if (c == NULL) return;
+    pthread_cond_signal((pthread_cond_t *)c);
+}
+
+void aegis_cond_broadcast(void *c) {
+    if (c == NULL) return;
+    pthread_cond_broadcast((pthread_cond_t *)c);
+}
+
+void aegis_cond_free(void *c) {
+    if (c == NULL) return;
+    pthread_cond_destroy((pthread_cond_t *)c);
+    free(c);
+}
+#endif
+
+/* ------------------------------------------------------------------ */
 /* Runtime ABI identity.                                               */
 /* ------------------------------------------------------------------ */
 #define AEGIS_RUNTIME_ABI_VERSION 1

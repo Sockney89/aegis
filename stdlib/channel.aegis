@@ -1,31 +1,91 @@
+// channel: thread-safe FIFO queue with blocking receive (MT7/W3).
+//
+// `Channel[T]` wraps a list-backed queue with a mutex + condition variable.
+// `send` appends and signals; `recv` blocks until an item or close;
+// `try_recv` is non-blocking. `close` marks the channel closed and wakes
+// all waiters. Single-consumer recommended (head index is per-instance).
+
+extern "C" fn aegis_mutex_new() -> Handle[Mutex]
+extern "C" fn aegis_mutex_lock(m: Handle[Mutex])
+extern "C" fn aegis_mutex_unlock(m: Handle[Mutex])
+extern "C" fn aegis_mutex_free(m: Handle[Mutex])
+
+extern "C" fn aegis_cond_new() -> Handle[Cond]
+extern "C" fn aegis_cond_wait(c: Handle[Cond], m: Handle[Mutex])
+extern "C" fn aegis_cond_signal(c: Handle[Cond])
+extern "C" fn aegis_cond_broadcast(c: Handle[Cond])
+extern "C" fn aegis_cond_free(c: Handle[Cond])
+
+struct Cond { }
+
 struct Channel[T] {
     mut items: List[T]
-    mut closed: Bool
+    mut closed: List[Int]
+    mut head: Int
+    mut lock: Handle[Mutex]
+    mut cond: Handle[Cond]
 }
 
 impl Channel[T] {
     fn send(mut self, v: T) {
+        aegis_mutex_lock(self.lock)
         self.items.append(v)
+        aegis_cond_signal(self.cond)
+        aegis_mutex_unlock(self.lock)
     }
 
     fn try_recv(mut self) -> Option[T] {
-        if self.items.length() == 0 {
-            return none
+        aegis_mutex_lock(self.lock)
+        let mut r = none
+        if self.head < self.items.length() {
+            let v = self.items[self.head]
+            self.head = self.head + 1
+            r = some(v)
         }
-        let v = self.items[0]
-        self.items = self.items.slice(1, self.items.length())
-        return some(v)
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn recv(mut self) -> Option[T] {
+        aegis_mutex_lock(self.lock)
+        while self.head >= self.items.length() && self.closed.length() == 0 {
+            aegis_cond_wait(self.cond, self.lock)
+        }
+        let mut r = none
+        if self.head < self.items.length() {
+            let v = self.items[self.head]
+            self.head = self.head + 1
+            r = some(v)
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
     }
 
     fn close(mut self) {
-        self.closed = true
+        aegis_mutex_lock(self.lock)
+        if self.closed.length() == 0 {
+            self.closed.append(1)
+        }
+        aegis_cond_broadcast(self.cond)
+        aegis_mutex_unlock(self.lock)
     }
 
     fn is_closed(self) -> Bool {
-        return self.closed
+        aegis_mutex_lock(self.lock)
+        let r = self.closed.length() > 0
+        aegis_mutex_unlock(self.lock)
+        return r
     }
 
     fn len(self) -> Int {
-        return self.items.length()
+        aegis_mutex_lock(self.lock)
+        let n = self.items.length() - self.head
+        aegis_mutex_unlock(self.lock)
+        return n
+    }
+
+    fn free(self) {
+        aegis_mutex_free(self.lock)
+        aegis_cond_free(self.cond)
     }
 }
