@@ -2685,6 +2685,20 @@ void aegis_buf_append_char(int64_t h, const char *c) {
     b->data[b->len] = '\0';
 }
 
+void aegis_buf_append_byte(int64_t h, int64_t byte) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL) return;
+    if (b->data == NULL) {
+        b->data = (char *)malloc(16);
+        if (b->data == NULL) return;
+        b->cap = 16;
+        b->len = 0;
+    }
+    if (b->len + 2 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + 16));
+    b->data[b->len++] = (char)byte;
+    b->data[b->len] = '\0';
+}
+
 void aegis_buf_append_str(int64_t h, const char *s) {
     aegis_buf *b = buf_of(h);
     if (b == NULL || s == NULL) return;

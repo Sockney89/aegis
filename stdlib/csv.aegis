@@ -18,11 +18,12 @@ impl Csv {
         let mut in_quotes = false
         let mut i = 0
         let n = text.length()
+        let delim_byte = delim.byte_at(0)
         while i < n {
-            let c = text[i]
+            let b = text.byte_at(i)
             if in_quotes {
-                if c == "\"" {
-                    if i + 1 < n && text[i + 1] == "\"" {
+                if b == 34 {
+                    if i + 1 < n && text.byte_at(i + 1) == 34 {
                         field_parts.append("\"")
                         i = i + 2
                     } else {
@@ -30,26 +31,26 @@ impl Csv {
                         i = i + 1
                     }
                 } else {
-                    field_parts.append(c)
+                    field_parts.append(chr(b))
                     i = i + 1
                 }
-            } else if c == "\"" && field_parts.length() == 0 {
+            } else if b == 34 && field_parts.length() == 0 {
                 in_quotes = true
                 i = i + 1
-            } else if c == delim {
+            } else if b == delim_byte {
                 row.append(field_parts.join(""))
                 field_parts = []
                 i = i + 1
-            } else if c == "\n" {
+            } else if b == 10 {
                 row.append(field_parts.join(""))
                 field_parts = []
                 rows.append(row)
                 row = []
                 i = i + 1
-            } else if c == "\r" {
+            } else if b == 13 {
                 i = i + 1
             } else {
-                field_parts.append(c)
+                field_parts.append(chr(b))
                 i = i + 1
             }
         }
@@ -67,9 +68,10 @@ impl Csv {
     fn quote_field_delim(self, f: Str, delim: Str) -> Str {
         let mut needs = false
         let mut i = 0
+        let delim_byte = delim.byte_at(0)
         while i < f.length() {
-            let c = f[i]
-            if c == delim || c == "\"" || c == "\n" || c == "\r" {
+            let b = f.byte_at(i)
+            if b == delim_byte || b == 34 || b == 10 || b == 13 {
                 needs = true
             }
             i = i + 1

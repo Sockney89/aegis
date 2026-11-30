@@ -31,34 +31,31 @@ struct Jbuf {
 }
 
 impl Jbuf {
-    fn peek(self) -> String {
+    fn peek(self) -> Int {
         if self.i >= self.src.length() {
-            return ""
+            return -1
         }
-        return self.src[self.i]
+        return self.src.byte_at(self.i)
     }
 
     fn slice(self, a: Int, b: Int) -> String {
-        let mut parts: List[Str] = []
+        let mut chars: List[Int] = []
         let mut k = a
         while k < b && k < self.src.length() {
-            parts.append(self.src[k])
+            chars.append(self.src.byte_at(k))
             k = k + 1
         }
-        return parts.join("")
+        return str_from_chars(chars)
     }
 
-    fn is_digit(self, c: String) -> Bool {
-        if c >= "0" && c <= "9" {
-            return true
-        }
-        return false
+    fn is_digit(self, b: Int) -> Bool {
+        return b >= 48 && b <= 57
     }
 
     fn skip_ws(mut self) {
         while self.i < self.src.length() {
-            let c = self.peek()
-            if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            let b = self.peek()
+            if b == 32 || b == 9 || b == 10 || b == 13 {
                 self.i = self.i + 1
             } else {
                 break
@@ -100,67 +97,67 @@ impl Jbuf {
         return h
     }
 
-    fn unicode_escape(mut self) -> Result[String, Str] {
+    fn unicode_escape(mut self) -> Result[Int, Str] {
         let h = self.hex4()
         if h == "0022" {
-            return ok("\"")
+            return ok(34)
         }
         if h == "005c" {
-            return ok("\\")
+            return ok(92)
         }
         if h == "002f" {
-            return ok("/")
+            return ok(47)
         }
         if h == "000a" {
-            return ok("\n")
+            return ok(10)
         }
         if h == "000d" {
-            return ok("\r")
+            return ok(13)
         }
         if h == "0009" {
-            return ok("\t")
+            return ok(9)
         }
         if h == "0000" {
-            return ok("\0")
+            return ok(0)
         }
-        return err("unsupported unicode escape \\u" + h)
+        return err("unsupported unicode escape")
     }
 
     fn string_raw(mut self) -> Result[String, Str] {
         self.i = self.i + 1
-        let mut parts: List[Str] = []
+        let mut chars: List[Int] = []
         while self.i < self.src.length() {
             let c = self.peek()
-            if c == "\"" {
+            if c == 34 {
                 self.i = self.i + 1
-                return ok(parts.join(""))
+                return ok(str_from_chars(chars))
             }
-            if c == "\\" {
+            if c == 92 {
                 self.i = self.i + 1
                 let e = self.peek()
                 self.i = self.i + 1
-                if e == "\"" {
-                    parts.append("\"")
-                } else if e == "\\" {
-                    parts.append("\\")
-                } else if e == "/" {
-                    parts.append("/")
-                } else if e == "n" {
-                    parts.append("\n")
-                } else if e == "t" {
-                    parts.append("\t")
-                } else if e == "r" {
-                    parts.append("\r")
-                } else if e == "u" {
+                if e == 34 {
+                    chars.append(34)
+                } else if e == 92 {
+                    chars.append(92)
+                } else if e == 47 {
+                    chars.append(47)
+                } else if e == 110 {
+                    chars.append(10)
+                } else if e == 116 {
+                    chars.append(9)
+                } else if e == 114 {
+                    chars.append(13)
+                } else if e == 117 {
                     match self.unicode_escape() {
-                        ok(s) => { parts.append(s) }
+                        ok(b) => { chars.append(b) }
                         err(m) => { return err(m) }
                     }
                 } else {
-                    return err("invalid escape '\\" + e + "'")
+                    return err("invalid escape")
                 }
             } else {
-                parts.append(c)
+                chars.append(c)
                 self.i = self.i + 1
             }
         }
@@ -176,10 +173,10 @@ impl Jbuf {
 
     fn number(mut self) -> Result[Json, Str] {
         let start = self.i
-        if self.peek() == "-" {
+        if self.peek() == 45 {
             self.i = self.i + 1
         }
-        if self.peek() == "0" {
+        if self.peek() == 48 {
             self.i = self.i + 1
             if self.is_digit(self.peek()) {
                 return err("leading zero in number")
@@ -191,7 +188,7 @@ impl Jbuf {
         } else {
             return err("invalid number")
         }
-        if self.peek() == "." {
+        if self.peek() == 46 {
             self.i = self.i + 1
             if !self.is_digit(self.peek()) {
                 return err("expected digit after '.'")
@@ -200,9 +197,9 @@ impl Jbuf {
                 self.i = self.i + 1
             }
         }
-        if self.peek() == "e" || self.peek() == "E" {
+        if self.peek() == 101 || self.peek() == 69 {
             self.i = self.i + 1
-            if self.peek() == "+" || self.peek() == "-" {
+            if self.peek() == 43 || self.peek() == 45 {
                 self.i = self.i + 1
             }
             if !self.is_digit(self.peek()) {
@@ -223,7 +220,7 @@ impl Jbuf {
         self.i = self.i + 1
         let mut xs: List[Json] = []
         self.skip_ws()
-        if self.peek() == "]" {
+        if self.peek() == 93 {
             self.i = self.i + 1
             return ok(Json::Arr(xs))
         }
@@ -235,9 +232,9 @@ impl Jbuf {
             }
             self.skip_ws()
             let c = self.peek()
-            if c == "," {
+            if c == 44 {
                 self.i = self.i + 1
-            } else if c == "]" {
+            } else if c == 93 {
                 self.i = self.i + 1
                 return ok(Json::Arr(xs))
             } else {
@@ -250,13 +247,13 @@ impl Jbuf {
         self.i = self.i + 1
         let mut m: Map[String, Json] = {}
         self.skip_ws()
-        if self.peek() == "\}" {
+        if self.peek() == 125 {
             self.i = self.i + 1
             return ok(Json::Obj(m))
         }
         loop {
             self.skip_ws()
-            if self.peek() != "\"" {
+            if self.peek() != 34 {
                 return err("expected string key in object")
             }
             let mut key = ""
@@ -265,7 +262,7 @@ impl Jbuf {
                 err(e) => { return err(e) }
             }
             self.skip_ws()
-            if self.peek() != ":" {
+            if self.peek() != 58 {
                 return err("expected ':' after object key")
             }
             self.i = self.i + 1
@@ -278,9 +275,9 @@ impl Jbuf {
             m.insert(key, val)
             self.skip_ws()
             let c = self.peek()
-            if c == "," {
+            if c == 44 {
                 self.i = self.i + 1
-            } else if c == "\}" {
+            } else if c == 125 {
                 self.i = self.i + 1
                 return ok(Json::Obj(m))
             } else {
@@ -292,19 +289,19 @@ impl Jbuf {
     fn value(mut self) -> Result[Json, Str] {
         self.skip_ws()
         let c = self.peek()
-        if c == "\{" {
+        if c == 123 {
             return self.object()
         }
-        if c == "[" {
+        if c == 91 {
             return self.array()
         }
-        if c == "\"" {
+        if c == 34 {
             return self.string_node()
         }
-        if c == "t" || c == "f" || c == "n" {
+        if c == 116 || c == 102 || c == 110 {
             return self.literal()
         }
-        if c == "" {
+        if c == -1 {
             return err("unexpected end of input")
         }
         return self.number()
@@ -422,19 +419,19 @@ impl JsonParser {
         parts.append("\"")
         let mut i = 0
         while i < s.length() {
-            let c = s[i]
-            if c == "\"" {
+            let b = s.byte_at(i)
+            if b == 34 {
                 parts.append("\\\"")
-            } else if c == "\\" {
+            } else if b == 92 {
                 parts.append("\\\\")
-            } else if c == "\n" {
+            } else if b == 10 {
                 parts.append("\\n")
-            } else if c == "\t" {
+            } else if b == 9 {
                 parts.append("\\t")
-            } else if c == "\r" {
+            } else if b == 13 {
                 parts.append("\\r")
             } else {
-                parts.append(c)
+                parts.append(chr(b))
             }
             i = i + 1
         }
@@ -611,3 +608,7 @@ impl JsonParser {
         }
     }
 }
+
+
+
+

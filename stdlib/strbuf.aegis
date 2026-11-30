@@ -4,6 +4,7 @@
 extern "C" fn aegis_buf_new() -> Int
 extern "C" fn aegis_buf_reserve(buf: Int, n: Int)
 extern "C" fn aegis_buf_append_char(buf: Int, c: Str)
+extern "C" fn aegis_buf_append_byte(buf: Int, byte: Int)
 extern "C" fn aegis_buf_append_str(buf: Int, s: Str)
 extern "C" fn aegis_buf_append_int(buf: Int, n: Int)
 extern "C" fn aegis_buf_append_float(buf: Int, f: Float)
@@ -37,6 +38,11 @@ impl StrBuf {
     fn append_char(mut self, c: Str) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_char(self.handle, c)
+    }
+
+    fn append_byte(mut self, byte: Int) -> Empty {
+        if self.handle == 0 { self.handle = aegis_buf_new() }
+        aegis_buf_append_byte(self.handle, byte)
     }
 
     fn clear(mut self) -> Empty {
