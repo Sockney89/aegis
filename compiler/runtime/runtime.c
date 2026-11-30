@@ -46,6 +46,83 @@ static int ws_last_close_code = -1;
 #include <fcntl.h>
 #endif
 
+/* ------------------------------------------------------------------ */
+/* S5: string type (aegis_str). Length-prefixed, SSO, cached hash.     */
+/* Foundation only in S5.1: struct + helpers coexist with legacy char*.  */
+/* ------------------------------------------------------------------ */
+typedef struct aegis_str {
+    size_t   len;       /* byte length */
+    size_t   cap;       /* capacity (0 = SSO inline) */
+    uint32_t hash;      /* cached FNV-1a (0 = uncomputed) */
+    char    *data;      /* if cap>0: heap ptr; if cap==0: points to buf */
+    char     buf[16];   /* SSO inline storage */
+} aegis_str;
+
+static aegis_str *aegis_str_alloc(size_t n) {
+    aegis_str *s;
+    if (n < 16) {
+        s = (aegis_str *)calloc(1, sizeof(aegis_str));
+        if (s == NULL) return NULL;
+        s->len = n;
+        s->cap = 0;
+        s->data = s->buf;
+    } else {
+        s = (aegis_str *)malloc(sizeof(aegis_str));
+        if (s == NULL) return NULL;
+        memset(s, 0, sizeof(*s));
+        s->len = n;
+        s->cap = n + 1;
+        s->data = (char *)malloc(s->cap);
+        if (s->data == NULL) { free(s); return NULL; }
+    }
+    if (s->data) s->data[n] = '\0';
+    return s;
+}
+
+const char *aegis_str_data(const aegis_str *s) {
+    if (s == NULL) return "";
+    return s->data ? s->data : "";
+}
+
+size_t aegis_str_len2(const aegis_str *s) {
+    if (s == NULL) return 0;
+    return s->len;
+}
+
+uint32_t aegis_str_hash2(aegis_str *s) {
+    if (s == NULL || s->len == 0) return 0;
+    if (s->hash != 0) return s->hash;
+    /* FNV-1a */
+    uint32_t h = 2166136261u;
+    const char *d = s->data ? s->data : "";
+    for (size_t i = 0; i < s->len; i++) {
+        h ^= (unsigned char)d[i];
+        h *= 16777619u;
+    }
+    if (h == 0) h = 1;
+    s->hash = h;
+    return h;
+}
+
+void aegis_str_free(aegis_str *s) {
+    if (s == NULL) return;
+    if (s->cap > 0 && s->data) free(s->data);
+    free(s);
+}
+
+aegis_str *aegis_str_from_bytes(const char *src, size_t n) {
+    aegis_str *s = aegis_str_alloc(n);
+    if (s == NULL) return NULL;
+    if (n > 0 && src != NULL) memcpy(s->data, src, n);
+    s->data[n] = '\0';
+    return s;
+}
+
+aegis_str *aegis_str_from_cstr2(const char *c) {
+    if (c == NULL) c = "";
+    return aegis_str_from_bytes(c, strlen(c));
+}
+
 /* L5: Timer support - platform-specific includes */
 #ifdef _WIN32
 #include <windows.h>
