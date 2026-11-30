@@ -576,7 +576,8 @@ int64_t aegis_str_gt(const char *a, const char *b) {
 }
 
 int64_t aegis_str_len(const char *a) {
-    return (int64_t)strlen(a == NULL ? "" : a);
+    if (a == NULL) return 0;
+    return (int64_t)strlen(a);
 }
 
 /* ord: byte value of the first character (0 for empty / NULL). */
@@ -2245,13 +2246,14 @@ char *aegis_str_cat(const char *a, const char *b) {
     if (b == NULL) {
         b = "";
     }
-    size_t la = strlen(a), lb = strlen(b);
+    size_t la = strlen(a == NULL ? "" : a), lb = strlen(b == NULL ? "" : b);
     char *out = (char *)malloc(la + lb + 1);
     if (out == NULL) {
         return NULL;
     }
-    memcpy(out, a, la);
-    memcpy(out + la, b, lb + 1);
+    if (a != NULL) memcpy(out, a, la);
+    if (b != NULL) memcpy(out + la, b, lb + 1);
+    else out[la] = '\0';
     return out;
 }
 
@@ -2366,7 +2368,7 @@ int64_t aegis_str_byte_at(const char *s, int64_t i) {
     if (s == NULL || i < 0) return -1;
     size_t n = strlen(s);
     if ((size_t)i >= n) return -1;
-    return (int64_t)(unsigned char)s[i];
+    return (unsigned char)s[i];
 }
 
 /* L3: ASCII-only case mapping; fresh copy, other bytes pass through. */
@@ -2374,7 +2376,7 @@ static char *str_case_dup(const char *s, int upper) {
     if (s == NULL) {
         s = "";
     }
-    size_t n = strlen(s);
+    size_t n = strlen(s == NULL ? "" : s);
     char *out = (char *)malloc(n + 1);
     if (out == NULL) {
         return NULL;
@@ -2409,7 +2411,7 @@ char *aegis_str_repeat(const char *s, int64_t n) {
     if (n <= 0) {
         return str_copy_n("", 0);
     }
-    size_t sl = strlen(s);
+    size_t sl = strlen(s == NULL ? "" : s);
     if (sl == 0) {
         return str_copy_n("", 0);
     }
@@ -2629,7 +2631,7 @@ static char *str_copy_n(const char *start, size_t n) {
     if (out == NULL) {
         return NULL;
     }
-    memcpy(out, start, n);
+    if (n > 0 && start != NULL) memcpy(out, start, n);
     out[n] = '\0';
     return out;
 }
@@ -4902,7 +4904,7 @@ static void aegis_sha1_final(aegis_sha1_ctx *c, unsigned char digest[20]) {
 static const char *aegis_b64enc(const unsigned char *in, size_t len) {
     static const char t[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t outlen = ((len+2)/3)*4;
-    char *out = (char *)malloc(outlen+1);
+    char *out = (char *)malloc(outlen + 1);
     if (!out) {
         char *e = (char *)malloc(1);
         if (e) e[0] = '\0';

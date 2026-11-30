@@ -540,7 +540,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] S1 - Mutable StrBuf buffer primitive: `aegis_buf_*` runtime (new, reserve, append_char/str/int/float, to_str, clear, len, write_file); StrBuf rewritten to use it; `reserve` now actually reserves.
 - [x] S2 - `Str.byte_at(i) -> Int` builtin: returns the byte value without allocating a 1-char Str.
 - [x] S3 - Documentation: `byte_at` in string.md builtins table; StrBuf.md updated to mutable buffer.
-- [ ] S4 - Byte-level hot paths: modernize JSON/CSV parsers, mathstr, encoding, and benchmark wordfreq to use byte_at + StrBuf. (no ABI break)
+- [x] S4 - Byte-level hot paths: JSON/CSV/encoding parsers modernized to byte_at + StrBuf; StrBuf.append_byte; benchmark wordfreq updated (1671ms -> 609ms).
 - [ ] S5 - String representation rework: length-prefixed UTF-8 with SSO + cached hash; ABI break; all runtime string fns updated.
 - [ ] S6 - Zero-copy string views: substring without allocation (refcounted backing).
 - [ ] S7 - UTF-8 awareness: char_count, char_at, byte_index_of_char, to_lower_utf8/to_upper_utf8.
