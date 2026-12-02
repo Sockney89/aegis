@@ -6284,9 +6284,7 @@ block_terminated: false,
                     ));
                 }
                 let slot = self
-                    .builder
-                    .build_alloca(self.basic_ty(&p.ty)?, &format!("out.{}", name))
-                    .map_err(|e| e.to_string())?;
+                    .entry_alloca(self.basic_ty(&p.ty)?, &format!("out.{}", name))?;
                 let zero: BasicValueEnum<'ctx> = match self.basic_ty(&p.ty)? {
                     BasicTypeEnum::IntType(t) => t.const_zero().into(),
                     BasicTypeEnum::FloatType(t) => t.const_zero().into(),
@@ -6423,8 +6421,7 @@ block_terminated: false,
                     } else {
                         // Structs are passed as pointers
                         if let BasicValueEnum::StructValue(sv) = v {
-                            let ptr = self.builder.build_alloca(self.basic_ty(&rt)?, "struct.ptr")
-                                .map_err(|e| e.to_string())?;
+                            let ptr = self.entry_alloca(self.basic_ty(&rt)?, "struct.ptr")?;
                             self.builder.build_store(ptr, sv).map_err(|e| e.to_string())?;
                             call_args.push(ptr.into());
                         } else {
@@ -7070,9 +7067,7 @@ block_terminated: false,
             (RType::Str, "to_float") => {
                 let p = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
                 let out = self
-                    .builder
-                    .build_alloca(self.ctx.f64_type(), "tf.out")
-                    .map_err(|e| e.to_string())?;
+                    .entry_alloca(self.ctx.f64_type().into(), "tf.out")?;
                 let f = self.ensure_function(
                     "aegis_str_to_float",
                     vec![
@@ -7140,7 +7135,7 @@ block_terminated: false,
             }
             (RType::Str, "to_int") => {
                 let p = self.method_self_value(&tmp_self, base_ptr, &base_ty)?;
-                let out = self.builder.build_alloca(self.ctx.i64_type(), "ti.out").map_err(|e| e.to_string())?;
+                let out = self.entry_alloca(self.ctx.i64_type().into(), "ti.out")?;
                 let f = self.ensure_function("aegis_str_to_int", vec![self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.ptr_type(AddressSpace::default()).into()], Some(self.ctx.i64_type().into()))?;
                 let ok = self.builder.build_call(f, &[p.into(), out.into()], "ti.ok").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic().into_int_value();
                 let okb = self.builder.build_int_compare(inkwell::IntPredicate::NE, ok, self.ctx.i64_type().const_zero(), "ti.okb").map_err(|e| e.to_string())?;
@@ -8788,9 +8783,7 @@ fn lower_io_builtin(
                     return Err(format!("codegen: read_file path must be a String, got {:?}", pt));
                 }
                 let out = self
-                    .builder
-                    .build_alloca(ptr, "rf.out")
-                    .map_err(|e| e.to_string())?;
+                    .entry_alloca(ptr.into(), "rf.out")?;
                 let f = self.ensure_function(
                     "aegis_file_read",
                     vec![ptr.into(), ptr.into()],
@@ -8925,9 +8918,7 @@ fn lower_io_builtin(
                     return Err(String::from("codegen: read_line takes no arguments"));
                 }
                 let out = self
-                    .builder
-                    .build_alloca(ptr, "rl.out")
-                    .map_err(|e| e.to_string())?;
+                    .entry_alloca(ptr.into(), "rl.out")?;
                 let f = self.ensure_function(
                     "aegis_read_line",
                     vec![ptr.into()],
@@ -9130,9 +9121,7 @@ fn lower_io_builtin(
                     ));
                 }
                 let out = self
-                    .builder
-                    .build_alloca(i64t, "sti.out")
-                    .map_err(|e| e.to_string())?;
+                    .entry_alloca(i64t.into(), "sti.out")?;
                 let f = self.ensure_function(
                     "aegis_str_to_int",
                     vec![ptr.into(), ptr.into()],
