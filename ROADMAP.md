@@ -541,7 +541,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] S2 - `Str.byte_at(i) -> Int` builtin: returns the byte value without allocating a 1-char Str.
 - [x] S3 - Documentation: `byte_at` in string.md builtins table; StrBuf.md updated to mutable buffer.
 - [x] S4 - Byte-level hot paths: JSON/CSV/encoding parsers modernized to byte_at + StrBuf; StrBuf.append_byte; benchmark wordfreq updated (1671ms -> 609ms).
-- [ ] S5 - String representation rework: length-prefixed UTF-8 with SSO + cached hash; ABI break; all runtime string fns updated.
+- [x] S5 - String representation rework: `Str` is an `aegis_str*` (24-byte `{len, hash, data}` header + tail bytes, one allocation, no SSO since the header itself is heap-allocated); O(1) `.length()`, cached 64-bit FNV-1a hash for Map keys, content-interned constant literal headers, `aegis_str_data`/`aegis_str_from_cstr` boundary conversion (C still sees `char*`), all runtime string fns updated, prebuilt runtime ABI bumped to 2.
 - [ ] S6 - Zero-copy string views: substring without allocation (refcounted backing).
 - [ ] S7 - UTF-8 awareness: char_count, char_at, byte_index_of_char, to_lower_utf8/to_upper_utf8.
 - [ ] S8 - ARC loop optimization: avoid retain/release per iteration in tight loops.

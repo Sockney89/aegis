@@ -131,9 +131,10 @@ w.replace("o", "0")       // "hell0 w0rld"
 "7".is_digit()            // true
 ```
 
-These are ordinary Aegis methods built from char indexing and `+`. There is
-still no source-level substring primitive, so `substring` concatenates one
-character at a time.
+These methods are either compiler builtins over the string runtime
+(`index_of`, `substring`, `replace`) or ordinary Aegis code built from char
+indexing and `+` (`is_digit`, `is_alpha`, `is_space`, `pad_left`,
+`pad_right`).
 
 ## Map operations
 

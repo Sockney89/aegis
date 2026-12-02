@@ -150,14 +150,16 @@ exercised by an e2e fixture linked against a real external library.
       statement; `sqlite3_errmsg` is only valid until the next sqlite3 call),
       and a copy is what makes it a durable local. A NULL C string reads back
       as `""`, so `c_maybe_null(0) == ""` composes instead of crashing the
-      string len. On the way out nothing changes: normal `Str` params still
-      cross zero-copy (runtime strings are already NUL-terminated heap
-      buffers); `aegis_str_cstr` is the declared `-> Str` intrinsic for a
-      callee that may retain or scribble on the buffer past the call. The two
-      intrinsic symbols are excluded from the automatic return copy so calls
-      to them never double-marshal. Runtime strings are heap buffers that are
-      never individually freed, so the marshaled snapshots cost one leak per
-      crossing exactly like every other runtime string. 1 codegen unit test
+      string len.       On the way out nothing changes: normal `Str` params still
+      cross zero-copy (S5: codegen lowers each Str arg through
+      `aegis_str_data`, a borrowed NUL-terminated view of the `aegis_str*`,
+      so C still receives a `char*`); `aegis_str_cstr` remains the declared
+      `-> Str` intrinsic (now an Aegis-visible snapshot of a Str) for tests
+      that pin the boundary. The two intrinsic symbols are excluded from the
+      automatic return copy so calls to them never double-marshal. Runtime
+      strings (`aegis_str*`, S5) are never individually freed, so the
+      marshaled snapshots cost one leak per crossing exactly like every other
+      runtime string. 1 codegen unit test
       (IR shows the `aegis_str_from_cstr` calls on return + out readback),
       `cstr_suite.aegis` + `cstr_host.c` (snapshot survives buffer mutation,
       NULL -> "", out-Str readback survives a buffer wipe, `aegis_str_cstr`

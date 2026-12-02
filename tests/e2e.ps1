@@ -735,7 +735,7 @@ if ($LASTEXITCODE -eq 0) { throw "outbad.aegis compiled but an out param needs a
 
 # (c3) I4: C-string marshaling. `-> Str` extern returns and out-Str readbacks
 # are snapshotted into owned Aegis Strings (NULL C strings read back as ""),
-# and aegis_str_cstr hands C a copy it may retain.
+# and aegis_str_cstr (the declared intrinsic) snapshots an Aegis Str.
 $cstrExe = Join-Path $tmp "cstr_suite.exe"
 & $compiler (Join-Path $root "tests\e2e\cstr_suite.aegis") (Join-Path $root "tests\e2e\cstr_host.c") --main Suite::run --emit-exe $cstrExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis cstr suite link failed" }

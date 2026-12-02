@@ -565,7 +565,7 @@ must_not_compile outbad "$root/tests/e2e/outbad.aegis" --emit-obj "$tmp/outbad.o
 
 # I4: C-string marshaling - `-> Str` extern returns and out-Str readbacks are
 # snapshotted into owned Aegis Strings (NULL C strings read back as ""), and
-# aegis_str_cstr hands C a copy it may retain
+# aegis_str_cstr (the declared intrinsic) snapshots an Aegis Str
 run_ok compile-cstr "$compiler" "$root/tests/e2e/cstr_suite.aegis" \
     "$root/tests/e2e/cstr_host.c" --main Suite::run --emit-exe "$tmp/cstr_suite"
 run_ok run-cstr "$tmp/cstr_suite"

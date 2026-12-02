@@ -29,18 +29,45 @@ resynchronize it (`list_resync`). The handle is a pointer to the struct above.
 | `aegis_list_get/set` | (list, idx) | element access |
 | `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
 
+## Strings (S5)
+
+An Aegis `Str` value is a pointer to a 24-byte header with the bytes inline
+immediately after it, one allocation per string:
+
+```c
+struct aegis_str {
+    uint64_t len;    // byte length - .length() is a load, not strlen
+    uint64_t hash;   // cached fnv1a_bytes result (0 = uncomputed)
+    char    *data;   // len bytes + NUL at data[len]; bytes at (char*)(s+1)
+};
+```
+
+Strings are immutable and **never freed** (no string `free`/ARC path exists),
+so borrowed `data` pointers stay valid for the whole program - that is what
+makes the outbound C boundary zero-copy and closure/event slot copies safe.
+The cached hash is what the Map uses for `Str` keys (`map_hash` kind 3), so
+repeated probes of the same key skip re-hashing; `hash==0` means "compute
+lazily" (a computed 0 is stored as 1). String literals are emitted by
+codegen as a constant `{ len, hash=0, data }` header global over a separate
+NUL-terminated bytes global, content-interned so equal literals share one
+pointer; the header stays writable because the runtime caches the hash into
+it. The shared hash family is `fnv1a_bytes` (64-bit FNV-1a + finalizer,
+seed `1469598103934665603`), used by `map_hash`, `aegis_hash_str`, and the
+lazy `aegis_str_hash2` cache.
+
 ## String / list / map allocation helpers (L3c)
 
-Modifying or allocating strings needs C-level work:
+Modifying or allocating strings needs C-level work (all `Str` values are
+`aegis_str*`):
 
 | Helper | Signature | Role |
 | --- | --- | --- |
-| `aegis_str_trim(str)` | -> char* | allocate trimmed copy |
+| `aegis_str_trim(str)` | -> aegis_str* | allocate trimmed copy |
 | `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
-| `aegis_list_join(list, sep)` | -> char* | join elements into a string |
-| `aegis_str_to_upper(str)` | -> char* | ASCII uppercase copy |
-| `aegis_str_to_lower(str)` | -> char* | ASCII lowercase copy |
-| `aegis_str_repeat(str, n)` | -> char* | repeated string (fresh) |
+| `aegis_list_join(list, sep)` | -> aegis_str* | join elements into a string |
+| `aegis_str_to_upper(str)` | -> aegis_str* | ASCII uppercase copy |
+| `aegis_str_to_lower(str)` | -> aegis_str* | ASCII lowercase copy |
+| `aegis_str_repeat(str, n)` | -> aegis_str* | repeated string (fresh) |
 | `aegis_list_contains(list, v)` | -> i64 0/1 | membership probe |
 | `aegis_list_index_of(list, v)` | -> i64 | first match index, -1 absent |
 | `aegis_list_reverse(list)` | -> list handle | fresh reversed copy |
@@ -83,17 +110,23 @@ a `List`, with no widening shim needed.
 
 ## C-string marshaling (I4)
 
-The runtime already models a string as a NUL-terminated heap buffer (`i8*`),
-so the outbound half of the boundary is zero-copy: `Str` params hand C the
-pointer directly. Inbound, codegen wraps every `-> Str` extern result and every
-`out name: Str` readback: `load the raw char*`, `call aegis_str_from_cstr`
-(`strlen` + `malloc` + copy, NULL maps to the empty string), and use the copy
-as the Str value — storing it back into the out slot so the bound local reads
-the snapshot. The intrinsic declarations `aegis_str_cstr`/`aegis_str_from_cstr`
-are exempt from the wrap (`is_str_marshal_intrinsic`), so calling them never
-double-copies. Because strings are never freed (there is no string `free`
-path in the runtime), the snapshot is as durable as any other string produced
-by `aegis_str_cat` / `aegis_str_of_int`.
+C still sees `char*`. At the boundary the compiler converts both ways:
+
+- **Outbound** (Aegis -> C): every `Str` argument at an extern call is
+  lowered through `aegis_str_data(s)` - a borrowed, NUL-terminated pointer
+  into the `aegis_str` - so C receives `char*` with no copy. Because strings
+  are never freed, the buffer outlives any C call (a callee may retain it).
+  The intrinsic `aegis_str_cstr` is exempt (it takes an `aegis_str*`
+  directly); every other extern sees the conversion.
+- **Inbound** (C -> Aegis): codegen wraps every `-> Str` extern result and
+  every `out name: Str` readback: `load the raw char*`, `call
+  aegis_str_from_cstr` (snapshot into a fresh `aegis_str`, NULL maps to the
+  shared empty string), and use the copy as the Str value - storing it back
+  into the out slot so the bound local reads the snapshot. The intrinsics
+  `aegis_str_cstr`/`aegis_str_from_cstr` are exempt from the return wrap
+  (`is_str_marshal_intrinsic`), so calling them never double-copies.
+  Because strings are never freed, the snapshot is as durable as any other
+  string produced by `aegis_str_cat` / `aegis_str_of_int`.
 
 ## Callbacks (I5)
 
@@ -115,7 +148,9 @@ two pieces:
    - converts each C argument into an i64 slot (`cb_arg_to_slot` — bitcast for
      Float/Bool/sized widths, no-op for Int, `aegis_str_from_cstr` + slot for
      Str) and, when the slot fn returns a value, converts the slot result back
-     (`cb_slot_to_ret` — bitcast to the C return type);
+     (`cb_slot_to_ret` — bitcast to the C return type; for Str the slot's
+     `aegis_str*` goes through `aegis_str_data` so C gets the borrowed
+     `char*`);
 
    then `inttoptr`s the slot fn to `i64(i64, i64, ...)` and calls it
    indirectly, returning the marshaled result (a `void` thunk calls and `ret`s

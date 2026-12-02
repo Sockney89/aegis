@@ -718,9 +718,10 @@ let err = sqlite3_errmsg(db)               // NULL from C reads back as ""
 A NULL C string reads back as the empty string, so a getter that returns NULL
 when there is nothing to say composes (`if err == "" { ... }`) instead of
 crashing the string machinery. On the way out nothing changes: `Str` params
-still cross without a copy, because Aegis strings are already NUL-terminated
-buffers. When a callee may *retain* the pointer past the call or write into the
-buffer, make the C side an owned copy and keep that instead.
+still cross without a copy — the compiler hands C a borrowed, NUL-terminated
+view of the Aegis string, and Aegis strings live for the whole program, so the
+pointer stays valid even if the callee keeps it. When a callee may *write into*
+the buffer, make the C side an owned copy and keep that instead.
 
 ## Function-pointer callbacks
 
@@ -1581,9 +1582,10 @@ w.replace("o", "0")       // "hell0 w0rld"
 "7".is_digit()            // true
 ```
 
-These are ordinary Aegis methods built from char indexing and `+`. There is
-still no source-level substring primitive, so `substring` concatenates one
-character at a time.
+These methods are either compiler builtins over the string runtime
+(`index_of`, `substring`, `replace`) or ordinary Aegis code built from char
+indexing and `+` (`is_digit`, `is_alpha`, `is_space`, `pad_left`,
+`pad_right`).
 
 ## Map operations
 
