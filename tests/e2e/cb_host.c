@@ -36,3 +36,12 @@ typedef int64_t (*cb_str_fn)(const char *);
 int64_t cb_str_cb(cb_str_fn f, const char *s) {
     return f(s);
 }
+
+/* S5: a closure may return a Str; the thunk hands C the borrowed
+   NUL-terminated buffer of the returned aegis_str. */
+typedef const char *(*cb1_str_fn)(const char *);
+
+const char *cb_str_identity(cb1_str_fn f, const char *s) {
+    const char *r = f(s);
+    return r != NULL ? r : "";
+}

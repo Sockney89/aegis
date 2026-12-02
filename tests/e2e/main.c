@@ -7,7 +7,7 @@ typedef struct {
 } AegisResult;
 
 typedef struct BankAccount {
-    char *owner;
+    struct aegis_str *owner;
     long long balance;
 } BankAccount;
 
@@ -21,16 +21,20 @@ typedef struct Order {
 extern void aegis_BankAccount_deposit(AegisResult *out, BankAccount *self, long long amount);
 extern void aegis_Order_process_payment(Order *self);
 
+/* S5: Str values crossing into Aegis are `aegis_str*` snapshots. */
+struct aegis_str;
+extern struct aegis_str *aegis_str_from_cstr(const char *c);
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "fail-requires") == 0) {
-        BankAccount ba = {"alice", 100};
+        BankAccount ba = {aegis_str_from_cstr("alice"), 100};
         AegisResult r;
         aegis_BankAccount_deposit(&r, &ba, -5);
         return 90; /* should never be reached */
     }
 
     /* positive path: deposit respects requires/ensures, returns ok */
-    BankAccount ba = {"alice", 100};
+    BankAccount ba = {aegis_str_from_cstr("alice"), 100};
     AegisResult r;
     aegis_BankAccount_deposit(&r, &ba, 50);
     if (!r.ok)

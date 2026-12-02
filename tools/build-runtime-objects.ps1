@@ -42,9 +42,9 @@ Get-ChildItem $prebuiltDir -Filter "runtime-*" | Format-Table Name, Length
 $metaWin = @"
 {
     "target": "x86_64-pc-windows-msvc",
-    "abi_version": 1,
+    "abi_version": 2,
     "runtime_c": "runtime.c",
     "build_mode": "clang -O2 (prebuilt)"
 }
 "@
-Set-Content -LiteralPath (Join-Path $prebuiltDir "runtime-x86_64-pc-windows-msvc.obj.json") -Value $metaWin -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $prebuiltDir "runtime-x86_64-pc-windows-msvc.obj.json") -Value $metaWin -Encoding Ascii

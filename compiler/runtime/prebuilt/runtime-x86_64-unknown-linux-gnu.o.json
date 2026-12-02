@@ -1,6 +1,6 @@
 {
     "target": "x86_64-unknown-linux-gnu",
-    "abi_version": 1,
+    "abi_version": 2,
     "runtime_c": "runtime.c",
     "build_mode": "clang -O2 -fPIC (prebuilt)"
 }

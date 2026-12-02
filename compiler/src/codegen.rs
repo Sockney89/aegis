@@ -1,7 +1,7 @@
 ﻿//! LLVM IR codegen backend (inkwell 0.10 / LLVM 22.1, opaque pointers).
 //!
 //! Lowering scheme:
-//! - Int -> i64, Float -> f64, Bool -> i1, Str -> opaque i8*, Error -> i64
+//! - Int -> i64, Float -> f64, Bool -> i1, Str -> aegis_str* (ptr), Error -> i64
 //! - Empty -> unit `{}` (function return of Empty is lowered to void)
 //! - Option[T] -> `{ i1, payload }`, Result[T,E] -> `{ i1, payload }`
 //!   (Empty payloads use an i64 slot)
@@ -1800,11 +1800,34 @@ block_terminated: false,
         }
         self.str_seq += 1;
         let gname = format!("aegis.str.{}", self.str_seq);
+        // S5: a literal is an `aegis_str` header {len, hash, data} over a
+        // separate NUL-terminated bytes global. hash stays 0 (the runtime
+        // caches lazily), so the header global must remain writable.
         let arr = self.ctx.const_string(s.as_bytes(), true);
-        let ty = arr.get_type();
-        let gv = self.module.add_global(ty, Some(AddressSpace::default()), &gname);
-        gv.set_initializer(&arr);
-        let p = gv.as_pointer_value().const_cast(self.ctx.ptr_type(AddressSpace::default()));
+        let arr_ty = arr.get_type();
+        let bytes = self.module.add_global(
+            arr_ty,
+            Some(AddressSpace::default()),
+            &format!("{}.bytes", gname),
+        );
+        bytes.set_initializer(&arr);
+        let i64t = self.ctx.i64_type();
+        let ptrt = self.ctx.ptr_type(AddressSpace::default());
+        let sty = self
+            .ctx
+            .struct_type(&[i64t.into(), i64t.into(), ptrt.into()], false);
+        let hdr = self.ctx.const_struct(
+            &[
+                i64t.const_int(s.len() as u64, false).into(),
+                i64t.const_zero().into(),
+                bytes.as_pointer_value().into(),
+            ],
+            false,
+        );
+        let gv = self.module.add_global(sty, Some(AddressSpace::default()), &gname);
+        gv.set_initializer(&hdr);
+        gv.set_alignment(8);
+        let p = gv.as_pointer_value().const_cast(ptrt);
         self.string_globals.insert(key, p);
         p
     }
@@ -4631,7 +4654,8 @@ block_terminated: false,
                     (sv, 2)
                 }
                 RType::Str => {
-                    // Strings are heap-allocated and never freed, so a plain
+                    // S5: Str is an `aegis_str*`, heap-allocated (or a
+                    // static literal global) and never freed, so a plain
                     // pointer copy is safe (no retain/release).
                     let val = if v.is_ref {
                         v.ptr.into()
@@ -5167,15 +5191,29 @@ block_terminated: false,
                 .build_bit_cast(slotv.into_int_value(), self.ctx.f64_type(), "cb.f")
                 .map_err(|e| e.to_string())?
                 .into(),
-            RType::Str => self
-                .builder
-                .build_int_to_ptr(
-                    slotv.into_int_value(),
-                    self.ctx.ptr_type(AddressSpace::default()),
-                    "cb.ptr",
-                )
-                .map_err(|e| e.to_string())?
-                .into(),
+            RType::Str => {
+                // S5: the slot holds an `aegis_str*`; hand C the borrowed
+                // NUL-terminated buffer (strings are never freed, so the
+                // pointer stays valid for the callee to retain).
+                let sp = self
+                    .builder
+                    .build_int_to_ptr(
+                        slotv.into_int_value(),
+                        self.ctx.ptr_type(AddressSpace::default()),
+                        "cb.str",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let f = self.ensure_function(
+                    "aegis_str_data",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                self.builder
+                    .build_call(f, &[sp.into()], "cb.cstr")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+            }
             other => {
                 return Err(format!(
                     "codegen: unsupported C callback return type {:?}",
@@ -6344,6 +6382,30 @@ block_terminated: false,
                 }
                 RType::Empty => {
                     // Empty is not passed
+                }
+                RType::Str => {
+                    // S5: an Aegis Str value is an `aegis_str*`, but extern C
+                    // functions keep taking `char*`. Convert through
+                    // aegis_str_data (borrowed, NUL-terminated; strings are
+                    // never freed so the buffer outlives the call). The
+                    // aegis_str_cstr intrinsic takes an `aegis_str*` directly
+                    // and is exempt.
+                    if name == "aegis_str_cstr" {
+                        call_args.push(v.into());
+                    } else {
+                        let f = self.ensure_function(
+                            "aegis_str_data",
+                            vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                            Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                        )?;
+                        let r = self
+                            .builder
+                            .build_call(f, &[v.into()], "str.data")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic();
+                        call_args.push(r.into());
+                    }
                 }
                 RType::Named(n) => {
                     if self.is_c_struct(n) {
@@ -8258,7 +8320,7 @@ block_terminated: false,
 
     /// A `Map[K, V]` value is a single pointer to an `aegis_map`. Keys are
     /// slot-encoded as `{ i64 kind, i64 a, i64 b }` (kind: 1=Int, 2=Bool,
-    /// 3=Str with `a`=char ptr and `b`=char length).
+    /// 3=Str with `a`=aegis_str* and `b`=byte length).
     fn map_key_slot(
         &mut self,
         key: &Expr,
@@ -9744,9 +9806,10 @@ fn event_name(e: &Expr) -> Option<String> {
     }
 }
 
-/// I4: the runtime string-marshal intrinsics already return owned copies of
-/// the C string, so the automatic `-> Str` boundary copy must not re-wrap
-/// them (that would be a double copy).
+/// S5/I4: the string-marshal intrinsics already produce an `aegis_str*`
+/// (from_cstr wraps the C string, cstr snapshots an Aegis string), so the
+/// automatic `-> Str` boundary copy must not re-wrap them (it would treat
+/// the struct pointer as a `char*`).
 fn is_str_marshal_intrinsic(name: &str) -> bool {
     name == "aegis_str_cstr" || name == "aegis_str_from_cstr"
 }

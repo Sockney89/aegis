@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* S5: Str values crossing into Aegis are `aegis_str*` snapshots. */
+struct aegis_str;
+
 typedef struct Order {
     unsigned char is_paid;
     long long __state;
@@ -30,7 +33,7 @@ extern long long aegis_Order_kind(Order *self);
 extern long long aegis_ListStats_sum(ListStats *self, long long xs_len, void *xs_handle);
 extern long long aegis_ListStats_avg(ListStats *self, long long xs_len, void *xs_handle);
 extern long long aegis_Holder_add(Holder *self, long long v);
-extern char aegis_Holder_check(Holder *self, const char *name);
+extern char aegis_Holder_check(Holder *self, struct aegis_str *name);
 extern void aegis_ScoreKeeper_watcher(ScoreKeeper *self);
 extern void aegis_ScoreKeeper_bump(ScoreKeeper *self, long long delta);
 
@@ -42,6 +45,7 @@ extern long long aegis_Mapbin_probe(Mapbin *self);
 
 extern void *aegis_list_alloc(long long n);
 extern void aegis_list_set(void *l, long long i, long long v);
+extern struct aegis_str *aegis_str_from_cstr(const char *c);
 
 static int fail(const char *msg) {
     printf("FAIL: %s\n", msg);
@@ -84,9 +88,9 @@ int main(void) {
     h.items_handle = aegis_list_alloc(0);
     if (aegis_Holder_add(&h, 7) != 1)
         return fail("append length != 1");
-    if (aegis_Holder_check(&h, "x"))
+    if (aegis_Holder_check(&h, aegis_str_from_cstr("x")))
         return fail("check should be false (len 1 not > 3)");
-    if (aegis_Holder_check(&h, "y"))
+    if (aegis_Holder_check(&h, aegis_str_from_cstr("y")))
         return fail("check with mismatched name should be false");
     if (aegis_Holder_add(&h, 1) != 2)
         return fail("second append length != 2");

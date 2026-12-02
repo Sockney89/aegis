@@ -56,6 +56,23 @@ impl Suite {
         self.expect(hash(true) != hash(false))
         self.expect(hash("hello") >= 0)
 
+        // S5: literal and runtime-created keys must hash identically (the
+        // cached aegis_str hash serves map probes in both directions).
+        let mut km: Map[String, Int] = {}
+        km.insert("lit", 7)
+        let rk = "li" + "t"
+        self.expect(km.contains(rk))
+        self.expect(km[rk] == 7)
+        let mut km2: Map[String, Int] = {}
+        km2.insert(rk, 9)
+        self.expect(km2.contains("lit"))
+        self.expect(km2["lit"] == 9)
+        let empty_key = "x".substring(1, 1)
+        let mut km3: Map[String, Int] = {}
+        km3.insert(empty_key, 4)
+        self.expect(km3.contains(""))
+        self.expect(km3[""] == 4)
+
         println("builtin stdlib suite OK")
         return 0
     }

@@ -16,7 +16,8 @@ if ! command -v "$CC" >/dev/null 2>&1; then
     CC="clang"
 fi
 
-"$CC" -c -O2 -Wall -Wno-unused-parameter -Wno-unused-function \
+"$CC" --target=x86_64-unknown-linux-gnu -c -O2 -fPIC \
+    -Wall -Wno-unused-parameter -Wno-unused-function \
     -o "$linux_obj" "$runtime_src"
 
 echo "Built prebuilt runtime objects in $prebuilt_dir"
@@ -26,7 +27,7 @@ ls -lh "$prebuilt_dir"/runtime-* 2>/dev/null || true
 cat > "$prebuilt_dir/runtime-x86_64-unknown-linux-gnu.o.json" <<'JSON'
 {
     "target": "x86_64-unknown-linux-gnu",
-    "abi_version": 1,
+    "abi_version": 2,
     "runtime_c": "runtime.c",
     "build_mode": "clang -O2 -fPIC (prebuilt)"
 }

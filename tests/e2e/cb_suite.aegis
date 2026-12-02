@@ -7,6 +7,7 @@ extern "C" fn cb_store(f: fn(Int) -> Int)
 extern "C" fn cb_fire(x: Int) -> Int
 extern "C" fn cb_f64(f: fn(Float, Float) -> Float, a: Float, b: Float) -> Float
 extern "C" fn cb_str_cb(f: fn(Str) -> Int, s: Str) -> Int
+extern "C" fn cb_str_identity(f: fn(Str) -> Str, s: Str) -> Str
 
 struct Suite { }
 
@@ -62,6 +63,14 @@ impl Suite {
         let n = cb_str_cb(|s: Str| s.length(), "hello")
         if n != 5 {
             println("cb failed: str cb got " + str(n))
+            return 1
+        }
+
+        // S5: a closure may return a Str; C reads the borrowed buffer of
+        // the returned aegis_str (never freed) through the thunk.
+        let id = cb_str_identity(|s: Str| s + "!", "hey")
+        if id != "hey!" {
+            println("cb failed: str return cb got '" + id + "'")
             return 1
         }
 
