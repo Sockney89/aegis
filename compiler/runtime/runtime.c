@@ -138,6 +138,29 @@ static int aegis_str_eq_content(const aegis_str *a, const aegis_str *b) {
     return aegis_str_cmp(a, b) == 0;
 }
 
+/* Interned one-byte strings: s[i] / chr(n) hand these out instead of
+   allocating. Strings are immutable and never freed, so static storage is
+   safe; the lazy init writes identical values from any thread (benign race,
+   same policy as the lazy hash cache). Storage is (byte, NUL) pairs so the
+   data[len] == '\0' invariant holds even for byte 0. */
+static char g_byte_chars[512];
+static aegis_str g_byte_strs[256];
+static volatile int g_byte_strs_ready = 0;
+
+static aegis_str *byte_str(unsigned char b) {
+    if (!g_byte_strs_ready) {
+        for (int i = 0; i < 256; i++) {
+            g_byte_chars[i * 2] = (char)i;
+            g_byte_chars[i * 2 + 1] = '\0';
+            g_byte_strs[i].len = 1;
+            g_byte_strs[i].hash = 0;
+            g_byte_strs[i].data = &g_byte_chars[i * 2];
+        }
+        g_byte_strs_ready = 1;
+    }
+    return &g_byte_strs[b];
+}
+
 /* L5: Timer support - platform-specific includes */
 #ifdef _WIN32
 #include <windows.h>
@@ -681,8 +704,7 @@ int64_t aegis_str_ord(const aegis_str *a) {
 aegis_str *aegis_str_chr(int64_t n) {
     if (n < 0) n = 0;
     if (n > 255) n = 255;
-    char c = (char)n;
-    return aegis_str_from_bytes(&c, 1);
+    return byte_str((unsigned char)n);
 }
 
 /* SHA-256 + HMAC-SHA256 (minimal, self-contained). Returns hex strings. */
@@ -2400,13 +2422,13 @@ aegis_str *aegis_str_fmt_int(int64_t v, int64_t width, int64_t fill, int64_t ali
     return str_pad_bytes(buf, strlen(buf), width, fill, align);
 }
 
-/* char at index i as a fresh 1-char string; empty string out of range. */
+/* char at index i as a 1-char string (interned, no allocation); empty
+   string out of range. */
 aegis_str *aegis_str_char(const aegis_str *s, int64_t i) {
     if (s == NULL || s->data == NULL || i < 0 || (uint64_t)i >= s->len) {
         return &g_aegis_str_empty;
     }
-    char c = s->data[i];
-    return aegis_str_from_bytes(&c, 1);
+    return byte_str((unsigned char)s->data[i]);
 }
 
 /* Byte value at index i (0..255), or -1 if out of range / NULL. No allocation. */
