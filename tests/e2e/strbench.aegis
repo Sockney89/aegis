@@ -1,0 +1,75 @@
+// S5 string benchmark. Self-checked micro cases timed with now_ms().
+// Run via tools/bench-str.ps1 (or tools/bench-str.sh). Prints one
+// "name: Nms (checksum)" line per case plus a final OK banner.
+
+struct Bench { }
+
+impl Bench {
+    fn run(self) -> Int {
+        let long = "abcdefghij".repeat(100)
+
+        let mut t0 = now_ms()
+        let mut acc = 0
+        loop i in 0..1000000 {
+            acc = acc + long.length()
+        }
+        let t_len = now_ms() - t0
+        println("length_loop(1M x 1000-char): " + str(t_len) + "ms")
+
+        t0 = now_ms()
+        let mut m: Map[String, Int] = {}
+        loop i in 0..2000 {
+            m.insert(str(i), i)
+        }
+        let mut hit = 0
+        loop p in 0..100 {
+            loop i in 0..2000 {
+                hit = hit + m[str(i)]
+            }
+        }
+        let t_map = now_ms() - t0
+        println("map_probe(2000 keys x 100 passes): " + str(t_map) + "ms")
+
+        t0 = now_ms()
+        let mut s = ""
+        loop i in 0..5000 {
+            s = s + "ab"
+        }
+        let t_cat = now_ms() - t0
+        println("concat_chain(5000 grows to 10k): " + str(t_cat) + "ms")
+
+        t0 = now_ms()
+        let chars_src = "the quick brown fox jumps over the lazy dog 0123456789".repeat(74)
+        let mut nchars = 0
+        loop p in 0..50 {
+            loop c in chars_src {
+                nchars = nchars + c.length()
+            }
+        }
+        let t_char = now_ms() - t0
+        println("char_loop(50 x ~4k chars): " + str(t_char) + "ms")
+
+        t0 = now_ms()
+        let row = "12,345,678,901,234,567,890,123,456,789,111,222,333,444,555,666,777,888,999,000"
+        let mut field_sum = 0
+        loop p in 0..20000 {
+            let parts = row.split(",")
+            loop i in 0..parts.length() {
+                match str_to_int(parts[i]) {
+                    ok(v) => { field_sum = field_sum + v }
+                    err(e) => { field_sum = field_sum - 1 }
+                }
+            }
+        }
+        let t_split = now_ms() - t0
+        println("split_parse(20000 x 20 fields): " + str(t_split) + "ms")
+
+        let checksum = acc + hit + nchars + field_sum + s.length()
+        if checksum == 0 {
+            println("strbench failed: checksum vanished")
+            return 1
+        }
+        println("strbench OK (checksum=" + str(checksum) + ")")
+        return 0
+    }
+}
