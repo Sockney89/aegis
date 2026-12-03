@@ -98,6 +98,35 @@ Modifying or allocating strings needs C-level work (all `Str` values are
 `aegis_list_append`), and the compiler wraps the returned handle back into an
 Aegis list value with `aegis_list_len` + `make_list_value`.
 
+**Leak policy (ownership contract):** `aegis_list_free` releases only the
+list's own slot array and bookkeeping. Nested elements - strings, boxed
+structs/enums, and referenced containers - are intentionally **not**
+released: strings are never freed (see Strings above), boxes are
+intentionally never freed, and a referenced container keeps its own ARC
+count. Callers therefore either retain ownership or accept the documented
+leak; there is no deep-free path anywhere in the runtime.
+
+## Thread safety (W1.3 / R6 contract)
+
+- **Thread-local error/result buffers.** `g_tls_err` (TLS errors) and
+  `g_exec_stdout/stderr/error` (process capture) are `_Thread_local`:
+  each thread reads only its own last error/output; concurrent
+  `aegis_os_exec` calls on different threads cannot overwrite each
+  other's captured output, and `exec_stdout()`/`exec_error()` must be
+  called on the thread that ran the exec.
+- **Init-once process globals** (`g_wsa_init`, the crypto/SSL state)
+  are not mutex-protected: they follow an init-once pattern where the
+  first call initializes and later calls are no-ops; the benign race on
+  the flag writes identical state. They are not hot paths, so no lock is
+  taken.
+- **Collections are thread-unsafe for shared mutation.** List/Map
+  bookkeeping has no internal locking; the ARC atomics protect only the
+  refcount. Concurrent structural mutation of the same List/Map from
+  multiple threads is undefined. Shared mutation must opt in through the
+  stdlib `SharedList`/`SharedMap` (mutex-guarded) or message passing
+  (actors/channels); under `--threads`, the compiler rejects shared
+  mutable state (MT5).
+
 ## Closures (L3a)
 
 Closures are `i64(i64 env, args...) -> i64` function pointers paired with a

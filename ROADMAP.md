@@ -491,7 +491,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 ### R1 - Allocation correctness (P0)
 - [x] Fix `list_resync` leak + capacity reset (172).
 - [x] Negative-size guards in `aegis_list_alloc`/`aegis_env_alloc`/`aegis_map_alloc`.
-- [ ] `aegis_list_free` releases nested container elements (or document leak policy).
+- [x] `aegis_list_free` releases nested container elements (or document leak policy). Documented: never-free/ownership policy written up in docs/src/internals/abi.md (Containers - leak policy).
 - [x] `aegis_list_release` guard `rc == 0` + poison pointer (no double free).
 - [x] `aegis_list_slice` NULL guard (1165).
 - [x] `map_find_slot` full-table loop + cap-0 underflow (1016-1022).
@@ -500,10 +500,10 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] `aegis_b64enc` OOM ownership consistency.
 
 ### R2 - Bounds & overflow (P0)
-- [ ] String repeat/replace/from_chars/file_read/read_line overflow checks.
+- [x] String repeat/replace/from_chars/file_read/read_line overflow checks. Central guard in `aegis_str_alloc`, plus `str_cat`/`str_repeat`/`list_join` size guards and the `read_line` growth cap (file_read/replace guards pre-existing; from_chars covered by the alloc guard).
 - [x] `aegis_str_to_float` reject +/-Inf.
-- [ ] `aegis_math_sqrt` contract (document or sentinel).
-- [ ] `aegis_str_ord`/`chr` clamping.
+- [x] `aegis_math_sqrt` contract (document or sentinel). Documented: negative input returns NaN, noted in public-docs/src/stdlib/math.md.
+- [x] `aegis_str_ord`/`chr` clamping. (Implemented earlier: chr clamps to 0..255, ord returns 0 for empty/NULL - checkbox was stale.)
 
 ### R3 - Security (P1)
 - [x] `os_win_find_program` bound program length (4827).
@@ -530,10 +530,10 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] Cache strlen in `aegis_list_join`.
 
 ### R6 - Thread safety (P2)
-- [~] Thread-local error buffers (g_tls_err, g_exec_*) — deferred: requires per-platform TLS storage; document contract instead.
-- [~] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) — deferred: init-once not hot path; document contract.
+- [x] Thread-local error buffers (g_tls_err, g_exec_*) — implemented as C11 `_Thread_local` (both platforms); contract documented in docs/src/internals/abi.md (Thread safety).
+- [x] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) — init-once contract documented in abi.md (Thread safety).
 - [x] Document non-reentrant mutex contract (aegis_mutex helpers are non-recursive).
-- [~] List/map locking strategy — documented as thread-unsafe for shared mutation; ARC atomics only protect refcount.
+- [x] List/map locking strategy — thread-unsafe-for-shared-mutation contract documented in abi.md (Thread safety); ARC atomics only protect refcount.
 
 ## String/Char Performance (S-track, in progress)
 

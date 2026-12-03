@@ -79,6 +79,8 @@ $manifest = @(
     @{ Name = "set_suite";       Sources = @("stdlib\set.aegis", "tests\e2e\set_suite.aegis");        Main = "Suite::run" },
     @{ Name = "queue_suite";     Sources = @("stdlib\queue.aegis", "tests\e2e\queue_suite.aegis");    Main = "Suite::run" },
     @{ Name = "mathstr_suite";   Sources = @("stdlib\mathstr.aegis", "tests\e2e\mathstr_suite.aegis"); Main = "Suite::run" },
+    @{ Name = "view_suite";      Sources = @("tests\e2e\view_suite.aegis");                         Main = "Suite::run" },
+    @{ Name = "utf8_suite";      Sources = @("tests\e2e\utf8_suite.aegis");                         Main = "Suite::run" },
     @{ Name = "calc";            Sources = @("examples\calc.aegis");                                  Main = "Calc::main" },
     @{ Name = "stress_thread";  Sources = @("tests\e2e\stress_thread.aegis");                    Main = "App::main" },
     @{ Name = "async_io";       Sources = @("stdlib\net.aegis", "tests\e2e\async_io_suite.aegis");                    Main = "Suite::run" },

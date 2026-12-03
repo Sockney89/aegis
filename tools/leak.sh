@@ -63,6 +63,8 @@ manifest=(
     "set_suite|Suite::run|stdlib/set.aegis tests/e2e/set_suite.aegis"
     "queue_suite|Suite::run|stdlib/queue.aegis tests/e2e/queue_suite.aegis"
     "mathstr_suite|Suite::run|stdlib/mathstr.aegis tests/e2e/mathstr_suite.aegis"
+    "view_suite|Suite::run|tests/e2e/view_suite.aegis"
+    "utf8_suite|Suite::run|tests/e2e/utf8_suite.aegis"
     "calc|Calc::main|examples/calc.aegis"
 )
 

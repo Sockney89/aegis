@@ -70,6 +70,10 @@ static uint64_t fnv1a_bytes(uint64_t h, const unsigned char *p, size_t n);
 static aegis_str g_aegis_str_empty = {0, 0, ""};
 
 static aegis_str *aegis_str_alloc(size_t n) {
+    if (n > SIZE_MAX - sizeof(aegis_str) - 1) {
+        fprintf(stderr, "AEGIS: string size overflow\n");
+        return NULL;
+    }
     aegis_str *s = (aegis_str *)malloc(sizeof(aegis_str) + n + 1);
     if (s == NULL) return NULL;
     s->len = n;
@@ -2376,6 +2380,10 @@ aegis_str *aegis_str_cat(const aegis_str *a, const aegis_str *b) {
     size_t la = a ? (size_t)a->len : 0;
     size_t lb = b ? (size_t)b->len : 0;
     if (la == 0 && lb == 0) return &g_aegis_str_empty;
+    if (la > SIZE_MAX - lb - 1) {
+        fprintf(stderr, "AEGIS: str_cat size overflow\n");
+        return NULL;
+    }
     aegis_str *out = aegis_str_alloc(la + lb);
     if (out == NULL) return NULL;
     if (la) memcpy(out->data, ad, la);
@@ -2509,6 +2517,10 @@ aegis_str *aegis_str_repeat(const aegis_str *s, int64_t n) {
         return &g_aegis_str_empty;
     }
     const char *sd = str_bytes(s);
+    if ((size_t)n > (SIZE_MAX - sizeof(aegis_str) - 1) / sl) {
+        fprintf(stderr, "AEGIS: str_repeat size overflow\n");
+        return NULL;
+    }
     aegis_str *out = aegis_str_alloc(sl * (size_t)n);
     if (out == NULL) {
         return NULL;
@@ -2666,6 +2678,7 @@ int64_t aegis_read_line(aegis_str **out) {
         any = 1;
         if (c == '\n') break;
         if (len + 1 >= cap) {
+            if (cap > (size_t)1 << 30) { free(buf); return 0; }
             cap *= 2;
             char *nb = (char *)realloc(buf, cap);
             if (!nb) { free(buf); return 0; }
@@ -3069,10 +3082,20 @@ aegis_str *aegis_list_join(int64_t *list, const aegis_str *sep) {
     size_t total = 0;
     for (size_t i = 0; i < n; i++) {
         const aegis_str *e = (const aegis_str *)l->data[i];
-        total += e ? (size_t)e->len : 0;
+        size_t le = e ? (size_t)e->len : 0;
+        if (le > SIZE_MAX - total - 1) {
+            fprintf(stderr, "AEGIS: list_join size overflow\n");
+            return NULL;
+        }
+        total += le;
     }
-    if (n > 1) {
-        total += selen * (n - 1);
+    if (n > 1 && selen > 0) {
+        size_t seps = n - 1;
+        if (seps > (SIZE_MAX - total) / selen) {
+            fprintf(stderr, "AEGIS: list_join size overflow\n");
+            return NULL;
+        }
+        total += selen * seps;
     }
     aegis_str *out = aegis_str_alloc(total);
     if (out == NULL) {
