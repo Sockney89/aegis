@@ -3261,8 +3261,22 @@ static aegis_str *str_case_utf8(const aegis_str *s, int upper) {
     const char *p = str_bytes(s);
     const char *end = p + n;
     while (p < end) {
+        unsigned char ob = (unsigned char)p[0];
         uint32_t cp;
         size_t u = utf8_decode(p, end, &cp);
+        if (u == 1 && ob >= 0x80) {
+            /* invalid byte: pass the raw byte through unchanged - never
+               case-mapped, never re-encoded as a code point */
+            if (oi + 2 > cap) {
+                cap = cap * 2;
+                char *nb = (char *)realloc(buf, cap);
+                if (nb == NULL) { free(buf); return NULL; }
+                buf = nb;
+            }
+            buf[oi++] = (char)ob;
+            p += 1;
+            continue;
+        }
         cp = case_map(tbl, tn, cp);
         char tmp[4];
         size_t enc = utf8_encode(cp, tmp);

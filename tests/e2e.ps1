@@ -366,6 +366,18 @@ if ($viewText -notlike "*view suite OK*" -or $viewText -notlike "*answer*") {
     throw "view.exe unexpected output: $viewOut"
 }
 
+# --- S7: UTF-8 aware string methods (char_count/char_at/byte_index_of_char/case) ---
+$utf8Suite = Join-Path $root "tests\e2e\utf8_suite.aegis"
+$utf8Exe = Join-Path $tmp "utf8.exe"
+Remove-Item $utf8Exe -ErrorAction SilentlyContinue
+& $compiler $utf8Suite --main Suite::run --emit-exe $utf8Exe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (utf8_suite.aegis) failed" }
+$utf8Out = & $utf8Exe
+if ($LASTEXITCODE -ne 0) { throw "utf8.exe failed with exit $LASTEXITCODE" }
+if (($utf8Out -join ",") -ne "utf8 suite OK") {
+    throw "utf8.exe unexpected output: $utf8Out"
+}
+
 # --- L4a generic methods: type args in the method name, monomorphized clones ---
 $gmSuite = Join-Path $root "tests\e2e\generic_method_suite.aegis"
 $gmExe = Join-Path $tmp "genericmethod.exe"

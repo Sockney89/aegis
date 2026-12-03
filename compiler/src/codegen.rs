@@ -6900,6 +6900,97 @@ block_terminated: false,
                     .into_pointer_value();
                 return Ok((r.into(), RType::Str));
             }
+            // S7: UTF-8 aware methods (len-based, code-point semantics).
+            (RType::Str, "char_count") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let f = self.ensure_function(
+                    "aegis_str_char_count",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into()], "char_count")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::Str, "char_at") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: char_at needs an index argument"));
+                };
+                let (i, it) = self.lower_expr(arg)?;
+                if it != RType::Int {
+                    return Err(format!("codegen: char_at index must be an Int, got {:?}", it));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_char_at",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        i.get_type().into(),
+                    ],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), i.into()], "char_at")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
+            (RType::Str, "byte_index_of_char") => {
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: byte_index_of_char needs a character argument"));
+                };
+                let (c, ct) = self.lower_expr(arg)?;
+                if ct != RType::Str {
+                    return Err(format!(
+                        "codegen: byte_index_of_char argument must be a String, got {:?}",
+                        ct
+                    ));
+                }
+                let f = self.ensure_function(
+                    "aegis_str_byte_index_of_char",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into(), c.into()], "bico")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                return Ok((r, RType::Int));
+            }
+            (RType::Str, "to_lower_utf8") | (RType::Str, "to_upper_utf8") => {
+                let helper = if name == "to_upper_utf8" {
+                    "aegis_str_to_upper_utf8"
+                } else {
+                    "aegis_str_to_lower_utf8"
+                };
+                let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
+                let f = self.ensure_function(
+                    helper,
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
+                )?;
+                let r = self
+                    .builder
+                    .build_call(f, &[p.into()], "case8")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                return Ok((r.into(), RType::Str));
+            }
             (RType::Str, "repeat") => {
                 let p = self.method_self_value(&tmp_self, base_ptr, &RType::Str)?;
                 let Some(arg) = args.first() else {

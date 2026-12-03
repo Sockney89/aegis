@@ -1722,6 +1722,43 @@ impl S {
 }
 
 #[test]
+fn rejects_utf8_method_arg_types() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let a = "x".char_at("nope")
+        let b = "x".byte_index_of_char(7)
+        let c = "x".char_count(1)
+        return 0
+    }
+}
+"#;
+    let diags = analyze(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("char_at index must be an Int")
+            && m.contains("Str")),
+        "char_at index must be Int: {:?}",
+        diags
+    );
+    assert!(
+        diags.iter().any(|(c, m)| c == "type"
+            && m.contains("byte_index_of_char argument must be a String")
+            && m.contains("Int")),
+        "byte_index_of_char argument must be Str: {:?}",
+        diags
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "name" && m.contains("no method 'char_count'")),
+        "char_count takes no arguments: {:?}",
+        diags
+    );
+}
+
+#[test]
 fn rejects_contains_with_wrong_element_type() {
     let src = r#"
 struct S { }

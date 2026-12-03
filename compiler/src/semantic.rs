@@ -4027,6 +4027,32 @@ impl Analyzer {
                 }
                 Some(RType::Int)
             }
+            (RType::Str, "char_count") if args.is_empty() => Some(RType::Int),
+            (RType::Str, "char_at") if args.len() == 1 => {
+                for at in arg_tys.iter().flatten() {
+                    if !matches!(at, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("char_at index must be an Int, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Str)
+            }
+            (RType::Str, "byte_index_of_char") if args.len() == 1 => {
+                for at in arg_tys.iter().flatten() {
+                    if !matches!(at, RType::Str | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("byte_index_of_char argument must be a String, got {:?}", at),
+                        );
+                    }
+                }
+                Some(RType::Int)
+            }
+            (RType::Str, "to_lower_utf8") | (RType::Str, "to_upper_utf8") if args.is_empty() => {
+                Some(RType::Str)
+            }
             (RType::Str, "replace") if args.len() == 2 => {
                 for at in arg_tys.iter().flatten() {
                     if !matches!(at, RType::Str | RType::Any) {

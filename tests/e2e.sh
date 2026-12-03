@@ -381,6 +381,15 @@ echo "$viewOut" | grep -q "view suite OK" || die "view suite missing OK banner: 
 echo "$viewOut" | grep -q "^answer$" || die "view suite missing printed view: $viewOut"
 echo "ok: view suite"
 
+# --- S7: UTF-8 aware string methods ---
+utf8Suite="$root/tests/e2e/utf8_suite.aegis"
+utf8Exe="$tmp/utf8"
+rm -f "$utf8Exe"
+run_ok compile-utf8 "$compiler" "$utf8Suite" --main Suite::run --emit-exe "$utf8Exe"
+run_ok run-utf8 "$utf8Exe"
+[ "$(out_of run-utf8)" = "utf8 suite OK" ] || die "utf8 unexpected output: $(out_of run-utf8)"
+echo "ok: utf8 suite"
+
 # --- L4a generic methods: type args in the method name, monomorphized clones ---
 gmSuite="$root/tests/e2e/generic_method_suite.aegis"
 gmExe="$tmp/genericmethod"

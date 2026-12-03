@@ -1,0 +1,72 @@
+// S7: UTF-8 aware string methods. length()/s[i] stay byte-based; these
+// APIs operate on code points. Invalid UTF-8 bytes pass through as single
+// units. Case mapping is Unicode simple case mapping (no contextual/full
+// foldings such as final sigma or SS ligatures).
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        // char_count: code points, while length() stays bytes
+        self.expect("hello".char_count() == 5)
+        self.expect("héllo".char_count() == 5)
+        self.expect("héllo".length() == 6)
+        self.expect("日本語".char_count() == 3)
+        self.expect("日本語".length() == 9)
+        self.expect("😀".char_count() == 1)
+        self.expect("😀".length() == 4)
+        self.expect("".char_count() == 0)
+
+        // char_at: the i-th code point as a string; out of range -> ""
+        self.expect("héllo".char_at(1) == "é")
+        self.expect("日本語".char_at(0) == "日")
+        self.expect("日本語".char_at(2) == "語")
+        self.expect("😀".char_at(0) == "😀")
+        self.expect("hello".char_at(9) == "")
+        self.expect("hello".char_at(-1) == "")
+
+        // byte_index_of_char: matches at code-point boundaries only, so a
+        // continuation byte inside another character never matches.
+        self.expect("aéb".byte_index_of_char("é") == 1)
+        self.expect("xax".byte_index_of_char("a") == 1)
+        self.expect("日本語".byte_index_of_char("本") == 3)
+        self.expect("abc".byte_index_of_char("z") == -1)
+        self.expect("abc".byte_index_of_char("") == -1)
+        let trap = "C" + chr(169)
+        self.expect(trap.byte_index_of_char("é") == -1)
+
+        // simple case mapping: ASCII output is identical to to_lower/to_upper
+        self.expect("HELLO".to_lower_utf8() == "hello")
+        self.expect("hello".to_upper_utf8() == "HELLO")
+        self.expect("AbC123".to_lower_utf8() == "AbC123".to_lower())
+        self.expect("AbC123".to_upper_utf8() == "AbC123".to_upper())
+
+        // Latin-1 / Latin Extended, Greek, Cyrillic
+        self.expect("ÄÖÜ".to_lower_utf8() == "äöü")
+        self.expect("äöü".to_upper_utf8() == "ÄÖÜ")
+        self.expect("ÀÉÎ".to_lower_utf8() == "àéî")
+        self.expect("Σ".to_lower_utf8() == "σ")
+        self.expect("σ".to_upper_utf8() == "Σ")
+        self.expect("ПРИВЕТ".to_lower_utf8() == "привет")
+        self.expect("привет".to_upper_utf8() == "ПРИВЕТ")
+
+        // multi-byte round trip preserves length in bytes where expected
+        self.expect("ÄÖÜ".to_lower_utf8().length() == 6)
+        self.expect("ÄÖÜ".to_lower_utf8().char_count() == 3)
+
+        // invalid UTF-8 bytes pass through unchanged (ASCII still maps)
+        let bad = "a" + chr(200) + "b"
+        self.expect(bad.char_count() == 3)
+        self.expect(bad.to_upper_utf8() == "A" + chr(200) + "B")
+        let bad2 = chr(240) + "x"
+        self.expect(bad2.char_count() == 2)
+        self.expect(bad2.to_lower_utf8() == bad2)
+
+        println("utf8 suite OK")
+        return 0
+    }
+}
