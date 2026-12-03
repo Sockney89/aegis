@@ -79,11 +79,6 @@ static aegis_str *aegis_str_alloc(size_t n) {
     return s;
 }
 
-const char *aegis_str_data(const aegis_str *s) {
-    if (s == NULL) return "";
-    return s->data ? s->data : "";
-}
-
 size_t aegis_str_len2(const aegis_str *s) {
     if (s == NULL) return 0;
     return (size_t)s->len;
@@ -117,6 +112,24 @@ aegis_str *aegis_str_from_bytes(const char *src, size_t n) {
 aegis_str *aegis_str_from_cstr2(const char *c) {
     if (c == NULL || c[0] == '\0') return &g_aegis_str_empty;
     return aegis_str_from_bytes(c, strlen(c));
+}
+
+/* Raw byte pointer for length-based ops: no copy, no termination check.
+   Callers must use s->len (or str_bytes + len) and never walk to NUL. */
+static const char *str_bytes(const aegis_str *s) {
+    return (s != NULL && s->data != NULL) ? s->data : "";
+}
+
+/* Termination-guaranteeing view for NUL-walking consumers (C boundary via
+   codegen, fopen paths, strtod, regex, fprintf). Owned strings and suffix
+   views are already terminated and return borrowed bytes; an interior view
+   (S6) has a foreign byte at data[len], so a NUL-terminated snapshot is
+   materialized (leaked like every other string, per the never-free policy). */
+const char *aegis_str_data(const aegis_str *s) {
+    if (s == NULL || s->data == NULL) return "";
+    if (s->data[s->len] == '\0') return s->data;
+    aegis_str *copy = aegis_str_from_bytes(s->data, s->len);
+    return (copy != NULL) ? copy->data : "";
 }
 
 /* Lexicographic byte order over known lengths (strcmp semantics for
@@ -716,7 +729,7 @@ aegis_str *aegis_str_chr(int64_t n) {
 #endif
 
 aegis_str *aegis_sha256_hex(const aegis_str *data) {
-    const char *d = aegis_str_data(data);
+    const char *d = str_bytes(data);
     size_t dlen = data ? (size_t)data->len : 0;
 #ifdef _WIN32
     BCRYPT_ALG_HANDLE hAlg = NULL;
@@ -735,8 +748,8 @@ aegis_str *aegis_sha256_hex(const aegis_str *data) {
 }
 
 aegis_str *aegis_hmac_sha256_hex(const aegis_str *key, const aegis_str *data) {
-    const char *kd = aegis_str_data(key);
-    const char *dd = aegis_str_data(data);
+    const char *kd = str_bytes(key);
+    const char *dd = str_bytes(data);
     size_t klen = key ? (size_t)key->len : 0;
     size_t dlen = data ? (size_t)data->len : 0;
 #ifdef _WIN32
@@ -760,12 +773,12 @@ aegis_str *aegis_hmac_sha256_hex(const aegis_str *key, const aegis_str *data) {
 
 /* AES-GCM (Windows BCrypt) */
 aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintext) {
-    const char *ptd = aegis_str_data(plaintext);
+    const char *ptd = str_bytes(plaintext);
     size_t ptlen = plaintext ? (size_t)plaintext->len : 0;
 #ifdef _WIN32
     /* derive 32-byte key from SHA-256(key) */
     aegis_str *kh = aegis_sha256_hex(key);
-    const char *khd = aegis_str_data(kh);
+    const char *khd = str_bytes(kh);
     unsigned char keybytes[32];
     for (int i = 0; i < 32; i++) { unsigned int b; sscanf(khd + i*2, "%2x", &b); keybytes[i] = (unsigned char)b; }
     aegis_str_free(kh);
@@ -806,11 +819,11 @@ aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintex
 }
 
 aegis_str *aegis_aes_gcm_decrypt(const aegis_str *key, const aegis_str *hexcipher) {
-    const char *hd = aegis_str_data(hexcipher);
+    const char *hd = str_bytes(hexcipher);
     size_t hexlen = hexcipher ? (size_t)hexcipher->len : 0;
 #ifdef _WIN32
     aegis_str *kh = aegis_sha256_hex(key);
-    const char *khd = aegis_str_data(kh);
+    const char *khd = str_bytes(kh);
     unsigned char keybytes[32];
     for (int i = 0; i < 32; i++) { unsigned int b; sscanf(khd + i*2, "%2x", &b); keybytes[i] = (unsigned char)b; }
     aegis_str_free(kh);
@@ -2311,7 +2324,11 @@ void aegis_print_float(double v, int64_t nl) {
 }
 
 void aegis_print_str(const aegis_str *s, int64_t nl) {
-    fputs(aegis_str_data(s), stdout);
+    /* fwrite over the known length: view-safe (no NUL walk) and prints
+       embedded NUL bytes, matching the length-based search semantics. */
+    const char *d = str_bytes(s);
+    size_t n = s ? (size_t)s->len : 0;
+    if (n > 0) fwrite(d, 1, n, stdout);
     if (nl) {
         fputc('\n', stdout);
     }
@@ -2411,7 +2428,7 @@ static aegis_str *str_pad_bytes(const char *sd, size_t len, int64_t width,
 
 aegis_str *aegis_str_pad(const aegis_str *s, int64_t width, int64_t fill,
                          int64_t align) {
-    return str_pad_bytes(aegis_str_data(s), s ? (size_t)s->len : 0, width,
+    return str_pad_bytes(str_bytes(s), s ? (size_t)s->len : 0, width,
                          fill, align);
 }
 
@@ -2441,7 +2458,7 @@ int64_t aegis_str_byte_at(const aegis_str *s, int64_t i) {
 /* L3: ASCII-only case mapping; fresh copy, other bytes pass through. */
 static aegis_str *str_case_dup(const aegis_str *s, int upper) {
     size_t n = s ? (size_t)s->len : 0;
-    const char *sd = aegis_str_data(s);
+    const char *sd = str_bytes(s);
     if (n == 0) return &g_aegis_str_empty;
     aegis_str *out = aegis_str_alloc(n);
     if (out == NULL) {
@@ -2475,7 +2492,7 @@ aegis_str *aegis_str_repeat(const aegis_str *s, int64_t n) {
     if (n <= 0 || sl == 0) {
         return &g_aegis_str_empty;
     }
-    const char *sd = aegis_str_data(s);
+    const char *sd = str_bytes(s);
     aegis_str *out = aegis_str_alloc(sl * (size_t)n);
     if (out == NULL) {
         return NULL;
@@ -2609,7 +2626,7 @@ int64_t aegis_file_write(const aegis_str *path, const aegis_str *data) {
     FILE *f = fopen(aegis_str_data(path), "wb");
     if (!f) return -1;
     size_t n = (size_t)data->len;
-    size_t w = fwrite(aegis_str_data(data), 1, n, f);
+    size_t w = fwrite(str_bytes(data), 1, n, f);
     fclose(f);
     if (w != n) return -1;
     return (int64_t)w;
@@ -2827,19 +2844,35 @@ static int str_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
+/* Length-based substring search (S6.1): scans exactly hlen bytes, so it is
+   correct on interior views and on strings with embedded NULs. Returns the
+   offset of the first occurrence, or (size_t)-1. */
+static size_t str_memmem_off(const char *hay, size_t hlen, const char *needle,
+                             size_t nlen) {
+    if (nlen == 0) return 0;
+    if (nlen > hlen) return (size_t)-1;
+    for (size_t i = 0; i + nlen <= hlen; i++) {
+        if (hay[i] == needle[0] && memcmp(hay + i, needle, nlen) == 0) {
+            return i;
+        }
+    }
+    return (size_t)-1;
+}
+
 /* Returns the byte offset of the first occurrence of `sub` in `s`, or -1. */
 int64_t aegis_str_index_of(const aegis_str *s, const aegis_str *sub) {
-    const char *sd = aegis_str_data(s);
-    const char *subd = aegis_str_data(sub);
-    if (subd[0] == '\0') return 0;
-    const char *p = strstr(sd, subd);
-    if (p == NULL) return -1;
-    return (int64_t)(p - sd);
+    const char *sd = str_bytes(s);
+    const char *subd = str_bytes(sub);
+    size_t slen = s ? (size_t)s->len : 0;
+    size_t sublen = sub ? (size_t)sub->len : 0;
+    if (sublen == 0) return 0;
+    size_t off = str_memmem_off(sd, slen, subd, sublen);
+    return (off == (size_t)-1) ? -1 : (int64_t)off;
 }
 
 /* Half-open substring [start, end), clamped to the string bounds. */
 aegis_str *aegis_str_substring(const aegis_str *s, int64_t start, int64_t end) {
-    const char *sd = aegis_str_data(s);
+    const char *sd = str_bytes(s);
     size_t n = s ? (size_t)s->len : 0;
     if (start < 0) start = 0;
     if (end < start) end = start;
@@ -2851,14 +2884,14 @@ aegis_str *aegis_str_substring(const aegis_str *s, int64_t start, int64_t end) {
 /* Replace every non-overlapping occurrence of `from` with `to`. */
 aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
                              const aegis_str *to) {
-    const char *sd = aegis_str_data(s);
-    const char *fd = aegis_str_data(from);
-    const char *td = aegis_str_data(to);
+    const char *sd = str_bytes(s);
+    const char *fd = str_bytes(from);
+    const char *td = str_bytes(to);
     size_t sl = s ? (size_t)s->len : 0;
-    if (fd[0] == '\0') {
+    size_t fl = from ? (size_t)from->len : 0;
+    if (fl == 0) {
         return aegis_str_from_bytes(sd, sl);
     }
-    size_t fl = strlen(fd);
     size_t tl = to ? (size_t)to->len : 0;
     if (tl > 0 && sl > (SIZE_MAX - 1) / (tl + 1)) {
         fprintf(stderr, "AEGIS: str_replace size overflow\n");
@@ -2868,30 +2901,32 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
     char *out = (char *)malloc(cap);
     if (out == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
     size_t oi = 0;
-    const char *p = sd;
-    const char *found;
-    while ((found = strstr(p, fd)) != NULL) {
-        size_t seg = (size_t)(found - p);
+    size_t pos = 0;
+    for (;;) {
+        size_t off = str_memmem_off(sd + pos, sl - pos, fd, fl);
+        if (off == (size_t)-1) break;
+        size_t found = pos + off;
+        size_t seg = found - pos;
         if (oi + seg + tl + 1 > cap) {
             cap = cap * 2 + tl + 1;
             char *nb = (char *)realloc(out, cap);
             if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
             out = nb;
         }
-        memcpy(out + oi, p, seg);
+        memcpy(out + oi, sd + pos, seg);
         oi += seg;
         memcpy(out + oi, td, tl);
         oi += tl;
-        p = found + fl;
+        pos = found + fl;
     }
-    size_t tail = (size_t)((sd + sl) - p);
+    size_t tail = sl - pos;
     if (oi + tail + 1 > cap) {
         cap = oi + tail + 1;
         char *nb = (char *)realloc(out, cap);
         if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
         out = nb;
     }
-    memcpy(out + oi, p, tail);
+    memcpy(out + oi, sd + pos, tail);
     oi += tail;
     out[oi] = '\0';
     aegis_str *res = aegis_str_from_bytes(out, oi);
@@ -2901,7 +2936,7 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
 
 /* Trim of leading/trailing ASCII whitespace; empty string if all space. */
 aegis_str *aegis_str_trim(const aegis_str *s) {
-    const char *start = aegis_str_data(s);
+    const char *start = str_bytes(s);
     const char *end = start + (s ? (size_t)s->len : 0);
     while (start < end && str_is_space(*start)) {
         start++;
@@ -2916,23 +2951,22 @@ aegis_str *aegis_str_trim(const aegis_str *s) {
  * are fresh aegis_str values, so the list elements own their bytes. */
 int64_t *aegis_str_split(const aegis_str *s, const aegis_str *delim) {
     int64_t *out = aegis_list_alloc(0);
-    const char *sd = aegis_str_data(s);
-    const char *dd = aegis_str_data(delim);
-    if (dd[0] == '\0') {
-        aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd, s ? (size_t)s->len : 0));
+    const char *sd = str_bytes(s);
+    const char *dd = str_bytes(delim);
+    size_t sl = s ? (size_t)s->len : 0;
+    size_t dl = delim ? (size_t)delim->len : 0;
+    if (dl == 0) {
+        aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd, sl));
         return out;
     }
-    size_t dl = strlen(dd);
-    const char *start = sd;
-    const char *p = sd;
-    while ((p = strstr(p, dd)) != NULL) {
-        size_t len = (size_t)(p - start);
-        aegis_list_append(out, (int64_t)aegis_str_from_bytes(start, len));
-        p += dl;
-        start = p;
+    size_t pos = 0;
+    for (;;) {
+        size_t off = str_memmem_off(sd + pos, sl - pos, dd, dl);
+        if (off == (size_t)-1) break;
+        aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd + pos, off));
+        pos += off + dl;
     }
-    size_t len = (size_t)(sd + strlen(sd) - start);
-    aegis_list_append(out, (int64_t)aegis_str_from_bytes(start, len));
+    aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd + pos, sl - pos));
     return out;
 }
 
@@ -3001,7 +3035,7 @@ aegis_str *aegis_list_join(int64_t *list, const aegis_str *sep) {
     list_resync(l);
     size_t n = l->len;
     size_t selen = sep ? (size_t)sep->len : 0;
-    const char *sed = aegis_str_data(sep);
+    const char *sed = str_bytes(sep);
     size_t total = 0;
     for (size_t i = 0; i < n; i++) {
         const aegis_str *e = (const aegis_str *)l->data[i];
