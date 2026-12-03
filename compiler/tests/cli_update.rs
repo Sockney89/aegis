@@ -26,6 +26,7 @@ fn update_dry_run_reads_local_release_metadata() {
         .expect("run aegis update");
     assert!(output.status.success(), "update failed: {}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("0.6.0 -> 0.6.0"), "unexpected output: {}", stdout);
+    let expected = format!("{} -> 0.6.0", env!("CARGO_PKG_VERSION"));
+    assert!(stdout.contains(&expected), "unexpected output: {}", stdout);
     let _ = std::fs::remove_dir_all(dir);
 }
