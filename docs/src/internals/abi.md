@@ -127,6 +127,34 @@ leak; there is no deep-free path anywhere in the runtime.
   (actors/channels); under `--threads`, the compiler rejects shared
   mutable state (MT5).
 
+## Process execution (W1.2 contract)
+
+`aegis_os_exec` / `aegis_os_shell` are **synchronous**: the calling
+thread blocks until the child exits. There is no timeout and no kill API
+- the caller controls which program runs. Result accessors are
+per-thread (`_Thread_local` slots), so concurrent execs on different
+threads cannot overwrite each other's `exec_stdout()` /
+`exec_stderr()` / `exec_error()`; read them on the thread that ran the
+exec.
+
+- **Spawn errors** (missing program, EACCES, fork/CreateProcess failure)
+  return -1 with `exec_error()` set - in both capture and non-capture
+  mode (POSIX reports the child's `errno` over a close-on-exec pipe;
+  Windows fails in `CreateProcess`). A child that starts but fails
+  reports its exit status instead (128+signal on POSIX).
+- **Output capture is length-based**: whatever the child wrote before
+  exiting is preserved exactly; partial output is not truncated at a
+  NUL.
+- **Inherited descriptors.** POSIX children inherit only descriptors
+  without `O_CLOEXEC` (every runtime pipe sets `FD_CLOEXEC`); other
+  application descriptors without the flag are inherited - standard
+  fork/exec behavior. Windows children inherit exactly the capture pipe
+  write ends and stdin, enforced with a `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+  attribute so no other process handle leaks into the child.
+- POSIX uses `fork` + `execvp`; between the two only async-signal-safe
+  calls run, so in a multi-threaded program spawning is best-effort -
+  prefer spawning from the main thread.
+
 ## Closures (L3a)
 
 Closures are `i64(i64 env, args...) -> i64` function pointers paired with a

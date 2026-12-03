@@ -6341,18 +6341,57 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
 
+    /* W1.2: bInheritHandles=TRUE would leak every inheritable handle in
+       this process into the child. A HANDLE_LIST attribute restricts
+       inheritance to exactly the capture pipe write ends and stdin. */
+    STARTUPINFOEXA siex;
+    memset(&siex, 0, sizeof(siex));
+    PPROC_THREAD_ATTRIBUTE_LIST attr_list = NULL;
+    HANDLE inherit[3];
+    DWORD inherit_n = 0;
+
     if (capture) {
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdOutput = wOut;
         si.hStdError = wErr;
         si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        inherit[inherit_n++] = wOut;
+        inherit[inherit_n++] = wErr;
+        if (si.hStdInput != NULL && si.hStdInput != INVALID_HANDLE_VALUE) {
+            inherit[inherit_n++] = si.hStdInput;
+        }
+        SIZE_T attr_size = 0;
+        InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+        attr_list = (PPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_size);
+        if (attr_list == NULL
+            || !InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_size)
+            || !UpdateProcThreadAttribute(attr_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                          inherit, inherit_n * sizeof(HANDLE), NULL, NULL)) {
+            if (attr_list != NULL) {
+                DeleteProcThreadAttributeList(attr_list);
+                free(attr_list);
+            }
+            CloseHandle(rOut); CloseHandle(wOut);
+            CloseHandle(rErr); CloseHandle(wErr);
+            free(cmdline);
+            os_exec_set_error("could not restrict handle inheritance for the child process");
+            return -1;
+        }
+        siex.StartupInfo = si;
+        siex.lpAttributeList = attr_list;
     }
 
     char *resolved = os_win_find_program(argv[0]);
+    DWORD flags = capture ? (CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT) : CREATE_NO_WINDOW;
     BOOL ok = CreateProcessA(resolved, cmdline, NULL, NULL, capture ? TRUE : FALSE,
-                             CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+                             flags, NULL, NULL,
+                             capture ? &siex.StartupInfo : &si, &pi);
     free(cmdline);
     if (resolved != NULL) free(resolved);
+    if (attr_list != NULL) {
+        DeleteProcThreadAttributeList(attr_list);
+        free(attr_list);
+    }
     if (!ok) {
         if (capture) {
             CloseHandle(rOut); CloseHandle(wOut);
@@ -6446,14 +6485,14 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
     // The child reports an exec failure (ENOENT/EACCES) back through this pipe
     // instead of relying on the parent observing a closed capture pipe, which
     // races with the child's own exit. The close-on-exec flag makes the write
-    // end disappear atomically on a successful exec.
+    // end disappear atomically on a successful exec. W1.2: the pipe exists in
+    // both capture and non-capture mode so spawn errors are reported uniformly.
     int errpipe[2] = {-1, -1};
     if (capture) {
-        if (pipe(outp) != 0 || pipe(errp) != 0 || pipe(errpipe) != 0) {
+        if (pipe(outp) != 0 || pipe(errp) != 0) {
             os_exec_set_error("could not create a pipe for the child process");
             if (outp[0] >= 0) { close(outp[0]); close(outp[1]); }
             if (errp[0] >= 0) { close(errp[0]); close(errp[1]); }
-            if (errpipe[0] >= 0) { close(errpipe[0]); close(errpipe[1]); }
             return -1;
         }
         /* close-on-exec so the pipes do not leak to the spawned program */
@@ -6461,32 +6500,38 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
         fcntl(outp[1], F_SETFD, FD_CLOEXEC);
         fcntl(errp[0], F_SETFD, FD_CLOEXEC);
         fcntl(errp[1], F_SETFD, FD_CLOEXEC);
-        fcntl(errpipe[0], F_SETFD, FD_CLOEXEC);
-        fcntl(errpipe[1], F_SETFD, FD_CLOEXEC);
     }
+    if (pipe(errpipe) != 0) {
+        os_exec_set_error("could not create a pipe for the child process");
+        if (capture) {
+            close(outp[0]); close(outp[1]);
+            close(errp[0]); close(errp[1]);
+        }
+        return -1;
+    }
+    fcntl(errpipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(errpipe[1], F_SETFD, FD_CLOEXEC);
 
     pid_t pid = fork();
     if (pid < 0) {
         os_exec_set_error("could not fork a child process");
         if (capture) {
             close(outp[0]); close(outp[1]); close(errp[0]); close(errp[1]);
-            close(errpipe[0]); close(errpipe[1]);
         }
+        close(errpipe[0]); close(errpipe[1]);
         return -1;
     }
     if (pid == 0) {
+        close(errpipe[0]);
         if (capture) {
             dup2(outp[1], 1);
             dup2(errp[1], 2);
             close(outp[0]); close(outp[1]);
             close(errp[0]); close(errp[1]);
-            close(errpipe[0]);
         }
         execvp(argv[0], argv);
-        if (capture) {
-            int e = errno;
-            (void)!write(errpipe[1], &e, sizeof(e));
-        }
+        int e = errno;
+        (void)!write(errpipe[1], &e, sizeof(e));
         _exit(127);
     }
 
@@ -6545,6 +6590,14 @@ static int64_t os_run_argv(char **argv, int64_t capture) {
         os_buf_free(&out_buf);
         os_buf_free(&err_buf);
     } else {
+        /* non-capture: still harvest an exec-failure report (W1.2) */
+        for (;;) {
+            int e = 0;
+            ssize_t got = read(errpipe[0], &e, sizeof(e));
+            if (got == (ssize_t)sizeof(e)) { spawn_errno = e; break; }
+            if (got < 0 && errno == EINTR) continue;
+            break;
+        }
         close(errpipe[0]);
     }
 
