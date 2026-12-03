@@ -353,6 +353,19 @@ if (($builtinOut -join ",") -ne "builtin stdlib suite OK") {
 & $compiler (Join-Path $root "tests\e2e\builtinbad.aegis") --emit-obj (Join-Path $tmp "builtinbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "builtinbad.aegis (repeat count type) must NOT compile" }
 
+# --- S6.2: zero-copy string views (substring/trim/split borrow parent bytes) ---
+$viewSuite = Join-Path $root "tests\e2e\view_suite.aegis"
+$viewExe = Join-Path $tmp "view.exe"
+Remove-Item $viewExe -ErrorAction SilentlyContinue
+& $compiler $viewSuite --main Suite::run --emit-exe $viewExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (view_suite.aegis) failed" }
+$viewOut = & $viewExe
+if ($LASTEXITCODE -ne 0) { throw "view.exe failed with exit $LASTEXITCODE" }
+$viewText = $viewOut -join "`n"
+if ($viewText -notlike "*view suite OK*" -or $viewText -notlike "*answer*") {
+    throw "view.exe unexpected output: $viewOut"
+}
+
 # --- L4a generic methods: type args in the method name, monomorphized clones ---
 $gmSuite = Join-Path $root "tests\e2e\generic_method_suite.aegis"
 $gmExe = Join-Path $tmp "genericmethod.exe"

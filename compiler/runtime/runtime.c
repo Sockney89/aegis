@@ -132,6 +132,22 @@ const char *aegis_str_data(const aegis_str *s) {
     return (copy != NULL) ? copy->data : "";
 }
 
+/* S6.2: zero-copy view over `base[0..len)`. The header is a fresh 24-byte
+   allocation, the bytes are borrowed from the parent - safe because strings
+   are never freed, so every parent outlives its views (views of views keep
+   pointing into the original allocation). The byte at data[len] may be
+   foreign (interior slice), which is why NUL consumers must go through
+   aegis_str_data. */
+static aegis_str *str_view(const char *base, size_t len) {
+    if (len == 0) return &g_aegis_str_empty;
+    aegis_str *v = (aegis_str *)malloc(sizeof(aegis_str));
+    if (v == NULL) return NULL;
+    v->len = len;
+    v->hash = 0;
+    v->data = (char *)base;
+    return v;
+}
+
 /* Lexicographic byte order over known lengths (strcmp semantics for
    NUL-terminated content; embedded NULs compare by full length, which
    matches what map_keys_eq already did). NULL reads as empty. */
@@ -2559,19 +2575,24 @@ int64_t aegis_str_to_float(const aegis_str *s, double *out) {
  * 0 on failure. Rejects empty input, non-digit characters, and overflow. */
 int64_t aegis_str_to_int(const aegis_str *s, int64_t *out) {
     if (!s || !out) return 0;
-    const char *p = aegis_str_data(s);
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    if (*p == '\0') return 0;
+    /* Bounds-based full-consumption parse: works on views without a
+       termination snapshot, and treats an embedded NUL as trailing junk. */
+    const char *p = str_bytes(s);
+    const char *end = p + (size_t)s->len;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (p == end) return 0;
     int neg = 0;
     if (*p == '+' || *p == '-') { neg = (*p == '-'); p++; }
-    if (*p < '0' || *p > '9') return 0;
-    errno = 0;
-    char *end = NULL;
-    unsigned long long v = strtoull(p, &end, 10);
-    if (end == p) return 0;
-    while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r') end++;
-    if (*end != '\0') return 0;
-    if (errno == ERANGE) return 0;
+    if (p == end || *p < '0' || *p > '9') return 0;
+    uint64_t v = 0;
+    while (p < end && *p >= '0' && *p <= '9') {
+        uint64_t d = (uint64_t)(*p - '0');
+        if (v > (UINT64_MAX - d) / 10) return 0;
+        v = v * 10 + d;
+        p++;
+    }
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (p != end) return 0;
     /* overflow check for signed range */
     if (!neg && v > ((1ULL << 63) - 1)) return 0;
     if (neg && v > (1ULL << 63)) return 0;
@@ -2870,7 +2891,8 @@ int64_t aegis_str_index_of(const aegis_str *s, const aegis_str *sub) {
     return (off == (size_t)-1) ? -1 : (int64_t)off;
 }
 
-/* Half-open substring [start, end), clamped to the string bounds. */
+/* Half-open substring [start, end), clamped to the string bounds. Returns a
+   zero-copy view; the full range returns the receiver itself. */
 aegis_str *aegis_str_substring(const aegis_str *s, int64_t start, int64_t end) {
     const char *sd = str_bytes(s);
     size_t n = s ? (size_t)s->len : 0;
@@ -2878,7 +2900,10 @@ aegis_str *aegis_str_substring(const aegis_str *s, int64_t start, int64_t end) {
     if (end < start) end = start;
     if (start > (int64_t)n) start = (int64_t)n;
     if (end > (int64_t)n) end = (int64_t)n;
-    return aegis_str_from_bytes(sd + start, (size_t)(end - start));
+    size_t len = (size_t)(end - start);
+    if (len == 0) return &g_aegis_str_empty;
+    if (start == 0 && len == n) return (aegis_str *)s;
+    return str_view(sd + start, len);
 }
 
 /* Replace every non-overlapping occurrence of `from` with `to`. */
@@ -2934,21 +2959,26 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
     return res;
 }
 
-/* Trim of leading/trailing ASCII whitespace; empty string if all space. */
+/* Trim of leading/trailing ASCII whitespace; empty string if all space.
+   Returns a zero-copy view (the receiver itself when nothing is trimmed). */
 aegis_str *aegis_str_trim(const aegis_str *s) {
     const char *start = str_bytes(s);
-    const char *end = start + (s ? (size_t)s->len : 0);
+    size_t n = s ? (size_t)s->len : 0;
+    const char *end = start + n;
     while (start < end && str_is_space(*start)) {
         start++;
     }
     while (end > start && str_is_space(end[-1])) {
         end--;
     }
-    return aegis_str_from_bytes(start, (size_t)(end - start));
+    size_t len = (size_t)(end - start);
+    if (len == 0) return &g_aegis_str_empty;
+    if (len == n) return (aegis_str *)s;
+    return str_view(start, len);
 }
 
-/* Split on a non-empty literal delim into a List[String]. The string pieces
- * are fresh aegis_str values, so the list elements own their bytes. */
+/* Split on a non-empty literal delim into a List[String]. Pieces are
+   zero-copy views over the source (or the shared empty string). */
 int64_t *aegis_str_split(const aegis_str *s, const aegis_str *delim) {
     int64_t *out = aegis_list_alloc(0);
     const char *sd = str_bytes(s);
@@ -2963,10 +2993,10 @@ int64_t *aegis_str_split(const aegis_str *s, const aegis_str *delim) {
     for (;;) {
         size_t off = str_memmem_off(sd + pos, sl - pos, dd, dl);
         if (off == (size_t)-1) break;
-        aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd + pos, off));
+        aegis_list_append(out, (int64_t)str_view(sd + pos, off));
         pos += off + dl;
     }
-    aegis_list_append(out, (int64_t)aegis_str_from_bytes(sd + pos, sl - pos));
+    aegis_list_append(out, (int64_t)str_view(sd + pos, sl - pos));
     return out;
 }
 

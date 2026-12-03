@@ -1,0 +1,95 @@
+// S6.2: zero-copy string views. substring/trim/split borrow the parent's
+// bytes instead of copying; interior views are not NUL-terminated, so
+// NUL-walking consumers must still observe the right bytes: to_int parses
+// by bounds, regex and the C boundary snapshot through aegis_str_data.
+
+struct Suite { }
+
+impl Suite {
+    fn run(self) -> Int {
+        let line = "  42,answer "
+
+        // interior views: content, length and case mapping are length-based
+        let num = line.substring(2, 4)
+        if num != "42" || num.length() != 2 {
+            println("view failed: substring content")
+            return 1
+        }
+        let word = line.substring(5, 11)
+        if word != "answer" {
+            println("view failed: word")
+            return 1
+        }
+        if word.to_upper() != "ANSWER" {
+            println("view failed: to_upper on view")
+            return 1
+        }
+
+        // to_int parses an interior view by bounds (no termination snapshot)
+        let mut n42 = -1
+        match num.to_int() {
+            ok(v) => { n42 = v }
+            err(e) => { n42 = -1 }
+        }
+        if n42 != 42 {
+            println("view failed: to_int on view")
+            return 1
+        }
+
+        // full-consumption rejects trailing junk across an embedded NUL
+        let weird = "12" + chr(0) + "34"
+        let mut accepted = false
+        match weird.to_int() {
+            ok(v) => { accepted = true }
+            err(e) => { accepted = false }
+        }
+        if accepted {
+            println("view failed: NUL-tailed number accepted")
+            return 1
+        }
+
+        // printing an interior view directly (fwrite over the known length)
+        println(word)
+
+        // split pieces are views: join / nested substring / map keys work
+        let parts = "a-b-c".split("-")
+        if parts.length() != 3 {
+            println("view failed: split length")
+            return 1
+        }
+        if parts.join(",") != "a,b,c" {
+            println("view failed: join over views")
+            return 1
+        }
+        if parts[1].substring(0, 1) != "b" {
+            println("view failed: nested view")
+            return 1
+        }
+        let mut m: Map[String, Int] = {}
+        m.insert("answer", 5)
+        if m[word] != 5 {
+            println("view failed: view as map key")
+            return 1
+        }
+
+        // trim: view of the trimmed span, receiver content when unchanged
+        if "  x  ".trim() != "x" {
+            println("view failed: trim")
+            return 1
+        }
+        if "x".trim() != "x" {
+            println("view failed: trim unchanged")
+            return 1
+        }
+
+        // regex runs over the termination-guaranteed snapshot of a view
+        // (full-match semantics: the pattern must consume the whole view)
+        if !regex_match("^answer", word) {
+            println("view failed: regex on view")
+            return 1
+        }
+
+        println("view suite OK")
+        return 0
+    }
+}

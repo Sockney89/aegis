@@ -370,6 +370,17 @@ run_ok run-builtin "$builtinExe"
 echo "ok: builtin suite"
 must_not_compile builtinbad "$root/tests/e2e/builtinbad.aegis" --emit-obj "$tmp/builtinbad.o"
 
+# --- S6.2: zero-copy string views (substring/trim/split borrow parent bytes) ---
+viewSuite="$root/tests/e2e/view_suite.aegis"
+viewExe="$tmp/view"
+rm -f "$viewExe"
+run_ok compile-view "$compiler" "$viewSuite" --main Suite::run --emit-exe "$viewExe"
+run_ok run-view "$viewExe"
+viewOut="$(out_of run-view)"
+echo "$viewOut" | grep -q "view suite OK" || die "view suite missing OK banner: $viewOut"
+echo "$viewOut" | grep -q "^answer$" || die "view suite missing printed view: $viewOut"
+echo "ok: view suite"
+
 # --- L4a generic methods: type args in the method name, monomorphized clones ---
 gmSuite="$root/tests/e2e/generic_method_suite.aegis"
 gmExe="$tmp/genericmethod"
