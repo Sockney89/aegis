@@ -542,7 +542,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] S3 - Documentation: `byte_at` in string.md builtins table; StrBuf.md updated to mutable buffer.
 - [x] S4 - Byte-level hot paths: JSON/CSV/encoding parsers modernized to byte_at + StrBuf; StrBuf.append_byte; benchmark wordfreq updated (1671ms -> 609ms).
 - [x] S5 - String representation rework: `Str` is an `aegis_str*` (24-byte `{len, hash, data}` header + tail bytes, one allocation, no SSO since the header itself is heap-allocated); O(1) `.length()`, cached 64-bit FNV-1a hash for Map keys, content-interned constant literal headers, `aegis_str_data`/`aegis_str_from_cstr` boundary conversion (C still sees `char*`), all runtime string fns updated, prebuilt runtime ABI bumped to 2.
-- [ ] S6 - Zero-copy string views: substring without allocation (refcounted backing).
+- [x] S6 - Zero-copy string views: substring/trim/split return borrowed 24-byte view headers over the parent's bytes (no byte copy; safe under the never-free policy). Length-based scanners (`memmem` search, `fwrite` print, bounds-parsed `to_int`) plus the termination-guaranteed `aegis_str_data` accessor make non-terminated interior views safe at every NUL-walking boundary; whole-string substring and no-op trim return the receiver. Debug bench: split_parse 65ms -> 42ms.
 - [ ] S7 - UTF-8 awareness: char_count, char_at, byte_index_of_char, to_lower_utf8/to_upper_utf8.
 - [ ] S8 - ARC loop optimization: avoid retain/release per iteration in tight loops.
 - [ ] S9 - SIMD for char classification and case conversion (optional, profile-driven).

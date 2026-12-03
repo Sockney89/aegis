@@ -29,10 +29,10 @@ resynchronize it (`list_resync`). The handle is a pointer to the struct above.
 | `aegis_list_get/set` | (list, idx) | element access |
 | `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
 
-## Strings (S5)
+## Strings (S5/S6)
 
-An Aegis `Str` value is a pointer to a 24-byte header with the bytes inline
-immediately after it, one allocation per string:
+An Aegis `Str` value is a pointer to a 24-byte header; owned strings keep
+their bytes inline immediately after the header, one allocation per string:
 
 ```c
 struct aegis_str {
@@ -55,6 +55,28 @@ it. The shared hash family is `fnv1a_bytes` (64-bit FNV-1a + finalizer,
 seed `1469598103934665603`), used by `map_hash`, `aegis_hash_str`, and the
 lazy `aegis_str_hash2` cache.
 
+### Views (S6)
+
+`substring`, `trim`, and `split` return zero-copy views: a fresh 24-byte
+header whose `data` points into the parent's bytes (no byte copy). Views are
+safe because strings are never freed - every parent outlives its views -
+and views of views simply keep pointing into the original allocation. An
+interior view is **not** NUL-terminated: the byte at `data[len]` belongs to
+the parent. Consumers are therefore split in two:
+
+- **Length-based** operations never need a terminator and never copy:
+  `index_of`/`replace`/`split` scan with a `memmem`-style search over
+  `(data, len)`, `print` uses `fwrite(data, 1, len)`, `to_int` parses by
+  bounds, comparisons/hashing/`length` use the header fields.
+- **NUL-walking** consumers (the outbound C boundary, `fopen` paths,
+  `strtod`, the regex engine, `fprintf`) go through `aegis_str_data(s)`,
+  which returns the borrowed pointer when `data[len] == '\0'` and
+  materializes a leaked NUL-terminated snapshot otherwise - so only
+  interior views pay, and only at that call site.
+
+Whole-string `substring(0, len)` and a no-op `trim` return the receiver
+itself (free identity); empty results share the single static empty string.
+
 ## String / list / map allocation helpers (L3c)
 
 Modifying or allocating strings needs C-level work (all `Str` values are
@@ -62,8 +84,8 @@ Modifying or allocating strings needs C-level work (all `Str` values are
 
 | Helper | Signature | Role |
 | --- | --- | --- |
-| `aegis_str_trim(str)` | -> aegis_str* | allocate trimmed copy |
-| `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` |
+| `aegis_str_trim(str)` | -> aegis_str* | zero-copy view of the trimmed span |
+| `aegis_str_split(str, delim)` | -> list handle | split into `List[Str]` of view pieces |
 | `aegis_list_join(list, sep)` | -> aegis_str* | join elements into a string |
 | `aegis_str_to_upper(str)` | -> aegis_str* | ASCII uppercase copy |
 | `aegis_str_to_lower(str)` | -> aegis_str* | ASCII lowercase copy |
@@ -113,9 +135,11 @@ a `List`, with no widening shim needed.
 C still sees `char*`. At the boundary the compiler converts both ways:
 
 - **Outbound** (Aegis -> C): every `Str` argument at an extern call is
-  lowered through `aegis_str_data(s)` - a borrowed, NUL-terminated pointer
-  into the `aegis_str` - so C receives `char*` with no copy. Because strings
-  are never freed, the buffer outlives any C call (a callee may retain it).
+  lowered through `aegis_str_data(s)` - a NUL-terminated pointer into the
+  `aegis_str`, borrowed for owned/suffix strings and a leaked snapshot for
+  interior views (S6) - so C receives `char*`, usually with no copy. Because
+  strings are never freed, the buffer outlives any C call (a callee may
+  retain it).
   The intrinsic `aegis_str_cstr` is exempt (it takes an `aegis_str*`
   directly); every other extern sees the conversion.
 - **Inbound** (C -> Aegis): codegen wraps every `-> Str` extern result and

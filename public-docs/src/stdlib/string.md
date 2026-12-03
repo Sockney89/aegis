@@ -134,7 +134,9 @@ w.replace("o", "0")       // "hell0 w0rld"
 These methods are either compiler builtins over the string runtime
 (`index_of`, `substring`, `replace`) or ordinary Aegis code built from char
 indexing and `+` (`is_digit`, `is_alpha`, `is_space`, `pad_left`,
-`pad_right`).
+`pad_right`). `substring`, `trim` and `split` are zero-copy: the result
+borrows the source string's bytes instead of copying them (a performance
+detail — the values behave like any other immutable `Str`).
 
 ## Map operations
 

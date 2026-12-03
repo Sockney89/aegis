@@ -116,10 +116,12 @@ let err = sqlite3_errmsg(db)               // NULL from C reads back as ""
 A NULL C string reads back as the empty string, so a getter that returns NULL
 when there is nothing to say composes (`if err == "" { ... }`) instead of
 crashing the string machinery. On the way out nothing changes: `Str` params
-still cross without a copy — the compiler hands C a borrowed, NUL-terminated
-view of the Aegis string, and Aegis strings live for the whole program, so the
-pointer stays valid even if the callee keeps it. When a callee may *write into*
-the buffer, make the C side an owned copy and keep that instead.
+still cross without a copy in the common case — the compiler hands C a
+NUL-terminated pointer into the Aegis string (a borrowed view for owned
+strings, a one-off snapshot for an interior slice such as `substring`),
+and Aegis strings live for the whole program, so the pointer stays valid
+even if the callee keeps it. When a callee may *write into* the buffer,
+make the C side an owned copy and keep that instead.
 
 ## Function-pointer callbacks
 
