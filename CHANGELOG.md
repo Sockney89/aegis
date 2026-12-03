@@ -1,3 +1,7 @@
+## v0.7.0
+
+String representation rework: Str values carry a length header and cached hash - .length() is O(1) (~47x faster in loops), character iteration is ~140x faster via interned one-byte strings, string-keyed map lookups reuse cached hashes, and wordfreq runs ~11% faster. The C FFI is unchanged: Str still crosses the boundary as char*.
+
 ## v0.6.0
 
 
