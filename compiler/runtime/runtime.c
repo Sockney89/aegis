@@ -3116,6 +3116,179 @@ aegis_str *aegis_str_from_chars(int64_t *list) {
     out->data[n] = '\0';
     return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* S7: UTF-8 aware string helpers.                                     */
+/*                                                                     */
+/* Byte semantics of length/s[i] are unchanged; these five APIs operate */
+/* on code points. Invalid UTF-8 bytes pass through as single units     */
+/* (lenient). Case mapping is Unicode *simple* case mapping from the    */
+/* generated tables - no contextual/full foldings (final sigma,         */
+/* i-dotted forms, SS ligatures).                                       */
+/* ------------------------------------------------------------------ */
+#include "unicode_case.inc"
+
+/* Decode one UTF-8 sequence at p (p < end). Returns bytes consumed
+   (1..4); stores the code point in *cp. Invalid bytes (stray
+   continuation, truncated/overlong/surrogate/out-of-range sequences)
+   decode as themselves: 1 byte, cp = the byte value. */
+static size_t utf8_decode(const char *p, const char *end, uint32_t *cp) {
+    unsigned char b = (unsigned char)p[0];
+    if (b < 0x80) { *cp = b; return 1; }
+    size_t need;
+    uint32_t v;
+    if ((b & 0xE0) == 0xC0) { need = 2; v = b & 0x1Fu; }
+    else if ((b & 0xF0) == 0xE0) { need = 3; v = b & 0x0Fu; }
+    else if ((b & 0xF8) == 0xF0) { need = 4; v = b & 0x07u; }
+    else { *cp = b; return 1; }
+    if (p + need > end) { *cp = b; return 1; }
+    for (size_t i = 1; i < need; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if ((c & 0xC0) != 0x80) { *cp = b; return 1; }
+        v = (v << 6) | (c & 0x3Fu);
+    }
+    if (v > 0x10FFFFu || (v >= 0xD800u && v <= 0xDFFFu)) { *cp = b; return 1; }
+    if (need == 2 && v < 0x80u) { *cp = b; return 1; }
+    if (need == 3 && v < 0x800u) { *cp = b; return 1; }
+    if (need == 4 && v < 0x10000u) { *cp = b; return 1; }
+    *cp = v;
+    return need;
+}
+
+/* Encode a code point (<= 0x10FFFF) as UTF-8; returns bytes written. */
+static size_t utf8_encode(uint32_t cp, char *out) {
+    if (cp < 0x80u) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800u) {
+        out[0] = (char)(0xC0u | (cp >> 6));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        out[0] = (char)(0xE0u | (cp >> 12));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    out[0] = (char)(0xF0u | (cp >> 18));
+    out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+    out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[3] = (char)(0x80u | (cp & 0x3Fu));
+    return 4;
+}
+
+/* Binary search over a generated delta table; identity when absent. */
+static uint32_t case_map(const aegis_case_range *tbl, size_t n, uint32_t cp) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (cp < tbl[mid].lo) hi = mid;
+        else if (cp > tbl[mid].hi) lo = mid + 1;
+        else return (uint32_t)((int64_t)cp + tbl[mid].delta);
+    }
+    return cp;
+}
+
+/* Number of code points (lenient: each invalid byte counts as one). */
+int64_t aegis_str_char_count(const aegis_str *s) {
+    if (s == NULL) return 0;
+    const char *p = str_bytes(s);
+    const char *end = p + (size_t)s->len;
+    int64_t n = 0;
+    while (p < end) {
+        uint32_t cp;
+        p += utf8_decode(p, end, &cp);
+        n++;
+    }
+    return n;
+}
+
+/* The i-th code point as a zero-copy view; empty string out of range. */
+aegis_str *aegis_str_char_at(const aegis_str *s, int64_t i) {
+    if (s == NULL || i < 0) return &g_aegis_str_empty;
+    const char *p = str_bytes(s);
+    const char *end = p + (size_t)s->len;
+    int64_t idx = 0;
+    while (p < end) {
+        uint32_t cp;
+        size_t u = utf8_decode(p, end, &cp);
+        if (idx == i) return str_view(p, u);
+        p += u;
+        idx++;
+    }
+    return &g_aegis_str_empty;
+}
+
+/* Byte offset of the first occurrence of ch's first code point, matched
+   at code-point boundaries (so continuation bytes inside other characters
+   never match). -1 when absent; -1 for an empty ch. */
+int64_t aegis_str_byte_index_of_char(const aegis_str *s, const aegis_str *ch) {
+    if (s == NULL || ch == NULL || ch->len == 0) return -1;
+    const char *cd = str_bytes(ch);
+    uint32_t target;
+    utf8_decode(cd, cd + (size_t)ch->len, &target);
+    const char *base = str_bytes(s);
+    const char *p = base;
+    const char *end = p + (size_t)s->len;
+    while (p < end) {
+        uint32_t cp;
+        size_t u = utf8_decode(p, end, &cp);
+        if (cp == target) return (int64_t)(p - base);
+        p += u;
+    }
+    return -1;
+}
+
+/* Simple case mapping over code points; invalid bytes pass through. */
+static aegis_str *str_case_utf8(const aegis_str *s, int upper) {
+    size_t n = s ? (size_t)s->len : 0;
+    if (n == 0) return &g_aegis_str_empty;
+    const aegis_case_range *tbl;
+    size_t tn;
+    if (upper) {
+        tbl = aegis_case_upper;
+        tn = sizeof(aegis_case_upper) / sizeof(aegis_case_upper[0]);
+    } else {
+        tbl = aegis_case_lower;
+        tn = sizeof(aegis_case_lower) / sizeof(aegis_case_lower[0]);
+    }
+    size_t cap = n + 16;
+    char *buf = (char *)malloc(cap);
+    if (buf == NULL) return NULL;
+    size_t oi = 0;
+    const char *p = str_bytes(s);
+    const char *end = p + n;
+    while (p < end) {
+        uint32_t cp;
+        size_t u = utf8_decode(p, end, &cp);
+        cp = case_map(tbl, tn, cp);
+        char tmp[4];
+        size_t enc = utf8_encode(cp, tmp);
+        if (oi + enc + 1 > cap) {
+            cap = (cap + enc) * 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (nb == NULL) { free(buf); return NULL; }
+            buf = nb;
+        }
+        memcpy(buf + oi, tmp, enc);
+        oi += enc;
+        p += u;
+    }
+    buf[oi] = '\0';
+    aegis_str *res = aegis_str_from_bytes(buf, oi);
+    free(buf);
+    return res;
+}
+
+aegis_str *aegis_str_to_lower_utf8(const aegis_str *s) {
+    return str_case_utf8(s, 0);
+}
+
+aegis_str *aegis_str_to_upper_utf8(const aegis_str *s) {
+    return str_case_utf8(s, 1);
+}
 /* ------------------------------------------------------------------ */
 /* CSPRNG: secure random integer (64-bit).                            */
 /* ------------------------------------------------------------------ */
