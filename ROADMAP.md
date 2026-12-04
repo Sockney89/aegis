@@ -346,9 +346,9 @@ Planned (runtime / larger work), grouped by assessment area:
 
 ### Concurrency
 - [x] Async I/O and event-loop integration so stdlib can offer non-blocking APIs. (AIO: runtime reactor, io_watch/io_unwatch builtins, Net.watch_*, async_io E2E)
-- [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels.
-- [ ] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5.
-- [ ] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present).
+- [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels. (deferred: pairs with W4 networking work, not W3)
+- [x] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5. (W3.3: both MT5 diagnostics tested (threadbad.aegis, semantic_tests); closures may capture the shared wrappers mutably - their methods lock - while plain mutable locals stay rejected; threadok.aegis runs under `--threads 2`.)
+- [x] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present). (Landed earlier; W3.3 added bounded `cap` - send blocks while full - and broadcast wakeups on send/recv/close.)
 
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).
@@ -388,7 +388,7 @@ Excluded (per request): package manager.
 ## Potential stdlib improvements/extensions (grouped)
 
 ### Core & containers
-- [ ] Generalize SharedList/SharedMap beyond Int/Str->Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (channels landed)
+- [~] Generalize SharedList/SharedMap beyond Int/Str->Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (Done in W3.3: `SharedMap[K, V]` with K in {Int, Bool, Str} + SharedList.get/SharedMap.len,contains,get; SharedQueue, blocking channels and condvars landed earlier. Remaining: atomics (user-facing) and read-write locks - deferred until a measured consumer exists.)
 - [x] Ordered collections: binary min-heap, sorted set, LRU cache, trie, sorted map (stdlib/heap.aegis, sortedset.aegis, lru.aegis, trie.aegis, sortedmap.aegis).
 - [~] Fix List.dedupe string equality (now content-based for List[Str], O(n) hash-set in W3.2); Map keys beyond Int/Bool/Str deferred to a dedicated item (struct keys dropped - mutability invalidates hashes; Float keys need an equality/NaN design).
 - [x] Add StrBuf methods: append scalars, clear, capacity hint (reserve), direct file write, to_string (O(n) join) (stdlib/strbuf.aegis).

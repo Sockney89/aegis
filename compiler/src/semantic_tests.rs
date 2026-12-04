@@ -1758,6 +1758,69 @@ impl S {
     );
 }
 
+/// Like `analyze`, but with `--threads 2` semantics (MT5 active).
+fn analyze_threaded(src: &str) -> Vec<(String, String)> {
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse_program().expect("parsing failed");
+    let mut analyzer = Analyzer::new();
+    analyzer.set_threads(2);
+    analyzer.check_program(&program);
+    analyzer
+        .diagnostics
+        .iter()
+        .map(|d| (d.category.to_string(), d.message.clone()))
+        .collect()
+}
+
+#[test]
+fn rejects_plain_mutable_state_in_threaded_build() {
+    // mutable global
+    let src = "let mut counter = 0\n";
+    let diags = analyze_threaded(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "threading"
+            && m.contains("mutable global 'counter' is not allowed")),
+        "mutable global must be rejected under --threads: {:?}",
+        diags
+    );
+    // ... and the same source is fine without --threads
+    let single = analyze(src);
+    assert!(
+        !single.iter().any(|(c, _)| c == "threading"),
+        "single-threaded build must accept mutable globals: {:?}",
+        single
+    );
+}
+
+#[test]
+fn rejects_plain_mutable_capture_in_threaded_build() {
+    let src = r#"
+struct S { }
+impl S {
+    fn f(self) -> Int {
+        let mut acc = 0
+        let g = | | { acc = acc + 1 }
+        return acc
+    }
+}
+"#;
+    let diags = analyze_threaded(src);
+    assert!(
+        diags.iter().any(|(c, m)| c == "threading"
+            && m.contains("closure cannot capture mutable variable 'acc'")),
+        "mutable capture of a plain local must be rejected under --threads: {:?}",
+        diags
+    );
+    let single = analyze(src);
+    assert!(
+        !single.iter().any(|(c, _)| c == "threading"),
+        "single-threaded build must accept mutable captures: {:?}",
+        single
+    );
+}
+
 #[test]
 fn rejects_contains_with_wrong_element_type() {
     let src = r#"

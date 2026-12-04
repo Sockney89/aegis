@@ -3276,6 +3276,22 @@ impl Analyzer {
         })
     }
 
+    /// W3.3: the shared wrappers (SharedList/SharedMap/SharedQueue/Channel)
+    /// are internally synchronized, so a threaded build may capture them
+    /// mutably - their methods lock. Plain mutable state stays rejected (MT5).
+    /// Generic instances encode their arguments in the name ("SharedMap[Str,
+    /// Int]"), hence the bracket prefix match.
+    fn is_shared_wrapper_type(ty: &RType) -> bool {
+        match ty {
+            RType::Named(n) => {
+                ["SharedList", "SharedMap", "SharedQueue", "Channel"]
+                    .iter()
+                    .any(|w| n == w || n.starts_with(&format!("{}[", w)))
+            }
+            _ => false,
+        }
+    }
+
     /// Check a closure literal: resolve param types (annotation > expected),
     /// verify captures are capturable values (scalars plus List/Map/String
     /// since L8c), and check the body in a child scope. Returns the inferred
@@ -3317,7 +3333,11 @@ impl Analyzer {
                 continue;
             }
             match scope.lookup(&fv) {
-                Some(v) if self.threads > 1 && v.mutable => {
+                Some(v)
+                    if self.threads > 1
+                        && v.mutable
+                        && !Self::is_shared_wrapper_type(&v.ty) =>
+                {
                     self.err_at(
                         "threading",
                         format!(

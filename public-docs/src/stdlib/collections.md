@@ -161,19 +161,28 @@ backed) collections for use with `--threads N`. The public methods lock and
 unlock internally.
 
 ```aegis
-struct SharedList[T] { mut items: List[T], mut lock: Handle[Mutex] }
-struct SharedMap[V]   { mut items: Map[Str, V], mut lock: Handle[Mutex] }
-struct SharedQueue[T] { mut items: List[T], mut closed: Bool, mut lock: Handle[Mutex], mut cond: Handle[Cond] }
+struct SharedList[T]   { mut items: List[T], mut lock: Handle[Mutex] }
+struct SharedMap[K, V] { mut items: Map[K, V], mut lock: Handle[Mutex] }
+struct SharedQueue[T]  { mut items: List[T], mut closed: List[Int], mut head: Int, mut lock: Handle[Mutex], mut cond: Handle[Cond] }
 ```
 
 | Type | Methods |
 | --- | --- |
-| `SharedList[T]` | `push(v)`, `pop() -> Option[T]`, `len()`, `free()` |
-| `SharedMap[V]` | `insert(k, v)`, `get_or(k, d)`, `remove(k)`, `free()` |
+| `SharedList[T]` | `push(v)`, `pop() -> Option[T]`, `get(i) -> Option[T]`, `len()`, `free()` |
+| `SharedMap[K, V]` | `insert(k, v)`, `get_or(k, d)`, `get(k) -> Option[V]`, `contains(k)`, `len()`, `remove(k)`, `free()` |
 | `SharedQueue[T]` | `enqueue(v)`, `try_dequeue() -> Option[T]`, `dequeue() -> Option[T]` (blocking), `close()`, `len()`, `free()` |
 
 `SharedQueue.dequeue()` blocks until an item is available or the queue is
-closed. `SharedList`/`SharedMap` are generic over their element/value type.
+closed. The key type `K` of `SharedMap` follows the plain map rules
+(`Int`, `Bool`, or `String`); `SharedList`/`SharedQueue` are generic over
+their element type. Construction is a struct literal with fresh handles;
+`get`/`pop`/`dequeue` return `none` for missing/empty reads.
+
+In threaded builds (`--threads N`) a closure **may capture these wrappers
+mutably** - their methods lock internally (plain mutable state stays
+rejected). Captures are by value: the copied struct shares the same
+underlying list/map and mutex, so keep to the single-consumer discipline
+for `pop`/`dequeue` (the `head` counter lives per binding).
 
 In single-threaded builds the mutex is uncontended overhead; the wrappers are
 only useful when `--threads N` is passed.

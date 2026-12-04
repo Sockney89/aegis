@@ -28,18 +28,63 @@ impl Suite {
             none => { self.expect(false) }
         }
 
-        // SharedMap[Int]
-        let mut sm = SharedMap[Int] { items: {}, lock: aegis_mutex_new() }
+        // SharedMap[Str, Int] (W3.3: keys are generic - K in {Int, Bool, Str})
+        let mut sm = SharedMap[Str, Int] { items: {}, lock: aegis_mutex_new() }
         sm.insert("x", 5)
         self.expect(sm.get_or("x", 0) == 5)
         self.expect(sm.get_or("y", 9) == 9)
+        self.expect(sm.len() == 1)
+        self.expect(sm.contains("x"))
+        self.expect(!sm.contains("y"))
+        match sm.get("x") {
+            some(v) => { self.expect(v == 5) }
+            none => { self.expect(false) }
+        }
+        match sm.get("y") {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
         self.expect(sm.remove("x"))
         self.expect(sm.get_or("x", 0) == 0)
+        self.expect(sm.len() == 0)
 
-        // SharedMap[Str]
-        let mut sms = SharedMap[Str] { items: {}, lock: aegis_mutex_new() }
+        // SharedMap[Str, Str]
+        let mut sms = SharedMap[Str, Str] { items: {}, lock: aegis_mutex_new() }
         sms.insert("k", "v")
         self.expect(sms.get_or("k", "") == "v")
+
+        // SharedMap[Int, Int]: Int keys work through the same generic impl
+        let mut smi = SharedMap[Int, Int] { items: {}, lock: aegis_mutex_new() }
+        smi.insert(7, 70)
+        self.expect(smi.get_or(7, 0) == 70)
+        self.expect(smi.contains(8) == false)
+        match smi.get(7) {
+            some(v) => { self.expect(v == 70) }
+            none => { self.expect(false) }
+        }
+
+        // SharedList.get: logical index (0-based from the FIFO head)
+        let mut slg = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        slg.push(10)
+        slg.push(20)
+        slg.push(30)
+        match slg.get(0) {
+            some(v) => { self.expect(v == 10) }
+            none => { self.expect(false) }
+        }
+        match slg.get(2) {
+            some(v) => { self.expect(v == 30) }
+            none => { self.expect(false) }
+        }
+        match slg.get(3) {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+        match slg.get(-1) {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+        slg.free()
 
         // SharedQueue blocking dequeue
         let mut sq = SharedQueue[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }

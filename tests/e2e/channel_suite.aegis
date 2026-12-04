@@ -8,7 +8,7 @@ impl Suite {
 
     fn run(self) -> Int {
         // basic non-blocking
-        let mut ch = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        let mut ch = Channel[Int] { items: [], closed: [], head: [0], lock: aegis_mutex_new(), cond: aegis_cond_new(), cap: 0 }
         ch.send(10)
         ch.send(20)
         match ch.try_recv() {
@@ -28,7 +28,7 @@ impl Suite {
         }
 
         // blocking recv in a thread
-        let mut ch2 = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        let mut ch2 = Channel[Int] { items: [], closed: [], head: [0], lock: aegis_mutex_new(), cond: aegis_cond_new(), cap: 0 }
         thread_spawn(| | {
             sleep(100)
             ch2.send(42)
@@ -40,16 +40,39 @@ impl Suite {
         }
 
         // closed channel recv returns none immediately
-        let mut ch3 = Channel[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        let mut ch3 = Channel[Int] { items: [], closed: [], head: [0], lock: aegis_mutex_new(), cond: aegis_cond_new(), cap: 0 }
         ch3.close()
         match ch3.recv() {
             some(n) => { self.expect(false) }
             none => { }
         }
 
+        // W3.3: cap > 0 bounds the channel - send blocks while full and
+        // resumes when a recv frees room (broadcast wakes the sender).
+        let mut bch = Channel[Int] { items: [], closed: [], head: [0], lock: aegis_mutex_new(), cond: aegis_cond_new(), cap: 1 }
+        bch.send(1)
+        self.expect(bch.len() == 1)
+        thread_spawn(| | {
+            sleep(50)
+            match bch.recv() {
+                some(n) => { }
+                none => { }
+            }
+        })
+        let t0 = now_ms()
+        bch.send(2)
+        let dt = now_ms() - t0
+        self.expect(dt >= 30)
+        self.expect(bch.len() == 1)
+        match bch.recv() {
+            some(n) => { self.expect(n == 2) }
+            none => { self.expect(false) }
+        }
+
         ch.free()
         ch2.free()
         ch3.free()
+        bch.free()
 
         println("channel OK")
         return 0

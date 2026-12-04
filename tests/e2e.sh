@@ -748,6 +748,17 @@ run_ok run-shared "$sharedExe"
 [ "$(out_of run-shared | tail -n1)" = "shared OK" ] || die "shared unexpected output: $(out_of run-shared)"
 echo "ok: shared suite"
 
+# W3.3: MT5 - plain mutable state rejected only in threaded builds;
+# shared-wrapper captures are accepted under --threads.
+must_not_compile threadbad "$root/tests/e2e/threadbad.aegis" --threads 2 --emit-obj "$tmp/threadbad.o"
+run_ok compile-threadbad-default "$compiler" "$root/tests/e2e/threadbad.aegis" --emit-obj "$tmp/threadbad_default.o"
+threadokExe=$tmp/threadok
+rm -f "$threadokExe"
+run_ok compile-threadok "$compiler" "$strbufFile" "$root/stdlib/channel.aegis" "$root/stdlib/shared.aegis" "$root/tests/e2e/threadok.aegis" --threads 2 --main App::main --emit-exe "$threadokExe"
+run_ok run-threadok "$threadokExe"
+[ "$(out_of run-threadok | tail -n1)" = "threadok OK" ] || die "threadok unexpected output: $(out_of run-threadok)"
+echo "ok: threaded shared capture (MT5)"
+
 
 # ipv6 suite
 ipv6Exe=$tmp/ipv6

@@ -1,0 +1,30 @@
+// W3.3 positive: a threaded build (--threads 2) accepts capturing the
+// shared wrappers mutably - their methods are internally synchronized.
+// Producer runs in a spawned thread; the main thread consumes
+// (single-consumer discipline: head lives per binding).
+
+struct App { }
+impl App {
+    fn main(self) {
+        let mut sl = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        thread_spawn(| | {
+            sl.push(1)
+            sl.push(2)
+        })
+        sleep(100)
+        let mut allok = true
+        match sl.pop() {
+            some(v) => { if v != 1 { allok = false } }
+            none => { allok = false }
+        }
+        match sl.pop() {
+            some(v) => { if v != 2 { allok = false } }
+            none => { allok = false }
+        }
+        if allok && sl.len() == 0 {
+            println("threadok OK")
+        } else {
+            println("threadok FAILED")
+        }
+    }
+}

@@ -1003,6 +1003,21 @@ $sharedOut = & $sharedExe
 if ($LASTEXITCODE -ne 0) { throw "shared.exe failed with exit $LASTEXITCODE" }
 if (($sharedOut -join ",") -notmatch "shared OK") { throw "shared.exe unexpected output: $sharedOut" }
 
+# --- W3.3: MT5 - plain mutable state rejected only in threaded builds ---
+& $compiler (Join-Path $root "tests\e2e\threadbad.aegis") --emit-obj (Join-Path $tmp "threadbad_default.o") | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "threadbad.aegis must compile without --threads" }
+& $compiler (Join-Path $root "tests\e2e\threadbad.aegis") --threads 2 --emit-obj (Join-Path $tmp "threadbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "threadbad.aegis (--threads 2) must NOT compile" }
+
+# --- W3.3: threaded builds accept capturing the shared wrappers mutably ---
+$threadokExe = Join-Path $tmp "threadok.exe"
+Remove-Item $threadokExe -ErrorAction SilentlyContinue
+& $compiler $strbufFile (Join-Path $root "stdlib\channel.aegis") (Join-Path $root "stdlib\shared.aegis") (Join-Path $root "tests\e2e\threadok.aegis") --threads 2 --main App::main --emit-exe $threadokExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --threads 2 --emit-exe (threadok.aegis) failed" }
+$threadokOut = & $threadokExe
+if ($LASTEXITCODE -ne 0) { throw "threadok.exe failed with exit $LASTEXITCODE" }
+if (($threadokOut -join ",") -notmatch "threadok OK") { throw "threadok.exe unexpected output: $threadokOut" }
+
 # --- IPv6 suite ---
 $ipv6Exe = Join-Path $tmp "ipv6.exe"
 Remove-Item $ipv6Exe -ErrorAction SilentlyContinue

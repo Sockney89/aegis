@@ -66,8 +66,8 @@ leak policy under the allocation helpers.
 | API | Contract |
 | --- | --- |
 | `List` / `Map` / `Queue` / `Deque` / `Stack` / `Set` | **Single-thread only.** No internal locking; concurrent mutation is undefined (see Thread safety). |
-| `SharedList` / `SharedMap` / `SharedQueue` | Thread-safe: every operation takes the instance's internal mutex (condvar for the queue). Construction is a struct literal with fresh `aegis_mutex_new()`/`aegis_cond_new()` handles; `free()` releases them. |
-| `Channel` | Thread-safe send/recv via mutex+condvar; single-consumer recommended (the `head` index is per-instance, not per-consumer). `recv` blocks until an item or `close`. |
+| `SharedList` / `SharedMap` / `SharedQueue` | Thread-safe: every operation takes the instance's internal mutex (condvar for the queue). Construction is a struct literal with fresh `aegis_mutex_new()`/`aegis_cond_new()` handles; `free()` releases them. May be captured **mutably** by closures in threaded builds (W3.3: their methods lock). |
+| `Channel` | Thread-safe send/recv via mutex+condvar; single-consumer recommended (the `head` index is per-instance, not per-consumer). `recv` blocks until an item or `close`; `cap > 0` makes `send` block while full. Capturable like the `Shared*` wrappers. |
 | `thread_spawn(closure)` | Detached, fire-and-forget (no join); the closure env is retained for the thread's lifetime. |
 | Actors / event loop | Message-passing; payloads ride the thread-safe event queue. |
 
@@ -171,9 +171,13 @@ leak; there is no deep-free path anywhere in the runtime.
   bookkeeping has no internal locking; the ARC atomics protect only the
   refcount. Concurrent structural mutation of the same List/Map from
   multiple threads is undefined. Shared mutation must opt in through the
-  stdlib `SharedList`/`SharedMap` (mutex-guarded) or message passing
-  (actors/channels); under `--threads`, the compiler rejects shared
-  mutable state (MT5).
+  stdlib `SharedList`/`SharedMap`/`SharedQueue`/`Channel` (internally
+  mutex-guarded) or message passing (actors); under `--threads`, the
+  compiler rejects mutable globals and closures capturing *plain*
+  mutable locals (MT5), while capturing the shared wrappers mutably is
+  allowed (W3.3 - their methods lock). Sharing a plain collection across
+  `thread_spawn` threads is not enforced and remains the program's
+  responsibility.
 
 ## Process execution (W1.2 contract)
 

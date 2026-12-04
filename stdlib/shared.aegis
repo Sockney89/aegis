@@ -23,8 +23,8 @@ struct SharedList[T] {
     mut lock: Handle[Mutex]
 }
 
-struct SharedMap[V] {
-    mut items: Map[Str, V]
+struct SharedMap[K, V] {
+    mut items: Map[K, V]
     mut lock: Handle[Mutex]
 }
 
@@ -62,27 +62,61 @@ impl SharedList[T] {
         return n
     }
 
+    fn get(self, i: Int) -> Option[T] {
+        aegis_mutex_lock(self.lock)
+        let mut r = none
+        if i >= 0 && i + self.head < self.items.length() {
+            r = some(self.items[self.head + i])
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
     fn free(self) {
         aegis_mutex_free(self.lock)
     }
 }
 
-impl SharedMap[V] {
-    fn insert(mut self, k: Str, v: V) -> Int {
+impl SharedMap[K, V] {
+    fn insert(mut self, k: K, v: V) -> Int {
         aegis_mutex_lock(self.lock)
         let r = self.items.insert(k, v)
         aegis_mutex_unlock(self.lock)
         return r
     }
 
-    fn get_or(self, k: Str, d: V) -> V {
+    fn get_or(self, k: K, d: V) -> V {
         aegis_mutex_lock(self.lock)
         let r = self.items.get_or(k, d)
         aegis_mutex_unlock(self.lock)
         return r
     }
 
-    fn remove(mut self, k: Str) -> Bool {
+    fn get(self, k: K) -> Option[V] {
+        aegis_mutex_lock(self.lock)
+        let mut r = none
+        if self.items.contains(k) {
+            r = some(self.items[k])
+        }
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn contains(self, k: K) -> Bool {
+        aegis_mutex_lock(self.lock)
+        let r = self.items.contains(k)
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn len(self) -> Int {
+        aegis_mutex_lock(self.lock)
+        let r = self.items.length()
+        aegis_mutex_unlock(self.lock)
+        return r
+    }
+
+    fn remove(mut self, k: K) -> Bool {
         aegis_mutex_lock(self.lock)
         let r = self.items.remove(k)
         aegis_mutex_unlock(self.lock)

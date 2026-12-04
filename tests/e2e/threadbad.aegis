@@ -1,0 +1,18 @@
+// W3.3 negative: MT5 rejects plain mutable state in threaded builds.
+// Compile with --threads 2 -> must fail (mutable global + mutable capture
+// of a plain local). Compiles fine without --threads, proving the
+// rejection is specific to threaded builds.
+
+let mut counter = 0
+
+struct App { }
+impl App {
+    fn main(self) {
+        let mut acc = 0
+        thread_spawn(| | {
+            acc = acc + 1
+        })
+        counter = counter + 1
+        println(str(counter) + str(acc))
+    }
+}

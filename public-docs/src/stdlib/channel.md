@@ -1,11 +1,13 @@
 # Channels
 
 `Channel[T]` is a thread-safe FIFO queue for passing values between threads.
-It now supports a **blocking** `recv`: `recv()` blocks until a value is
-available or the channel is closed. `try_recv` remains non-blocking.
+`recv()` **blocks** until a value is available or the channel is closed;
+`try_recv` remains non-blocking. `cap > 0` bounds the channel: `send`
+blocks while the queue is full (`cap: 0`, as in the examples, keeps it
+unbounded).
 
 ```aegis
-let mut ch = Channel[Int] { items: [], closed: [], head: 0, lock: <mutex>, cond: <cond> }
+let mut ch = Channel[Int] { items: [], closed: [], head: [0], lock: <mutex>, cond: <cond>, cap: 0 }
 ch.send(10)
 ch.send(20)
 
@@ -27,7 +29,7 @@ ch.free()
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
-| `send(value)` | `Empty` | Appends a value and wakes one waiter. |
+| `send(value)` | `Empty` | Appends a value (blocks while full when `cap > 0`) and wakes waiters. |
 | `try_recv()` | `Option[T]` | Removes and returns the oldest value, or `none`. Non-blocking. |
 | `recv()` | `Option[T]` | Blocks until a value is available or the channel is closed. Returns `none` when closed and empty. |
 | `close()` | `Empty` | Marks the channel closed and wakes all waiters. |
@@ -36,9 +38,11 @@ ch.free()
 | `free()` | `Empty` | Releases the mutex and condition variable. |
 
 `Channel[T]` is generic. Construct with all fields; `lock` and `cond` must be
-fresh handles. Use `free()` when done to avoid leaking the handles.
+fresh handles and `cap` is the maximum queue depth (`0` = unbounded). Use
+`free()` when done to avoid leaking the handles. A bounded `send` that
+blocks is released by a `recv`/`try_recv`/`close` on any thread.
 
-The implementation uses a mutex + condition variable; `send` signals one waiter,
-`close` broadcasts. Repeated receives no longer copy the whole list in the
-blocking path? Actually `recv` still slices the list; for high-throughput use
-`SharedQueue` instead.
+The implementation uses a mutex + condition variable; `send`, `recv`,
+`try_recv` and `close` all broadcast, because one condition variable
+serves both the senders-wait-for-room and receivers-wait-for-item predicates
+(signal-to-one could wake a waiter whose predicate is still false).
