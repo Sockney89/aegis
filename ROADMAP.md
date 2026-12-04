@@ -390,7 +390,7 @@ Excluded (per request): package manager.
 ### Core & containers
 - [ ] Generalize SharedList/SharedMap beyond Int/Str->Int; add SharedQueue, atomics, channels, read-write locks, condition variables. (channels landed)
 - [x] Ordered collections: binary min-heap, sorted set, LRU cache, trie, sorted map (stdlib/heap.aegis, sortedset.aegis, lru.aegis, trie.aegis, sortedmap.aegis).
-- [~] Fix List.dedupe string equality (now content-based for List[Str]); Map keys beyond Int/Bool/Str pending.
+- [~] Fix List.dedupe string equality (now content-based for List[Str], O(n) hash-set in W3.2); Map keys beyond Int/Bool/Str deferred to a dedicated item (struct keys dropped - mutability invalidates hashes; Float keys need an equality/NaN design).
 - [x] Add StrBuf methods: append scalars, clear, capacity hint (reserve), direct file write, to_string (O(n) join) (stdlib/strbuf.aegis).
 - [~] Date/time module: format_utc + parse_utc added to Time (stdlib/time.aegis); timezones/durations pending.
 - [x] Path/FS helper module (stdlib/path.aegis): join, normalize, ext, basename, dirname, glob, temp dir/file, recursive mkdir/rm.
@@ -524,7 +524,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 
 ### R5 - Performance (P2)
 - [x] `aegis_list_sort_copy` use qsort (not insertion sort).
-- [ ] `aegis_list_dedupe` hash-set (or document O(n^2)).
+- [x] `aegis_list_dedupe` hash-set (or document O(n^2)). Now O(n): both variants use the map runtime as a seen-set (kind-1 slot keys / kind-3 content keys), first-occurrence order preserved; collbench dedupe 16ms -> 0ms (50k -> 1000, debug).
 - [x] Remove unconditional `fflush(stdout)` (or make conditional).
 - [x] Stream file IO (chunked read instead of full malloc).
 - [x] Cache strlen in `aegis_list_join`.

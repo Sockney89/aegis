@@ -444,53 +444,55 @@ int64_t *aegis_list_reverse(int64_t *list) {
     return out;
 }
 
+/* Forward decls: dedupe uses the map runtime as a seen-set (W3.2); the
+   definitions live in the Map section below. */
+int64_t *aegis_map_alloc(int64_t n);
+int64_t aegis_map_set(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t v);
+int64_t aegis_map_contains(int64_t *m, int64_t kind, int64_t a, int64_t b);
+void aegis_map_release(int64_t *m);
+
 /* Fresh copy of `list` with duplicate elements removed, keeping the first
- * occurrence (order-preserving). Equality is slot equality, so it dedupes
- * Int/Bool/Handle elements by value and String elements by identity. */
+ * occurrence (order-preserving, O(n)). Equality is slot equality - the
+ * map's kind-1 keys compare `a` bitwise, exactly the previous nested-loop
+ * semantics for Int/Bool/Handle elements. */
 int64_t *aegis_list_dedupe(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     int64_t *out = aegis_list_alloc((int64_t)l->len);
     aegis_list *o = (aegis_list *)out;
+    int64_t *seen = aegis_map_alloc(0);
     size_t n = 0;
     for (size_t i = 0; i < l->len; i++) {
-        int seen = 0;
-        for (size_t j = 0; j < n; j++) {
-            if (o->data[j] == l->data[i]) {
-                seen = 1;
-                break;
-            }
-        }
-        if (!seen) {
-            o->data[n++] = l->data[i];
-        }
+        int64_t slot = l->data[i];
+        if (aegis_map_contains(seen, 1, slot, 0)) continue;
+        aegis_map_set(seen, 1, slot, 0, 1);
+        o->data[n++] = slot;
     }
     o->len = n;
+    aegis_map_release(seen);
     return out;
 }
 
-/* Dedupe a List[Str] by string content (not pointer identity). */
+/* Dedupe a List[Str] by string content (not pointer identity), O(n): the
+   map's kind-3 keys hash through the cached aegis_str hash and compare
+   with aegis_str_eq_content - the same equality the nested loop used.
+   Keys borrow the element strings (strings are never freed). */
 int64_t *aegis_list_dedupe_str(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     int64_t *out = aegis_list_alloc((int64_t)l->len);
     aegis_list *o = (aegis_list *)out;
+    int64_t *seen = aegis_map_alloc(0);
     size_t n = 0;
     for (size_t i = 0; i < l->len; i++) {
-        int seen = 0;
-        const aegis_str *si = (const aegis_str *)l->data[i];
-        for (size_t j = 0; j < n; j++) {
-            const aegis_str *sj = (const aegis_str *)o->data[j];
-            if (aegis_str_eq_content(si, sj)) {
-                seen = 1;
-                break;
-            }
-        }
-        if (!seen) {
-            o->data[n++] = l->data[i];
-        }
+        const aegis_str *s = (const aegis_str *)l->data[i];
+        int64_t len = s ? (int64_t)s->len : 0;
+        if (aegis_map_contains(seen, 3, (int64_t)(intptr_t)s, len)) continue;
+        aegis_map_set(seen, 3, (int64_t)(intptr_t)s, len, 1);
+        o->data[n++] = l->data[i];
     }
     o->len = n;
+    aegis_map_release(seen);
     return out;
 }
 
