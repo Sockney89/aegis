@@ -1,0 +1,115 @@
+// W3 collection benchmark. Self-checked micro cases timed with now_ms().
+// Run via tools/bench-coll.ps1 (or tools/bench-coll.sh). Prints one
+// "name: Nms" line per case plus a final OK banner.
+
+struct Bench { }
+
+impl Bench {
+    fn run(self) -> Int {
+        // List append + index read
+        let mut t0 = now_ms()
+        let mut xs: List[Int] = []
+        loop i in 0..200000 {
+            xs.append(i)
+        }
+        let t_append = now_ms() - t0
+        println("list_append(200k): " + str(t_append) + "ms")
+
+        t0 = now_ms()
+        let n = xs.length()
+        let mut acc = 0
+        loop i in 0..n {
+            acc = acc + xs[i]
+        }
+        let t_index = now_ms() - t0
+        println("list_index(" + str(n) + "): " + str(t_index) + "ms")
+
+        // slice (copy path)
+        t0 = now_ms()
+        let mut sl_sum = 0
+        loop p in 0..1000 {
+            let s = xs.slice(100, 1100)
+            sl_sum = sl_sum + s.length()
+        }
+        let t_slice = now_ms() - t0
+        println("list_slice(1000 x 1000-elem): " + str(t_slice) + "ms")
+
+        // dedupe of a heavily duplicated list (W3.2 target)
+        let mut dup: List[Int] = []
+        loop i in 0..50000 {
+            dup.append(i % 1000)
+        }
+        t0 = now_ms()
+        let u = dup.dedupe()
+        let t_dedupe = now_ms() - t0
+        println("dedupe(50k -> " + str(u.length()) + "): " + str(t_dedupe) + "ms")
+
+        // Map insert + probe (Int keys)
+        t0 = now_ms()
+        let mut m: Map[Int, Int] = {}
+        loop i in 0..100000 {
+            m.insert(i, i)
+        }
+        let mut hits = 0
+        loop p in 0..10 {
+            loop i in 0..100000 {
+                hits = hits + m.get_or(i, -1)
+            }
+        }
+        let t_map = now_ms() - t0
+        println("map_insert_probe(100k x10): " + str(t_map) + "ms")
+
+        // string-keyed map probe (cached-hash path)
+        t0 = now_ms()
+        let mut sm: Map[String, Int] = {}
+        loop i in 0..20000 {
+            sm.insert(str(i), i)
+        }
+        let mut shits = 0
+        loop p in 0..50 {
+            loop i in 0..2000 {
+                shits = shits + sm.get_or(str(i), -1)
+            }
+        }
+        let t_sm = now_ms() - t0
+        println("strmap_probe(20k insert,100k get): " + str(t_sm) + "ms")
+
+        // Queue push/pop cycles (includes the compaction path)
+        t0 = now_ms()
+        let q = Queue[Int] { items: [], head: 0, len: 0 }
+        loop i in 0..100000 {
+            q.push(i)
+        }
+        let mut qsum = 0
+        loop i in 0..100000 {
+            qsum = qsum + q.pop()
+        }
+        let t_q = now_ms() - t0
+        println("queue_push_pop(100k): " + str(t_q) + "ms")
+
+        // Deque push/pop at both ends
+        t0 = now_ms()
+        let d = Deque[Int] { front: [], back: [] }
+        loop i in 0..50000 {
+            d.push_back(i)
+            d.push_front(i)
+        }
+        let mut dsum = 0
+        loop i in 0..50000 {
+            dsum = dsum + d.pop_front()
+        }
+        loop i in 0..50000 {
+            dsum = dsum + d.pop_back()
+        }
+        let t_d = now_ms() - t0
+        println("deque_both_ends(100k): " + str(t_d) + "ms")
+
+        let checksum = acc + sl_sum + u.length() + hits + shits + qsum + dsum + n
+        if checksum == 0 {
+            println("collbench failed: checksum vanished")
+            return 1
+        }
+        println("collbench OK (checksum=" + str(checksum) + ")")
+        return 0
+    }
+}

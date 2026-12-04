@@ -55,6 +55,37 @@ impl Suite {
         self.expect(im.get_or(1, 0) == 100)
         self.expect(im.get_or(9, -5) == -5)
 
+        // W3.1: nested containers alias the same backing store - mutating
+        // the inner list through its original binding is visible through
+        // the outer slot (no deep copy anywhere), while slice/reverse
+        // produce fresh stores that do NOT alias.
+        let mut inner: List[Int] = [1, 2, 3]
+        let mut outer: List[List[Int]] = []
+        outer.append(inner)
+        inner.append(4)
+        let r0 = outer[0]
+        self.expect(r0.length() == 4)
+        self.expect(r0[3] == 4)
+        let fresh = inner.slice(0, 2)
+        self.expect(fresh.length() == 2)
+        inner.append(5)
+        self.expect(fresh.length() == 2)
+        let r1 = outer[0]
+        self.expect(r1.length() == 5)
+        let rev = inner.reverse()
+        self.expect(rev.length() == 5)
+        self.expect(rev[0] == 5)
+        self.expect(inner[0] == 1)
+
+        // W3.1/W3.2: List[Str] dedupe keeps first occurrences in order
+        // and compares by content, not pointer identity.
+        let words = ["a", "b", "a", "c", "b"]
+        let uniqw = words.dedupe()
+        self.expect(uniqw.length() == 3)
+        self.expect(uniqw[0] == "a")
+        self.expect(uniqw[1] == "b")
+        self.expect(uniqw[2] == "c")
+
         println("coll suite OK")
         return 0
     }

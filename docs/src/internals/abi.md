@@ -29,6 +29,54 @@ resynchronize it (`list_resync`). The handle is a pointer to the struct above.
 | `aegis_list_get/set` | (list, idx) | element access |
 | `aegis_env_alloc/get/set/retain/release` | | closure environment slots |
 
+### Element ownership (W3.1 contract)
+
+What a container slot holds depends on the element type:
+
+- **Scalars** (Int/Float/Bool/sized widths) are copied into the i64 slot.
+- **Strings** are `aegis_str*` pointers; strings are immutable and never
+  freed, so a slot copy needs no retain/release.
+- **Named structs and enum payloads** are heap-*boxed* on slot-in
+  (`to_slot64`); boxes are intentionally never freed (see the leak
+  policy below), so a box pointer may be shared by any number of slots.
+- **Containers and closures** (List/Map/env) are slot-encoded handles
+  with an ARC refcount: storing one retains it (`arc_retain_value`),
+  releasing the owning slot/frame releases it. `rc == 0` poisons the
+  handle against double release.
+
+Consequence: mutating a nested container through an alias is visible to
+every holder of that handle (`List[List[Int]]` inner mutation through
+the outer slot), because the slot shares the same boxed/ARC'd storage.
+There is no deep copy anywhere; there is no deep free either - see the
+leak policy under the allocation helpers.
+
+### Mutation and aliasing rules (W3.1)
+
+- Containers are values at the language level only in assignment: `let b
+  = a` for a List/Map copies the `{len, handle}` pair, not the elements;
+  both bindings then alias the same backing store. Index assignment
+  (`xs[i] = v`, `m[k] = v`) mutates the shared store.
+- `slice`/`reverse`/`dedupe` produce a fresh store (copy); `append`,
+  `pop`, `insert`, `remove`, index assignment mutate in place.
+- Plain collections assume single-thread mutation (next subsection);
+  the stdlib `Shared*` wrappers make mutation explicitly thread-safe.
+
+### Thread-safety by API (W3.1 table)
+
+| API | Contract |
+| --- | --- |
+| `List` / `Map` / `Queue` / `Deque` / `Stack` / `Set` | **Single-thread only.** No internal locking; concurrent mutation is undefined (see Thread safety). |
+| `SharedList` / `SharedMap` / `SharedQueue` | Thread-safe: every operation takes the instance's internal mutex (condvar for the queue). Construction is a struct literal with fresh `aegis_mutex_new()`/`aegis_cond_new()` handles; `free()` releases them. |
+| `Channel` | Thread-safe send/recv via mutex+condvar; single-consumer recommended (the `head` index is per-instance, not per-consumer). `recv` blocks until an item or `close`. |
+| `thread_spawn(closure)` | Detached, fire-and-forget (no join); the closure env is retained for the thread's lifetime. |
+| Actors / event loop | Message-passing; payloads ride the thread-safe event queue. |
+
+Compiler enforcement under `--threads > 1` (MT5): mutable globals and
+closures capturing mutable locals are rejected (diagnostics `threading`);
+sharing a plain collection across `thread_spawn` threads is *not*
+enforced and remains the program's responsibility - use the `Shared*`
+wrappers or channels.
+
 ## Strings (S5/S6)
 
 An Aegis `Str` value is a pointer to a 24-byte header; owned strings keep
