@@ -1,0 +1,7 @@
+# LeakSanitizer suppressions for the documented never-free runtime policy
+# (docs/src/internals/abi.md "Leak policy"): strings are immutable and never
+# freed, boxes are intentionally never freed. Only suppress those policy
+# allocations; real container/env leaks still fail the gate.
+leak:aegis_str_alloc
+leak:str_view
+leak:aegis_box_alloc

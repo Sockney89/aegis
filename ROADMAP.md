@@ -301,7 +301,7 @@ message queues.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 271 tests)
+- `cargo test` (unit + integration suites; currently 385 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
@@ -349,6 +349,7 @@ Planned (runtime / larger work), grouped by assessment area:
 - [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels. (deferred: pairs with W4 networking work, not W3)
 - [x] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5. (W3.3: both MT5 diagnostics tested (threadbad.aegis, semantic_tests); closures may capture the shared wrappers mutably - their methods lock - while plain mutable locals stay rejected; threadok.aegis runs under `--threads 2`.)
 - [x] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present). (Landed earlier; W3.3 added bounded `cap` - send blocks while full - and broadcast wakeups on send/recv/close.)
+- [x] W3.4 threaded stress + race-oriented regression suite. `tests/e2e/thread_stress.aegis` multi-producer stress on `SharedList[Int]` / `SharedMap` / bounded `Channel` / `SharedQueue` (N producers, disjoint shards, lost-update checks, close-then-drain + bounded waits, prints `thread stress OK`); `stress_thread` reused; e2e wiring `tests/e2e.ps1` + `tests/e2e.sh`; leak wiring `tools/leak.ps1` + `tools/leak.sh`. `tools/tsan.sh` Linux ThreadSanitizer gate (`thread_stress`, `stress_thread`; `CC=gcc` or clang with libclang-rt; prints `TSAN PASSED`); periodic, not part of wsl-verify. Verified: `cargo test` (385, 0 warnings); `tests/e2e.ps1`; `tests/e2e.sh`; `tools/leak.ps1`; `tools/tsan.sh`. Acceptance: shared-collection stress runs without lost updates or deadlocks. ARC fixes shipped with W3.4: every container `let` (List/Map/closure, incl. `slice`/`keys`/`values`/`reverse`/`dedupe`/`map`/`filter`/`sort`/`split` results + aliases) is released at scope end (previously retained-but-never-released for non-literal initializers); inline closures passed to `thread_spawn` release caller-side reference; 18 pre-existing compiler warnings removed. `tools/leak.sh`: `tools/lsan.supp` LSan suppressions matching documented never-free policy (strings/boxes); gcc fallback + clang-ASan hint.
 
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).
@@ -484,7 +485,7 @@ File-based imports (`mod foo;`) are deferred (see "Deferred" below).
 - [~] Add offline/local-base-url integration tests and document the update
       contract. `upgrade` remains an alias for `update`.
 
-## Runtime Hardening (R-track, in progress)
+## Runtime Hardening (R-track, complete)
 
 C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 
@@ -534,6 +535,9 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) — init-once contract documented in abi.md (Thread safety).
 - [x] Document non-reentrant mutex contract (aegis_mutex helpers are non-recursive).
 - [x] List/map locking strategy — thread-unsafe-for-shared-mutation contract documented in abi.md (Thread safety); ARC atomics only protect refcount.
+
+### R7 - Leak-gate policy (follow-up from W3.4 verification)
+- [ ] `tools/leak.sh` (Linux ASan+LSan) reaches `LEAK PASSED`. With `tools/lsan.supp` suppressions for documented never-free allocations (strings `aegis_str_alloc`, `str_view`, boxes `aegis_box_alloc`), every current entry passes except `stack_suite`, `set_suite`, `queue_suite`. Those three fail on *inner containers inside intentionally never-freed boxed structs* (`Stack[T]`, `Set[T]`, `Queue[T]`; see abi.md "Leak policy": boxes intentionally never freed; no deep free). Reaching green requires either (a) amend abi.md leak policy + implement boxed reclamation / deep-free for boxed fields (removing policy suppressions), or (b) scope those entries' leak checks. Pre-existing at HEAD; not blocking W3.4. Container-returning `let` bindings were fixed in W3.4; expression-position container temporaries and interprocedural callee-freshness remain known ARC gaps (e.g. `self.take([1,2,3])`, `xs.slice(1,3).length()`, `let x = user_fn_returning_container()`, `let x = user_fn_returning_closure()`).
 
 ## String/Char Performance (S-track, in progress)
 

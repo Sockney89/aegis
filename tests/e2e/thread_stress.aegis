@@ -1,0 +1,247 @@
+// W3.4: threaded stress - multi-producer contention on the shared
+// wrappers with lost-update detectors. Every wait loop is bounded, so a
+// deadlock or lost update surfaces as a failed `expect` (nonzero exit)
+// instead of a hung gate. Single-consumer discipline: only this thread
+// pops/dequeues.
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let n = 100
+        let k = 4
+
+        // ---- Case 1: multi-producer SharedList -> len and drain invariants ----
+        let mut sl = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        let mut gd1 = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sl.push(1)
+                i = i + 1
+            }
+            gd1.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sl.push(1)
+                i = i + 1
+            }
+            gd1.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sl.push(1)
+                i = i + 1
+            }
+            gd1.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sl.push(1)
+                i = i + 1
+            }
+            gd1.push(1)
+        })
+        let mut w = 0
+        while gd1.len() < k && w < 10000 {
+            sleep(5)
+            w = w + 5
+        }
+        self.expect(gd1.len() == k)
+        self.expect(sl.len() == k * n)
+        let mut cnt = 0
+        let mut sum = 0
+        loop i in 0..(k * n) {
+            match sl.pop() {
+                some(v) => {
+                    cnt = cnt + 1
+                    sum = sum + v
+                }
+                none => {
+                }
+            }
+        }
+        self.expect(cnt == k * n)
+        self.expect(sum == k * n)
+        self.expect(sl.len() == 0)
+
+        // ---- Case 2: multi-producer SharedMap, distinct keys -> no lost inserts ----
+        let mut sm = SharedMap[Str, Int] { items: {}, lock: aegis_mutex_new() }
+        let mut gd2 = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sm.insert(str(0 + i), 1)
+                i = i + 1
+            }
+            gd2.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sm.insert(str(100 + i), 1)
+                i = i + 1
+            }
+            gd2.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sm.insert(str(200 + i), 1)
+                i = i + 1
+            }
+            gd2.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sm.insert(str(300 + i), 1)
+                i = i + 1
+            }
+            gd2.push(1)
+        })
+        w = 0
+        while gd2.len() < k && w < 10000 {
+            sleep(5)
+            w = w + 5
+        }
+        self.expect(gd2.len() == k)
+        self.expect(sm.len() == k * n)
+        self.expect(sm.contains(str(0)))
+        self.expect(sm.contains(str(399)))
+        self.expect(sm.get_or(str(123), -1) == 1)
+        self.expect(sm.get_or(str(999), -1) == -1)
+
+        // ---- Case 3: bounded Channel, senders block while the main thread
+        // drains concurrently (cap is shared across captures) ----
+        let mut bch = Channel[Int] { items: [], closed: [], head: [0], lock: aegis_mutex_new(), cond: aegis_cond_new(), cap: 8 }
+        let mut gd3 = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                bch.send(1)
+                i = i + 1
+            }
+            gd3.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                bch.send(1)
+                i = i + 1
+            }
+            gd3.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                bch.send(1)
+                i = i + 1
+            }
+            gd3.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                bch.send(1)
+                i = i + 1
+            }
+            gd3.push(1)
+        })
+        let mut got = 0
+        w = 0
+        while w < 10000 {
+            match bch.try_recv() {
+                some(v) => {
+                    got = got + 1
+                }
+                none => {
+                }
+            }
+            if gd3.len() >= k && bch.len() == 0 {
+                break
+            }
+            sleep(1)
+            w = w + 1
+        }
+        self.expect(gd3.len() == k)
+        self.expect(got == k * n)
+        self.expect(bch.len() == 0)
+
+        // ---- Case 4: unbounded SharedQueue producers, drain after done ----
+        let mut sq = SharedQueue[Int] { items: [], closed: [], head: 0, lock: aegis_mutex_new(), cond: aegis_cond_new() }
+        let mut gd4 = SharedList[Int] { items: [], head: 0, lock: aegis_mutex_new() }
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sq.enqueue(1)
+                i = i + 1
+            }
+            gd4.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sq.enqueue(1)
+                i = i + 1
+            }
+            gd4.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sq.enqueue(1)
+                i = i + 1
+            }
+            gd4.push(1)
+        })
+        thread_spawn(| | {
+            let mut i = 0
+            while i < n {
+                sq.enqueue(1)
+                i = i + 1
+            }
+            gd4.push(1)
+        })
+        w = 0
+        while gd4.len() < k && w < 10000 {
+            sleep(5)
+            w = w + 5
+        }
+        self.expect(gd4.len() == k)
+        self.expect(sq.len() == k * n)
+        let mut got2 = 0
+        loop i in 0..(k * n) {
+            match sq.try_dequeue() {
+                some(v) => {
+                    got2 = got2 + 1
+                }
+                none => {
+                }
+            }
+        }
+        self.expect(got2 == k * n)
+        self.expect(sq.len() == 0)
+        sq.close()
+
+        sl.free()
+        gd1.free()
+        sm.free()
+        gd2.free()
+        bch.free()
+        gd3.free()
+        sq.free()
+        gd4.free()
+
+        println("thread stress OK")
+        return 0
+    }
+}

@@ -490,6 +490,7 @@ impl Analyzer {
         &self.structs
     }
 
+    #[allow(dead_code)]
     pub fn methods(&self) -> &HashMap<String, Vec<MethodInfo>> {
         &self.methods
     }

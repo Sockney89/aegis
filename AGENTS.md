@@ -56,7 +56,7 @@ without the flag, keeping `LLVM_SYS_221_PREFIX` set (env or `[env]`).
 cd compiler
 cargo build                     # dev build
 cargo build --release           # release build
-cargo test                      # 328 unit/integration tests (0 warnings)
+cargo test                      # 385 unit/integration tests (0 warnings)
 cd ../tests
 & .\e2e.ps1                     # end-to-end suite
 ```
@@ -70,7 +70,7 @@ On Linux the same steps are:
 ```bash
 cd compiler
 cargo build                     # dev build
-cargo test                      # 328 unit/integration tests (0 warnings)
+cargo test                      # 385 unit/integration tests (0 warnings)
 cd ../tests
 bash e2e.sh                     # end-to-end suite
 ```
@@ -189,8 +189,8 @@ Use these levels to decide what a green result actually proves:
 - **V1 compiler build:** cargo build --release from compiler/
 - **V2 unit/integration:** cargo test (native tests may skip when clang/LLVM tools are absent)
 - **V3 native artifact sanity:** compile representative programs to object/archive/dylib and inspect format/symbols
-- **V4 full source-tree E2E:** 	ests/e2e.ps1 or ash tests/e2e.sh
-- **V5 sanitizer runtime:** 	ools/leak.ps1 plus equivalent Linux sanitizer jobs
+- **V4 full source-tree E2E:** tests/e2e.ps1 or bash tests/e2e.sh
+- **V5 sanitizer runtime:** tools/leak.ps1 plus equivalent Linux sanitizer jobs
 - **V6 package artifact:** build release assets, generate checksums, run both package-smoke scripts
 - **V7 installer:** run the real installer in an isolated HOME/profile and compile/run one program from the installed location
 - **V8 release candidate:** V2 + V4 + V5 + V6 + V7 on every target, with no required native test skipped

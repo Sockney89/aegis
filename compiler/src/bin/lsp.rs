@@ -6,8 +6,6 @@ use compiler::semantic::{Analyzer, Diag};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -325,14 +323,10 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
     }
 
     let program = ast::Program { items: combined_items };
-    let user_items: Vec<_> = program.items.iter().rev().take(4).collect();
     let program = monomorphize::monomorphize(&program);
-    let user_structs: Vec<_> = program.items.iter().filter_map(|i| if let ast::Item::Struct(s) = i { Some(s.name.clone()) } else { None }).collect();
     let program = &program;
 
     let mut analyzer = Analyzer::new();
-    let last_items: Vec<_> = program.items.iter().rev().take(2).map(|i| format!("{:?}", i).chars().take(60).collect::<String>()).collect();
-    let user_structs: Vec<_> = program.items.iter().filter_map(|i| if let ast::Item::Struct(s) = i { Some(s.name.clone()) } else { None }).collect();
     analyzer.check_program(program);
 
     // Distribute diagnostics to files by line range.
@@ -363,26 +357,6 @@ fn analyze_workspace(open_docs: &HashMap<String, String>) -> (Vec<Diag>, HashMap
     }
 
     (analyzer.diagnostics.clone(), per_file, analyzer)
-}
-
-fn analyze(text: &str) -> Vec<Value> {
-    // single-file fallback (used when no workspace context)
-    let mut docs = HashMap::new();
-    docs.insert("file:///tmp.aegis".to_string(), text.to_string());
-    let (_, per_file, _) = analyze_workspace(&docs);
-    let diags = per_file.get("file:///tmp.aegis").cloned().unwrap_or_default();
-    diags
-        .iter()
-        .map(|d| {
-            json!({
-                "range": {"start":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)},
-                          "end":{"line": d.line.saturating_sub(1), "character": d.col.saturating_sub(1)}},
-                "severity": 1,
-                "source": "aegis",
-                "message": format!("[{}] {}", d.category, d.message),
-            })
-        })
-        .collect()
 }
 
 fn is_ident_byte(b: u8) -> bool {

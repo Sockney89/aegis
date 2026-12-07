@@ -27,7 +27,9 @@ use report::{
 
 #[derive(serde::Deserialize, Default)]
 struct Manifest {
+    #[allow(dead_code)]
     name: Option<String>,
+    #[allow(dead_code)]
     version: Option<String>,
     #[serde(default)]
     sources: Vec<String>,

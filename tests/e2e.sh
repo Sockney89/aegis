@@ -759,6 +759,22 @@ run_ok run-threadok "$threadokExe"
 [ "$(out_of run-threadok | tail -n1)" = "threadok OK" ] || die "threadok unexpected output: $(out_of run-threadok)"
 echo "ok: threaded shared capture (MT5)"
 
+# W3.4: threaded stress (multi-producer lost-update detectors, bounded waits)
+stressExe=$tmp/thread_stress
+rm -f "$stressExe"
+run_ok compile-tstress "$compiler" "$strbufFile" "$root/stdlib/channel.aegis" "$root/stdlib/shared.aegis" "$root/tests/e2e/thread_stress.aegis" --main Suite::run --emit-exe "$stressExe"
+run_ok run-tstress "$stressExe"
+[ "$(out_of run-tstress | tail -n1)" = "thread stress OK" ] || die "thread_stress unexpected output: $(out_of run-tstress)"
+echo "ok: thread stress"
+
+# W3.4: thread_spawn closure-lifetime stress (also in the leak gates)
+stExe=$tmp/stress_thread
+rm -f "$stExe"
+run_ok compile-stress "$compiler" "$root/tests/e2e/stress_thread.aegis" --main App::main --emit-exe "$stExe"
+run_ok run-stress "$stExe"
+[ "$(out_of run-stress | tail -n1)" = "stress ok" ] || die "stress_thread unexpected output: $(out_of run-stress)"
+echo "ok: stress_thread suite"
+
 
 # ipv6 suite
 ipv6Exe=$tmp/ipv6

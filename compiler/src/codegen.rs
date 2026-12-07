@@ -2153,6 +2153,29 @@ block_terminated: false,
         matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _))
     }
 
+    /// Whether evaluating `e` yields an already-owned *fresh* container
+    /// handle (nothing else holds a reference), as opposed to borrowing an
+    /// existing one. Fresh values must not be retained when a local takes
+    /// ownership; borrowed ones must.
+    fn expr_fresh_container(e: &Expr) -> bool {
+        match e {
+            Expr::List(_) | Expr::Map(_) | Expr::Lambda(_) => true,
+            Expr::MethodCall(_, name, _) => matches!(
+                name.as_str(),
+                "reverse"
+                    | "dedupe"
+                    | "slice"
+                    | "map"
+                    | "filter"
+                    | "sort"
+                    | "keys"
+                    | "values"
+                    | "split"
+            ),
+            _ => false,
+        }
+    }
+
     /// Normalize a lowered expression for a *value* context (let, assign,
     /// return). An `is_ref` binding (a match payload or a `Named` parameter)
     /// lowers to the raw box pointer, but the value is the struct/enum the
@@ -2349,16 +2372,16 @@ block_terminated: false,
                     }
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
-                    if Self::container_ty(&rt) || matches!(rt, RType::Func(_, _)) {
-                        if matches!(ls.value, Expr::List(_) | Expr::Map(_) | Expr::Lambda(_)) {
-                            // A literal / closure literal allocates a fresh
-                            // handle (rc = 1): this local owns it.
-                            self.owned_containers.push((slot, rt.clone()));
-                        } else if Self::container_ty(&rt) {
-                            // Borrowing another handle: retain so both sides
-                            // hold a reference.
+                    if Self::container_ty(&rt) {
+                        // Every container local is released at scope end. A
+                        // value that already owns a fresh handle (literal,
+                        // known-fresh constructor/builtin result) needs no
+                        // retain; anything borrowed retains so both sides
+                        // hold a reference.
+                        if !Self::expr_fresh_container(&ls.value) {
                             self.arc_retain_value(val, &rt)?;
                         }
+                        self.owned_containers.push((slot, rt.clone()));
                     }
                     self.define_var(&ls.name, slot, rt, false);
                 }
@@ -8263,6 +8286,15 @@ block_terminated: false,
                 "thread_spawn",
             )
             .map_err(|e| e.to_string())?;
+        // `aegis_thread_spawn` retains the env for the spawned thread; a
+        // fresh closure passed inline owns a caller reference nothing else
+        // will release.
+        if Self::expr_fresh_container(&args[0]) {
+            let release = self.container_release_fn(&crt)?;
+            self.builder
+                .build_call(release, &[env_ptr.into()], "")
+                .map_err(|e| e.to_string())?;
+        }
         Ok((i64t.const_zero().into(), RType::Empty))
     }
 
@@ -8271,7 +8303,7 @@ block_terminated: false,
             return Err(format!("codegen: io_watch takes 3 args, got {}", args.len()));
         }
         // arg0: handle
-        let (hv, hrt) = self.lower_expr(&args[0])?;
+        let (hv, _) = self.lower_expr(&args[0])?;
         let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
         let handle_ptr = match hv {
             BasicValueEnum::PointerValue(p) => p,

@@ -1018,6 +1018,24 @@ $threadokOut = & $threadokExe
 if ($LASTEXITCODE -ne 0) { throw "threadok.exe failed with exit $LASTEXITCODE" }
 if (($threadokOut -join ",") -notmatch "threadok OK") { throw "threadok.exe unexpected output: $threadokOut" }
 
+# --- W3.4: threaded stress (multi-producer lost-update detectors, bounded waits) ---
+$stressExe = Join-Path $tmp "thread_stress.exe"
+Remove-Item $stressExe -ErrorAction SilentlyContinue
+& $compiler $strbufFile (Join-Path $root "stdlib\channel.aegis") (Join-Path $root "stdlib\shared.aegis") (Join-Path $root "tests\e2e\thread_stress.aegis") --main Suite::run --emit-exe $stressExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (thread_stress.aegis) failed" }
+$stressOut = & $stressExe
+if ($LASTEXITCODE -ne 0) { throw "thread_stress.exe failed with exit $LASTEXITCODE" }
+if (($stressOut -join ",") -notmatch "thread stress OK") { throw "thread_stress.exe unexpected output: $stressOut" }
+
+# --- W3.4: thread_spawn closure-lifetime stress (also in the leak gates) ---
+$stExe = Join-Path $tmp "stress_thread.exe"
+Remove-Item $stExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "tests\e2e\stress_thread.aegis") --main App::main --emit-exe $stExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (stress_thread.aegis) failed" }
+$stOut = & $stExe
+if ($LASTEXITCODE -ne 0) { throw "stress_thread.exe failed with exit $LASTEXITCODE" }
+if (($stOut -join ",") -notmatch "stress ok") { throw "stress_thread.exe unexpected output: $stOut" }
+
 # --- IPv6 suite ---
 $ipv6Exe = Join-Path $tmp "ipv6.exe"
 Remove-Item $ipv6Exe -ErrorAction SilentlyContinue

@@ -7,7 +7,8 @@
 # sanitizer report. On ELF targets LSan is fully supported, so this catches
 # unfreed ARC allocations that the Windows gate cannot.
 #
-# Requirements: a cargo-built compiler, clang + lld. Env overrides:
+# Requirements: a cargo-built compiler, clang (with libclang-rt) or gcc
+# (with libasan) + lld. Env overrides:
 #   LLVM_PREFIX  (default: unset; used to pick $CLANG when given)
 #   CLANG        (default: clang on PATH, else $LLVM_PREFIX/bin/clang)
 #   TRIPLE       (default: derived from `uname -m`)
@@ -38,6 +39,14 @@ case "$(uname -m)" in
     *)             TRIPLE="${TRIPLE:-$(uname -m)-unknown-linux-gnu}" ;;
 esac
 
+# gcc takes neither --target nor -fuse-ld=lld; clang uses both (native
+# triple passed explicitly for confidence, lld for fast links).
+linkBase=()
+case "$CLANG" in
+    *gcc*|*/cc) ;;
+    *) linkBase=(--target="$TRIPLE" -fuse-ld=lld) ;;
+esac
+
 compiler="${COMPILER:-$compilerDir/target/debug/compiler}"
 if [ ! -x "$compiler" ]; then
     cargo build --manifest-path "$compilerDir/Cargo.toml" >/dev/null || exit 1
@@ -65,13 +74,16 @@ manifest=(
     "mathstr_suite|Suite::run|stdlib/mathstr.aegis tests/e2e/mathstr_suite.aegis"
     "view_suite|Suite::run|tests/e2e/view_suite.aegis"
     "utf8_suite|Suite::run|tests/e2e/utf8_suite.aegis"
+    "stress_thread|App::main|tests/e2e/stress_thread.aegis"
+    "thread_stress|Suite::run|stdlib/strbuf.aegis stdlib/channel.aegis stdlib/shared.aegis tests/e2e/thread_stress.aegis"
     "calc|Calc::main|examples/calc.aegis"
 )
 
 failures=0
 
 export ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:abort_on_error=0"
-export LSAN_OPTIONS="exitcode=23"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+export LSAN_OPTIONS="exitcode=23:suppressions=$root/tools/lsan.supp"
 
 echo "== Aegis leak gate =="
 echo "compiler : $compiler"
@@ -95,10 +107,13 @@ for entry in "${manifest[@]}"; do
         continue
     fi
 
-    if ! "$CLANG" --target="$TRIPLE" -fuse-ld=lld -fsanitize=address \
+    if ! "$CLANG" "${linkBase[@]}" -fsanitize=address \
         "$work/shim.c" "$runtimeSrc" "$obj" -lm -o "$exe" >"$work/$name.link" 2>&1; then
         echo "  FAIL $(printf '%-14s' "$name") link"
         sed 's/^/       /' "$work/$name.link"
+        if grep -q "libclang_rt.asan" "$work/$name.link"; then
+            echo "       hint: install the clang ASan runtime (libclang-rt-22-dev) or run with CLANG=gcc"
+        fi
         failures=$((failures + 1))
         continue
     fi
