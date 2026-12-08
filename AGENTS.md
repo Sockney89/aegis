@@ -190,7 +190,7 @@ Use these levels to decide what a green result actually proves:
 - **V2 unit/integration:** cargo test (native tests may skip when clang/LLVM tools are absent)
 - **V3 native artifact sanity:** compile representative programs to object/archive/dylib and inspect format/symbols
 - **V4 full source-tree E2E:** tests/e2e.ps1 or bash tests/e2e.sh
-- **V5 sanitizer runtime:** tools/leak.ps1 plus equivalent Linux sanitizer jobs
+- **V5 sanitizer runtime:** tools/leak.ps1 plus equivalent Linux sanitizer jobs. `tools/leak.sh` = Linux ASan+LSan, **12/15** with `tools/lsan.supp` documented-policy suppressions; `stack_suite`, `set_suite`, `queue_suite`, `tools/leak.sh` blocked on `ROADMAP` R7; **not** literal `LEAK PASSED`. `tools/tsan.sh` = Linux ThreadSanitizer W3.4 gate; **`TSAN PASSED`**, not part of `wsl-verify`. Windows `tools/leak.ps1` **`LEAK PASSED`** (ASan corruption; leak check disabled on Windows / `detect_leaks=0` unless supported; LSan policy separate on Linux).
 - **V6 package artifact:** build release assets, generate checksums, run both package-smoke scripts
 - **V7 installer:** run the real installer in an isolated HOME/profile and compile/run one program from the installed location
 - **V8 release candidate:** V2 + V4 + V5 + V6 + V7 on every target, with no required native test skipped

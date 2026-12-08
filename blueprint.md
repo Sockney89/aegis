@@ -1,30 +1,25 @@
-Project Aegis: AI-First Programming Language
+# Project Aegis: AI-First Programming Language
 
-Vision
+> **Historical origin draft.** Current contract lives in `LANG_ROADMAP.md`,
+> `ROADMAP.md`, `AGENTS.md`, `docs/src/internals/`, `public-docs/src/`, and the
+> compiler + tests. This document preserves original pillars; corrections below
+> track verified current reality.
+
+## Vision
 
 Aegis is a compiled programming language explicitly designed to be written by Large Language Models (LLMs) and AI agents. It prioritizes strict bounds, zero hidden state, token-efficient syntax, and machine-readable compilation loops over traditional human developer ergonomics. The goal is to eliminate AI hallucinations related to memory management, race conditions, and complex control flow.
 
-Core Architectural Decisions
+## Core Architectural Decisions
 
-Backend Target: LLVM IR (Intermediate Representation)
+**Backend Target: LLVM IR (Intermediate Representation)** - industry-standard optimization, native machine code, cross-platform (x86_64-pc-windows-msvc COFF + x86_64-unknown-linux-gnu ELF today).
 
-Why: Provides industry-standard optimization passes, native machine code generation, and cross-platform support without needing to write a custom backend.
+**Compiler Host Language: Rust + inkwell** - lexer, parser, semantic, codegen, runtime C linked by a clang-compatible driver.
 
-Compiler Host Language: Rust (Recommended)
+**Memory Model: ARC + stack-by-default with an explicit never-free policy** - original intent: inject retain/release + scope-end release for values that escape, no GC pauses, no borrow checker. **Verified current truth:** containers `List`/`Map`/closures are refcounted; `let`-bound containers release at scope end (W3.4 shipped); **strings are immutable and never freed; boxed structs/enums are intentionally never freed; `aegis_list_free` frees only slots; no deep-free anywhere**; documented in `docs/src/internals/abi.md`. Known reclamation + expression-temporary + callee-freshness gaps recorded `ROADMAP` R7.
 
-Why: Using a robust language like Rust with the inkwell crate (a safe wrapper around LLVM C API) provides the necessary safety and performance for building the lexer, parser, and semantic analyzer.
+**Concurrency Model: Actor-first + optional shared state** - original intent "no shared memory, no mutexes." **Current truth:** single-threaded deterministic by default; actors `spawn`/`send`/`emit`/`on` + event loop; opt-in `--threads`, `thread_spawn`, `SharedList`/`SharedMap`/`SharedQueue`, `Channel`, condvars, `serve_threaded`, atomic ARC; mutexes used *inside* runtime/`Shared*`, not spelled in source; **no shared memory by default**, shared mutation opt-in; **MT5** rejects mutable globals + mutable captures; plain containers are not automatically safe across threads. **W3.4** verifies shared-collection stress + TSan.
 
-Memory Model: Automatic Reference Counting (ARC) + Stack-by-Default
-
-Why: Eliminates Garbage Collection (GC) pauses and complex borrow-checker graphs. The compiler will automatically insert retain and release calls in the LLVM IR.
-
-Concurrency Model: Actor/Message-Passing
-
-Why: No shared memory, no mutexes. AI agents cannot write race conditions if memory cannot be shared across threads.
-
-Agentic Tooling First:
-
-The compiler must have a --json flag. Instead of human-readable ASCII errors, the compiler outputs structured JSON containing the exact AST node ID, the violated constraint, and the suggested LLVM-compatible fix.
+**Agentic Tooling First** - `--json`, node IDs + suggested fixes; `aegis-fix`, `aegis-daemon`, `aegis-mcp`, streaming, formatter, MCP corpus, AR1-AR7 reliability; `aegis` CLI.
 
 Cross Compilation & Distribution:
 

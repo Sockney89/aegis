@@ -13,16 +13,24 @@ both humans and models can hold the entire language in one context window.
 
 - **Stack-by-default memory.** The compiler allocates on the stack and only
   introduces automatic reference counting (ARC) where data provably escapes
-  the current frame. No `Box`/`Rc` spellings: escape is inferred.
+  the current frame. No `Box`/`Rc` spellings: escape is inferred. Container
+  references are retained/released correctly at scope end for ordinary
+  bindings; **strings are immutable + never reclaimed; boxed structs/enums are
+  intentionally not deep-freed**; some expression-temporary + nested-container
+  reclamation gaps are known.
 - **Errors are values.** There is no `try`/`catch`/`throw`. Functions return
   `Result[T, E]`; the compiler rejects code that ignores an unhandled
-  `Result` or `Option`.
+  `Result` or `Option`. (`Option[T]`; `ok`/`err`/`some`/`none`; `?`. `null`
+  only for opaque `Handle[T]`.)
 - **Design by contract.** `requires` / `ensures` / `old(...)` annotate the
   edges of every function and check them at runtime; the state machine support
   turns "which state is this domain object in" into a compile-checked fact.
-- **Concurrency as actors.** No mutexes. Structs communicate via `emit` events
-  and `on` handlers. Values are never silently shared between execution
-  contexts.
+- **Concurrency as actors + opt-in shared state.** No source-level mutexes;
+  structs communicate via `emit` events + `on` handlers; no values are silently
+  shared. Builds are single-threaded + deterministic by default. Opt-in
+  `--threads`, `thread_spawn`, mutex-backed `SharedList` / `SharedMap` /
+  `SharedQueue`, `Channel`, condvars, `serve_threaded`; shared mutation
+  opt-in; plain containers are not automatically thread-safe.
 - **Composition, not inheritance.** Data lives in `struct`, behavior in
   `impl`. No `class`, no `extends`.
 
@@ -3883,7 +3891,8 @@ standard library support, and what is still on the way.
 - Math and transcendental functions, string operations, and `List`/`Map`
   builtins; `ord`/`chr` and `sleep`.
 - In-Aegis collections: `Stack`, `Set`, `Queue`, and `Deque`; mutex-backed
-  `SharedList`/`SharedMap` for threaded builds.
+  `SharedList` / `SharedMap` / `SharedQueue` + blocking `Channel` for threaded
+  builds.
 - JSON parse/serialize, CSV encode/decode, and fixed-width tables.
 - File IO and stdin; time and a seeded PRNG; `hash(x)`; `Encoding`,
   `Log`, and `Auth` (basic, cookies, JWT) helpers.
@@ -3905,8 +3914,9 @@ standard library support, and what is still on the way.
 - Installers and packaging for Windows (x64) and Linux (x86_64), including
   Scoop.
 - Optional threaded builds (`--threads N`) with mutex-backed shared
-  collections; mutable globals and mutable closure captures are rejected at
-  compile time. Single-threaded hot-swap of actor modules (`--hot-swap`).
+  collections; `SharedList` / `SharedMap` / `SharedQueue`, `Channel`, condvars;
+  mutable globals and mutable closure captures rejected at compile time.
+  Single-threaded hot-swap of actor modules (`--hot-swap`).
 - Threaded HTTP serving is available via `serve_threaded` (MT8); `serve`
   remains single-threaded for minimal setups.
 
@@ -3917,7 +3927,10 @@ standard library support, and what is still on the way.
 - True in-place code replacement for hot-swap (currently state migration only)
   and richer `export fn` marshaling (e.g. `Str`) for swappable modules.
 - Stdlib depth: JSON pretty-printing, richer string/formatting helpers, and
-  a SQLite driver implementing the db traits.
-- HTTP client maturity: cookies, multipart, and streaming request/response
-  bodies are still pending.
+  a SQLite driver implementing `DbDriver` / `DbConn` / `DbRows`. (SQLite **FFI**
+  example + vendored amalgamation + `examples/ffi` already exist; no
+  `stdlib/sqlite.aegis` driver yet.)
+- HTTP client streaming request/response bodies. (Cookies, multipart, redirects,
+  chunked, timeouts, retries, proxy already shipped; HTTP client maturity
+  `[x]`.)
 

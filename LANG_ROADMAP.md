@@ -37,26 +37,46 @@ String `+` concat, `argc()`/`arg(i)`, `--emit-exe` one-command link to a native
 executable (default entry via a `main` method), and a fixed bare-`loop` lowering.
 `examples/hello.aegis` and `examples/fizzbuzz.aegis` run with zero hand-written C.
 
-**Not yet:** C unions, `char**` callback payloads, and passing C structs *into*
-`export fn` (see the I-track for the open interop work);
-Closures, traits, generics, module visibility, multi-line literals, format
-specifiers, `**`, Result-returning `main`, user sum types (enums) with exhaustive
-`match` and pattern depth (guards, ranges, `|` alternatives, nested enum payloads),
-and sized numeric widths (`i8`..`u64`/`f32`)
-are **done** (see L3/L4/L6/L7/L9);
-concurrency beyond the single cooperative event queue remains a non-goal for now.
-**Interop (the I-track, SQLite as the proving ground) has landed through I9:**
-`extern "C"` spans the C scalar widths plus `Handle`, `Str`/`char*`, out-params,
-function-pointer callbacks, and the C struct ABI (by-value params, `out` pointers,
-and by-value returns), linking in one `--emit-exe` command, with `export fn`
-libraries (`--emit-lib`/`--emit-dylib`) for the reverse direction. Still open:
-C unions, `char**` callback payloads, and passing C structs *into* `export fn`.
+**Not yet (current `[ ]` / `[~]`):**
+- C interop: C unions; `char**` callback payloads; passing C-layout structs *into*
+  `export fn`. Open interop work on the I-track.
+- `Match as an expression` `[ ]` (statement-only today); `Deque` `[~]`; map keys
+  beyond Int/Bool/String `[~]`; `H5` `[ ]`; `H7` `[ ]`; `MT6` `[ ]`.
+- **S8** retain/release loop optimization + **S9** SIMD `[ ]`; **R7** `[ ]`;
+  expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`).
+- **Shipped `[x]`** (was mislisted stale; see L3/L4/L6/L7/L8/L9 + L-track +
+  MT-track): closures; traits (static + dynamic dispatch + bounds; `[~]` on
+  residual items); generics + monomorphization; module visibility + multi-file +
+  archive + `pub`; multi-line literals; format specifiers; `**`;
+  `Result`-returning `main`; user enums + exhaustive `match` + pattern depth
+  (guards, ranges, `|`, nested payloads); sized numeric widths `i8..u64` + `f32`;
+  formatter; S3 wire round trip; `Result[T,E]` / `Option[T]`; `while` + `loop`.
+
+**Interop (I-track, SQLite as proving ground) landed through I9.** `extern "C"`
+spans C scalar widths + `Handle`, `Str`/`char*`, out-params, function-pointer
+callbacks, C-layout structs by-value + `out` + returns, `i32`, etc. `export fn`.
+Separate **SQLite FFI** milestone in `ROADMAP`, **not** a `stdlib/sqlite.aegis`
+driver. SQLite *driver* implementing `DbDriver`/`DbConn`/`DbRows` remains `[ ]`.
+
+**Concurrency.** Single-threaded deterministic execution by default; actors
+(`spawn` / `send` / `emit` / `on`, timers, event loop). Opt-in parallelism
+(`--threads`, `thread_spawn`, `SharedList` / `SharedMap` / `SharedQueue`,
+`Channel`, condvars, `serve_threaded`, atomic ARC). MT1-MT5 + MT7-MT9 `[x]`;
+MT6 `[ ]`. Runtime uses mutexes internally; no mutex spellings in source for
+shared-state `Shared*`. **No shared memory by default**; shared mutation opt-in.
+MT5 rejects mutable globals + mutable captures; plain containers are not
+automatically thread-safe. The old L-track concurrency non-goal is superseded by
+the optional **MT-track**; it remains true for single-threaded builds. **W3.4**
+verifies shared-collection stress + TSan.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
-(static + object dispatch), closures, modules and a growing Aegis stdlib, built and
-run with one command — the remaining depth is sum types, richer patterns, and
-capture/iteration/formatting ergonomics (see L6-L9), plus first-class C interop for
-ecosystem reach (see the I-track below).
+(static + object dispatch), closures, modules, actors + optional shared-state
+threading + verified runtime (R-track), full FFI (I9; remaining gaps), S-track
+string runtime + docs, and a growing Aegis stdlib; one-command native builds +
+agentic repair + formatter + MCP; run on Win/Linux. Remaining depth: match-as-
+expression, broader patterns + map keys + `Deque`, expression-temporary ARC +
+callee-freshness + reclamation policy (R7), streaming HTTP, S8/S9, MT6, H5/H7,
+C unions + `char**` + `export fn`-into-C-structs, SQLite driver.
 
 ---
 

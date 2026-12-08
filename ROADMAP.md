@@ -273,7 +273,7 @@ value vs. size of the Aegis runtime surface.
 ### P2 (medium)
 - [x] Database interface: Go-style traits (`DbDriver`, `DbConn`, `DbRows`) in
       `stdlib/db.aegis` (drivers implement; SQLite driver stays opt-in).
-- [x] HTTP client: redirect following (`client_get_follow`); cookies/multipart/
+- [x] HTTP client maturity: cookies, redirects, multipart/form-data, chunked responses, timeouts, retries, proxy; `client_get_follow`. (Only **streaming request/response bodies** remain, see `[ ]`.)
       streaming bodies remain.
 - [ ] WebSocket: full framing (ping/pong/close) on top of the existing handshake.
 - [x] Regex: minimal recursive matcher (`.` `*` `?`) in `stdlib/regex.aegis`.
@@ -322,7 +322,7 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 ### Language & Interop Docs
 - [x] Document string interpolation brace escaping (\{/\}), multiline boolean expressions constraints
 - [x] Document JSON Unicode/NUL boundary: \\u0000 accepted by parser but not safe across C APIs (SQLite) - validation guidance
-- [x] Add SQLite FFI example under examples/ (prepared statements, integer widths, error handling) with cross-links
+- [x] Add SQLite FFI example under examples/ + I7 e2e. `examples/ffi/api_sqlite.aegis` + `examples/ffi/sqlite_helper.c`; `tests/e2e/sqlite_suite.aegis` + vendored SQLite 3.54.0 amalgamation `tests/e2e/vendor/sqlite3/sqlite_local.c`, linked in one `--emit-exe`; out-params (`out db`, `out stmt`, `out errmsg`), `Handle[Db]`, `Str` snapshots, `i32`, sized returns, bound statements. Proves FFI, **not** an `stdlib/sqlite.aegis` driver.
 
 ### HTTP/UX
 - [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
@@ -354,11 +354,11 @@ Planned (runtime / larger work), grouped by assessment area:
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).
 - [x] IPv6 (TCP), DNS sync resolve, connect_timeout, connection pooling. (W4.3; UDS and DNS-async deferred)
-- [ ] Streaming request/response bodies; cookies/multipart client maturity.
+- [ ] Streaming request/response bodies. (Cookies, multipart, redirects, chunked, timeouts, retries, proxy `[x]`.)
 - [ ] WebSocket: binary frames, ping/pong, client support, close codes; SSE helpers.
 
 ### Data
-- [ ] SQLite driver implementing db traits (transactions, prepared statements, migrations) - bundled, not FFI-linked.
+- [ ] SQLite driver implementing `DbDriver`/`DbConn`/`DbRows` (stdlib/db.aegis; drivers implement; SQLite driver stays opt-in per I-track note) + transactions, prepared statements, migrations; **bundled, not FFI-linked**. FFI + vendored-amalgamation example already exists (see `[x]` SQLite FFI milestone above); **no `stdlib/sqlite.aegis` driver**.
 - [ ] JSON pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path, schema validation, arbitrary-precision numbers (subset done).
 - [ ] CSV/TSV configurable delimiters, streaming encode/decode, typed columns; Table alignment/CSV import-export.
 - [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf).
@@ -376,7 +376,7 @@ Planned (runtime / larger work), grouped by assessment area:
 
 ### Ecosystem
 - [ ] Cross-compilation tooling and reproducible builds (X1-X4 done; reproducibility pending).
-- [ ] Stdlib depth: formatting, SQLite, HTTP client features.
+- [ ] Stdlib depth: formatting, HTTP client features.
 - Excluded (per request): package manager / registry.
 
 ### Observability
@@ -397,13 +397,13 @@ Excluded (per request): package manager.
 - [x] Path/FS helper module (stdlib/path.aegis): join, normalize, ext, basename, dirname, glob, temp dir/file, recursive mkdir/rm.
 
 ### Networking & HTTP
-- [ ] HTTP client maturity: cookies, redirects with method/body rules, multipart/form-data, streaming request/response bodies, retries/timeouts, proxy support.
+- [x] HTTP client maturity (incl. cookies, multipart, redirects, chunked, timeouts, retries, proxy); `[ ]` Streaming request/response bodies also listed in Networking.
 - [ ] HTTP server: routing trie, middleware, CORS, compression (gzip), chunked transfer, multipart parsing, static files with MIME, rate limiting, request size limits.
 - [~] WebSocket: binary frame send (ws_send_binary) added; ping/pong/close already present; client support/SSE helpers pending.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
 ### Data & serialization
-- [ ] SQLite driver implementing db traits (roadmap) plus transactions, prepared statements, migrations. (db traits exist; driver pending)
+- [ ] SQLite driver implementing `DbDriver`/`DbConn`/`DbRows`, transactions, prepared statements, migrations. (Traits exist in stdlib/db.aegis; driver pending. Separate from `[x]` SQLite **FFI** milestone + `examples/ffi` + vendored `sqlite3` e2e.)
 - [~] JSON: pretty-print/indent + JSON Lines + JSON Pointer added; full Unicode, streaming, schema, arbitrary-precision pending. (subset done)
 - [~] CSV/TSV: configurable delimiters + append_file (streaming append) added; typed columns pending.
 - [ ] Config formats beyond JSON (TOML/YAML) and env/dotenv helpers. (TOML + YAML done)
@@ -492,7 +492,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 ### R1 - Allocation correctness (P0)
 - [x] Fix `list_resync` leak + capacity reset (172).
 - [x] Negative-size guards in `aegis_list_alloc`/`aegis_env_alloc`/`aegis_map_alloc`.
-- [x] `aegis_list_free` releases nested container elements (or document leak policy). Documented: never-free/ownership policy written up in docs/src/internals/abi.md (Containers - leak policy).
+- [x] `aegis_list_free` leak-policy check resolved. Documented in docs/src/internals/abi.md (Containers - leak policy): `aegis_list_free` releases only the list's own slot array + bookkeeping; nested elements (strings, boxed structs/enums, referenced containers) are intentionally **not** released; strings + boxes are intentionally never freed; **no deep-free path anywhere in the runtime**.
 - [x] `aegis_list_release` guard `rc == 0` + poison pointer (no double free).
 - [x] `aegis_list_slice` NULL guard (1165).
 - [x] `map_find_slot` full-table loop + cap-0 underflow (1016-1022).

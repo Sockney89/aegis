@@ -117,7 +117,7 @@ changes have stronger regression coverage.
 - W3.1 collection benchmark matrix and ownership tests
 - W3.2 string-key map/dedupe optimization
 - W3.3 shared collection and blocking-channel API
-- W3.4 threaded stress and race-oriented regression suite
+- W3.4 threaded stress and race-oriented regression suite **`[x]` done**; see `ROADMAP.md` Concurrency W3.4; `tests/e2e/thread_stress.aegis`, `stress_thread`, `tools/tsan.sh`, `tools/leak.sh`, `tools/leak.ps1`, `tools/lsan.supp`. Verified `cargo test`, `tests/e2e.ps1`, `tests/e2e.sh`, `tools/leak.ps1`, `tools/tsan.sh`, TSan, leak. Remaining leak-gate policy R7.
 
 ### Acceptance gates
 

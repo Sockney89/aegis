@@ -586,7 +586,8 @@ void aegis_env_release(int64_t *env) {
     }
 }
 
-/* Tag capture slot `i` (1 List, 2 Map, 3 String; 0 scalar). */
+/* Tag capture slot `i` (1 List, 2 Map, 3 String/never-freed, 4 closure; 0 scalar).
+   Strings need no retain/release; env release drops references for kinds 1, 2, 4. */
 void aegis_env_tag(int64_t *env, int64_t i, int64_t kind) {
     aegis_env *e = env_of(env);
     if (i < 0 || i >= e->n) {
