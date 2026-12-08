@@ -2269,6 +2269,35 @@ block_terminated: false,
         Ok(())
     }
 
+    /// Emit a `release` for a `v` that owns a fresh reference, if `v` is a
+    /// container. No-op for non-containers / borrowed values (callers check).
+    fn emit_release_temp(&mut self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<(), String> {
+        if !Self::container_ty(rt) {
+            return Ok(());
+        }
+        let release = self.container_release_fn(rt)?;
+        let handle = self.container_handle(v, rt)?;
+        self.builder
+            .build_call(release, &[handle.into()], "temp.release")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// `to_slot64`-equivalent for a container value we already own: marshal
+    /// into the i64 slot WITHOUT emitting a retain (caller releases `v`
+    /// afterwards). Only called for `container_ty(rt)`.
+    fn container_to_slot64_noretain(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<IntValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        let p = self.container_handle(v, rt)?;
+        self.builder
+            .build_ptr_to_int(p, i64t, "slot")
+            .map_err(|e| e.to_string())
+    }
+
     /// Release every owned container local, optionally keeping one slot alive
     /// (e.g. the slot being returned by value).
     fn arc_release_all(&mut self, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
@@ -2569,7 +2598,16 @@ block_terminated: false,
                 Stmt::Loop(ls) => self.compile_loop(ls)?,
                 Stmt::If(ifs) => self.compile_if(ifs)?,
                 Stmt::Match(ms) => self.compile_match(ms)?,
-                Stmt::Expr(e, _, _, _) | Stmt::Transition(e) => {
+                Stmt::Expr(e, _, _, _) => {
+                    let (v, rt) = self.lower_expr(e)?;
+                    // Discarded expression result: a freshly created container
+                    // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
+                    // otherwise leak; release it. Borrowed values untouched.
+                    if Self::expr_fresh_container(e) {
+                        self.emit_release_temp(v, &rt)?;
+                    }
+                }
+                Stmt::Transition(e) => {
                     let _ = self.lower_expr(e)?;
                 }
                 Stmt::Break => {
@@ -4935,10 +4973,21 @@ block_terminated: false,
             .unwrap_basic()
             .into_int_value();
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![env_i.into()];
+        let mut arg_temps: Vec<(BasicValueEnum<'ctx>, RType)> = Vec::new();
         for a in args {
             let (v, rt) = self.lower_expr(a)?;
-            let s = self.to_slot64(v, &rt)?;
+            let fresh_container = Self::container_ty(&rt) && Self::expr_fresh_container(a);
+            let s = if fresh_container {
+                // Value is already owned + fresh: marshal without an extra
+                // retain; release caller's reference after the call.
+                self.container_to_slot64_noretain(v, &rt)?
+            } else {
+                self.to_slot64(v, &rt)?
+            };
             call_args.push(s.into());
+            if fresh_container {
+                arg_temps.push((v, rt.clone()));
+            }
         }
         let sig = vec![i64t.into(); call_args.len()];
         let fn_ty = i64t.fn_type(&sig, false);
@@ -4952,6 +5001,9 @@ block_terminated: false,
             .map_err(|e| e.to_string())?
             .try_as_basic_value()
             .unwrap_basic();
+        for (v, rt) in arg_temps {
+            self.emit_release_temp(v, &rt)?;
+        }
         let out = self.from_slot64(r, &ret)?;
         // A struct returns through the slot ABI as a box pointer. Load it here,
         // before anything can reuse the callee's frame, so callers see a struct
@@ -7931,11 +7983,13 @@ block_terminated: false,
         } else {
             call_args.push(base_ptr.into());
         }
+        let mut arg_temps: Vec<(BasicValueEnum<'ctx>, RType)> = Vec::new();
         for a in args {
             let v = self.lower_expr(a)?;
             if v.1 == RType::Empty {
                 continue;
             }
+            let fresh_container = Self::container_ty(&v.1) && Self::expr_fresh_container(a);
             if let RType::List(_) = &v.1 {
                 self.push_list_call_arg(&mut call_args, v.0)?;
             } else if let RType::TraitRef(_) = &v.1 {
@@ -7962,6 +8016,9 @@ block_terminated: false,
             } else {
                 call_args.push(v.0.into());
             }
+            if fresh_container {
+                arg_temps.push((v.0, v.1.clone()));
+            }
         }
         let ret_rt = self.method_returns.get(&key).cloned().unwrap_or(None);
         match ret_rt {
@@ -7970,6 +8027,9 @@ block_terminated: false,
                 self.builder
                     .build_call(fnv, &call_args, name)
                     .map_err(|e| e.to_string())?;
+                for (v, rt) in arg_temps {
+                    self.emit_release_temp(v, &rt)?;
+                }
                 Ok((self.ctx.i64_type().const_zero().into(), RType::Empty))
             }
             Some(rt) => {
@@ -7999,6 +8059,9 @@ block_terminated: false,
                         .map_err(|e| e.to_string())?;
                     r.try_as_basic_value().unwrap_basic()
                 };
+                for (tv, trt) in arg_temps {
+                    self.emit_release_temp(tv, &trt)?;
+                }
                 Ok((v, rt))
             }
         }
