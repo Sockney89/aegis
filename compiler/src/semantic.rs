@@ -3071,6 +3071,25 @@ impl Analyzer {
                             }
                             ty = RType::Str;
                         }
+                        "actor_id" => {
+                            builtin = true;
+                            if args.len() != 1 {
+                                self.err_at(
+                                    "type",
+                                    format!("actor_id takes exactly one argument, got {}", args.len()),
+                                );
+                            }
+                            if let Some(a) = args.first() {
+                                let at = self.check_expr_inner(a, scope);
+                                if !matches!(at, Some(RType::Actor(_))) {
+                                    self.err_at(
+                                        "type",
+                                        format!("actor_id argument must be an actor, got {:?}", at),
+                                    );
+                                }
+                            }
+                            ty = RType::Int;
+                        }
                         "send" => {
                             builtin = true;
                             self.check_send(args, scope);

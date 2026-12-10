@@ -101,6 +101,7 @@ pub const BUILTIN_CALLS: &[&str] = &[
     "rand_int",
     "rand_float",
     "send",
+    "actor_id",
     "hash",
     "str_from_chars",
     "str_to_int",

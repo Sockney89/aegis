@@ -3172,3 +3172,34 @@ impl S {
     let diags = analyze(src);
     assert!(diags.is_empty(), "block-scoped shadowing accepted: {:?}", diags);
 }
+
+#[test]
+fn accepts_actor_id_on_actor_and_rejects_other_types() {
+    let ok = analyze(
+        r#"
+actor Counter { mut value: Int }
+impl Counter { fn create() -> Int { return 0 } }
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let a = spawn Counter { value: 0 }
+        let n: Int = actor_id(a)
+        return n
+    }
+}
+"#,
+    );
+    assert!(ok.is_empty(), "actor_id on actor accepted: {:?}", ok);
+
+    let bad = analyze(
+        r#"
+struct Suite {}
+impl Suite { fn run(self) -> Int { let n = actor_id(1); return n } }
+"#,
+    );
+    assert!(
+        bad.iter().any(|(c, m)| c == "type" && m.contains("actor_id argument must be an actor")),
+        "actor_id rejects non-actor: {:?}",
+        bad
+    );
+}

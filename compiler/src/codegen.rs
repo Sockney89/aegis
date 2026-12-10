@@ -5883,6 +5883,14 @@ block_terminated: false,
                         let sent = self.lower_send(args)?;
                         return Ok((sent, RType::Bool));
                     }
+                    if n == "actor_id" {
+                        if args.len() != 1 {
+                            return Err(format!("codegen: actor_id takes one argument, got {}", args.len()));
+                        }
+                        let (v, _rt) = self.lower_expr(&args[0])?;
+                        // Actor handles are already i64 routing ids; no bitcast.
+                        return Ok((v, RType::Int));
+                    }
                     if n == "thread_spawn" {
                         return self.lower_thread_spawn(args);
                     }

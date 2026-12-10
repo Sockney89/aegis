@@ -252,11 +252,22 @@ two supported triples are `x86_64-pc-windows-msvc` (COFF) and
       additionally needs the foreign libc/sysroot; that is toolchain provisioning, not
       compiler codegen, so it is out of scope for host-native builds.
 
-## Hot-Swap (H-track, optional)\n\nSee LANG_ROADMAP.md H-track. H1-H4 and H6 are implemented\n(dynamic module loading, actor hot-swap protocol, streaming compiler bridge,\nstate versioning/migration, threading as build-time choice). H5 (security) and\nH7 (TPM/encryption, optional) remain.\n\n## Multithreading (MT-track, optional)\n\n- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [x] MT3 - Actor thread pool (worker threads, actor affinity).\n- [x] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).
+## Hot-Swap (H-track, optional)
+
+See LANG_ROADMAP.md H-track. H1-H4 and H6 are implemented
+(dynamic module loading, actor hot-swap protocol, streaming compiler bridge,
+state versioning/migration, threading as build-time choice). H5 (security) and
+H7 (TPM/encryption, optional) remain.
+
+## Multithreading (MT-track, optional)
+
+- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [x] MT3 - Actor thread pool (worker threads, actor affinity).\n- [x] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).
 - [x] MT8 - Threaded HTTP server: per-connection worker dispatch using the MT3
       pool, keep-alive per connection, and a `serve_threaded(port, handler)` API.
 - [x] MT9 - Thread-safe closure capture enforcement (reject mutable captures
-      shared across worker threads).\n\n## Stdlib Expansion (S2-track, planned)
+      shared across worker threads).
+
+## Stdlib Expansion (S2-track, planned)
 
 Developer-facing additions beyond the current seed modules. Prioritized by
 value vs. size of the Aegis runtime surface.
@@ -301,7 +312,7 @@ message queues.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 385 tests)
+- `cargo test` (unit + integration suites; currently 386 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
@@ -349,7 +360,7 @@ Planned (runtime / larger work), grouped by assessment area:
 - [ ] `serve_threaded` uses OS threads with manual mutexes; needs work-stealing pool + condvar-backed channels. (deferred: pairs with W4 networking work, not W3)
 - [x] Mutable globals rejected under `--threads`; shared-mutable-state enforcement beyond MT5. (W3.3: both MT5 diagnostics tested (threadbad.aegis, semantic_tests); closures may capture the shared wrappers mutably - their methods lock - while plain mutable locals stay rejected; threadok.aegis runs under `--threads 2`.)
 - [x] Channels lack blocking recv + condvar integration (stdlib/channel.aegis present). (Landed earlier; W3.3 added bounded `cap` - send blocks while full - and broadcast wakeups on send/recv/close.)
-- [x] W3.4 threaded stress + race-oriented regression suite. `tests/e2e/thread_stress.aegis` multi-producer stress on `SharedList[Int]` / `SharedMap` / bounded `Channel` / `SharedQueue` (N producers, disjoint shards, lost-update checks, close-then-drain + bounded waits, prints `thread stress OK`); `stress_thread` reused; e2e wiring `tests/e2e.ps1` + `tests/e2e.sh`; leak wiring `tools/leak.ps1` + `tools/leak.sh`. `tools/tsan.sh` Linux ThreadSanitizer gate (`thread_stress`, `stress_thread`; `CC=gcc` or clang with libclang-rt; prints `TSAN PASSED`); periodic, not part of wsl-verify. Verified: `cargo test` (385, 0 warnings); `tests/e2e.ps1`; `tests/e2e.sh`; `tools/leak.ps1`; `tools/tsan.sh`. Acceptance: shared-collection stress runs without lost updates or deadlocks. ARC fixes shipped with W3.4: every container `let` (List/Map/closure, incl. `slice`/`keys`/`values`/`reverse`/`dedupe`/`map`/`filter`/`sort`/`split` results + aliases) is released at scope end (previously retained-but-never-released for non-literal initializers); inline closures passed to `thread_spawn` release caller-side reference; 18 pre-existing compiler warnings removed. `tools/leak.sh`: `tools/lsan.supp` LSan suppressions matching documented never-free policy (strings/boxes); gcc fallback + clang-ASan hint.
+- [x] W3.4 threaded stress + race-oriented regression suite. `tests/e2e/thread_stress.aegis` multi-producer stress on `SharedList[Int]` / `SharedMap` / bounded `Channel` / `SharedQueue` (N producers, disjoint shards, lost-update checks, close-then-drain + bounded waits, prints `thread stress OK`); `stress_thread` reused; e2e wiring `tests/e2e.ps1` + `tests/e2e.sh`; leak wiring `tools/leak.ps1` + `tools/leak.sh`. `tools/tsan.sh` Linux ThreadSanitizer gate (`thread_stress`, `stress_thread`; `CC=gcc` or clang with libclang-rt; prints `TSAN PASSED`); periodic, not part of wsl-verify. Verified: `cargo test` (386, 0 warnings); `tests/e2e.ps1`; `tests/e2e.sh`; `tools/leak.ps1`; `tools/tsan.sh`. Acceptance: shared-collection stress runs without lost updates or deadlocks. ARC fixes shipped with W3.4: every container `let` (List/Map/closure, incl. `slice`/`keys`/`values`/`reverse`/`dedupe`/`map`/`filter`/`sort`/`split` results + aliases) is released at scope end (previously retained-but-never-released for non-literal initializers); inline closures passed to `thread_spawn` release caller-side reference; 18 pre-existing compiler warnings removed. `tools/leak.sh`: `tools/lsan.supp` LSan suppressions matching documented never-free policy (strings/boxes); gcc fallback + clang-ASan hint.
 
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).

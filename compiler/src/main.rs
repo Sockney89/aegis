@@ -149,9 +149,6 @@ fn main() {
     let mut threads_opt: Option<u32> = None;
     let mut hot_swap = false;
     let mut strip = false;
-    // Forward-looking flags: parsed now, runtime support lands in MT/H6 phases.
-    let _ = threads_opt;
-    let _ = hot_swap;
 
     let mut i = 1;
     while i < args.len() {
@@ -179,7 +176,7 @@ fn main() {
                 );
                 println!("  --verify          Run static contract verification on requires/ensures clauses");
                 println!("  --threads N       Enable N worker threads (opt-in; disables hot-swap by default)");
-                println!("  --hot-swap        Enable hot-swap support (single-threaded builds only)");
+                println!("  --hot-swap        Validate single-threaded hot-swap build (rejects --threads N>1)");
                 println!("  --strip           Strip symbols from the linked output");
                 println!("  -l <name>         Pass `-l<name>` to the final link (searched in -L dirs and AEGIS_LIBRARY_PATH)");
                 println!("  -L <dir>          Add a library search directory for the final link");
@@ -461,7 +458,12 @@ fn main() {
         i += 1;
     }
 
-    report::set_threads(threads_opt.unwrap_or(1));
+    let requested_threads = threads_opt.unwrap_or(1);
+    if hot_swap && requested_threads > 1 {
+        eprintln!("--hot-swap supports single-threaded builds only; omit --threads or use --threads 1");
+        process::exit(1);
+    }
+    report::set_threads(requested_threads);
     report::set_strip(strip);
 
     // Project manifest resolution (PE1): --manifest, or auto-detect aegis.toml/aegis.json.

@@ -1020,7 +1020,7 @@ normal language releases.
 ## Hot-Swap (H-track)
 
 - [x] H1 - Dynamic module loading (runtime).
-- [x] H2 - Actor hot-swap protocol (aegis_actor_hot_swap + module version/migrate).
+- [x] H2 - Actor hot-swap protocol (`aegis_actor_hot_swap` + module version/migrate; `actor_id`; `Module.actor_hot_swap`). Verified `tests/hot_swap.rs` + formal test. **H2.1 hardening shipped:** migration-called `0` returns `-1`, preserves old instance + version + loaded module + dispatch, unloads candidate; previous module kept on failed migration; previous unloaded only after success; rejects `g_thread_count != 1`. `aegis_actor_hot_swap` retained + UAF; `aegis_module_verify`. separate. State migration only.
 - [x] H3 - Streaming compiler as the bridge (MCP create_session/stream/eos).
 - [x] H4 - State versioning / migration (migrate on version mismatch).
 - [ ] H5 - Security.

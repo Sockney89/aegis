@@ -1,0 +1,23 @@
+// `actor_id` returns an actor's i64 routing id for hot-swap.
+actor Counter {
+    mut value: Int
+}
+
+impl Counter {
+    fn create() -> Int {
+        on Bump(amount: Int) {
+            self.value = self.value + amount
+        }
+        return 0
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    fn run(self) -> Int {
+        let id = spawn Counter { value: 0 }
+        println(str(actor_id(id)))
+        return 0
+    }
+}

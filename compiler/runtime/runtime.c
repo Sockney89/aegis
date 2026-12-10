@@ -6752,6 +6752,8 @@ int64_t aegis_module_version(void *handle) {
 
 int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) {
     if (id < 0 || id >= actor_count) return -1;
+    /* Hot-swap is single-threaded only (MT6 excluded); reject threaded swaps. */
+    if (g_thread_count != 1) return -1;
     void *mod = aegis_module_load(module_path);
     if (mod == NULL) return -1;
     actor_lock();
@@ -6760,11 +6762,20 @@ int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) {
     int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance;
     actor_unlock();
     int64_t new_version = aegis_module_version(mod);
-    int64_t new_state = (new_version != 0 && new_version == old_version)
+    int version_match = new_version != 0 && new_version == old_version;
+    int migration_called = !version_match;
+    int64_t new_state = version_match
         ? old_state
         : aegis_module_call_migrate(mod, old_state);
+    /* `0` from a called `aegis_swap_migrate` means migration failed; roll back
+       to the previous module + version + state, keeping `prev` loaded. */
+    if (migration_called && new_state == 0) {
+        aegis_module_unload(mod);
+        return -1;
+    }
     actor_lock();
-    if (new_state != 0 && new_state != old_state) {
+    if (id < 0 || id >= actor_count) { actor_unlock(); aegis_module_unload(mod); return -1; }
+    if (new_state != old_state) {
         actor_table[id].instance = (void *)(intptr_t)new_state;
     }
     actor_table[id].version = new_version;
@@ -6876,10 +6887,18 @@ int64_t aegis_sha256_file(const char *path, char **out_hex) {
     return 0;
 }
 
+static int aegis_hex_digit(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 int64_t aegis_module_verify(const char *path) {
     if (path == NULL || path[0] == '\0') return -1;
     if (strstr(path, "..") != NULL) return -1;
     size_t plen = strlen(path);
+    if (plen == 0 || plen + 4 + 1 > 4096) return -1;
     char *sigpath = (char *)malloc(plen + 5);
     if (sigpath == NULL) return -1;
     memcpy(sigpath, path, plen);
@@ -6887,7 +6906,7 @@ int64_t aegis_module_verify(const char *path) {
     FILE *f = fopen(sigpath, "r");
     free(sigpath);
     if (f == NULL) return -1;
-    char expected[65];
+    char expected[128];
     if (fgets(expected, sizeof(expected), f) == NULL) {
         fclose(f); return -1;
     }
@@ -6897,6 +6916,9 @@ int64_t aegis_module_verify(const char *path) {
         expected[--el] = '\0';
     }
     if (el != 64) return -1;
+    for (size_t i = 0; i < el; i++) {
+        if (aegis_hex_digit((unsigned char)expected[i]) < 0) return -1;
+    }
     char actual[65];
     char *actual_ptr = actual;
     if (aegis_sha256_file(path, &actual_ptr) != 0) return -1;
@@ -6905,7 +6927,14 @@ int64_t aegis_module_verify(const char *path) {
         memcpy(actual, actual_ptr, 65);
         free(actual_ptr);
     }
-    if (memcmp(expected, actual, 64) != 0) return -1;
+    unsigned int diff = 0;
+    for (size_t i = 0; i < 64; i++) {
+        unsigned int a = (unsigned char)expected[i];
+        unsigned int b = (unsigned char)actual[i];
+        if (a >= 'A' && a <= 'F') a = a - 'A' + 'a';
+        diff |= a ^ b;
+    }
+    if (diff != 0) return -1;
     return 0;
 }
 
