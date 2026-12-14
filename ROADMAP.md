@@ -254,14 +254,20 @@ two supported triples are `x86_64-pc-windows-msvc` (COFF) and
 
 ## Hot-Swap (H-track, optional)
 
-See LANG_ROADMAP.md H-track. H1-H4 and H6 are implemented
+See LANG_ROADMAP.md H-track. H1-H5 and H6 are implemented
 (dynamic module loading, actor hot-swap protocol, streaming compiler bridge,
-state versioning/migration, threading as build-time choice). H5 (security) and
-H7 (TPM/encryption, optional) remain.
+state versioning/migration, module authenticity/policy/audit, threading as
+build-time choice). H7 (TPM/encryption, optional) remains.
 
 ## Multithreading (MT-track, optional)
 
-- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).\n- [x] MT2 - Thread-safe event queue (mutex guard).\n- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).\n- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.\n- [x] MT3 - Actor thread pool (worker threads, actor affinity).\n- [x] MT5 - Compiler enforcement of no shared mutable state.\n- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).
+- [x] MT1 - Atomic ARC (Interlocked/__atomic refcounts on list/map/env).
+- [x] MT2 - Thread-safe event queue (mutex guard).
+- [x] MT4 - --threads N / --hot-swap flags (parsed; runtime stores thread count).
+- [x] MT7 - Shared collections (SharedList/SharedMap with mutex) in stdlib/shared.aegis.
+- [x] MT3 - Actor thread pool (worker threads, actor affinity).
+- [x] MT5 - Compiler enforcement of no shared mutable state.
+- [ ] MT6 - Hot-swap in multi-threaded mode (STW + per-thread migration).
 - [x] MT8 - Threaded HTTP server: per-connection worker dispatch using the MT3
       pool, keep-alive per connection, and a `serve_threaded(port, handler)` API.
 - [x] MT9 - Thread-safe closure capture enforcement (reject mutable captures
@@ -312,7 +318,7 @@ message queues.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 386 tests)
+- `cargo test` (unit + integration suites; currently 389 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)

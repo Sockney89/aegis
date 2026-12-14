@@ -751,23 +751,29 @@ aegis_str *aegis_str_chr(int64_t n) {
 #pragma comment(lib, "bcrypt.lib")
 #endif
 
+/* Cross-platform one-shot SHA-256 / HMAC-SHA256. Implemented below (the
+   Windows BCrypt and POSIX OpenSSL paths live together in the H5 section);
+   declared here so the crypto builtins above can use them. */
+static int aegis_sha256_bytes(const void *data, size_t len, unsigned char out[32]);
+static int aegis_hmac_sha256_bytes(const void *key, size_t klen, const void *data, size_t dlen, unsigned char out[32]);
+
+static aegis_str *hex_str32(const unsigned char *bytes) {
+    static const char hex[] = "0123456789abcdef";
+    char out[65];
+    for (int i = 0; i < 32; i++) {
+        out[i*2] = hex[bytes[i] >> 4];
+        out[i*2+1] = hex[bytes[i] & 0x0f];
+    }
+    out[64] = '\0';
+    return aegis_str_from_bytes(out, 64);
+}
+
 aegis_str *aegis_sha256_hex(const aegis_str *data) {
     const char *d = str_bytes(data);
     size_t dlen = data ? (size_t)data->len : 0;
-#ifdef _WIN32
-    BCRYPT_ALG_HANDLE hAlg = NULL;
-    BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0);
     unsigned char hash[32];
-    BCryptHash(hAlg, NULL, 0, (PUCHAR)d, (ULONG)dlen, hash, 32);
-    BCryptCloseAlgorithmProvider(hAlg, 0);
-    char out[65];
-    for (int i = 0; i < 32; i++) sprintf(out + i*2, "%02x", hash[i]);
-    out[64] = '\0';
-    return aegis_str_from_bytes(out, 64);
-#else
-    /* POSIX fallback: not implemented; return empty */
-    return aegis_str_from_bytes("", 0);
-#endif
+    if (aegis_sha256_bytes(d, dlen, hash) != 0) return aegis_str_from_bytes("", 0);
+    return hex_str32(hash);
 }
 
 aegis_str *aegis_hmac_sha256_hex(const aegis_str *key, const aegis_str *data) {
@@ -775,23 +781,9 @@ aegis_str *aegis_hmac_sha256_hex(const aegis_str *key, const aegis_str *data) {
     const char *dd = str_bytes(data);
     size_t klen = key ? (size_t)key->len : 0;
     size_t dlen = data ? (size_t)data->len : 0;
-#ifdef _WIN32
-    BCRYPT_ALG_HANDLE hAlg = NULL;
-    BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG);
-    BCRYPT_HASH_HANDLE hHash = NULL;
-    BCryptCreateHash(hAlg, &hHash, NULL, 0, (PUCHAR)kd, (ULONG)klen, 0);
-    BCryptHashData(hHash, (PUCHAR)dd, (ULONG)dlen, 0);
-    unsigned char hash[32];
-    BCryptFinishHash(hHash, hash, 32, 0);
-    BCryptDestroyHash(hHash);
-    BCryptCloseAlgorithmProvider(hAlg, 0);
-    char out[65];
-    for (int i = 0; i < 32; i++) sprintf(out + i*2, "%02x", hash[i]);
-    out[64] = '\0';
-    return aegis_str_from_bytes(out, 64);
-#else
-    return aegis_str_from_bytes("", 0);
-#endif
+    unsigned char mac[32];
+    if (aegis_hmac_sha256_bytes(kd, klen, dd, dlen, mac) != 0) return aegis_str_from_bytes("", 0);
+    return hex_str32(mac);
 }
 
 /* AES-GCM (Windows BCrypt) */
@@ -1407,6 +1399,9 @@ static size_t event_head = 0;
 static size_t event_len = 0;
 
 static _Thread_local aegis_event event_current;
+/* Actor whose handler is executing on this thread, -1 outside dispatch.
+   Hot-swap rejects swapping the actor currently running (reentrancy). */
+static _Thread_local int64_t g_running_actor = -1;
 static _Atomic int64_t g_event_popped = 0;
 
 /* MT2: thread-safe event queue guard. */
@@ -1954,7 +1949,11 @@ static void *aegis_worker_main(void *arg) {
         aegis_event_handler_fn h = NULL;
         if (event_current.id >= 0 && (size_t)event_current.id < g_handlers_cap) h = g_handlers[event_current.id];
         g_inflight++;
-        if (h) h();
+        if (h) {
+            g_running_actor = event_current.target;
+            h();
+            g_running_actor = -1;
+        }
         g_inflight--;
     }
 #ifdef _WIN32
@@ -2215,7 +2214,11 @@ void aegis_event_loop(void) {
             g_event_popped++;
             aegis_event_handler_fn h = NULL;
             if (event_current.id >= 0 && (size_t)event_current.id < g_handlers_cap) h = g_handlers[event_current.id];
-            if (h) h();
+            if (h) {
+                g_running_actor = event_current.target;
+                h();
+                g_running_actor = -1;
+            }
         }
         g_workers_running = 0;
         return;
@@ -6750,39 +6753,110 @@ int64_t aegis_module_version(void *handle) {
     return f();
 }
 
+/* Verification + audit live in the H5 section below; hot swap needs them. */
+#define AEGIS_MAX_TRUSTED_KEYS 16
+#define AEGIS_KEYID_MAX 64
+
+typedef struct {
+    int status; /* 0 = verified signature, 1 = unsigned/legacy, -1 = invalid */
+    int authenticated;
+    char keyid[AEGIS_KEYID_MAX + 1];
+    char digest[65];
+} aegis_module_check;
+
+static int module_check_ex(const char *path, aegis_module_check *out);
+static int module_policy_ok(const aegis_module_check *c);
+static void swap_audit_event(int64_t actor, const char *path, int64_t oldv, int64_t newv,
+                             const char *digest, int64_t result, const char *reason);
+
 int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) {
     if (id < 0 || id >= actor_count) return -1;
     /* Hot-swap is single-threaded only (MT6 excluded); reject threaded swaps. */
     if (g_thread_count != 1) return -1;
+    /* Swapping the actor whose handler is currently running is reentrant and
+       unsupported: the running frame still mutates the old instance. */
+    if (g_running_actor == id) {
+        swap_audit_event(id, module_path, 0, 0, "", -1, "reentrant swap rejected");
+        return -1;
+    }
+    aegis_module_check check;
+    memset(&check, 0, sizeof(check));
+    if (module_check_ex(module_path, &check) != 0 || module_policy_ok(&check) != 0) {
+        swap_audit_event(id, module_path, 0, 0, check.digest, -2, "verification failed");
+        return -2;
+    }
     void *mod = aegis_module_load(module_path);
-    if (mod == NULL) return -1;
+    if (mod == NULL) {
+        swap_audit_event(id, module_path, 0, 0, check.digest, -3, "module load failed");
+        return -3;
+    }
     actor_lock();
     if (id < 0 || id >= actor_count) { actor_unlock(); aegis_module_unload(mod); return -1; }
     int64_t old_version = actor_table[id].version;
     int64_t old_state = (int64_t)(intptr_t)actor_table[id].instance;
     actor_unlock();
     int64_t new_version = aegis_module_version(mod);
-    int version_match = new_version != 0 && new_version == old_version;
-    int migration_called = !version_match;
-    int64_t new_state = version_match
-        ? old_state
-        : aegis_module_call_migrate(mod, old_state);
-    /* `0` from a called `aegis_swap_migrate` means migration failed; roll back
-       to the previous module + version + state, keeping `prev` loaded. */
-    if (migration_called && new_state == 0) {
+    /* Authenticated modules may not claim version 0, and versions never go
+       backwards (a downgrade could reintroduce a fixed migration bug). */
+    if ((check.authenticated && new_version == 0) || (old_version > 0 && new_version < old_version)) {
         aegis_module_unload(mod);
-        return -1;
+        swap_audit_event(id, module_path, old_version, new_version, check.digest, -6, "version rejected");
+        return -6;
+    }
+    if (aegis_module_symbol(mod, "aegis_swap_init") != NULL) {
+        if (aegis_module_call_init(mod, old_state) != 0) {
+            aegis_module_unload(mod);
+            swap_audit_event(id, module_path, old_version, new_version, check.digest, -4, "init failed");
+            return -4;
+        }
+    }
+    int version_match = new_version != 0 && new_version == old_version;
+    int64_t new_state = old_state;
+    if (!version_match) {
+        void *migex = aegis_module_symbol(mod, "aegis_swap_migrate_ex");
+        void *mig = aegis_module_symbol(mod, "aegis_swap_migrate");
+        if (migex != NULL) {
+            int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))migex;
+            new_state = fn(old_state);
+            /* INT64_MIN is not a valid instance pointer: the v2 failure tag. */
+            if (new_state == INT64_MIN) {
+                aegis_module_unload(mod);
+                swap_audit_event(id, module_path, old_version, new_version, check.digest, -5, "migrate_ex failed");
+                return -5;
+            }
+        } else if (mig != NULL) {
+            new_state = aegis_module_call_migrate(mod, old_state);
+            /* Legacy contract: 0 (NULL) is not a valid instance => failure. */
+            if (new_state == 0) {
+                aegis_module_unload(mod);
+                swap_audit_event(id, module_path, old_version, new_version, check.digest, -5, "migrate failed");
+                return -5;
+            }
+        } else {
+            aegis_module_unload(mod);
+            swap_audit_event(id, module_path, old_version, new_version, check.digest, -5, "no migrate entry point");
+            return -5;
+        }
     }
     actor_lock();
-    if (id < 0 || id >= actor_count) { actor_unlock(); aegis_module_unload(mod); return -1; }
-    if (new_state != old_state) {
-        actor_table[id].instance = (void *)(intptr_t)new_state;
+    if (id < 0 || id >= actor_count
+        || actor_table[id].version != old_version
+        || (int64_t)(intptr_t)actor_table[id].instance != old_state) {
+        actor_unlock();
+        aegis_module_unload(mod);
+        swap_audit_event(id, module_path, old_version, new_version, check.digest, -6, "actor changed during swap");
+        return -6;
     }
+    actor_table[id].instance = (void *)(intptr_t)new_state;
     actor_table[id].version = new_version;
     void *prev = actor_table[id].module;
     actor_table[id].module = mod;
     actor_unlock();
+    /* The old module is no longer executing (migration ran in `mod`), so it
+       can be unloaded after the commit. The old instance is deliberately not
+       freed: a reentrant or in-flight frame may still hold it. */
     if (prev != NULL && prev != mod) aegis_module_unload(prev);
+    swap_audit_event(id, module_path, old_version, new_version, check.digest, 0, "ok");
     return 0;
 }
 /* H5: module verification (SHA-256) + swap audit log. */
@@ -6792,6 +6866,7 @@ int64_t aegis_actor_hot_swap(int64_t id, const char *module_path) {
 
 #ifdef _WIN32
 #include <wincrypt.h>
+#include <fcntl.h>
 #pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "advapi32.lib")
 
@@ -6851,6 +6926,39 @@ static int sha256_crypto_ready(void) {
 
 #define SHA256_CTX_SIZE 112
 
+typedef struct ec_key_st EC_KEY;
+typedef struct ec_group_st EC_GROUP;
+typedef struct ec_point_st EC_POINT;
+
+static EC_KEY *(*g_EC_KEY_new_by_curve_name)(int) = NULL;
+static const EC_GROUP *(*g_EC_KEY_get0_group)(const EC_KEY *) = NULL;
+static EC_POINT *(*g_EC_POINT_new)(const EC_GROUP *) = NULL;
+static int (*g_EC_POINT_oct2point)(const EC_GROUP *, EC_POINT *, const unsigned char *, size_t, void *) = NULL;
+static int (*g_EC_KEY_set_public_key)(EC_KEY *, const EC_POINT *) = NULL;
+static int (*g_ECDSA_verify)(int, const unsigned char *, int, const unsigned char *, int, EC_KEY *) = NULL;
+static void (*g_EC_KEY_free)(EC_KEY *) = NULL;
+static void (*g_EC_POINT_free)(EC_POINT *) = NULL;
+
+/* ECDSA P-256 symbols are optional: without them HMAC verification still
+   works, and ECDSA-signed modules fail closed. */
+static int ecdsa_crypto_ready(void) {
+    if (!sha256_crypto_ready()) return 0;
+    if (g_EC_KEY_new_by_curve_name == NULL) {
+        g_EC_KEY_new_by_curve_name = (EC_KEY *(*)(int))dlsym(g_crypto, "EC_KEY_new_by_curve_name");
+        g_EC_KEY_get0_group = (const EC_GROUP *(*)(const EC_KEY *))dlsym(g_crypto, "EC_KEY_get0_group");
+        g_EC_POINT_new = (EC_POINT *(*)(const EC_GROUP *))dlsym(g_crypto, "EC_POINT_new");
+        g_EC_POINT_oct2point = (int (*)(const EC_GROUP *, EC_POINT *, const unsigned char *, size_t, void *))dlsym(g_crypto, "EC_POINT_oct2point");
+        g_EC_KEY_set_public_key = (int (*)(EC_KEY *, const EC_POINT *))dlsym(g_crypto, "EC_KEY_set_public_key");
+        g_ECDSA_verify = (int (*)(int, const unsigned char *, int, const unsigned char *, int, EC_KEY *))dlsym(g_crypto, "ECDSA_verify");
+        g_EC_KEY_free = (void (*)(EC_KEY *))dlsym(g_crypto, "EC_KEY_free");
+        g_EC_POINT_free = (void (*)(EC_POINT *))dlsym(g_crypto, "EC_POINT_free");
+    }
+    return g_EC_KEY_new_by_curve_name != NULL && g_EC_KEY_get0_group != NULL
+        && g_EC_POINT_new != NULL && g_EC_POINT_oct2point != NULL
+        && g_EC_KEY_set_public_key != NULL && g_ECDSA_verify != NULL
+        && g_EC_KEY_free != NULL && g_EC_POINT_free != NULL;
+}
+
 static int sha256_file(const char *path, unsigned char *out) {
     if (path == NULL || out == NULL) return -1;
     if (!sha256_crypto_ready()) return -1;
@@ -6871,6 +6979,334 @@ static int sha256_file(const char *path, unsigned char *out) {
 }
 #endif
 
+/* ------------------------------------------------------------------ */
+/* H5: module verification + swap audit.                               */
+/*                                                                    */
+/* Trust model: the host owns a trusted-key ring (AEGIS_TRUSTED_KEYS  */
+/* file); a module's .sig names the algorithm + key id, and the        */
+/* signature is checked against the module bytes. A bare 64-hex .sig  */
+/* is legacy integrity-only (never authenticity). Signed modules are  */
+/* required once a key ring exists; AEGIS_ALLOW_UNSIGNED_MODULES is   */
+/* the explicit opt-out. Signatures prove origin, not sandboxing: a   */
+/* verified module is native code running in-process.                 */
+/* ------------------------------------------------------------------ */
+
+static int aegis_hex_digit(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int hex_decode(const char *hex, unsigned char *out, size_t max, size_t *outlen) {
+    size_t n = strlen(hex);
+    if (n % 2 != 0 || n / 2 > max) return -1;
+    for (size_t i = 0; i < n / 2; i++) {
+        int hi = aegis_hex_digit((unsigned char)hex[i*2]);
+        int lo = aegis_hex_digit((unsigned char)hex[i*2+1]);
+        if (hi < 0 || lo < 0) return -1;
+        out[i] = (unsigned char)((hi << 4) | lo);
+    }
+    *outlen = n / 2;
+    return 0;
+}
+
+static void hex_encode(const unsigned char *in, size_t n, char *out) {
+    static const char h[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        out[i*2] = h[in[i] >> 4];
+        out[i*2+1] = h[in[i] & 0x0f];
+    }
+    out[n*2] = '\0';
+}
+
+static int aegis_strcasecmp(const char *a, const char *b) {
+    while (*a != '\0' && *b != '\0') {
+        unsigned char ca = (unsigned char)*a, cb = (unsigned char)*b;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb) return ca < cb ? -1 : 1;
+        a++; b++;
+    }
+    return (*a != '\0') - (*b != '\0');
+}
+
+static int aegis_sha256_bytes(const void *data, size_t len, unsigned char out[32]) {
+    if (data == NULL && len != 0) return -1;
+    const unsigned char *p = len ? (const unsigned char *)data : (const unsigned char *)"";
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) return -1;
+    NTSTATUS st = BCryptHash(hAlg, NULL, 0, (PUCHAR)p, (ULONG)len, out, 32);
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return st == 0 ? 0 : -1;
+#else
+    if (!sha256_crypto_ready()) return -1;
+    unsigned char ctx[SHA256_CTX_SIZE];
+    memset(ctx, 0, sizeof(ctx));
+    g_SHA256_Init(ctx);
+    g_SHA256_Update(ctx, p, len);
+    g_SHA256_Final(out, ctx);
+    return 0;
+#endif
+}
+
+/* Streaming HMAC-SHA256 so a module can be authenticated without loading
+   the whole file into memory. */
+typedef struct {
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE hAlg;
+    BCRYPT_HASH_HANDLE hHash;
+#else
+    unsigned char ctx[SHA256_CTX_SIZE];
+#endif
+    unsigned char key[64];
+} aegis_hmac_ctx;
+
+static int hmac_init(aegis_hmac_ctx *c, const void *key, size_t klen) {
+    memset(c, 0, sizeof(*c));
+    const unsigned char *k = (const unsigned char *)key;
+#ifdef _WIN32
+    if (BCryptOpenAlgorithmProvider(&c->hAlg, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) return -1;
+    if (BCryptCreateHash(c->hAlg, &c->hHash, NULL, 0, (PUCHAR)k, (ULONG)klen, 0) != 0) {
+        BCryptCloseAlgorithmProvider(c->hAlg, 0);
+        return -1;
+    }
+    return 0;
+#else
+    if (!sha256_crypto_ready()) return -1;
+    if (klen > 64) {
+        if (aegis_sha256_bytes(k, klen, c->key) != 0) return -1;
+    } else if (klen > 0) {
+        memcpy(c->key, k, klen);
+    }
+    unsigned char ipad[64];
+    for (int i = 0; i < 64; i++) ipad[i] = (unsigned char)(c->key[i] ^ 0x36);
+    memset(c->ctx, 0, sizeof(c->ctx));
+    g_SHA256_Init(c->ctx);
+    g_SHA256_Update(c->ctx, ipad, 64);
+    memset(ipad, 0, sizeof(ipad));
+    return 0;
+#endif
+}
+
+static int hmac_update(aegis_hmac_ctx *c, const void *data, size_t len) {
+#ifdef _WIN32
+    return BCryptHashData(c->hHash, (PUCHAR)data, (ULONG)len, 0) == 0 ? 0 : -1;
+#else
+    g_SHA256_Update(c->ctx, data, len);
+    return 0;
+#endif
+}
+
+static int hmac_final(aegis_hmac_ctx *c, unsigned char out[32]) {
+#ifdef _WIN32
+    NTSTATUS st = BCryptFinishHash(c->hHash, out, 32, 0);
+    BCryptDestroyHash(c->hHash);
+    BCryptCloseAlgorithmProvider(c->hAlg, 0);
+    return st == 0 ? 0 : -1;
+#else
+    unsigned char inner[32];
+    g_SHA256_Final(inner, c->ctx);
+    unsigned char opad[64];
+    for (int i = 0; i < 64; i++) opad[i] = (unsigned char)(c->key[i] ^ 0x5c);
+    memset(c->ctx, 0, sizeof(c->ctx));
+    g_SHA256_Init(c->ctx);
+    g_SHA256_Update(c->ctx, opad, 64);
+    g_SHA256_Update(c->ctx, inner, 32);
+    g_SHA256_Final(out, c->ctx);
+    memset(opad, 0, sizeof(opad));
+    memset(c->key, 0, sizeof(c->key));
+    return 0;
+#endif
+}
+
+static int aegis_hmac_sha256_bytes(const void *key, size_t klen, const void *data, size_t dlen, unsigned char out[32]) {
+    aegis_hmac_ctx c;
+    if (hmac_init(&c, key, klen) != 0) return -1;
+    if (hmac_update(&c, data, dlen) != 0) return -1;
+    return hmac_final(&c, out);
+}
+
+static int hmac_file(const char *path, const void *key, size_t klen, unsigned char out[32]) {
+    aegis_hmac_ctx c;
+    if (hmac_init(&c, key, klen) != 0) return -1;
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return -1;
+    unsigned char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (hmac_update(&c, buf, n) != 0) { fclose(f); return -1; }
+    }
+    int err = ferror(f);
+    fclose(f);
+    if (err) return -1;
+    return hmac_final(&c, out);
+}
+
+#define AEGIS_MAX_TRUSTED_KEYS 16
+#define AEGIS_KEYID_MAX 64
+
+typedef struct {
+    int kind; /* 1 = hmac-sha256, 2 = ecdsa-p256-sha256 */
+    char keyid[AEGIS_KEYID_MAX + 1];
+    unsigned char key[65];
+    size_t keylen;
+} aegis_trusted_key;
+
+static int load_trusted_keys(aegis_trusted_key *keys, int cap) {
+    const char *path = getenv("AEGIS_TRUSTED_KEYS");
+    if (path == NULL || path[0] == '\0') return 0;
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return -1;
+    int n = 0;
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
+        char alg[32], keyid[AEGIS_KEYID_MAX + 1], hex[200];
+        if (sscanf(p, "%31s %64s %199s", alg, keyid, hex) != 3) { fclose(f); return -1; }
+        if (n >= cap) { fclose(f); return -1; }
+        int kind = 0;
+        if (aegis_strcasecmp(alg, "hmac-sha256") == 0) kind = 1;
+        else if (aegis_strcasecmp(alg, "ecdsa-p256-sha256") == 0) kind = 2;
+        if (kind == 0) { fclose(f); return -1; }
+        for (int i = 0; i < n; i++) {
+            if (strcmp(keys[i].keyid, keyid) == 0) { fclose(f); return -1; }
+        }
+        size_t kl = 0;
+        if (hex_decode(hex, keys[n].key, kind == 2 ? 65 : 64, &kl) != 0) { fclose(f); return -1; }
+        if (kind == 2 && kl != 65) { fclose(f); return -1; }
+        keys[n].kind = kind;
+        memcpy(keys[n].keyid, keyid, strlen(keyid) + 1);
+        keys[n].keylen = kl;
+        n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static int module_ext_ok(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (dot == NULL) return 0;
+    return aegis_strcasecmp(dot, ".dll") == 0
+        || aegis_strcasecmp(dot, ".so") == 0
+        || aegis_strcasecmp(dot, ".dylib") == 0;
+}
+
+/* Reject non-regular files, directories, symlink/reparse escapes, and paths
+   with `..`. The file must already exist (it is about to be dlopen'd). */
+static int module_path_ok(const char *path) {
+    if (path == NULL || path[0] == '\0') return -1;
+    if (strlen(path) > 4000) return -1;
+    if (strstr(path, "..") != NULL) return -1;
+    if (!module_ext_ok(path)) return -1;
+#ifdef _WIN32
+    char full[4096];
+    DWORD n = GetFullPathNameA(path, (DWORD)sizeof(full), full, NULL);
+    if (n == 0 || n >= sizeof(full)) return -1;
+    DWORD attrs = GetFileAttributesA(full);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return -1;
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return -1;
+    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return -1;
+    return 0;
+#else
+    struct stat lst;
+    if (lstat(path, &lst) != 0 || S_ISLNK(lst.st_mode)) return -1;
+    char resolved[PATH_MAX];
+    if (realpath(path, resolved) == NULL) return -1;
+    struct stat st;
+    if (stat(resolved, &st) != 0) return -1;
+    return S_ISREG(st.st_mode) ? 0 : -1;
+#endif
+}
+
+static int read_sig_line(const char *path, char *out, size_t cap) {
+    size_t plen = strlen(path);
+    if (plen + 5 > 4096) return -1;
+    char sigpath[4096];
+    memcpy(sigpath, path, plen);
+    memcpy(sigpath + plen, ".sig", 5);
+    FILE *f = fopen(sigpath, "rb");
+    if (f == NULL) return -1;
+    size_t n = fread(out, 1, cap, f);
+    int extra = fgetc(f) != EOF;
+    int err = ferror(f);
+    fclose(f);
+    if (err || extra || n == 0 || n >= cap) return -1;
+    out[n] = '\0';
+    while (n > 0 && (out[n-1] == '\n' || out[n-1] == '\r' || out[n-1] == ' ' || out[n-1] == '\t')) {
+        out[--n] = '\0';
+    }
+    if (strchr(out, '\n') != NULL || strchr(out, '\r') != NULL) return -1;
+    return 0;
+}
+
+static int ecdsa_raw_to_der(const unsigned char sig[64], unsigned char der[72]) {
+    const unsigned char *r = sig, *s = sig + 32;
+    size_t rl = 32, sl = 32;
+    while (rl > 1 && r[0] == 0) { r++; rl--; }
+    while (sl > 1 && s[0] == 0) { s++; sl--; }
+    int rpad = (r[0] & 0x80) ? 1 : 0;
+    int spad = (s[0] & 0x80) ? 1 : 0;
+    int rlen = (int)rl + rpad, slen = (int)sl + spad;
+    int i = 0;
+    der[i++] = 0x30;
+    der[i++] = (unsigned char)(rlen + slen + 4);
+    der[i++] = 0x02;
+    der[i++] = (unsigned char)rlen;
+    if (rpad) der[i++] = 0;
+    memcpy(der + i, r, rl); i += (int)rl;
+    der[i++] = 0x02;
+    der[i++] = (unsigned char)slen;
+    if (spad) der[i++] = 0;
+    memcpy(der + i, s, sl); i += (int)sl;
+    return i;
+}
+
+static int ecdsa_p256_verify(const unsigned char pub[65], const unsigned char sig[64], const unsigned char hash[32]) {
+    if (pub[0] != 0x04) return -1;
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0) != 0) return -1;
+    struct { BCRYPT_ECCKEY_BLOB h; unsigned char x[32]; unsigned char y[32]; } blob;
+    blob.h.dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    blob.h.cbKey = 32;
+    memcpy(blob.x, pub + 1, 32);
+    memcpy(blob.y, pub + 33, 32);
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    NTSTATUS st = BCryptImportKeyPair(hAlg, NULL, BCRYPT_ECCPUBLIC_BLOB, &hKey, (PUCHAR)&blob, sizeof(blob), 0);
+    int rc = -1;
+    if (st == 0) {
+        st = BCryptVerifySignature(hKey, NULL, (PUCHAR)hash, 32, (PUCHAR)sig, 64, 0);
+        if (st == 0) rc = 0;
+        BCryptDestroyKey(hKey);
+    }
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return rc;
+#else
+    if (!ecdsa_crypto_ready()) return -1;
+    unsigned char der[72];
+    int derlen = ecdsa_raw_to_der(sig, der);
+    if (derlen <= 0) return -1;
+    EC_KEY *ec = g_EC_KEY_new_by_curve_name(415 /* NID_X9_62_prime256v1 */);
+    if (ec == NULL) return -1;
+    const EC_GROUP *grp = g_EC_KEY_get0_group(ec);
+    EC_POINT *pt = g_EC_POINT_new(grp);
+    int rc = -1;
+    if (pt != NULL
+        && g_EC_POINT_oct2point(grp, pt, pub, 65, NULL) == 1
+        && g_EC_KEY_set_public_key(ec, pt) == 1
+        && g_ECDSA_verify(0, hash, 32, der, derlen, ec) == 1) {
+        rc = 0;
+    }
+    if (pt != NULL) g_EC_POINT_free(pt);
+    g_EC_KEY_free(ec);
+    return rc;
+#endif
+}
+
 int64_t aegis_sha256_file(const char *path, char **out_hex) {
     if (path == NULL || out_hex == NULL) return -1;
     unsigned char hash[32];
@@ -6887,75 +7323,153 @@ int64_t aegis_sha256_file(const char *path, char **out_hex) {
     return 0;
 }
 
-static int aegis_hex_digit(unsigned char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
+static int env_flag(const char *name) {
+    const char *v = getenv(name);
+    if (v == NULL) return 0;
+    return strcmp(v, "1") == 0 || aegis_strcasecmp(v, "true") == 0 || aegis_strcasecmp(v, "yes") == 0;
+}
+
+static int module_check_ex(const char *path, aegis_module_check *out) {
+    memset(out, 0, sizeof(*out));
+    out->status = -1;
+    if (module_path_ok(path) != 0) return -1;
+    unsigned char hash[32];
+    if (sha256_file(path, hash) != 0) return -1;
+    hex_encode(hash, 32, out->digest);
+    char line[512];
+    if (read_sig_line(path, line, sizeof(line)) != 0) {
+        out->status = 1; /* no .sig: unsigned */
+        return 0;
+    }
+    if (strlen(line) == 64) {
+        unsigned char expected[32];
+        size_t el = 0;
+        if (hex_decode(line, expected, 32, &el) != 0 || el != 32) return -1;
+        unsigned int diff = 0;
+        for (int i = 0; i < 32; i++) diff |= (unsigned int)(expected[i] ^ hash[i]);
+        if (diff != 0) return -1;
+        out->status = 1; /* legacy integrity-only, never authenticity */
+        return 0;
+    }
+    if (strncmp(line, "aegis-sig-v1 ", 13) != 0) return -1;
+    char alg[32], keyid[AEGIS_KEYID_MAX + 1], sighex[200], extra;
+    if (sscanf(line, "aegis-sig-v1 alg=%31s keyid=%64s sig=%199s %c", alg, keyid, sighex, &extra) != 3) {
+        return -1;
+    }
+    for (const char *q = keyid; *q != '\0'; q++) {
+        char ch = *q;
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-')) return -1;
+    }
+    aegis_trusted_key keys[AEGIS_MAX_TRUSTED_KEYS];
+    int nkeys = load_trusted_keys(keys, AEGIS_MAX_TRUSTED_KEYS);
+    if (nkeys <= 0) return -1;
+    int found = -1;
+    for (int i = 0; i < nkeys; i++) {
+        if (strcmp(keys[i].keyid, keyid) == 0) { found = i; break; }
+    }
+    if (found < 0) return -1;
+    unsigned char sig[64];
+    size_t sl = 0;
+    if (aegis_strcasecmp(alg, "hmac-sha256") == 0) {
+        if (keys[found].kind != 1) return -1;
+        if (hex_decode(sighex, sig, sizeof(sig), &sl) != 0 || sl != 32) return -1;
+        unsigned char mac[32];
+        if (hmac_file(path, keys[found].key, keys[found].keylen, mac) != 0) return -1;
+        unsigned int diff = 0;
+        for (int i = 0; i < 32; i++) diff |= (unsigned int)(mac[i] ^ sig[i]);
+        if (diff != 0) return -1;
+    } else if (aegis_strcasecmp(alg, "ecdsa-p256-sha256") == 0) {
+        if (keys[found].kind != 2) return -1;
+        if (hex_decode(sighex, sig, sizeof(sig), &sl) != 0 || sl != 64) return -1;
+        if (ecdsa_p256_verify(keys[found].key, sig, hash) != 0) return -1;
+    } else {
+        return -1;
+    }
+    out->status = 0;
+    out->authenticated = 1;
+    memcpy(out->keyid, keyid, strlen(keyid) + 1);
+    return 0;
 }
 
 int64_t aegis_module_verify(const char *path) {
-    if (path == NULL || path[0] == '\0') return -1;
-    if (strstr(path, "..") != NULL) return -1;
-    size_t plen = strlen(path);
-    if (plen == 0 || plen + 4 + 1 > 4096) return -1;
-    char *sigpath = (char *)malloc(plen + 5);
-    if (sigpath == NULL) return -1;
-    memcpy(sigpath, path, plen);
-    memcpy(sigpath + plen, ".sig", 5);
-    FILE *f = fopen(sigpath, "r");
-    free(sigpath);
-    if (f == NULL) return -1;
-    char expected[128];
-    if (fgets(expected, sizeof(expected), f) == NULL) {
-        fclose(f); return -1;
+    aegis_module_check c;
+    if (module_check_ex(path, &c) != 0) return -1;
+    return c.status == 0 ? 0 : -1;
+}
+
+static int module_policy_ok(const aegis_module_check *c) {
+    if (c->status == 0) return 0;
+    if (c->status < 0) return -1;
+    if (env_flag("AEGIS_ALLOW_UNSIGNED_MODULES")) return 0;
+    const char *keys = getenv("AEGIS_TRUSTED_KEYS");
+    if (keys != NULL && keys[0] != '\0') return -1;
+    if (env_flag("AEGIS_REQUIRE_SIGNED_MODULES")) return -1;
+    static int warned = 0;
+    if (!warned) {
+        fprintf(stderr, "AEGIS: hot-swap module is unsigned (legacy integrity only); set AEGIS_TRUSTED_KEYS to require signatures\n");
+        warned = 1;
     }
-    fclose(f);
-    size_t el = strlen(expected);
-    while (el > 0 && (expected[el-1] == '\n' || expected[el-1] == '\r' || expected[el-1] == ' ')) {
-        expected[--el] = '\0';
-    }
-    if (el != 64) return -1;
-    for (size_t i = 0; i < el; i++) {
-        if (aegis_hex_digit((unsigned char)expected[i]) < 0) return -1;
-    }
-    char actual[65];
-    char *actual_ptr = actual;
-    if (aegis_sha256_file(path, &actual_ptr) != 0) return -1;
-    /* actual_ptr may point to a malloc'd buffer; copy back. */
-    if (actual_ptr != actual) {
-        memcpy(actual, actual_ptr, 65);
-        free(actual_ptr);
-    }
-    unsigned int diff = 0;
-    for (size_t i = 0; i < 64; i++) {
-        unsigned int a = (unsigned char)expected[i];
-        unsigned int b = (unsigned char)actual[i];
-        if (a >= 'A' && a <= 'F') a = a - 'A' + 'a';
-        diff |= a ^ b;
-    }
-    if (diff != 0) return -1;
     return 0;
+}
+
+static void audit_sanitize(const char *in, char *out, size_t cap) {
+    size_t j = 0;
+    if (in == NULL) in = "";
+    for (size_t i = 0; in[i] != '\0' && j + 1 < cap; i++) {
+        unsigned char c = (unsigned char)in[i];
+        out[j++] = (c >= 0x20 && c < 0x7f) ? (char)c : '_';
+    }
+    out[j] = '\0';
+}
+
+static int audit_append_line(const char *workspace, const char *line) {
+    if (workspace == NULL || line == NULL) return -1;
+    if (strlen(workspace) > 3500) return -1;
+    char dirpath[4096], filepath[4096];
+    snprintf(dirpath, sizeof(dirpath), "%s/.aegis", workspace);
+#ifdef _WIN32
+    _mkdir(dirpath);
+    snprintf(filepath, sizeof(filepath), "%s/swap_audit.log", dirpath);
+    int fd = _open(filepath, _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY, _S_IREAD | _S_IWRITE);
+    if (fd < 0) return -1;
+    int n = _write(fd, line, (unsigned int)strlen(line));
+    _close(fd);
+#else
+    mkdir(dirpath, 0700);
+    snprintf(filepath, sizeof(filepath), "%s/swap_audit.log", dirpath);
+    int fd = open(filepath, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, line, strlen(line));
+    close(fd);
+#endif
+    return n == (int)strlen(line) ? 0 : -1;
 }
 
 int64_t aegis_swap_audit(const char *workspace, const char *module_path, int64_t result) {
     if (workspace == NULL || module_path == NULL) return -1;
-    if (strlen(workspace) > 3500 || strlen(module_path) > 3500) return -1;
-    char dirpath[4096];
-    snprintf(dirpath, sizeof(dirpath), "%s/.aegis", workspace);
-#ifdef _WIN32
-    _mkdir(dirpath);
-#else
-    mkdir(dirpath, 0755);
-#endif
-    char filepath[4096];
-    snprintf(filepath, sizeof(filepath), "%s/swap_audit.log", dirpath);
-    FILE *f = fopen(filepath, "a");
-    if (f == NULL) return -1;
-    time_t now = time(NULL);
-    fprintf(f, "%lld swap path=%s result=%lld\n", (long long)now, module_path, (long long)result);
-    fclose(f);
-    return 0;
+    char spath[512];
+    audit_sanitize(module_path, spath, sizeof(spath));
+    char line[1024];
+    snprintf(line, sizeof(line), "%lld swap path=%s result=%lld\n",
+             (long long)time(NULL), spath, (long long)result);
+    return audit_append_line(workspace, line);
+}
+
+static void swap_audit_event(int64_t actor, const char *path, int64_t oldv, int64_t newv,
+                             const char *digest, int64_t result, const char *reason) {
+    const char *ws = getenv("AEGIS_WORKSPACE");
+    if (ws == NULL || ws[0] == '\0') return;
+    char spath[512], sdigest[65], sreason[128];
+    audit_sanitize(path, spath, sizeof(spath));
+    audit_sanitize(digest, sdigest, sizeof(sdigest));
+    audit_sanitize(reason, sreason, sizeof(sreason));
+    char line[1024];
+    snprintf(line, sizeof(line),
+             "%lld swap actor=%lld path=%s old=%lld new=%lld digest=%s result=%lld reason=%s\n",
+             (long long)time(NULL), (long long)actor, spath,
+             (long long)oldv, (long long)newv, sdigest, (long long)result, sreason);
+    audit_append_line(ws, line);
 }
 
 /* ------------------------------------------------------------------ */

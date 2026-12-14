@@ -1023,7 +1023,7 @@ normal language releases.
 - [x] H2 - Actor hot-swap protocol (`aegis_actor_hot_swap` + module version/migrate; `actor_id`; `Module.actor_hot_swap`). Verified `tests/hot_swap.rs` + formal test. **H2.1 hardening shipped:** migration-called `0` returns `-1`, preserves old instance + version + loaded module + dispatch, unloads candidate; previous module kept on failed migration; previous unloaded only after success; rejects `g_thread_count != 1`. `aegis_actor_hot_swap` retained + UAF; `aegis_module_verify`. separate. State migration only.
 - [x] H3 - Streaming compiler as the bridge (MCP create_session/stream/eos).
 - [x] H4 - State versioning / migration (migrate on version mismatch).
-- [ ] H5 - Security.
+- [x] H5 - Security. Module authenticity (HMAC-SHA256 + ECDSA P-256 via host key ring; legacy checksum is integrity-only), explicit unsigned opt-out, canonical path checks, verified+init+migrate transactional swap with rollback and structured result codes, sanitized atomic audit log. Tests `compiler/tests/hot_swap.rs` (Windows CNG + Linux OpenSSL). Limits: no sandbox/trusted-dir, TOCTOU between verify and load, old instance not freed. H7 remains.
 - [x] H6 - Threading model as a build-time design choice (--threads N).
 - [ ] H7 - TPM / on-device encryption (optional).
 

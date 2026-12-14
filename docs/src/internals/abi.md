@@ -338,3 +338,67 @@ ptr)` win64 vs `{ i64, i64 }, { i64, i64 }` SysV); the e2e suite links
 `struct_host.c` so a clang-compiled host and the Aegis side agree on the same
 structs (`struct stat`-shaped `Stats`, handle-chain `Node`, nested `Box`,
 register- and sret-sized returns via `pnt_make`/`box_make`/`stats_make`).
+
+## Hot-swap security (H5)
+
+**Trust model.** The host owns a key ring, never the module directory. Set
+`AEGIS_TRUSTED_KEYS` to a file of lines:
+
+```
+hmac-sha256       <keyid>  <hex key>
+ecdsa-p256-sha256 <keyid>  <130 hex: 04||X||Y uncompressed point>
+```
+
+A module's `<module>.sig` is one line naming the algorithm and key id:
+
+```
+aegis-sig-v1 alg=hmac-sha256 keyid=dev1 sig=<64 hex>
+aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release sig=<128 hex r||s>
+```
+
+A bare 64-hex `.sig` is the legacy v0 *integrity-only* checksum; it is never
+treated as authenticity. Unknown fields/algorithms, duplicate keys, malformed
+hex, oversized `.sig`, missing keys and bad digests all fail closed.
+
+**Policy.** With a key ring configured, hot-swap requires a valid signature;
+`AEGIS_ALLOW_UNSIGNED_MODULES=1` explicitly opts out for unsigned/legacy
+modules only (a present-but-invalid signature is never bypassed). Without a
+key ring, unsigned modules are allowed with a warning unless
+`AEGIS_REQUIRE_SIGNED_MODULES=1`. `Module.verify` succeeds only for an
+authenticated signature.
+
+**Swap pipeline.** `Module.actor_hot_swap(actor_id(actor), path)` verifies the
+path (regular file, allowlisted `.dll/.so/.dylib` extension, no `..`, no
+symlink/reparse escape), the signature, then loads the candidate, checks the
+version, calls `aegis_swap_init(ctx)` when exported, and migrates. Versions are
+monotonic: authenticated modules may not claim version 0, and downgrades are
+rejected. The module ABI is scalar-only:
+
+```
+export fn aegis_swap_version() -> Int
+export fn aegis_swap_init(ctx: Int) -> Int            // 0 = success
+export fn aegis_swap_migrate(old_state: Int) -> Int   // legacy: 0 = failure
+export fn aegis_swap_migrate_ex(old_state: Int) -> Int // v2: INT64_MIN = failure
+```
+
+`migrate_ex` is preferred when present. On any failure the actor keeps its
+instance, version, loaded module and event dispatch; the candidate is
+unloaded. On success the previous module is unloaded after the commit. The
+previous actor instance is intentionally not freed (a reentrant/in-flight
+frame may still hold it).
+
+Return codes: `0` ok, `-1` invalid actor / threaded build / reentrant swap,
+`-2` verification or policy failure, `-3` load failure, `-4` init failure,
+`-5` migration failure, `-6` version rejection or actor changed mid-swap.
+
+Hot-swap is single-threaded only (MT6 excluded) and swapping the actor whose
+handler is currently running is rejected. Signatures prove origin, not
+sandboxing: a verified module is native code running in-process, so only
+swap trusted signed modules.
+
+**Audit.** When `AEGIS_WORKSPACE` is set, every swap attempt appends one line
+to `<workspace>/.aegis/swap_audit.log` with actor, path, old/new version,
+digest, result and reason. Fields are sanitized (control characters become
+`_`), the append is a single `O_APPEND` write, and new files are `0600`
+(POSIX). `Module.audit(workspace, path, result)` exposes the same log to
+programs.
