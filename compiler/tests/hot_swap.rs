@@ -391,6 +391,47 @@ fn module_verify_checks_hmac_and_ecdsa() {
     let out = host_run(&exe, &["verify", &v], &[("AEGIS_TRUSTED_KEYS", w.join("missing.keys").display().to_string())]);
     assert!(out.contains("v=-1"), "signature without a key ring cannot verify: {out}");
 
+    let sig = vector.with_extension("dll.sig");
+    let cases: Vec<(String, String)> = vec![
+        ("wrong keyid".into(), format!("aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=unknown sig={ECDSA_VECTOR_SIG}\n")),
+        ("algorithm/key mismatch".into(), format!("aegis-sig-v1 alg=hmac-sha256 keyid=release sig={ECDSA_VECTOR_SIG}\n")),
+        ("missing sig field".into(), "aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release\n".into()),
+        ("unknown field".into(), format!("aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release sig={ECDSA_VECTOR_SIG} extra=1\n")),
+        ("short sig".into(), "aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release sig=abcd\n".into()),
+        ("non-hex sig".into(), format!("aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release sig={}\n", "z".repeat(128))),
+        ("unknown algorithm".into(), format!("aegis-sig-v1 alg=rsa-sha1 keyid=release sig={ECDSA_VECTOR_SIG}\n")),
+    ];
+    for (label, content) in cases {
+        std::fs::write(&sig, content).unwrap();
+        let out = host_run(&exe, &["verify", &v], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+        assert!(out.contains("v=-1"), "{label} must fail: {out}");
+    }
+    std::fs::write(&sig, format!("aegis-sig-v1 alg=ecdsa-p256-sha256 keyid=release sig={ECDSA_VECTOR_SIG}\n")).unwrap();
+
+    let txt = w.join("vector.txt");
+    std::fs::write(&txt, ECDSA_VECTOR_CONTENT).unwrap();
+    let out = host_run(&exe, &["verify", &txt.display().to_string()], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+    assert!(out.contains("v=-1"), "non-module extension rejected: {out}");
+
+    let traversal = format!("{}/../{}/vector.dll", w.display(), w.file_name().unwrap().to_string_lossy());
+    let out = host_run(&exe, &["verify", &traversal], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+    assert!(out.contains("v=-1"), "traversal path rejected: {out}");
+
+    let out = host_run(&exe, &["verify", &w.display().to_string()], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+    assert!(out.contains("v=-1"), "directory rejected: {out}");
+
+    let missing = w.join("missing.dll").display().to_string();
+    let out = host_run(&exe, &["verify", &missing], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+    assert!(out.contains("v=-1"), "missing module rejected: {out}");
+
+    #[cfg(unix)]
+    {
+        let link = w.join("link.dll");
+        std::os::unix::fs::symlink(&vector, &link).unwrap();
+        let out = host_run(&exe, &["verify", &link.display().to_string()], &[("AEGIS_TRUSTED_KEYS", kr.clone())]);
+        assert!(out.contains("v=-1"), "symlinked module rejected: {out}");
+    }
+
     let _ = std::fs::remove_dir_all(w);
 }
 
