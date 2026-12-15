@@ -74,7 +74,7 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
 fn sha256(path: &Path) -> Result<String, String> {
     let text = if cfg!(windows) {
         let p = path.to_string_lossy().to_string();
-        run_capture("powershell", &["-NoProfile", "-Command", "(Get-FileHash -Algorithm SHA256 -LiteralPath $args[0]).Hash", &p])?
+        run_capture("powershell", &["-NoProfile", "-Command", "& { (Get-FileHash -Algorithm SHA256 -LiteralPath $args[0]).Hash }", &p])?
     } else {
         let p = path.to_string_lossy().to_string();
         run_capture("sha256sum", &[&p])?
@@ -237,4 +237,18 @@ pub fn run(current_exe: &Path, options: UpdateOptions) -> Result<(), String> {
     })();
     let _ = fs::remove_dir_all(&temp);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_matches_a_known_digest() {
+        let p = std::env::temp_dir().join(format!("aegis-sha256-{}.bin", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        let h = sha256(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 }
