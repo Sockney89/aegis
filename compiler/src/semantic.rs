@@ -2769,7 +2769,7 @@ impl Analyzer {
                                     None => {}
                                 }
                             }
-                            ty = RType::Empty;
+                            ty = RType::Int;
                         }
                         "io_watch" => {
                             builtin = true;
@@ -3923,6 +3923,7 @@ impl Analyzer {
                 Some((**elem).clone())
             }
             (RType::Map(_, _), "length") if args.is_empty() => Some(RType::Int),
+            (RType::Map(_, vty), "get") if args.len() == 1 => Some(RType::Option(vty.clone())),
             (RType::Map(_, _), "contains") if args.len() == 1 => Some(RType::Bool),
             (RType::Map(_, vty), "insert") if args.len() == 2 => {
                 self.check_slot_storable(vty, "container value type");
@@ -3951,6 +3952,7 @@ impl Analyzer {
             (RType::Map(_kty, vty), "get_or") if args.len() == 2 => {
                 Some((**vty).clone())
             }
+            (RType::List(elem), "get") if args.len() == 1 => Some(RType::Option(elem.clone())),
             (RType::List(elem), "slice") if args.len() == 2 => {
                 for t in arg_tys.iter() {
                     if let Some(at) = t {

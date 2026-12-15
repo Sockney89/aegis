@@ -86,6 +86,32 @@ impl Suite {
         self.expect(uniqw[1] == "b")
         self.expect(uniqw[2] == "c")
 
+        // Non-aborting accessors: get() is checked-and-optional; indexing stays fatal.
+        let mut g0 = -1
+        match xs.get(0) {
+            some(v) => { g0 = v }
+            none => { }
+        }
+        self.expect(g0 == 10)
+        match xs.get(999) {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+        match xs.get(-1) {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+        let mut m0 = -1
+        match m.get("a") {
+            some(v) => { m0 = v }
+            none => { }
+        }
+        self.expect(m0 == 1)
+        match m.get("absent") {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
+
         println("coll suite OK")
         return 0
     }

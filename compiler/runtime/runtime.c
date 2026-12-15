@@ -206,9 +206,147 @@ static aegis_str *byte_str(unsigned char b) {
 /* Contract assertions                                                 */
 /* ------------------------------------------------------------------ */
 
-void aegis_assert_fail(const aegis_str *msg) {
-    fprintf(stderr, "AEGIS ASSERT FAILED: %s\n", aegis_str_data(msg));
+/* ------------------------------------------------------------------ */
+/* Contract assertions and fault reporting                             */
+/*                                                                    */
+/* Every fatal runtime path funnels through fault_report so the       */
+/* report is consistent and still works under OOM (fixed buffers).    */
+/* A fault never resumes: the process (or supervised worker) dies.    */
+/* ------------------------------------------------------------------ */
+
+static _Thread_local volatile int g_fault_reported = 0;
+static _Thread_local char g_fault_context[512];
+
+/* Optional request/operation context printed with a fault. */
+void aegis_fault_context(const char *s) {
+    size_t n = 0;
+    if (s != NULL) {
+        while (s[n] != '\0' && n + 1 < sizeof(g_fault_context)) n++;
+        memcpy(g_fault_context, s, n);
+    }
+    g_fault_context[n] = '\0';
+}
+
+static void fault_report(const char *kind, const char *detail) {
+    g_fault_reported = 1;
+    fprintf(stderr, "AEGIS FAULT [%s] %s\n", kind, detail);
+    if (g_fault_context[0] != '\0') fprintf(stderr, "  context: %s\n", g_fault_context);
     fflush(stderr);
+}
+
+void aegis_fault_div_zero(void) {
+    fault_report("division_by_zero", "integer division by zero");
+    abort();
+}
+
+void aegis_print_exit_error_str(const aegis_str *s) {
+    fprintf(stderr, "AEGIS MAIN ERROR: %s\n", aegis_str_data(s));
+    fflush(stderr);
+}
+
+void aegis_print_exit_error_int(int64_t v) {
+    fprintf(stderr, "AEGIS MAIN ERROR: %lld\n", (long long)v);
+    fflush(stderr);
+}
+
+void aegis_fault_div_overflow(void) {
+    fault_report("overflow", "integer overflow in INT_MIN / -1");
+    abort();
+}
+
+/* One checked integer division/remainder for every integer width. `l`/`r`
+   arrive sign- or zero-extended to 64 bits; `width` and `is_signed` describe
+   the original type so the overflow edge is detected at that width. */
+int64_t aegis_checked_div(int64_t l, int64_t r, int64_t width, int64_t is_signed, int64_t is_rem) {
+    if (r == 0) {
+        fault_report("division_by_zero", "integer division by zero");
+        abort();
+    }
+    if (is_signed) {
+        int64_t min = (width >= 64) ? INT64_MIN : -((int64_t)1 << (width - 1));
+        if (width >= 1 && width <= 64 && l == min && r == -1) {
+            fault_report("overflow", "integer overflow in INT_MIN / -1");
+            abort();
+        }
+        return is_rem ? (l % r) : (l / r);
+    }
+    uint64_t ul = (uint64_t)l, ur = (uint64_t)r;
+    return (int64_t)(is_rem ? (ul % ur) : (ul / ur));
+}
+
+#ifdef _WIN32
+static LONG WINAPI aegis_crash_filter(EXCEPTION_POINTERS *ep) {
+    if (!g_fault_reported) {
+        DWORD code = (ep != NULL && ep->ExceptionRecord != NULL) ? ep->ExceptionRecord->ExceptionCode : 0;
+        void *addr = (ep != NULL && ep->ExceptionRecord != NULL) ? ep->ExceptionRecord->ExceptionAddress : NULL;
+        fprintf(stderr, "AEGIS RUNTIME CRASH: exception 0x%08lx at %p\n", (unsigned long)code, addr);
+        void *frames[32];
+        USHORT n = CaptureStackBackTrace(0, 32, frames, NULL);
+        for (USHORT i = 0; i < n; i++) fprintf(stderr, "  #%u %p\n", (unsigned)i, frames[i]);
+        if (g_fault_context[0] != '\0') fprintf(stderr, "  context: %s\n", g_fault_context);
+        fflush(stderr);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void aegis_install_crash_handler(void) {
+    SetUnhandledExceptionFilter(aegis_crash_filter);
+}
+#else
+#include <signal.h>
+#include <execinfo.h>
+
+static void aegis_crash_handler(int sig) {
+    if (!g_fault_reported) {
+        const char *name = sig == SIGSEGV ? "SIGSEGV"
+            : sig == SIGFPE ? "SIGFPE"
+            : sig == SIGABRT ? "SIGABRT"
+            : sig == SIGBUS ? "SIGBUS"
+            : sig == SIGILL ? "SIGILL" : "signal";
+        char head[192];
+        int n = snprintf(head, sizeof(head), "AEGIS RUNTIME CRASH: %s (%d)\n", name, sig);
+        if (n > 0) {
+            ssize_t w = write(2, head, (size_t)n);
+            (void)w;
+        }
+        if (g_fault_context[0] != '\0') {
+            ssize_t w = write(2, "  context: ", 11);
+            (void)w;
+            w = write(2, g_fault_context, strlen(g_fault_context));
+            (void)w;
+            w = write(2, "\n", 1);
+            (void)w;
+        }
+        void *frames[32];
+        int fn = backtrace(frames, 32);
+        backtrace_symbols_fd(frames, fn, 2);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void aegis_install_crash_handler(void) {
+    static char altstack[32768];
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = altstack;
+    ss.ss_size = sizeof(altstack);
+    sigaltstack(&ss, NULL);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = aegis_crash_handler;
+    sa.sa_flags = SA_ONSTACK | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+}
+#endif
+
+void aegis_assert_fail(const aegis_str *msg) {
+    fault_report("contract", aegis_str_data(msg));
     abort();
 }
 
@@ -335,6 +473,10 @@ int64_t aegis_list_rc(int64_t *list) {
 /* Ensure the runtime mirror (in the struct pointed to by `list`) is up
  * to date with the len/data fields the IR wrote directly. */
 static void list_resync(aegis_list *l) {
+    if (l == NULL) {
+        fault_report("null_handle", "list is null");
+        abort();
+    }
     if (l->data == NULL) {
         if (l->len == 0) {
             l->cap = 0;
@@ -369,7 +511,10 @@ void aegis_list_set(int64_t *list, int64_t i, int64_t v) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     if (i < 0 || (size_t)i >= l->len) {
-        fprintf(stderr, "AEGIS LIST INDEX %lld OUT OF BOUNDS (len %zu)\n", (long long)i, l->len);
+        char detail[128];
+        snprintf(detail, sizeof(detail), "list index %lld out of bounds (len %zu)",
+                 (long long)i, l->len);
+        fault_report("bounds", detail);
         abort();
     }
     l->data[i] = v;
@@ -379,10 +524,25 @@ int64_t aegis_list_get(int64_t *list, int64_t i) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     if (i < 0 || (size_t)i >= l->len) {
-        fprintf(stderr, "AEGIS LIST INDEX %lld OUT OF BOUNDS (len %zu)\n", (long long)i, l->len);
+        char detail[128];
+        snprintf(detail, sizeof(detail), "list index %lld out of bounds (len %zu)",
+                 (long long)i, l->len);
+        fault_report("bounds", detail);
         abort();
     }
     return l->data[i];
+}
+
+/* Non-aborting index: writes the element and returns 1 when in bounds. */
+int64_t aegis_list_try_get(int64_t *list, int64_t i, int64_t *out) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL || out == NULL || i < 0)
+        return 0;
+    list_resync(l);
+    if ((size_t)i >= l->len)
+        return 0;
+    *out = l->data[i];
+    return 1;
 }
 
 int64_t aegis_list_len(int64_t *list) {
@@ -1220,7 +1380,7 @@ static int64_t *map_find_slot(aegis_map *m, const aegis_map_key *k) {
 int64_t aegis_map_set(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t v) {
     aegis_map *map = (aegis_map *)m;
     if (map == NULL) {
-        fprintf(stderr, "AEGIS MAP SET ON NULL\n");
+        fault_report("null_handle", "map is null in set");
         abort();
     }
     aegis_map_key k = { kind, a, b };
@@ -1251,16 +1411,31 @@ int64_t aegis_map_contains(int64_t *m, int64_t kind, int64_t a, int64_t b) {
 int64_t aegis_map_get(int64_t *m, int64_t kind, int64_t a, int64_t b) {
     aegis_map *map = (aegis_map *)m;
     if (map == NULL) {
-        fprintf(stderr, "AEGIS MAP GET ON NULL\n");
+        fault_report("null_handle", "map is null in get");
         abort();
     }
     aegis_map_key k = { kind, a, b };
     int64_t *slot = map_find_slot(map, &k);
     if (slot == NULL) {
-        fprintf(stderr, "AEGIS MAP KEY MISSING\n");
+        char detail[128];
+        snprintf(detail, sizeof(detail), "map key missing (kind %lld)", (long long)kind);
+        fault_report("missing_key", detail);
         abort();
     }
     return *slot;
+}
+
+/* Non-aborting lookup: writes the value and returns 1 when present. */
+int64_t aegis_map_try_get(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t *out) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL || out == NULL)
+        return 0;
+    aegis_map_key k = { kind, a, b };
+    int64_t *slot = map_find_slot(map, &k);
+    if (slot == NULL)
+        return 0;
+    *out = *slot;
+    return 1;
 }
 
 int64_t aegis_map_len(int64_t *m) {
@@ -1271,7 +1446,7 @@ int64_t aegis_map_len(int64_t *m) {
 int64_t aegis_map_remove(int64_t *m, int64_t kind, int64_t a, int64_t b) {
     aegis_map *map = (aegis_map *)m;
     if (map == NULL) {
-        fprintf(stderr, "AEGIS MAP REMOVE ON NULL\n");
+        fault_report("null_handle", "map is null in remove");
         abort();
     }
     if (map->cap == 0)

@@ -36,6 +36,10 @@ impl Suite {
         let tq = Queue[String] { items: [], head: 0, len: 0 }
         tq.push("front")
         tq.push("back")
+        match tq.peek_opt() {
+            some(v) => { self.expect(v == "front") }
+            none => { self.expect(false) }
+        }
         self.expect(tq.peek() == "front")
         self.expect(tq.pop() == "front")
         self.expect(tq.pop() == "back")

@@ -62,4 +62,11 @@ impl Heap {
     fn peek(self) -> Int {
         return self.items[0]
     }
+
+    fn peek_opt(self) -> Option[Int] {
+        if self.is_empty() {
+            return none
+        }
+        return some(self.peek())
+    }
 }

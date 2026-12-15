@@ -1,4 +1,4 @@
-﻿//! LLVM IR codegen backend (inkwell 0.10 / LLVM 22.1, opaque pointers).
+//! LLVM IR codegen backend (inkwell 0.10 / LLVM 22.1, opaque pointers).
 //!
 //! Lowering scheme:
 //! - Int -> i64, Float -> f64, Bool -> i1, Str -> aegis_str* (ptr), Error -> i64
@@ -1327,6 +1327,10 @@ block_terminated: false,
             Some(Linkage::External),
         );
         self.begin_function(main_fn);
+        let crash_handler = self.ensure_function("aegis_install_crash_handler", vec![], None)?;
+        self.builder
+            .build_call(crash_handler, &[], "")
+            .map_err(|e| e.to_string())?;
 
         let threads = crate::report::get_threads();
         if threads > 1 {
@@ -1426,6 +1430,43 @@ block_terminated: false,
                 .build_extract_value(agg, 1, "res.payload")
                 .map_err(|e| e.to_string())?
                 .into_int_value();
+            // Surface the error before exiting: an exit code alone is not a
+            // diagnostic. Str/Int payloads print; other payloads only exit.
+            let err_bb = self.append_block("main_err");
+            let exit_bb = self.append_block("main_exit");
+            self.builder
+                .build_conditional_branch(tag, exit_bb, err_bb)
+                .map_err(|e| e.to_string())?;
+            self.move_to(err_bb);
+            if let Some(RType::Result(_, err_ty)) = &ret_rt {
+                match &**err_ty {
+                    RType::Str => {
+                        let f = self.ensure_function(
+                            "aegis_print_exit_error_str",
+                            vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                            None,
+                        )?;
+                        let p = self
+                            .builder
+                            .build_int_to_ptr(payload, self.ctx.ptr_type(AddressSpace::default()), "errp")
+                            .map_err(|e| e.to_string())?;
+                        self.builder.build_call(f, &[p.into()], "").map_err(|e| e.to_string())?;
+                    }
+                    RType::Int => {
+                        let f = self.ensure_function(
+                            "aegis_print_exit_error_int",
+                            vec![i64t.into()],
+                            None,
+                        )?;
+                        self.builder.build_call(f, &[payload.into()], "").map_err(|e| e.to_string())?;
+                    }
+                    _ => {}
+                }
+            }
+            self.builder
+                .build_unconditional_branch(exit_bb)
+                .map_err(|e| e.to_string())?;
+            self.move_to(exit_bb);
             // ok carries no exit code for Result[Empty, _]: exit 0. When the
             // error payload is an Int, it IS the exit code (err(42) -> 42);
             // any other payload (String, ...) falls back to 1.
@@ -1559,7 +1600,7 @@ block_terminated: false,
         self.cur_ensures = m
             .ensures
             .as_ref()
-            .map(|e| (e, format!("{}.{}: ensures failed", struct_name, m.name)));
+            .map(|e| (e, format!("{}.{}: ensures failed at {}:{}", struct_name, m.name, m.line, m.col)));
 
         let mut abi_idx = if is_agg { 1 } else { 0 };
         for (_i, p) in m.params.iter().enumerate() {
@@ -1621,7 +1662,7 @@ block_terminated: false,
         }
 
         if let Some(req) = &m.requires {
-            self.emit_assert(req, &format!("{}.{}: requires failed", struct_name, m.name))?;
+            self.emit_assert(req, &format!("{}.{}: requires failed at {}:{}", struct_name, m.name, m.line, m.col))?;
         }
 
         self.old_slots.clear();
@@ -7409,6 +7450,57 @@ block_terminated: false,
                     .unwrap_basic();
                 return Ok((r, RType::Int));
             }
+            (RType::List(elem), "get") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: get needs one argument"));
+                };
+                let lv = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "l")
+                    .map_err(|e| e.to_string())?;
+                let runtime = self
+                    .builder
+                    .build_extract_value(lv.into_struct_value(), 1, "l.rt")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (idx, it) = self.lower_expr(arg)?;
+                if it != RType::Int {
+                    return Err(format!("codegen: list get index must be Int, got {:?}", it));
+                }
+                let slot = self.entry_alloca(self.ctx.i64_type().into(), "get.slot")?;
+                let f = self.ensure_function(
+                    "aegis_list_try_get",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        self.ctx.i64_type().into(),
+                        slot.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let found = self
+                    .builder
+                    .build_call(f, &[runtime.into(), idx.into_int_value().into(), slot.into()], "get")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let raw = self
+                    .builder
+                    .build_load(self.ctx.i64_type(), slot, "get.raw")
+                    .map_err(|e| e.to_string())?;
+                let payload = self.to_slot64(raw, &elem)?;
+                let tag = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, found, found.get_type().const_zero(), "get.tag")
+                    .map_err(|e| e.to_string())?;
+                let wrapper = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self.insert_struct(agg, tag.into(), 0)?.into_struct_value();
+                agg = self.insert_struct(agg, payload.into(), 1)?.into_struct_value();
+                return Ok((agg.into(), RType::Option(elem.clone())));
+            }
             (RType::List(elem), "append") => {
                 let Some(arg) = args.first() else {
                     return Err(String::from("codegen: append needs one argument"));
@@ -7772,6 +7864,52 @@ block_terminated: false,
                     .build_int_truncate(r.into_int_value(), self.ctx.bool_type(), "b")
                     .map_err(|e| e.to_string())?;
                 return Ok((b.into(), RType::Bool));
+            }
+            (RType::Map(_, vty), "get") => {
+                let Some(arg) = args.first() else {
+                    return Err(String::from("codegen: get needs one argument"));
+                };
+                let mp = self
+                    .builder
+                    .build_load(self.basic_ty(&base_ty)?, base_ptr, "m")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let (kind, a, b, _) = self.map_key_slot(arg)?;
+                let slot = self.entry_alloca(self.ctx.i64_type().into(), "get.slot")?;
+                let f = self.ensure_function(
+                    "aegis_map_try_get",
+                    vec![
+                        self.ctx.ptr_type(AddressSpace::default()).into(),
+                        kind.get_type().into(),
+                        a.get_type().into(),
+                        b.get_type().into(),
+                        slot.get_type().into(),
+                    ],
+                    Some(self.ctx.i64_type().into()),
+                )?;
+                let found = self
+                    .builder
+                    .build_call(f, &[mp.into(), kind.into(), a.into(), b.into(), slot.into()], "get")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_int_value();
+                let raw = self
+                    .builder
+                    .build_load(self.ctx.i64_type(), slot, "get.raw")
+                    .map_err(|e| e.to_string())?;
+                let payload = self.to_slot64(raw, &vty)?;
+                let tag = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, found, found.get_type().const_zero(), "get.tag")
+                    .map_err(|e| e.to_string())?;
+                let wrapper = self
+                    .ctx
+                    .struct_type(&[self.ctx.bool_type().into(), self.ctx.i64_type().into()], false);
+                let mut agg = wrapper.const_zero();
+                agg = self.insert_struct(agg, tag.into(), 0)?.into_struct_value();
+                agg = self.insert_struct(agg, payload.into(), 1)?.into_struct_value();
+                return Ok((agg.into(), RType::Option(vty.clone())));
             }
             (RType::Map(_, vty), "insert") => {
                 let (Some(karg), Some(varg)) = (args.first(), args.get(1)) else {
@@ -8350,13 +8488,16 @@ block_terminated: false,
             vec![ptr_ty.into(), ptr_ty.into()],
             Some(i64t.into()),
         )?;
-        self.builder
+        let spawned = self
+            .builder
             .build_call(
                 spawn_fn,
                 &[tramp.as_global_value().as_pointer_value().into(), env_ptr.into()],
                 "thread_spawn",
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic();
         // `aegis_thread_spawn` retains the env for the spawned thread; a
         // fresh closure passed inline owns a caller reference nothing else
         // will release.
@@ -8366,7 +8507,7 @@ block_terminated: false,
                 .build_call(release, &[env_ptr.into()], "")
                 .map_err(|e| e.to_string())?;
         }
-        Ok((i64t.const_zero().into(), RType::Empty))
+        Ok((spawned, RType::Int))
     }
 
     fn lower_io_watch(&mut self, args: &[Expr]) -> Result<(BasicValueEnum<'ctx>, RType), String> {
@@ -9722,6 +9863,61 @@ fn lower_io_builtin(
         Ok((phi.as_basic_value(), RType::Bool))
     }
 
+    /// Integer division/remainder with defined fault semantics: a zero divisor
+    /// or INT_MIN / -1 aborts through the runtime instead of hitting LLVM UB
+    /// (which is a silent SIGFPE on x86).
+    fn lower_checked_div(
+        &self,
+        l: IntValue<'ctx>,
+        r: IntValue<'ctx>,
+        rt: &RType,
+        is_rem: bool,
+    ) -> Result<IntValue<'ctx>, String> {
+        let i64t = self.ctx.i64_type();
+        let bits = l.get_type().get_bit_width();
+        let signed = matches!(rt, RType::Int | RType::I8 | RType::I16 | RType::I32);
+        let (l64, r64) = if bits == 64 {
+            (l, r)
+        } else if signed {
+            (
+                self.builder.build_int_s_extend(l, i64t, "div.l").map_err(|e| e.to_string())?,
+                self.builder.build_int_s_extend(r, i64t, "div.r").map_err(|e| e.to_string())?,
+            )
+        } else {
+            (
+                self.builder.build_int_z_extend(l, i64t, "div.l").map_err(|e| e.to_string())?,
+                self.builder.build_int_z_extend(r, i64t, "div.r").map_err(|e| e.to_string())?,
+            )
+        };
+        let f = self.ensure_function(
+            "aegis_checked_div",
+            vec![i64t.into(), i64t.into(), i64t.into(), i64t.into(), i64t.into()],
+            Some(i64t.into()),
+        )?;
+        let v = self
+            .builder
+            .build_call(
+                f,
+                &[
+                    l64.into(),
+                    r64.into(),
+                    i64t.const_int(bits as u64, false).into(),
+                    i64t.const_int(u64::from(signed), false).into(),
+                    i64t.const_int(u64::from(is_rem), false).into(),
+                ],
+                "div.checked",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .unwrap_basic()
+            .into_int_value();
+        if bits == 64 {
+            Ok(v)
+        } else {
+            self.builder.build_int_truncate(v, l.get_type(), "div.trunc").map_err(|e| e.to_string())
+        }
+    }
+
     fn lower_binary(
         &self,
         op: &BinaryOp,
@@ -9766,18 +9962,12 @@ fn lower_io_builtin(
                     BinaryOp::Shl => (self.builder.build_left_shift(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Shr => (self.builder.build_right_shift(l, r, signed, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Div => {
-                        if signed {
-                            (self.builder.build_int_signed_div(l, r, "").map_err(|e| e.to_string())?.into(), rt)
-                        } else {
-                            (self.builder.build_int_unsigned_div(l, r, "").map_err(|e| e.to_string())?.into(), rt)
-                        }
+                        let v = self.lower_checked_div(l, r, &rt, false)?;
+                        (v.into(), rt)
                     }
                     BinaryOp::Mod => {
-                        if signed {
-                            (self.builder.build_int_signed_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt)
-                        } else {
-                            (self.builder.build_int_unsigned_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt)
-                        }
+                        let v = self.lower_checked_div(l, r, &rt, true)?;
+                        (v.into(), rt)
                     }
                     BinaryOp::Eq => (self.builder.build_int_compare(IntPredicate::EQ, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
                     BinaryOp::Ne => (self.builder.build_int_compare(IntPredicate::NE, l, r, "").map_err(|e| e.to_string())?.into(), RType::Bool),
@@ -9816,8 +10006,14 @@ fn lower_io_builtin(
                     BinaryOp::Add => (self.builder.build_int_add(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Sub => (self.builder.build_int_sub(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Mul => (self.builder.build_int_mul(l, r, "").map_err(|e| e.to_string())?.into(), rt),
-                    BinaryOp::Div => (self.builder.build_int_signed_div(l, r, "").map_err(|e| e.to_string())?.into(), rt),
-                    BinaryOp::Mod => (self.builder.build_int_signed_rem(l, r, "").map_err(|e| e.to_string())?.into(), rt),
+                    BinaryOp::Div => {
+                        let v = self.lower_checked_div(l, r, &rt, false)?;
+                        (v.into(), rt)
+                    }
+                    BinaryOp::Mod => {
+                        let v = self.lower_checked_div(l, r, &rt, true)?;
+                        (v.into(), rt)
+                    }
                     BinaryOp::Band => (self.builder.build_and(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Bor => (self.builder.build_or(l, r, "").map_err(|e| e.to_string())?.into(), rt),
                     BinaryOp::Bxor => (self.builder.build_xor(l, r, "").map_err(|e| e.to_string())?.into(), rt),

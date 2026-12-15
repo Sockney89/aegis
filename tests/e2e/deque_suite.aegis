@@ -58,6 +58,14 @@ impl Suite {
         self.expect(s.len() == 3)
         self.expect(s.peek_front() == "a")
         self.expect(s.peek_back() == "c")
+        match s.peek_front_opt() {
+            some(v) => { self.expect(v == "a") }
+            none => { self.expect(false) }
+        }
+        match s.peek_back_opt() {
+            some(v) => { self.expect(v == "c") }
+            none => { self.expect(false) }
+        }
         self.expect(s.pop_front() == "a")
         self.expect(s.pop_back() == "c")
         self.expect(s.pop_front() == "b")

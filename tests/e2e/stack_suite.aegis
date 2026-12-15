@@ -31,8 +31,16 @@ impl Suite {
         self.expect(s.pop() == 1)
 
         let ts = Stack[String] { items: [] }
+        match ts.peek_opt() {
+            some(v) => { self.expect(false) }
+            none => { }
+        }
         ts.push("alpha")
         ts.push("beta")
+        match ts.peek_opt() {
+            some(v) => { self.expect(v == "beta") }
+            none => { self.expect(false) }
+        }
         self.expect(ts.peek() == "beta")
         self.expect(ts.pop() == "beta")
         self.expect(ts.pop() == "alpha")

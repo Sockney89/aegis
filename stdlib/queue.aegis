@@ -35,6 +35,13 @@ impl Queue[T] {
         return self.items[self.head]
     }
 
+    fn peek_opt(self) -> Option[T] {
+        if self.is_empty() {
+            return none
+        }
+        return some(self.peek())
+    }
+
     fn is_empty(self) -> Bool {
         return self.len == 0
     }

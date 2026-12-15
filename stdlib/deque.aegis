@@ -42,12 +42,26 @@ impl Deque[T] {
         return self.front[self.front.length() - 1]
     }
 
+    fn peek_front_opt(self) -> Option[T] {
+        if self.is_empty() {
+            return none
+        }
+        return some(self.peek_front())
+    }
+
     requires !self.is_empty()
     fn peek_back(self) -> T {
         if self.back.length() == 0 {
             return self.front[0]
         }
         return self.back[self.back.length() - 1]
+    }
+
+    fn peek_back_opt(self) -> Option[T] {
+        if self.is_empty() {
+            return none
+        }
+        return some(self.peek_back())
     }
 
     fn is_empty(self) -> Bool {

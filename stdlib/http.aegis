@@ -29,6 +29,8 @@ extern "C" fn aegis_ws_connect_tls(host: Str, port: Int, path: Str, server_name:
 extern "C" fn aegis_ws_recv_binary(conn: Handle[TcpConn], max: Int) -> Str
 extern "C" fn aegis_ws_recv_frame(conn: Handle[TcpConn], max: Int, out opcode: Int, out close_code: Int) -> Str
 extern "C" fn aegis_ws_close_code(conn: Handle[TcpConn]) -> Int
+/* Sets the request context printed by the runtime if the handler faults. */
+extern "C" fn aegis_fault_context(ctx: Str)
 
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
@@ -47,6 +49,10 @@ impl Http {
 
     fn respond_400(self) -> Response {
         return Response { status: 400, headers: {}, body: "bad request" }
+    }
+
+    fn respond_413(self) -> Response {
+        return Response { status: 413, headers: {}, body: "payload too large" }
     }
 
     fn with_header(self, r: Response, name: Str, value: Str) -> Response {
@@ -435,11 +441,18 @@ impl Http {
         if status == 400 {
             return "Bad Request"
         }
+        if status == 413 {
+            return "Payload Too Large"
+        }
         return "Unknown"
     }
 
     fn response_text(self, r: Response) -> Str {
         return self.response_text_ex(r, false)
+    }
+
+    fn sanitize_header(self, s: Str) -> Str {
+        return s.replace("\r", " ").replace("\n", " ")
     }
 
     fn response_text_ex(self, r: Response, keep_alive: Bool) -> Str {
@@ -455,7 +468,7 @@ impl Http {
             if self.ci_eq(k, "connection") {
                 has_conn = true
             }
-            head = head + k + ": " + v + "\r\n"
+            head = head + self.sanitize_header(k) + ": " + self.sanitize_header(v) + "\r\n"
         }
         if !has_ct {
             head = head + "Content-Type: text/plain; charset=utf-8\r\n"
@@ -1149,10 +1162,15 @@ impl Http {
             net.close_listener(l)
             return 3
         }
+        net.set_timeout(conn, 30000, 30000)
         let mut sent = 0
         loop {
             let raw = self.read_request(net, conn)
             if raw == "" {
+                break
+            }
+            if raw.length() >= 65536 {
+                sent = net.send(conn, self.response_text(self.respond_413()))
                 break
             }
             let req = self.parse_request(raw)
@@ -1160,7 +1178,9 @@ impl Http {
                 sent = net.send(conn, self.response_text(self.respond_400()))
                 break
             }
+            aegis_fault_context(req.method + " " + req.path)
             let resp = handler(req)
+            aegis_fault_context("")
             let mut keep = false
             if req.headers.contains("Connection") {
                 if self.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
@@ -1188,10 +1208,15 @@ impl Http {
         if conn == null {
             return 3
         }
+        net.set_timeout(conn, 30000, 30000)
         let mut sent = 0
         loop {
             let raw = self.read_request(net, conn)
             if raw == "" {
+                break
+            }
+            if raw.length() >= 65536 {
+                sent = net.send(conn, self.response_text(self.respond_413()))
                 break
             }
             let req = self.parse_request(raw)
@@ -1199,7 +1224,9 @@ impl Http {
                 sent = net.send(conn, self.response_text(self.respond_400()))
                 break
             }
+            aegis_fault_context(req.method + " " + req.path)
             let resp = handler(req)
+            aegis_fault_context("")
             let mut keep = false
             if req.headers.contains("Connection") {
                 if self.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
@@ -1224,11 +1251,17 @@ impl Http {
         loop {
             let conn = net.accept(l)
             if conn == null {
-                break
+                net.close_listener(l)
+                return 3
             }
+            net.set_timeout(conn, 30000, 30000)
             loop {
                 let raw = self.read_request(net, conn)
                 if raw == "" {
+                    break
+                }
+                if raw.length() >= 65536 {
+                    net.send(conn, self.response_text(self.respond_413()))
                     break
                 }
                 let req = self.parse_request(raw)
@@ -1236,7 +1269,9 @@ impl Http {
                     net.send(conn, self.response_text(self.respond_400()))
                     break
                 }
-                let resp = handler(req)
+            aegis_fault_context(req.method + " " + req.path)
+            let resp = handler(req)
+            aegis_fault_context("")
                 let mut keep = true
                 if req.headers.contains("Connection") {
                     if self.ci_eq(req.headers["Connection"].trim(), "close") {
@@ -1283,13 +1318,18 @@ impl Http {
                 break
             }
             let h = handler
-            thread_spawn(| | {
+            let trc = thread_spawn(| | {
                 let n = Net {}
                 let hp = Http {}
+                n.set_timeout(conn, 30000, 30000)
                 let mut keep = true
                 while keep {
                     let raw = hp.read_request(n, conn)
                     if raw == "" {
+                        break
+                    }
+                    if raw.length() >= 65536 {
+                        n.send(conn, hp.response_text(hp.respond_413()))
                         break
                     }
                     let req = hp.parse_request(raw)
@@ -1297,7 +1337,9 @@ impl Http {
                         n.send(conn, hp.response_text(hp.respond_400()))
                         break
                     }
+                    aegis_fault_context(req.method + " " + req.path)
                     let resp = h(req)
+                    aegis_fault_context("")
                     let mut k = false
                     if req.headers.contains("Connection") {
                         if hp.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
@@ -1312,6 +1354,9 @@ impl Http {
                 }
                 n.close_conn(conn)
             })
+            if trc != 0 {
+                net.close_conn(conn)
+            }
         }
         net.close_listener(l)
         return 0

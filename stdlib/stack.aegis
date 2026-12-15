@@ -20,6 +20,13 @@ impl Stack[T] {
         return self.items[self.items.length() - 1]
     }
 
+    fn peek_opt(self) -> Option[T] {
+        if self.is_empty() {
+            return none
+        }
+        return some(self.peek())
+    }
+
     fn is_empty(self) -> Bool {
         return self.items.length() == 0
     }
