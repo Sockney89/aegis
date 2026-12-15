@@ -10,6 +10,7 @@
 mod cliconfig;
 #[path = "../update.rs"]
 mod update;
+mod ui;
 
 use cliconfig::Tool;
 
@@ -18,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    let color = take_color_option(&mut args);
+    ui::init(color.as_deref());
     let bin_dir = env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -33,7 +36,9 @@ fn main() {
 
     match sub {
         "-h" | "--help" | "help" => print_help(),
-        "-V" | "--version" | "version" => println!("aegis {}", env!("CARGO_PKG_VERSION")),
+        "-V" | "--version" | "version" => {
+            println!("{} {}", ui::bold("aegis"), env!("CARGO_PKG_VERSION"))
+        }
         "init" => cmd_init(&args[2..], bin_dir.as_deref()),
         "new" => cmd_new(&args[2..]),
         "build" => cmd_build(&args[2..], bin_dir.as_deref()),
@@ -45,6 +50,29 @@ fn main() {
         "ws" => run_tool(resolve(bin_dir.as_deref(), "aegis-ws"), &args[2..]),
         _ => run_tool(resolve(bin_dir.as_deref(), "compiler"), &args[1..]),
     }
+}
+
+fn take_color_option(args: &mut Vec<String>) -> Option<String> {
+    let mut mode = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--color" {
+            if i + 1 >= args.len() {
+                eprintln!("error: --color needs a value (auto|always|never)");
+                process::exit(2);
+            }
+            mode = Some(args[i + 1].clone());
+            args.drain(i..=i + 1);
+            continue;
+        }
+        if let Some(v) = args[i].strip_prefix("--color=") {
+            mode = Some(v.to_string());
+            args.remove(i);
+            continue;
+        }
+        i += 1;
+    }
+    mode
 }
 
 fn resolve(bin_dir: Option<&Path>, name: &str) -> PathBuf {
@@ -66,48 +94,63 @@ fn run_tool(base: PathBuf, args: &[String]) -> ! {
     match Command::new(&base).args(args).status() {
         Ok(status) => process::exit(status.code().unwrap_or(1)),
         Err(e) => {
-            eprintln!("aegis: failed to run {}: {}", base.display(), e);
+            ui::error(&format!("failed to run {}: {}", base.display(), e));
             process::exit(127);
         }
     }
 }
 
 fn print_help() {
-    println!("aegis {} - Aegis toolchain front-end", env!("CARGO_PKG_VERSION"));
+    println!("  {} {}", ui::bold("aegis"), ui::dim(env!("CARGO_PKG_VERSION")));
+    println!("  {}", ui::dim("Aegis toolchain front-end"));
     println!();
-    println!("Usage:");
-    println!("  aegis init [--tool <name>] [--global] [--cc PATH] [--force]");
-    println!("      Register the aegis-mcp server in an agentic tool's config.");
-    println!("      Tools: opencode, claude, cursor, vscode, windsurf, codex, all");
-    println!("  aegis new <name>         Scaffold a new project (aegis.toml + src/)");
-    println!("  aegis build [args...]    Build the project (reads aegis.toml)");
-    println!("  aegis run [args...]      Build and run the project");
-    println!("  aegis check [args...]    Type-check without codegen");
-    println!("  aegis update [options]   Update the installed toolchain");
-    println!("      --check             Check for a newer release only");
-    println!("      --dry-run           Resolve and display the update only");
-    println!("      --version VERSION   Install a specific release");
-    println!("      --force             Reinstall even when already current");
-    println!("  aegis mcp [args...]      Start the MCP stdio server");
-    println!("  aegis daemon [args...]   Start the streaming daemon");
-    println!("  aegis ws [args...]       Start the WebSocket client");
-    println!("  aegis version            Print the version");
-    println!("  aegis <compiler args>    Forward to the Aegis compiler");
+    println!("{}", ui::heading("Usage"));
+    println!("    aegis {} [options]", ui::cyan("<command>"));
     println!();
-    println!("  init defaults to the client detected in the current directory");
-    println!("  (opencode if none), and merges into any existing config file.");
+    println!("{}", ui::heading("Commands"));
+    let commands = [
+        ("init", "Register the MCP server with an agent host"),
+        ("new", "Scaffold a new project"),
+        ("build", "Build the project (reads aegis.toml)"),
+        ("run", "Build and run the project"),
+        ("check", "Type-check without codegen"),
+        ("update", "Update the installed toolchain"),
+        ("mcp", "Start the MCP stdio server"),
+        ("daemon", "Start the streaming daemon"),
+        ("ws", "Start the WebSocket client"),
+        ("version", "Print the version"),
+    ];
+    for (name, desc) in commands {
+        let padded = format!("{:<10}", name);
+        println!("    {} {}", ui::cyan(&padded), ui::dim(desc));
+    }
+    println!();
+    println!("{}", ui::heading("Init"));
+    println!("    aegis init {} {}", ui::cyan("[--tool <name>]"), ui::cyan("[--global]"));
+    println!("               {}", ui::dim("opencode | claude | cursor | vscode | windsurf | codex | all"));
+    println!();
+    println!("{}", ui::heading("Options"));
+    println!("    {:<28}{}", ui::cyan("--color <when>"), ui::dim("auto | always | never"));
+    println!("    {:<28}{}", ui::cyan("-h, --help"), ui::dim("Show this help"));
+    println!("    {:<28}{}", ui::cyan("-V, --version"), ui::dim("Print the version"));
+    println!();
+    println!("    {}", ui::dim("Any other arguments are forwarded to the Aegis compiler."));
+    println!("    {}", ui::dim("init defaults to the client detected in the current directory"));
+    println!("    {}", ui::dim("(opencode if none), and merges into any existing config file."));
 }
 
 fn print_init_help() {
-    println!("Usage: aegis init [--tool <name>] [--global] [--cc PATH] [--force]");
-    println!("  --tool <name>  opencode | claude | cursor | vscode | windsurf | codex | all");
-    println!("  --global       write the user-level config instead of the project one");
-    println!("  --cc PATH      set AEGIS_CC (the C compiler for the final link step)");
-    println!("  --force        accepted for symmetry; the aegis entry is always refreshed");
+    println!("{}", ui::heading("Usage"));
+    println!("    aegis init {}", ui::cyan("[--tool <name>] [--global] [--cc PATH] [--force]"));
+    println!();
+    println!("    {:<12}{}", ui::cyan("--tool"), ui::dim("opencode | claude | cursor | vscode | windsurf | codex | all"));
+    println!("    {:<12}{}", ui::cyan("--global"), ui::dim("write the user-level config instead of the project one"));
+    println!("    {:<12}{}", ui::cyan("--cc"), ui::dim("set AEGIS_CC (the C compiler for the final link step)"));
+    println!("    {:<12}{}", ui::cyan("--force"), ui::dim("accepted for symmetry; the aegis entry is always refreshed"));
 }
 
 fn die(msg: &str) -> ! {
-    eprintln!("aegis: {}", msg);
+    ui::error(msg);
     process::exit(2);
 }
 
@@ -166,7 +209,7 @@ fn cmd_init(args: &[String], bin_dir: Option<&Path>) {
         None => match detect_client(&cwd) {
             Some(tool) => vec![tool],
             None => {
-                println!("aegis: no MCP client detected; defaulting to opencode (use --tool to choose)");
+                ui::warn("no MCP client detected; defaulting to opencode (use --tool to choose)");
                 vec![Tool::Opencode]
             }
         },
@@ -180,7 +223,7 @@ fn cmd_init(args: &[String], bin_dir: Option<&Path>) {
             let rel = match tool.global_rel() {
                 Some(r) => r,
                 None => {
-                    println!("aegis: {} has no user-level config; skipping (use project scope)", tool.name());
+                    ui::warn(&format!("{} has no user-level config; skipping (use project scope)", tool.name()));
                     continue;
                 }
             };
@@ -194,25 +237,26 @@ fn cmd_init(args: &[String], bin_dir: Option<&Path>) {
 
         match cliconfig::write_config(tool, &path, &mcp, cc.as_deref()) {
             Ok(()) => {
-                println!("aegis: registered aegis-mcp for {} -> {}", tool.name(), path.display());
+                ui::ok(&format!(
+                    "registered aegis-mcp for {} -> {}",
+                    ui::bold(tool.name()),
+                    ui::dim(&path.display().to_string())
+                ));
                 wrote_any = true;
             }
-            Err(e) => eprintln!("aegis: {}: {}", tool.name(), e),
+            Err(e) => ui::error(&format!("{}: {}", tool.name(), e)),
         }
     }
 
     if wrote_any {
-        println!(
-            "aegis: server = {}",
-            mcp.display()
-        );
+        println!();
+        println!("{}", ui::heading("Configured"));
+        println!("    {:<10}{}", ui::dim("server"), mcp.display());
         match &cc {
-            Some(cc) => println!("aegis: AEGIS_CC = {}", cc),
-            None => println!(
-                "aegis: no AEGIS_CC set - set it to your clang path to build executables"
-            ),
+            Some(cc) => println!("    {:<10}{}", ui::dim("AEGIS_CC"), cc),
+            None => ui::warn("no AEGIS_CC set - set it to your clang path to build executables"),
         }
-        println!("aegis: restart your agent host for the change to take effect.");
+        println!("    {}", ui::dim("restart your agent host for the change to take effect."));
     }
 }
 
@@ -231,8 +275,9 @@ fn cmd_new(args: &[String]) {
     let main_src = "/// Application entry point.\n@module App\n\nstruct App {}\n\nimpl App {\n    fn main(self) {\n        println(\"hello from " .to_string() + &name + "\")\n    }\n}\n";
     std::fs::write(root.join("src").join("main.aegis"), main_src).unwrap_or_else(|e| die(&e.to_string()));
     std::fs::write(root.join("src").join("lib.aegis"), "// Shared helpers.\n@module Lib\n\nstruct Lib {}\n").unwrap_or_else(|e| die(&e.to_string()));
-    println!("aegis: created project '{}'", name);
-    println!("  cd {} && aegis build", name);
+    ui::ok(&format!("created project '{}'", ui::bold(&name)));
+    println!("    {} {}", ui::dim("aegis.toml"), ui::dim("src/main.aegis  src/lib.aegis"));
+    println!("  {}", ui::dim(&format!("cd {} && aegis build", name)));
 }
 
 fn exe_name(name: &str) -> String {
@@ -277,11 +322,13 @@ fn cmd_build(args: &[String], bin_dir: Option<&Path>) {
         cmd_args.push("--emit-exe".to_string());
         cmd_args.push(name.clone());
     }
+    let spinner = ui::Spinner::start("building");
     let code = run_compiler(&cmd_args, bin_dir);
+    spinner.finish();
     if code == 0 {
         if let Some(name) = &target_name {
             let abs = std::env::current_dir().unwrap_or_default().join(name);
-            println!("aegis: built {}", abs.display());
+            ui::ok(&format!("built {}", ui::bold(&abs.display().to_string())));
         }
     }
     process::exit(code);
@@ -290,7 +337,12 @@ fn cmd_build(args: &[String], bin_dir: Option<&Path>) {
 fn cmd_check(args: &[String], bin_dir: Option<&Path>) {
     let mut cmd_args: Vec<String> = args.to_vec();
     cmd_args.push("--check".to_string());
+    let spinner = ui::Spinner::start("checking");
     let code = run_compiler(&cmd_args, bin_dir);
+    spinner.finish();
+    if code == 0 {
+        ui::ok("check passed");
+    }
     process::exit(code);
 }
 
@@ -319,7 +371,8 @@ fn cmd_update(args: &[String], _bin_dir: Option<&Path>) {
                 options.base_url = Some(args[i].clone());
             }
             "-h" | "--help" => {
-                println!("Usage: aegis update [--check] [--dry-run] [--version VERSION] [--force]");
+                println!("{}", ui::heading("Usage"));
+                println!("    aegis update {}", ui::cyan("[--check] [--dry-run] [--version VERSION] [--force]"));
                 return;
             }
             other => die(&format!("update: unknown option: {}", other)),
@@ -340,7 +393,9 @@ fn cmd_run(args: &[String], bin_dir: Option<&Path>) {
         cmd_args.push("--emit-exe".to_string());
         cmd_args.push(n.clone());
     }
+    let spinner = ui::Spinner::start("building");
     let code = run_compiler(&cmd_args, bin_dir);
+    spinner.finish();
     if code != 0 {
         process::exit(code);
     }
@@ -349,7 +404,7 @@ fn cmd_run(args: &[String], bin_dir: Option<&Path>) {
     if !abs.exists() {
         die(&format!("run: built executable not found: {}", abs.display()));
     }
-    println!("aegis: running {}", abs.display());
+    println!("{} {}", ui::cyan("run"), ui::dim(&abs.display().to_string()));
     // Launch with a 30s timeout, capturing output.
     let mut child = match Command::new(&abs)
         .stdout(std::process::Stdio::piped())
