@@ -1,3 +1,7 @@
+## v0.8.0
+
+Runtime robustness and supervised services: clear fault reports with request context and crash diagnostics, defined division-by-zero errors, safe collection accessors (.get/peek_opt), HTTP timeouts and response-header sanitization, and a supervised S2 worker pool for Http.serve with restart-on-fault. Shared collections, blocking channels, and signed rollback-safe actor hot-swap. String runtime rework (O(1) length, cached hashes, zero-copy views, UTF-8 helpers).
+
 ## v0.7.0
 
 String representation rework: Str values carry a length header and cached hash - .length() is O(1) (~47x faster in loops), character iteration is ~140x faster via interned one-byte strings, string-keyed map lookups reuse cached hashes, and wordfreq runs ~11% faster. The C FFI is unchanged: Str still crosses the boundary as char*.

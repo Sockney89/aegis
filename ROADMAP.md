@@ -349,7 +349,7 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 - [x] JSON builder convenience (construct objects/arrays without manual string building) - `JsonBuilder` in `stdlib/json.aegis`.
 - [x] TLS renegotiation support in the SChannel client (ApplyControlToken path)
 
-## Improvement surface (post-v0.7.0)
+## Improvement surface (post-v0.8.0)
 
 Addressed in this batch (stdlib, no package manager):
 - [x] TOML reader/writer (stdlib/toml.aegis)

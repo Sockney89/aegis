@@ -45,8 +45,8 @@ let h = 42.pad(5)         // "00042"
 ```
 
 `format`/`pad` produce text; use them where a value must be printed with
-fixed decimals or zero-padded width (interpolation format specifiers â€”
-`"{x:.2f}"`, `"{i:05d}"` â€” cover the same need inline).
+fixed decimals or zero-padded width (interpolation format specifiers —
+`"{x:.2f}"`, `"{i:05d}"` — cover the same need inline).
 
 Argument types are checked like any other method, so `(2.0).pow(3)` (an `Int`
 exponent) is rejected with `pow exponent must be a Float, got Int`. Use
