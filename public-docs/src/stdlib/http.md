@@ -1,8 +1,12 @@
 # HTTP
 
-A minimal HTTP/1.1 server built on `stdlib/net.aegis`. `serve` blocks in an
-accept loop and dispatches each connection to a `fn(Request) -> Response`
-handler, so routing is ordinary Aegis code (match on `req.path`).
+A minimal HTTP/1.1 server built on `stdlib/net.aegis`. `serve` starts a
+**supervised service**: the parent owns the listener, worker processes accept
+and dispatch each connection to a `fn(Request) -> Response` handler, and a
+crashed worker is restarted with backoff (exponential restart cap) while the
+other workers keep serving. `serve_inline` runs the single-process accept loop
+instead, and `serve_on` / `serve_one` stay inline for deterministic tests and
+embedding.
 
 ```aegis
 let http = Http {}
@@ -15,7 +19,7 @@ fn handler(self) -> fn(Request) -> Response {
         return h.respond_404()
     }
 }
-let rc = http.serve(8080, handler())
+let rc = http.serve(8080, handler())   // supervised by default
 ```
 
 | Type | Fields |
@@ -32,7 +36,11 @@ let rc = http.serve(8080, handler())
 | `respond_json(body)` | `Response` | status 200 with `Content-Type: application/json; charset=utf-8` |
 | `json_escape(s)` | `Str` | escape a string for safe inclusion in a JSON string literal |
 | `serve_on(net, listener, handler)` | `Int` | answer exactly one connection on a pre-bound listener, then release it |
-| `serve(port, handler)` | `Int` | listen on `127.0.0.1` and answer connections until the listener dies |
+| `serve(port, handler)` | `Int` | listen on `127.0.0.1` and run a supervised multi-process service (workers restart on fault) |
+| `serve_inline(port, handler)` | `Int` | single-process accept loop (old `serve` behavior) |
+| `Service.start(port, workers)` | `Int` | runtime supervisor entry: `0` parent, `1` worker, `2` inline fallback, `<0` bind failure |
+| `Service.port()` | `Int` | actual bound port (useful with port `0`) |
+| `Service.is_child()` | `Bool` | true in a re-exec'd worker (Windows), for skipping parent-only init |
 | `serve_on_tls(net, listener, handler)` | `Int` | TLS variant of `serve_on` (TLS is transparent to the handler) |
 | `serve_tls(port, cert_path, key_path, handler)` | `Int` | TLS server; POSIX takes a PEM chain + PEM key, Windows a PKCS#12 (`.pfx`) bundle |
 
@@ -102,10 +110,16 @@ Route patterns such as `"/contacts/{id}"` contain literal braces, but Aegis
 interpolates `{...}` inside string literals, so escape them: `"/contacts/\{id\}"`.
 `path_matches` and `match_path` (and `HttpRouter`) work on the escaped form.
 
-`serve`/`serve_tls` handle one connection to completion before the next
-`accept`. They suit a minimal API or a smoke test; production servers that
-need concurrency should run behind a separate process or a future threaded
-runtime.
+`serve` is supervised (process workers, restart on fault); `serve_inline` and
+`serve_on`/`serve_one` handle one connection to completion before the next
+`accept` and suit a minimal API or a smoke test. `serve_threaded` keeps a
+worker thread per connection for shared in-memory state. Supervised workers are
+isolated processes, so handler state is not shared between them: keep
+supervised handlers stateless or persist state externally. POSIX workers are
+forked (memory snapshot at fork); on Windows workers re-exec the executable, so
+application init before `serve` runs again in each worker (`Service.isChild()`
+lets code skip parent-only init). Supervision requires a single-threaded build
+(`--threads 1`); threaded builds fall back to the inline loop.
 
 ## Client helpers
 

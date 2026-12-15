@@ -318,7 +318,7 @@ message queues.
 ## Build & Verify Commands
 
 - `cargo build` (in `compiler/`; requires `LLVM_SYS_221_PREFIX=C:\LLVM` in env)
-- `cargo test` (unit + integration suites; currently 389 tests)
+- `cargo test` (unit + integration suites; currently 390 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
 - `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Start→Step→Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
@@ -560,6 +560,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] Fault report ABI: `AEGIS FAULT [kind] detail` with request context; crash handlers (POSIX `sigaction` + `sigaltstack` + backtrace; Windows unhandled-exception filter + `CaptureStackBackTrace`); contract faults carry `file:line:col`; `Result`-returning `main` prints its error; checked division/remainder (zero divisor, `INT_MIN / -1`) instead of silent SIGFPE; null list/map guards.
 - [x] Non-aborting accessors: `List.get(i)`, `Map.get(k)`, `Stack/Queue/Deque/Heap.peek_opt`; `thread_spawn` returns `Int` (spawn status).
 - [x] HTTP server reliability: 30s connection timeouts, `413` at the 64 KiB read cap, CRLF sanitization of response headers, accept-error return code, thread-spawn failure handling, request context set around handlers.
+- [x] S2 supervised HTTP service as a runtime builtin: `Http.serve` starts a worker pool (parent owns the listener, workers accept), restarts crashed workers with backoff + a 10-restart/60s circuit breaker, logs worker exits, and shuts down cleanly. POSIX workers are forked; Windows workers re-exec with an inherited listener (`Service.isChild`). `serve_inline` keeps the old loop; `serve_threaded` remains for shared-state apps. Verified `compiler/tests/supervisor.rs` on Windows + Linux (worker fault contained, server keeps serving).
 
 ## String/Char Performance (S-track, in progress)
 

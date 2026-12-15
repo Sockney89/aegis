@@ -7648,6 +7648,240 @@ static void swap_audit_event(int64_t actor, const char *path, int64_t oldv, int6
 }
 
 /* ------------------------------------------------------------------ */
+/* S2 supervisor: HTTP service workers with restart (runtime builtin) */
+/*                                                                    */
+/* Http.serve is supervised: the parent owns the listener, workers    */
+/* accept and handle connections, and a crashed worker is reaped and  */
+/* restarted with backoff. POSIX workers are forked (memory snapshot   */
+/* at fork). Windows has no fork, so workers re-exec this executable   */
+/* with an inherited listener handle; application init before serve   */
+/* runs again in each child (documented, not shared state).           */
+/* ------------------------------------------------------------------ */
+
+#define AEGIS_SERVICE_MAX 64
+
+static void *g_service_listener = NULL;
+static int g_service_role = -1; /* -1 none, 0 supervisor, 1 worker, 2 inline */
+static int g_service_port = 0;
+static int g_service_workers = 1;
+static volatile int g_service_stop = 0;
+
+int64_t aegis_service_role(void) { return g_service_role; }
+int64_t aegis_service_is_child(void) { return g_service_role == 1 ? 1 : 0; }
+int64_t aegis_service_listener(void) { return (int64_t)(intptr_t)g_service_listener; }
+int64_t aegis_service_port(void) { return g_service_port; }
+
+#ifdef _WIN32
+static HANDLE g_service_procs[AEGIS_SERVICE_MAX];
+static int g_service_nprocs = 0;
+
+static int service_spawn_win(void) {
+    char exe[4096];
+    if (GetModuleFileNameA(NULL, exe, sizeof(exe)) == 0) return -1;
+    char *cmdline = GetCommandLineA();
+    SOCKET s = ((aegis_sock *)g_service_listener)->s;
+    if (SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) == 0) return -1;
+    char hbuf[32], pbuf[32];
+    snprintf(hbuf, sizeof(hbuf), "%llu", (unsigned long long)(uintptr_t)s);
+    snprintf(pbuf, sizeof(pbuf), "%d", g_service_port);
+    _putenv_s("AEGIS_SERVICE_CHILD", "1");
+    _putenv_s("AEGIS_SERVICE_LISTENER", hbuf);
+    _putenv_s("AEGIS_SERVICE_PORT", pbuf);
+
+    HANDLE inherit[4];
+    DWORD ninherit = 0;
+    inherit[ninherit++] = (HANDLE)s;
+    HANDLE std_handles[3] = {
+        GetStdHandle(STD_INPUT_HANDLE),
+        GetStdHandle(STD_OUTPUT_HANDLE),
+        GetStdHandle(STD_ERROR_HANDLE),
+    };
+    for (int i = 0; i < 3; i++) {
+        if (std_handles[i] != NULL && std_handles[i] != INVALID_HANDLE_VALUE) {
+            inherit[ninherit++] = std_handles[i];
+        }
+    }
+    STARTUPINFOEXA siex;
+    memset(&siex, 0, sizeof(siex));
+    siex.StartupInfo.cb = sizeof(siex);
+    SIZE_T attr_size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+    PPROC_THREAD_ATTRIBUTE_LIST attrs = (PPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_size);
+    int ok_attrs = attrs != NULL
+        && InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size)
+        && UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                     inherit, ninherit * sizeof(HANDLE), NULL, NULL);
+    if (!ok_attrs) {
+        if (attrs != NULL) { DeleteProcThreadAttributeList(attrs); free(attrs); }
+        return -1;
+    }
+    siex.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    BOOL ok = CreateProcessA(exe, cmdline, NULL, NULL, TRUE,
+                             EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
+                             &siex.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(attrs);
+    free(attrs);
+    _putenv_s("AEGIS_SERVICE_CHILD", "");
+    _putenv_s("AEGIS_SERVICE_LISTENER", "");
+    _putenv_s("AEGIS_SERVICE_PORT", "");
+    if (!ok) return -1;
+    CloseHandle(pi.hThread);
+    g_service_procs[g_service_nprocs++] = pi.hProcess;
+    return 0;
+}
+
+static BOOL WINAPI service_ctrl_handler(DWORD type) {
+    (void)type;
+    g_service_stop = 1;
+    return TRUE;
+}
+#else
+static pid_t g_service_pids[AEGIS_SERVICE_MAX];
+static int g_service_npids = 0;
+
+static void service_signal_handler(int sig) {
+    (void)sig;
+    g_service_stop = 1;
+}
+
+/* Returns 1 in the forked worker (caller goes back to serving Aegis). */
+static int service_fork_worker(void) {
+    pid_t p = fork();
+    if (p == 0) {
+        g_service_role = 1;
+        g_service_npids = 0;
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        return 1;
+    }
+    if (p < 0) return -1;
+    if (g_service_npids < AEGIS_SERVICE_MAX) g_service_pids[g_service_npids++] = p;
+    return 0;
+}
+#endif
+
+int64_t aegis_service_start(int64_t port, int64_t workers) {
+    if (g_service_role >= 0) return g_service_role;
+    int n = (int)workers;
+    if (n < 1) n = 1;
+    if (n > AEGIS_SERVICE_MAX) n = AEGIS_SERVICE_MAX;
+    g_service_workers = n;
+#ifdef _WIN32
+    const char *child = getenv("AEGIS_SERVICE_CHILD");
+    if (child != NULL && child[0] == '1') {
+        const char *hs = getenv("AEGIS_SERVICE_LISTENER");
+        const char *ps = getenv("AEGIS_SERVICE_PORT");
+        if (hs == NULL || ps == NULL) return -1;
+        aegis_sock *k = aegis_sock_new(1);
+        if (k == NULL) return -1;
+        k->s = (SOCKET)(uintptr_t)_strtoi64(hs, NULL, 10);
+        g_service_listener = k;
+        g_service_port = atoi(ps);
+        g_service_role = 1;
+        return 1;
+    }
+#endif
+    g_service_listener = aegis_tcp_listen("127.0.0.1", port);
+    if (g_service_listener == NULL) return -2;
+    g_service_port = (int)aegis_tcp_port(g_service_listener);
+    if (g_thread_count != 1) {
+        /* fork/CreateProcess supervision is unsafe alongside worker threads. */
+        g_service_role = 2;
+        return 2;
+    }
+#ifdef _WIN32
+    g_service_role = 0;
+    for (int i = 0; i < n; i++) {
+        if (service_spawn_win() != 0) {
+            fprintf(stderr, "AEGIS SUPERVISOR: failed to start worker\n");
+        }
+    }
+    return 0;
+#else
+    for (int i = 0; i < n; i++) {
+        if (service_fork_worker() == 1) return 1;
+    }
+    g_service_role = 0;
+    return 0;
+#endif
+}
+
+int64_t aegis_service_wait(void) {
+    if (g_service_role != 0) return 0;
+    int restarts = 0;
+    time_t window = time(NULL);
+#ifdef _WIN32
+    SetConsoleCtrlHandler(service_ctrl_handler, TRUE);
+    while (!g_service_stop && g_service_nprocs > 0) {
+        DWORD r = WaitForMultipleObjects((DWORD)g_service_nprocs, g_service_procs, FALSE, 1000);
+        if (r == WAIT_TIMEOUT) continue;
+        DWORD idx = r - WAIT_OBJECT_0;
+        if (r < WAIT_OBJECT_0 || idx >= (DWORD)g_service_nprocs) continue;
+        DWORD code = 0;
+        GetExitCodeProcess(g_service_procs[idx], &code);
+        CloseHandle(g_service_procs[idx]);
+        for (int i = (int)idx; i + 1 < g_service_nprocs; i++) g_service_procs[i] = g_service_procs[i + 1];
+        g_service_nprocs--;
+        if (g_service_stop) break;
+        fprintf(stderr, "AEGIS SUPERVISOR: worker exited (%lu); restarting\n", (unsigned long)code);
+        fflush(stderr);
+        time_t now = time(NULL);
+        if (now - window > 60) { window = now; restarts = 0; }
+        if (++restarts > 10) {
+            fprintf(stderr, "AEGIS SUPERVISOR: too many worker restarts; giving up\n");
+            fflush(stderr);
+            break;
+        }
+        Sleep(200);
+        service_spawn_win();
+    }
+    for (int i = 0; i < g_service_nprocs; i++) {
+        TerminateProcess(g_service_procs[i], 0);
+        CloseHandle(g_service_procs[i]);
+    }
+    g_service_nprocs = 0;
+    aegis_tcp_close_listener(g_service_listener);
+    return 0;
+#else
+    signal(SIGINT, service_signal_handler);
+    signal(SIGTERM, service_signal_handler);
+    while (!g_service_stop) {
+        int status = 0;
+        pid_t p = waitpid(-1, &status, WNOHANG);
+        if (p == 0) { usleep(100000); continue; }
+        if (p < 0) { if (errno == EINTR) continue; break; }
+        int slot = -1;
+        for (int i = 0; i < g_service_npids; i++) {
+            if (g_service_pids[i] == p) { slot = i; break; }
+        }
+        if (slot >= 0) {
+            for (int i = slot; i + 1 < g_service_npids; i++) g_service_pids[i] = g_service_pids[i + 1];
+            g_service_npids--;
+        }
+        if (g_service_stop) break;
+        fprintf(stderr, "AEGIS SUPERVISOR: worker %ld exited (%d); restarting\n", (long)p, status);
+        fflush(stderr);
+        time_t now = time(NULL);
+        if (now - window > 60) { window = now; restarts = 0; }
+        if (++restarts > 10) {
+            fprintf(stderr, "AEGIS SUPERVISOR: too many worker restarts; giving up\n");
+            fflush(stderr);
+            break;
+        }
+        usleep(200000);
+        if (service_fork_worker() == 1) return 1;
+    }
+    for (int i = 0; i < g_service_npids; i++) kill(g_service_pids[i], SIGTERM);
+    for (int i = 0; i < g_service_npids; i++) waitpid(g_service_pids[i], NULL, 0);
+    g_service_npids = 0;
+    aegis_tcp_close_listener(g_service_listener);
+    return 0;
+#endif
+}
+
+/* ------------------------------------------------------------------ */
 /* MT7: mutex helpers for shared collections.                          */
 /* ------------------------------------------------------------------ */
 

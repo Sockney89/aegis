@@ -32,11 +32,42 @@ extern "C" fn aegis_ws_close_code(conn: Handle[TcpConn]) -> Int
 /* Sets the request context printed by the runtime if the handler faults. */
 extern "C" fn aegis_fault_context(ctx: Str)
 
+/* S2 supervisor runtime (process workers, restart on fault). */
+extern "C" fn aegis_service_start(port: Int, workers: Int) -> Int
+extern "C" fn aegis_service_wait() -> Int
+extern "C" fn aegis_service_listener() -> Handle[TcpListener]
+extern "C" fn aegis_service_port() -> Int
+extern "C" fn aegis_service_is_child() -> Int
+
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
 struct Url { host: Str, port: Int, path: Str, tls: Bool }
 
 struct Http {}
+
+struct Service {}
+
+impl Service {
+    fn start(self, port: Int, workers: Int) -> Int {
+        return aegis_service_start(port, workers)
+    }
+
+    fn wait(self) -> Int {
+        return aegis_service_wait()
+    }
+
+    fn listener(self) -> Handle[TcpListener] {
+        return aegis_service_listener()
+    }
+
+    fn port(self) -> Int {
+        return aegis_service_port()
+    }
+
+    fn is_child(self) -> Bool {
+        return aegis_service_is_child() == 1
+    }
+}
 
 impl Http {
     fn respond_ok(self, body: Str) -> Response {
@@ -1290,6 +1321,25 @@ impl Http {
     }
 
     fn serve(self, port: Int, handler: fn(Request) -> Response) -> Int {
+        let svc = Service { }
+        let role = svc.start(port, 4)
+        if role < 0 {
+            return 2
+        }
+        if role == 0 {
+            let wr = svc.wait()
+            if wr != 1 {
+                return wr
+            }
+        }
+        let net = Net {}
+        if net.init() != 0 {
+            return 1
+        }
+        return self.serve_listener(net, svc.listener(), handler)
+    }
+
+    fn serve_inline(self, port: Int, handler: fn(Request) -> Response) -> Int {
         let net = Net {}
         if net.init() != 0 {
             return 1
