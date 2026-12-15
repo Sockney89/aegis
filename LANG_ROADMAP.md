@@ -67,7 +67,11 @@ shared-state `Shared*`. **No shared memory by default**; shared mutation opt-in.
 MT5 rejects mutable globals + mutable captures; plain containers are not
 automatically thread-safe. The old L-track concurrency non-goal is superseded by
 the optional **MT-track**; it remains true for single-threaded builds. **W3.4**
-verifies shared-collection stress + TSan.
+verifies shared-collection stress + TSan. **Fault contract:** recoverable
+failures are `Result`/`Option` (compiler-enforced); fatal faults print
+`AEGIS FAULT [kind]` with context and terminate the process, or a supervised
+worker process. `Http.serve` runs an S2 process-worker pool by default
+(`serve_inline` for the old loop). Indexing is fatal, `.get` returns `Option`.
 
 **Ceiling:** contract-checked, state-machine/event programs with generics, traits
 (static + object dispatch), closures, modules, actors + optional shared-state

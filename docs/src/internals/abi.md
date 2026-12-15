@@ -154,6 +154,32 @@ intentionally never freed, and a referenced container keeps its own ARC
 count. Callers therefore either retain ownership or accept the documented
 leak; there is no deep-free path anywhere in the runtime.
 
+## Fault reporting (M1 robustness)
+
+Every fatal runtime path reports through one function and never resumes:
+
+```
+AEGIS FAULT [<kind>] <detail>
+  context: <request or operation, optional>
+```
+
+Kinds: `contract`, `bounds`, `missing_key`, `division_by_zero`, `overflow`,
+`null_handle`, `invalid_handle`, `closure_slot`, `event_payload`, `actor`,
+`oom`, `stack_overflow`, `ffi`, `unreachable`. Contract messages carry
+`Struct.method` and `file:line:col`. Integer division/remainder is checked at
+every width (zero divisor, `INT_MIN / -1`) instead of relying on LLVM UB.
+
+`--main` executables install a crash handler at entry: POSIX signal handlers
+(`SIGSEGV/SIGFPE/SIGABRT/SIGBUS/SIGILL`, alternate stack for stack overflow,
+`backtrace_symbols_fd`); Windows an unhandled-exception filter with
+`CaptureStackBackTrace`. A fault sets a flag so `abort()` does not double-report.
+`Result`-returning `main` prints its error payload before exiting.
+
+`Http.serve` is a supervised S2 service (`aegis_service_start/wait/listener`):
+the parent owns the listener and restarts crashed workers (backoff, circuit
+breaker); POSIX workers are forked, Windows workers re-exec with an inherited
+listener handle. `serve_inline` keeps the single-loop behavior.
+
 ## Thread safety (W1.3 / R6 contract)
 
 - **Thread-local error/result buffers.** `g_tls_err` (TLS errors) and
