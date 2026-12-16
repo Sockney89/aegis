@@ -611,6 +611,16 @@ Byte-level sweep of the existing stdlib onto the S5/S6 string runtime
   on a `StrBuf`.
   Verified by the module suites (`mathstr`, `path`, `http_smoke`), encoding/
   yaml round-trip drivers, and the full e2e gate.
+- [x] U2 - builder and lookup sweep:
+  `http.response_text_ex` and `multipart_body` join one parts list instead of
+  concatenating per header/part; `json.pretty` indents with `repeat` instead of
+  a per-level concat loop; guarded double lookups collapse to one probe
+  (`query_get`/`cookie_get`/`form_get`/`Set-Cookie` via `get_or`,
+  `Lru.get`/`SortedMap.get` via `Map.get`), and the duplicated `contains` in
+  `SortedMap.remove` is gone.
+  Known issue found here: `Map.get` on a `Map[..., Json]` (a `Named`/enum
+  payload) binds a corrupt value through `some(v)` - `json.get` keeps the
+  `contains` + index path until the runtime payload path is fixed.
 
 ## Post-0.4 Implementation Program
 

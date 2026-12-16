@@ -430,8 +430,8 @@ impl Http {
 
     fn parse_set_cookies(self, resp: Response) -> Map[Str, Str] {
         let mut jar: Map[Str, Str] = {}
-        if resp.headers.contains("Set-Cookie") {
-            let v = resp.headers["Set-Cookie"]
+        let v = resp.headers.get_or("Set-Cookie", "")
+        if v != "" {
             let parsed = self.parse_set_cookie(v)
             // merge
             loop (k, val) in parsed {
@@ -504,7 +504,8 @@ impl Http {
     fn response_text_ex(self, r: Response, keep_alive: Bool) -> Str {
         let phrase = self.status_phrase(r.status)
         let n = r.body.length()
-        let mut head = "HTTP/1.1 {r.status} {phrase}\r\n"
+        let mut parts: List[Str] = []
+        parts.append("HTTP/1.1 {r.status} {phrase}\r\n")
         let mut has_ct = false
         let mut has_conn = false
         loop (k, v) in r.headers {
@@ -514,20 +515,20 @@ impl Http {
             if self.ci_eq(k, "connection") {
                 has_conn = true
             }
-            head = head + self.sanitize_header(k) + ": " + self.sanitize_header(v) + "\r\n"
+            parts.append(self.sanitize_header(k) + ": " + self.sanitize_header(v) + "\r\n")
         }
         if !has_ct {
-            head = head + "Content-Type: text/plain; charset=utf-8\r\n"
+            parts.append("Content-Type: text/plain; charset=utf-8\r\n")
         }
         if !has_conn {
             if keep_alive {
-                head = head + "Connection: keep-alive\r\n"
+                parts.append("Connection: keep-alive\r\n")
             } else {
-                head = head + "Connection: close\r\n"
+                parts.append("Connection: close\r\n")
             }
         }
-        head = head + "Content-Length: {n}\r\n\r\n{r.body}"
-        return head
+        parts.append("Content-Length: {n}\r\n\r\n{r.body}")
+        return parts.join("")
     }
 
     fn parse_status_code(self, line: Str) -> Int {
@@ -754,14 +755,14 @@ impl Http {
 
     fn multipart_body(self, fields: Map[Str, Str]) -> Str {
         let b = self.multipart_boundary()
-        let mut out = ""
+        let mut parts: List[Str] = []
         loop (k, v) in fields {
-            out = out + "--" + b + "\r\n"
-            out = out + "Content-Disposition: form-data; name=\"" + k + "\"\r\n\r\n"
-            out = out + v + "\r\n"
+            parts.append("--" + b + "\r\n")
+            parts.append("Content-Disposition: form-data; name=\"" + k + "\"\r\n\r\n")
+            parts.append(v + "\r\n")
         }
-        out = out + "--" + b + "--\r\n"
-        return out
+        parts.append("--" + b + "--\r\n")
+        return parts.join("")
     }
 
     fn multipart_content_type(self) -> Str {
@@ -1010,26 +1011,17 @@ impl Http {
     }
 
     fn query_get(self, req: Request, key: Str) -> Str {
-        if req.query.contains(key) {
-            return req.query[key]
-        }
-        return ""
+        return req.query.get_or(key, "")
     }
 
     fn cookie_get(self, req: Request, name: Str) -> Str {
         let cookies = self.parse_cookies(req)
-        if cookies.contains(name) {
-            return cookies[name]
-        }
-        return ""
+        return cookies.get_or(name, "")
     }
 
     fn form_get(self, req: Request, name: Str) -> Str {
         let form = self.parse_form(req.body)
-        if form.contains(name) {
-            return form[name]
-        }
-        return ""
+        return form.get_or(name, "")
     }
 
     fn mime_type(self, path: Str) -> Str {

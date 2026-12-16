@@ -10,8 +10,10 @@ impl Lru {
     fn len(self) -> Int { return self.keys.length() }
 
     fn get(mut self, key: Int) -> Option[Int] {
-        if !self.vals.contains(key) {
-            return none
+        let mut v = 0
+        match self.vals.get(key) {
+            some(x) => { v = x }
+            none => { return none }
         }
         // move key to end (most recent)
         let mut i = 0
@@ -30,7 +32,6 @@ impl Lru {
             }
         }
         self.keys.append(key)
-        let v = self.vals[key]
         return some(v)
     }
 

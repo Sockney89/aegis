@@ -594,12 +594,7 @@ impl JsonParser {
 
     fn pretty(self, j: Json, depth: Int) -> Str {
         let pad = "  "
-        let mut indent = ""
-        let mut i = 0
-        while i < depth {
-            indent = indent + pad
-            i = i + 1
-        }
+        let indent = pad.repeat(depth)
         let child_indent = indent + pad
         match j {
             Json::Null => { return "null" }

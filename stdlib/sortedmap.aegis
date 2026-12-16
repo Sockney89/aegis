@@ -10,8 +10,12 @@ impl SortedMap {
     fn contains(self, key: Int) -> Bool { return self.vals.contains(key) }
 
     fn get(self, key: Int) -> Option[Int] {
-        if !self.vals.contains(key) { return none }
-        return some(self.vals[key])
+        let mut v = 0
+        match self.vals.get(key) {
+            some(x) => { v = x }
+            none => { return none }
+        }
+        return some(v)
     }
 
     fn insert(mut self, key: Int, value: Int) -> Empty {
@@ -43,7 +47,6 @@ impl SortedMap {
     }
 
     fn remove(mut self, key: Int) -> Bool {
-        if !self.vals.contains(key) { return false }
         if !self.vals.contains(key) { return false }
         let n = self.keys.length()
         let mut lo = 0
