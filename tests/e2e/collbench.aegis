@@ -34,6 +34,20 @@ impl Bench {
         let t_slice = now_ms() - t0
         println("list_slice(1000 x 1000-elem): " + str(t_slice) + "ms")
 
+        // S8: borrowed element alias in a loop - no retain/release per row
+        let mut matrix: List[List[Int]] = []
+        loop i in 0..1000 {
+            matrix.append([i, i + 1])
+        }
+        t0 = now_ms()
+        let mut bsum = 0
+        loop row in matrix {
+            let alias = row
+            bsum = bsum + alias.length()
+        }
+        let t_borrow = now_ms() - t0
+        println("borrow_loop(1000): " + str(t_borrow) + "ms")
+
         // dedupe of a heavily duplicated list (W3.2 target)
         let mut dup: List[Int] = []
         loop i in 0..50000 {
@@ -104,7 +118,7 @@ impl Bench {
         let t_d = now_ms() - t0
         println("deque_both_ends(100k): " + str(t_d) + "ms")
 
-        let checksum = acc + sl_sum + u.length() + hits + shits + qsum + dsum + n
+        let checksum = acc + sl_sum + u.length() + hits + shits + qsum + dsum + n + bsum
         if checksum == 0 {
             println("collbench failed: checksum vanished")
             return 1

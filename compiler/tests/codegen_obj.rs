@@ -673,3 +673,24 @@ fn short_circuit_and_ops_lower_to_branches() {
     assert!(text.contains("phi i1"), "expected i1 phi at join:\n{}", text);
     assert!(text.contains("sc.not"), "expected invert for &&/|| decision:\n{}", text);
 }
+
+#[test]
+fn borrowed_container_local_skips_arc_in_loop() {
+    let ir = ir_for(
+        "borrow_loop",
+        "struct B { }\nimpl B {\n  fn sum(self, xs: List[Int], n: Int) -> Int {\n    let mut acc = 0\n    loop i in 0..n {\n      let alias = xs\n      acc = acc + alias.length()\n    }\n    return acc\n  }\n}",
+    );
+    let body = fn_ir(&ir, "aegis_B_sum");
+    assert!(!body.contains("aegis_list_retain"), "borrowed alias must not retain:\n{}", body);
+    assert!(!body.contains("aegis_list_release"), "borrowed alias must not release:\n{}", body);
+}
+
+#[test]
+fn escaping_container_local_keeps_arc() {
+    let ir = ir_for(
+        "escape_loop",
+        "struct B { }\nimpl B {\n  fn pick(self, xs: List[Int]) -> List[Int] {\n    let alias = xs\n    return alias\n  }\n}",
+    );
+    let body = fn_ir(&ir, "aegis_B_pick");
+    assert!(body.contains("aegis_list_retain"), "escaping alias must retain:\n{}", body);
+}

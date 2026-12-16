@@ -59,8 +59,11 @@ before returning. A method that returns a container is analyzed as
 fresh only when every return path hands back a fresh handle; shared
 method names are treated conservatively as borrowing. A fresh temporary
 with no local - a container receiver of a builtin method, a closure
-operand passed to a HOF - is adopted by the enclosing block's release
-set (never by an aliasing accessor) instead of leaking.
+operand passed to a HOF, a loop iterable - is adopted by the enclosing
+block's release set (never by an aliasing accessor) instead of leaking.
+A container local that is only an alias of a still-live source (never
+reassigned, never returned, source never reassigned or index-released)
+is not registered as owned: it takes no reference and is not released.
 
 ### Mutation and aliasing rules (W3.1)
 

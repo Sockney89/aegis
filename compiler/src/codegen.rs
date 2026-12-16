@@ -2526,6 +2526,14 @@ block_terminated: false,
         Ok(())
     }
 
+    /// Adopt a freshly-created List handle (raw runtime pointer) so the
+    /// enclosing block releases it.
+    fn adopt_list_handle(&mut self, h: PointerValue<'ctx>) -> Result<(), String> {
+        let len = self.ctx.i64_type().const_zero();
+        let v = self.make_list_value(h, len, &RType::Any)?;
+        self.adopt_temp(v, &RType::List(Box::new(RType::Any)))
+    }
+
     /// Emit a `release` for a `v` that owns a fresh reference, if `v` is a
     /// container. No-op for non-containers / borrowed values (callers check).
     fn emit_release_temp(&mut self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<(), String> {
@@ -2602,6 +2610,113 @@ block_terminated: false,
         Ok(())
     }
 
+    /// S8: a borrowed container local can alias its source without taking a
+    /// reference when nothing in the rest of the block can release the source
+    /// or hand the alias off. Conservative - any doubt keeps the retain.
+    fn can_borrow_local(&self, name: &str, init: &Expr, rest: &[Stmt]) -> bool {
+        let mut escaped = false;
+        Self::scan_escape(rest, name, init, &mut escaped);
+        !escaped
+    }
+
+    fn scan_escape(stmts: &[Stmt], name: &str, init: &Expr, escaped: &mut bool) {
+        if *escaped {
+            return;
+        }
+        for st in stmts {
+            match st {
+                Stmt::Assign(a) => match &a.target {
+                    Expr::Ident(n) => {
+                        if n == name || Self::expr_mentions(init, n) {
+                            *escaped = true;
+                        }
+                    }
+                    Expr::Index(base, _) => {
+                        let mut base_idents = Vec::new();
+                        Self::lvalue_idents(base, &mut base_idents);
+                        for b in base_idents {
+                            if Self::expr_mentions(init, &b) {
+                                *escaped = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                Stmt::Return(Some(e), ..) => {
+                    if Self::expr_mentions(e, name) {
+                        *escaped = true;
+                    }
+                }
+                Stmt::If(ifs) => {
+                    Self::scan_escape(&ifs.then_body, name, init, escaped);
+                    if let Some(b) = &ifs.else_body {
+                        Self::scan_escape(b, name, init, escaped);
+                    }
+                }
+                Stmt::Match(ms) => {
+                    for arm in &ms.arms {
+                        Self::scan_escape(&arm.body, name, init, escaped);
+                    }
+                }
+                Stmt::Loop(ls) => Self::scan_escape(&ls.body, name, init, escaped),
+                _ => {}
+            }
+        }
+    }
+
+    fn lvalue_idents(e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Ident(n) => out.push(n.clone()),
+            Expr::Field(b, _) => Self::lvalue_idents(b, out),
+            Expr::Index(b, i) => {
+                Self::lvalue_idents(b, out);
+                Self::lvalue_idents(i, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `e` reads `name` (conservatively true for shapes this walk
+    /// does not know, so an escape is never missed).
+    fn expr_mentions(e: &Expr, name: &str) -> bool {
+        match e {
+            Expr::Ident(n) => n == name,
+            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null
+            | Expr::None | Expr::Out(_) => false,
+            Expr::Interp(parts) => parts.iter().any(|p| match p {
+                InterpPart::Expr(h, _) => Self::expr_mentions(h, name),
+                InterpPart::Lit(_) => false,
+            }),
+            Expr::Old(x) | Expr::Unary(_, x) | Expr::Try(x) | Expr::Spawn(x)
+            | Expr::TraitRef(x, _) => Self::expr_mentions(x, name),
+            Expr::Ok(x) | Expr::Err(x) | Expr::Some(x) => {
+                x.as_ref().map(|x| Self::expr_mentions(x, name)).unwrap_or(false)
+            }
+            Expr::Binary(_, l, r) | Expr::Range(l, r) | Expr::Index(l, r) => {
+                Self::expr_mentions(l, name) || Self::expr_mentions(r, name)
+            }
+            Expr::Call(c, args) => {
+                Self::expr_mentions(c, name)
+                    || args.iter().any(|a| Self::expr_mentions(a, name))
+            }
+            Expr::MethodCall(b, _, args) => {
+                Self::expr_mentions(b, name)
+                    || args.iter().any(|a| Self::expr_mentions(a, name))
+            }
+            Expr::Field(b, _) => Self::expr_mentions(b, name),
+            Expr::StructInit(_, fields) => {
+                fields.iter().any(|(_, v)| Self::expr_mentions(v, name))
+            }
+            Expr::List(xs) => xs.iter().any(|x| Self::expr_mentions(x, name)),
+            Expr::Map(entries) => entries
+                .iter()
+                .any(|(k, v)| Self::expr_mentions(k, name) || Self::expr_mentions(v, name)),
+            // Captures copy the handle into the env, so a lambda body never
+            // reassigns the enclosing binding.
+            Expr::Lambda(_) => false,
+        }
+    }
+
     // ----- statements -------------------------------------------------------
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
@@ -2611,7 +2726,7 @@ block_terminated: false,
         if nested {
             self.scopes.push(HashMap::new());
         }
-        for stmt in stmts {
+        for (si, stmt) in stmts.iter().enumerate() {
             match stmt {
                 Stmt::Let(ls) => {
                     let (val0, mut rt) = self.lower_expr(&ls.value)?;
@@ -2664,10 +2779,17 @@ block_terminated: false,
                         // known-fresh constructor/builtin result) needs no
                         // retain; anything borrowed retains so both sides
                         // hold a reference.
-                        if !self.expr_fresh_container(&ls.value) {
+                        let fresh = self.expr_fresh_container(&ls.value);
+                        // S8: a read-only alias that cannot outlive its
+                        // source needs neither the retain nor the release.
+                        let borrow = !fresh
+                            && self.can_borrow_local(&ls.name, &ls.value, &stmts[si + 1..]);
+                        if !fresh && !borrow {
                             self.arc_retain_value(val, &rt)?;
                         }
-                        self.owned_containers.push((slot, rt.clone()));
+                        if !borrow {
+                            self.owned_containers.push((slot, rt.clone()));
+                        }
                     }
                     self.define_var(&ls.name, slot, rt, false);
                 }
@@ -3029,6 +3151,11 @@ block_terminated: false,
             return self.compile_range_loop(item, lo, hi, body);
         }
         let (iter_v, iter_rt) = self.lower_expr(iterable)?;
+        // A fresh iterable (literal/slice/...) stays alive for the loop; adopt
+        // it so the enclosing block reclaims it.
+        if self.expr_fresh_container(iterable) {
+            self.adopt_temp(iter_v, &iter_rt)?;
+        }
         // `loop c in s {}` walks a String one char at a time.
         if matches!(iter_rt, RType::Str) {
             return self.compile_str_loop(item, iter_v, body);
@@ -3285,6 +3412,9 @@ block_terminated: false,
         body: &[crate::ast::Stmt],
     ) -> Result<(), String> {
         let (list_v, list_rt) = self.lower_expr(base)?;
+        if self.expr_fresh_container(base) {
+            self.adopt_temp(list_v, &list_rt)?;
+        }
         let RType::List(elem_rt) = &list_rt else {
             return Err(format!(
                 "codegen: enumerate() requires a list, got {}",
@@ -3415,7 +3545,13 @@ block_terminated: false,
         body: &[crate::ast::Stmt],
     ) -> Result<(), String> {
         let (a_v, a_rt) = self.lower_expr(a)?;
+        if self.expr_fresh_container(a) {
+            self.adopt_temp(a_v, &a_rt)?;
+        }
         let (b_v, b_rt) = self.lower_expr(b)?;
+        if self.expr_fresh_container(b) {
+            self.adopt_temp(b_v, &b_rt)?;
+        }
         let RType::List(a_elem) = &a_rt else {
             return Err(format!(
                 "codegen: zip() requires a list, got {}",
@@ -3587,6 +3723,9 @@ block_terminated: false,
         body: &[crate::ast::Stmt],
     ) -> Result<(), String> {
         let (m_v, m_rt) = self.lower_expr(iterable)?;
+        if self.expr_fresh_container(iterable) {
+            self.adopt_temp(m_v, &m_rt)?;
+        }
         let RType::Map(kty, vty) = &m_rt else {
             return Err(format!(
                 "codegen: 'loop (k, v) in' expects a Map, got {}",
@@ -3633,6 +3772,9 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic()
             .into_pointer_value();
+        // The keys/values snapshots are fresh lists owned here.
+        self.adopt_list_handle(keys_handle)?;
+        self.adopt_list_handle(vals_handle)?;
 
         let idx_ptr = self.entry_alloca(i64t.into(), "_i")?;
         self.builder
