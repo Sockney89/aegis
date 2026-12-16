@@ -57,7 +57,10 @@ hand the env slot exactly one reference: a fresh handle is transferred,
 a borrowed one is retained, and the closure's owned locals are released
 before returning. A method that returns a container is analyzed as
 fresh only when every return path hands back a fresh handle; shared
-method names are treated conservatively as borrowing.
+method names are treated conservatively as borrowing. A fresh temporary
+with no local - a container receiver of a builtin method, a closure
+operand passed to a HOF - is adopted by the enclosing block's release
+set (never by an aliasing accessor) instead of leaking.
 
 ### Mutation and aliasing rules (W3.1)
 

@@ -2513,6 +2513,19 @@ block_terminated: false,
         Ok(())
     }
 
+    /// Register a fresh container value as owned by the enclosing block, so
+    /// the existing release set reclaims it at scope exit. Used for
+    /// temporaries (receivers, closure operands) that have no local slot.
+    fn adopt_temp(&mut self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<(), String> {
+        if !Self::container_ty(rt) {
+            return Ok(());
+        }
+        let slot = self.entry_alloca(self.basic_ty(rt)?, "arc.tmp")?;
+        self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+        self.owned_containers.push((slot, rt.clone()));
+        Ok(())
+    }
+
     /// Emit a `release` for a `v` that owns a fresh reference, if `v` is a
     /// container. No-op for non-containers / borrowed values (callers check).
     fn emit_release_temp(&mut self, v: BasicValueEnum<'ctx>, rt: &RType) -> Result<(), String> {
@@ -5567,12 +5580,17 @@ block_terminated: false,
         } else {
             self.lower_expr(arg)?
         };
-        let _ = cv;
         let i64t = self.ctx.i64_type();
         match &crt {
             RType::Func(_, _) => {
                 let v2 = self.lookup_env_of(cv, &crt)?;
                 let envp = v2.0;
+                // The HOF runtime uses the closure only for the duration of
+                // the call and does not retain it; a fresh operand's env is
+                // adopted by the enclosing block.
+                if self.expr_fresh_container(arg) {
+                    self.adopt_temp(envp.into(), &crt)?;
+                }
                 let env_i = self
                     .builder
                     .build_ptr_to_int(envp, i64t, "cenv")
@@ -6929,6 +6947,27 @@ block_terminated: false,
         }
     }
 
+    /// Methods whose result is a new store or a scalar, so a fresh temporary
+    /// receiver can be released after the call. Excludes accessors that hand
+    /// back a stored element or the accumulator (`get_or`, `pop`, `fold`).
+    fn receiver_can_be_released(name: &str) -> bool {
+        matches!(
+            name,
+            "length"
+                | "join"
+                | "contains"
+                | "index_of"
+                | "reverse"
+                | "slice"
+                | "dedupe"
+                | "keys"
+                | "values"
+                | "map"
+                | "filter"
+                | "sort"
+        )
+    }
+
     fn lower_method_call(
         &mut self,
         base: &Expr,
@@ -7021,6 +7060,15 @@ block_terminated: false,
             if let Some((v, t)) = tmp_self.take() {
                 let slot = self.entry_alloca(self.basic_ty(&t)?, "tmprecv")?;
                 self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+                // A fresh container receiver is a temporary: adopt it so the
+                // enclosing block's release set reclaims it. Methods whose
+                // result may alias the receiver are excluded.
+                if Self::container_ty(&t)
+                    && Self::receiver_can_be_released(name)
+                    && self.expr_fresh_container(base)
+                {
+                    self.owned_containers.push((slot, t.clone()));
+                }
                 base_ptr = slot;
                 base_ty = t;
             }
