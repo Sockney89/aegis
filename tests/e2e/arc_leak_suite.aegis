@@ -12,6 +12,18 @@ enum Route {
 struct Suite {}
 
 impl Suite {
+    fn make_list(self, n: Int) -> List[Int] {
+        return [n, n + 1]
+    }
+
+    fn make_closure(self) -> fn(Int) -> Int {
+        return |x: Int| -> Int { return x + 1 }
+    }
+
+    fn make_closure_list(self) -> fn(Int) -> List[Int] {
+        return |x: Int| -> List[Int] { return [x, x] }
+    }
+
     fn run(self) -> Int {
         let mut acc = 0
 
@@ -88,6 +100,16 @@ impl Suite {
             }
         }
         if acc != 25 {
+            return 1
+        }
+
+        let a = self.make_list(1)
+        let b = self.make_list(2)
+        let f = self.make_closure()
+        let g = self.make_closure_list()
+        let gl = g(1)
+        acc = acc + a.length() + b.length() + f(1) + gl.length()
+        if acc != 33 {
             return 1
         }
 

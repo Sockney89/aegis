@@ -50,6 +50,15 @@ the outer slot), because the slot shares the same boxed/ARC'd storage.
 There is no deep copy anywhere; there is no deep free either - see the
 leak policy under the allocation helpers.
 
+Longer-lived stores take their own reference. A struct field initialized
+from a container retains it (unless the initializer hands over a fresh
+handle), so the field outlives the initializer's scope. Closure returns
+hand the env slot exactly one reference: a fresh handle is transferred,
+a borrowed one is retained, and the closure's owned locals are released
+before returning. A method that returns a container is analyzed as
+fresh only when every return path hands back a fresh handle; shared
+method names are treated conservatively as borrowing.
+
 ### Mutation and aliasing rules (W3.1)
 
 - Containers are values at the language level only in assignment: `let b

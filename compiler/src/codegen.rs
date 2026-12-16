@@ -246,6 +246,10 @@ struct Backend<'ctx, 'p> {
     // struct::method -> FunctionValue and return type
     method_fns: HashMap<String, FunctionValue<'ctx>>,
     method_returns: HashMap<String, Option<RType>>,
+    // R9: container-returning method name -> every method with that name
+    // returns a fresh (uniquely owned) container handle. Consulted when the
+    // receiver type is not available; a mixed set is conservatively false.
+    fresh_returns: HashMap<String, bool>,
     event_fns: HashMap<String, FunctionValue<'ctx>>,
     extern_fn_fns: HashMap<String, FunctionValue<'ctx>>,
     extern_fn_returns: HashMap<String, Option<RType>>,
@@ -374,6 +378,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             str_seq: 0,
             method_fns: HashMap::new(),
             method_returns: HashMap::new(),
+            fresh_returns: HashMap::new(),
             event_fns: HashMap::new(),
             extern_fn_fns: HashMap::new(),
             extern_fn_returns: HashMap::new(),
@@ -991,6 +996,9 @@ block_terminated: false,
     }
 
     fn compile_items(&mut self, program: &'p Program) -> Result<(), String> {
+        // R9: ownership facts first - call sites need to know which methods
+        // return a fresh container before any body is lowered.
+        self.analyze_fresh_returns(program);
         // Declare every event handler and every method before any body is
         // lowered: methods emit events, call other methods (possibly defined
         // in a later impl block), and report state -- each direction needs its
@@ -2194,25 +2202,220 @@ block_terminated: false,
         matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _))
     }
 
+    /// Compiler/runtime builtin methods that return a freshly allocated
+    /// container (nothing else owns it).
+    fn builtin_fresh_name(name: &str) -> bool {
+        matches!(
+            name,
+            "reverse" | "dedupe" | "slice" | "map" | "filter" | "sort" | "keys" | "values" | "split"
+        )
+    }
+
+    /// R9: freshness of a method name when the receiver type is unknown.
+    /// `fresh_returns` holds every container-returning method name of the
+    /// program: true only when all of them are fresh, so a name shared by a
+    /// fresh and a borrowing method is conservatively treated as borrowing.
+    fn name_is_fresh(&self, name: &str) -> bool {
+        match self.fresh_returns.get(name) {
+            Some(all_fresh) => *all_fresh,
+            None => Self::builtin_fresh_name(name),
+        }
+    }
+
     /// Whether evaluating `e` yields an already-owned *fresh* container
     /// handle (nothing else holds a reference), as opposed to borrowing an
     /// existing one. Fresh values must not be retained when a local takes
     /// ownership; borrowed ones must.
-    fn expr_fresh_container(e: &Expr) -> bool {
+    fn expr_fresh_container(&self, e: &Expr) -> bool {
         match e {
             Expr::List(_) | Expr::Map(_) | Expr::Lambda(_) => true,
-            Expr::MethodCall(_, name, _) => matches!(
-                name.as_str(),
-                "reverse"
-                    | "dedupe"
-                    | "slice"
-                    | "map"
-                    | "filter"
-                    | "sort"
-                    | "keys"
-                    | "values"
-                    | "split"
-            ),
+            Expr::MethodCall(_, name, _) => self.name_is_fresh(name),
+            // A closure call returns the reference its env slot retained on
+            // return, so the caller owns it (see the closure return path).
+            Expr::Call(callee, _) => match &**callee {
+                Expr::Lambda(_) => true,
+                Expr::Ident(n) => {
+                    matches!(self.lookup_var(n).map(|v| &v.ty), Some(RType::Func(_, _)))
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// R9: decide, for every container-returning method, whether all of its
+    /// return paths hand back a fresh handle. The result is stored by name
+    /// (conservatively, see `name_is_fresh`) in `fresh_returns` so call sites
+    /// stop retaining results that are already owned. Runs to a least
+    /// fixpoint starting from "borrowed": a recursive method never promotes
+    /// itself, and a shared name only stays fresh when every method agrees.
+    fn analyze_fresh_returns(&mut self, program: &'p Program) {
+        let mut methods: Vec<(&str, &'p Method)> = Vec::new();
+        for item in &program.items {
+            if let Item::Impl(im) = item {
+                for m in &im.methods {
+                    if matches!(
+                        m.ret_ty,
+                        Some(Type::List(_) | Type::Map(_, _) | Type::Func(_, _))
+                    ) {
+                        methods.push((im.target.as_str(), m));
+                    }
+                }
+            }
+        }
+        let mut fresh: HashMap<String, bool> = HashMap::new();
+        loop {
+            let by_name = Self::aggregate_fresh_by_name(&methods, &fresh);
+            let mut changed = false;
+            for (target, m) in &methods {
+                let key = format!("{}::{}", target, m.name);
+                let mut vars = HashSet::new();
+                let val = Self::stmts_returns_fresh(&m.body, &mut vars, &by_name).unwrap_or(false);
+                if fresh.get(&key).copied().unwrap_or(false) != val {
+                    fresh.insert(key, val);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.fresh_returns = Self::aggregate_fresh_by_name(&methods, &fresh);
+    }
+
+    fn aggregate_fresh_by_name(
+        methods: &[(&str, &'p Method)],
+        fresh: &HashMap<String, bool>,
+    ) -> HashMap<String, bool> {
+        let mut out: HashMap<String, bool> = HashMap::new();
+        for (target, m) in methods {
+            let key = format!("{}::{}", target, m.name);
+            let v = fresh.get(&key).copied().unwrap_or(false);
+            out.entry(m.name.clone())
+                .and_modify(|e| *e = *e && v)
+                .or_insert(v);
+        }
+        out
+    }
+
+    /// All `return` statements in `stmts` hand back a fresh container?
+    /// `None` when the block has no returns. `vars` tracks locals currently
+    /// holding a fresh handle; branch-local changes are dropped afterwards.
+    fn stmts_returns_fresh(
+        stmts: &[Stmt],
+        vars: &mut HashSet<String>,
+        by_name: &HashMap<String, bool>,
+    ) -> Option<bool> {
+        let mut seen = false;
+        let mut all = true;
+        for st in stmts {
+            match st {
+                Stmt::Let(ls) => {
+                    if Self::expr_fresh_in_method(&ls.value, vars, by_name) {
+                        vars.insert(ls.name.clone());
+                    } else {
+                        vars.remove(&ls.name);
+                    }
+                }
+                Stmt::Assign(a) => {
+                    if let Expr::Ident(n) = &a.target {
+                        if Self::expr_fresh_in_method(&a.value, vars, by_name) {
+                            vars.insert(n.clone());
+                        } else {
+                            vars.remove(n);
+                        }
+                    }
+                }
+                Stmt::Return(Some(e), ..) => {
+                    seen = true;
+                    all = all && Self::expr_fresh_in_method(e, vars, by_name);
+                }
+                Stmt::Return(None, ..) => {
+                    seen = true;
+                    all = false;
+                }
+                Stmt::If(ifs) => {
+                    let mut tv = vars.clone();
+                    let t = Self::stmts_returns_fresh(&ifs.then_body, &mut tv, by_name);
+                    let mut ev = vars.clone();
+                    let e = ifs
+                        .else_body
+                        .as_ref()
+                        .and_then(|b| Self::stmts_returns_fresh(b, &mut ev, by_name));
+                    for v in vars.clone() {
+                        if !tv.contains(&v) || !ev.contains(&v) {
+                            vars.remove(&v);
+                        }
+                    }
+                    if let Some(t) = t {
+                        seen = true;
+                        all = all && t;
+                    }
+                    if let Some(e) = e {
+                        seen = true;
+                        all = all && e;
+                    }
+                }
+                Stmt::Match(ms) => {
+                    for arm in &ms.arms {
+                        let mut av = vars.clone();
+                        let mut bound = Vec::new();
+                        Self::pattern_bindings(&arm.pattern, &mut bound);
+                        for pat in &arm.or_patterns {
+                            Self::pattern_bindings(pat, &mut bound);
+                        }
+                        for b in bound {
+                            av.remove(&b);
+                        }
+                        let r = Self::stmts_returns_fresh(&arm.body, &mut av, by_name);
+                        for v in vars.clone() {
+                            if !av.contains(&v) {
+                                vars.remove(&v);
+                            }
+                        }
+                        if let Some(r) = r {
+                            seen = true;
+                            all = all && r;
+                        }
+                    }
+                }
+                Stmt::Loop(ls) => {
+                    let mut lv = vars.clone();
+                    if let Some(r) = Self::stmts_returns_fresh(&ls.body, &mut lv, by_name) {
+                        seen = true;
+                        all = all && r;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if seen { Some(all) } else { None }
+    }
+
+    fn pattern_bindings(e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Ident(n) if !n.contains("::") => out.push(n.clone()),
+            Expr::Call(_, args) => {
+                for a in args {
+                    Self::pattern_bindings(a, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn expr_fresh_in_method(
+        e: &Expr,
+        vars: &HashSet<String>,
+        by_name: &HashMap<String, bool>,
+    ) -> bool {
+        match e {
+            Expr::List(_) | Expr::Map(_) | Expr::Lambda(_) => true,
+            Expr::Ident(n) => vars.contains(n),
+            Expr::MethodCall(_, name, _) => match by_name.get(name) {
+                Some(v) => *v,
+                None => Self::builtin_fresh_name(name),
+            },
             _ => false,
         }
     }
@@ -2448,7 +2651,7 @@ block_terminated: false,
                         // known-fresh constructor/builtin result) needs no
                         // retain; anything borrowed retains so both sides
                         // hold a reference.
-                        if !Self::expr_fresh_container(&ls.value) {
+                        if !self.expr_fresh_container(&ls.value) {
                             self.arc_retain_value(val, &rt)?;
                         }
                         self.owned_containers.push((slot, rt.clone()));
@@ -2475,10 +2678,13 @@ block_terminated: false,
                         }
                         let (v0, vt) = self.lower_expr(&a.value)?;
                         let v = (self.value_expr(v0, &vt)?, vt);
-                        if Self::container_ty(&v.1) {
-                            self.arc_retain_value(v.0, &v.1)?;
-                        }
-                        let slot = self.to_slot64(v.0, &v.1)?;
+                        // A fresh handle is handed to the element slot; a
+                        // borrowed one is retained by to_slot64.
+                        let slot = if Self::container_ty(&v.1) && self.expr_fresh_container(&a.value) {
+                            self.container_to_slot64_noretain(v.0, &v.1)?
+                        } else {
+                            self.to_slot64(v.0, &v.1)?
+                        };
                         match &bt {
                             RType::List(elem_rt) => {
                                 if irt != RType::Int {
@@ -2553,8 +2759,9 @@ block_terminated: false,
                         let (v0, vt) = self.lower_expr(&a.value)?;
                         let v = (self.value_expr(v0, &vt)?, vt);
                         // retain first: if src == dst the old handle must not
-                        // drop below 1 before the new value is stored.
-                        if Self::container_ty(&v.1) {
+                        // drop below 1 before the new value is stored. A fresh
+                        // RHS already owns its reference and is handed over.
+                        if Self::container_ty(&v.1) && !self.expr_fresh_container(&a.value) {
                             self.arc_retain_value(v.0, &v.1)?;
                             let old = self.builder
                                 .build_load(
@@ -2588,7 +2795,16 @@ block_terminated: false,
                     if self.inferred_closure_ret.is_some() {
                         self.inferred_closure_ret = Some(v.1.clone());
                     }
-                    let slot = self.to_slot64(v.0, &v.1)?;
+                    // The env slot keeps its own reference to a container
+                    // return. Hand a fresh handle to the slot instead of
+                    // retaining it, then release the closure's owned locals -
+                    // the slot is what the caller reads back.
+                    let slot = if Self::container_ty(&v.1) && self.expr_fresh_container(e) {
+                        self.container_to_slot64_noretain(v.0, &v.1)?
+                    } else {
+                        self.to_slot64(v.0, &v.1)?
+                    };
+                    self.arc_release_all(None)?;
                     let bv: BasicValueEnum<'ctx> = slot.into();
                     self.builder
                         .build_return(Some(&bv))
@@ -2644,7 +2860,7 @@ block_terminated: false,
                     // Discarded expression result: a freshly created container
                     // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
                     // otherwise leak; release it. Borrowed values untouched.
-                    if Self::expr_fresh_container(e) {
+                    if self.expr_fresh_container(e) {
                         self.emit_release_temp(v, &rt)?;
                     }
                 }
@@ -5017,7 +5233,7 @@ block_terminated: false,
         let mut arg_temps: Vec<(BasicValueEnum<'ctx>, RType)> = Vec::new();
         for a in args {
             let (v, rt) = self.lower_expr(a)?;
-            let fresh_container = Self::container_ty(&rt) && Self::expr_fresh_container(a);
+            let fresh_container = Self::container_ty(&rt) && self.expr_fresh_container(a);
             let s = if fresh_container {
                 // Value is already owned + fresh: marshal without an extra
                 // retain; release caller's reference after the call.
@@ -8135,7 +8351,7 @@ block_terminated: false,
             if v.1 == RType::Empty {
                 continue;
             }
-            let fresh_container = Self::container_ty(&v.1) && Self::expr_fresh_container(a);
+            let fresh_container = Self::container_ty(&v.1) && self.expr_fresh_container(a);
             if let RType::List(_) = &v.1 {
                 self.push_list_call_arg(&mut call_args, v.0)?;
             } else if let RType::TraitRef(_) = &v.1 {
@@ -8332,6 +8548,12 @@ block_terminated: false,
         for (i, f) in init_fields.iter().enumerate() {
             if let Some(e) = by_name.get(f.name.as_str()) {
                 let v = self.lower_expr(e)?;
+                // The field outlives this expression, so it takes its own
+                // reference to a container value. A fresh handle transfers
+                // its reference to the field instead.
+                if Self::container_ty(&f.ty) && !self.expr_fresh_container(e) {
+                    self.arc_retain_value(v.0, &f.ty)?;
+                }
                 agg = self.insert_struct(agg, v.0, i as u32)?.into_struct_value();
             }
         }
@@ -8501,7 +8723,7 @@ block_terminated: false,
         // `aegis_thread_spawn` retains the env for the spawned thread; a
         // fresh closure passed inline owns a caller reference nothing else
         // will release.
-        if Self::expr_fresh_container(&args[0]) {
+        if self.expr_fresh_container(&args[0]) {
             let release = self.container_release_fn(&crt)?;
             self.builder
                 .build_call(release, &[env_ptr.into()], "")
