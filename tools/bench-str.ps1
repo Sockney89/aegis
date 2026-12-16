@@ -27,7 +27,7 @@ Write-Output ""
 
 $benchSrc = Join-Path $root "tests\e2e\strbench.aegis"
 $benchExe = Join-Path $tmp "strbench.exe"
-& $Compiler $benchSrc --main Bench::run --emit-exe $benchExe | Out-Null
+& $Compiler (Join-Path $root "stdlib\mathstr.aegis") $benchSrc --main Bench::run --emit-exe $benchExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (strbench.aegis) failed" }
 $benchOut = & $benchExe
 if ($LASTEXITCODE -ne 0) { throw "strbench.exe failed with exit $LASTEXITCODE" }

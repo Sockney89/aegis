@@ -19,7 +19,7 @@ echo "== Aegis string benchmark =="
 echo "compiler : $compiler"
 echo ""
 
-"$compiler" "$root/tests/e2e/strbench.aegis" --main Bench::run --emit-exe "$tmp/strbench" >/dev/null
+"$compiler" "$root/stdlib/mathstr.aegis" "$root/tests/e2e/strbench.aegis" --main Bench::run --emit-exe "$tmp/strbench" >/dev/null
 "$tmp/strbench"
 
 echo ""

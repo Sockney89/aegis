@@ -70,17 +70,11 @@ impl Float {
 
 impl String {
     fn starts_with(self, p: String) -> Bool {
-        let n = self.length()
         let m = p.length()
-        if m > n {
+        if m > self.length() {
             return false
         }
-        loop i in 0..m {
-            if self[i] != p[i] {
-                return false
-            }
-        }
-        return true
+        return self.substring(0, m) == p
     }
 
     fn ends_with(self, p: String) -> Bool {
@@ -89,41 +83,11 @@ impl String {
         if m > n {
             return false
         }
-        loop i in 0..m {
-            if self[n - m + i] != p[i] {
-                return false
-            }
-        }
-        return true
+        return self.substring(n - m, n) == p
     }
 
     fn contains(self, p: String) -> Bool {
-        let n = self.length()
-        let m = p.length()
-        if m > n {
-            return false
-        }
-        if m == 0 {
-            return true
-        }
-        let mut j = 0
-        while j <= n - m {
-            let mut same = true
-            let mut i = 0
-            while i < m {
-                if self[j + i] != p[i] {
-                    same = false
-                    i = m
-                } else {
-                    i = i + 1
-                }
-            }
-            if same {
-                return true
-            }
-            j = j + 1
-        }
-        return false
+        return self.index_of(p) >= 0
     }
 
     fn digit_of(self, c: String) -> Int {
@@ -167,81 +131,8 @@ impl String {
         return ok(v)
     }
 
-    // M2 string deepening. All real Aegis: char indexing + concat are the only
-    // primitives needed (there is still no source-level substring primitive,
-    // so `substring` builds its result one character at a time).
-    fn index_of(self, sub: String) -> Int {
-        let n = self.length()
-        let m = sub.length()
-        if m == 0 {
-            return 0
-        }
-        if m > n {
-            return -1
-        }
-        let mut j = 0
-        while j <= n - m {
-            let mut same = true
-            let mut i = 0
-            while i < m {
-                if self[j + i] != sub[i] {
-                    same = false
-                    i = m
-                } else {
-                    i = i + 1
-                }
-            }
-            if same {
-                return j
-            }
-            j = j + 1
-        }
-        return -1
-    }
-
-    requires start >= 0 && end >= start && end <= self.length()
-    fn substring(self, start: Int, end: Int) -> String {
-        let mut parts: List[Str] = []
-        let mut i = start
-        while i < end {
-            parts.append(self[i])
-            i = i + 1
-        }
-        return parts.join("")
-    }
-
-    fn replace(self, from: String, to: String) -> String {
-        let m = from.length()
-        if m == 0 {
-            return self
-        }
-        let n = self.length()
-        let mut parts: List[Str] = []
-        let mut i = 0
-        while i < n {
-            let mut match_found = false
-            if i + m <= n {
-                match_found = true
-                let mut k = 0
-                while k < m {
-                    if self[i + k] != from[k] {
-                        match_found = false
-                        k = m
-                    } else {
-                        k = k + 1
-                    }
-                }
-            }
-            if match_found {
-                parts.append(to)
-                i = i + m
-            } else {
-                parts.append(self[i])
-                i = i + 1
-            }
-        }
-        return parts.join("")
-    }
+    // index_of/substring/replace live in the compiler now (runtime memmem +
+    // zero-copy views), so they are not reimplemented here.
 
     fn is_digit(self) -> Bool {
         if self >= "0" && self <= "9" {

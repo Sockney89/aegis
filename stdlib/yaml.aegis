@@ -14,7 +14,7 @@ impl Yaml {
             let raw = lines[i]
             // count leading spaces
             let mut indent = 0
-            while indent < raw.length() && raw[indent] == " " {
+            while indent < raw.length() && raw.byte_at(indent) == 32 {
                 indent = indent + 1
             }
             let line = raw.trim()

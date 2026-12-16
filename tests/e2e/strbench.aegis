@@ -50,6 +50,23 @@ impl Bench {
         println("char_loop(50 x ~4k chars): " + str(t_char) + "ms")
 
         t0 = now_ms()
+        let mut pred_hits = 0
+        loop p in 0..100000 {
+            if chars_src.contains("brown fox") { pred_hits = pred_hits + 1 }
+            if chars_src.starts_with("the quick") { pred_hits = pred_hits + 1 }
+        }
+        let t_pred = now_ms() - t0
+        println("str_predicates(100k x 2): " + str(t_pred) + "ms")
+
+        t0 = now_ms()
+        let mut rep_len = 0
+        loop p in 0..1000 {
+            rep_len = rep_len + chars_src.replace("fox", "cat").length()
+        }
+        let t_rep = now_ms() - t0
+        println("replace(1000 x 3k): " + str(t_rep) + "ms")
+
+        t0 = now_ms()
         let row = "12,345,678,901,234,567,890,123,456,789,111,222,333,444,555,666,777,888,999,000"
         let mut field_sum = 0
         loop p in 0..20000 {
@@ -64,7 +81,7 @@ impl Bench {
         let t_split = now_ms() - t0
         println("split_parse(20000 x 20 fields): " + str(t_split) + "ms")
 
-        let checksum = acc + hit + nchars + field_sum + s.length()
+        let checksum = acc + hit + nchars + field_sum + s.length() + pred_hits + rep_len
         if checksum == 0 {
             println("strbench failed: checksum vanished")
             return 1

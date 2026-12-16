@@ -29,8 +29,8 @@ impl Path {
         let n = p.length()
         let mut i = n - 1
         while i >= 0 {
-            let c = p[i]
-            if c == "/" || c == "\\" {
+            let c = p.byte_at(i)
+            if c == 47 || c == 92 {
                 return p.substring(i + 1, n)
             }
             i = i - 1
@@ -42,8 +42,8 @@ impl Path {
         let n = p.length()
         let mut i = n - 1
         while i >= 0 {
-            let c = p[i]
-            if c == "/" || c == "\\" {
+            let c = p.byte_at(i)
+            if c == 47 || c == 92 {
                 if i == 0 { return p.substring(0, 1) }
                 return p.substring(0, i)
             }
@@ -57,7 +57,7 @@ impl Path {
         let n = base.length()
         let mut i = n - 1
         while i > 0 {
-            if base[i] == "." {
+            if base.byte_at(i) == 46 {
                 return base.substring(i + 1, n)
             }
             i = i - 1
@@ -71,23 +71,23 @@ impl Path {
         let mut i = 0
         let mut prev_sep = false
         while i < n {
-            let c = p[i]
-            let is_sep = c == "/" || c == "\\"
+            let c = p.byte_at(i)
+            let is_sep = c == 47 || c == 92
             if is_sep {
                 if !prev_sep {
-                    out.append(c)
+                    out.append_byte(c)
                 }
                 prev_sep = true
             } else {
-                out.append(c)
+                out.append_byte(c)
                 prev_sep = false
             }
             i = i + 1
         }
         let r = out.to_string()
         if r.length() > 1 {
-            let last = r[r.length() - 1]
-            if last == "/" || last == "\\" {
+            let last = r.byte_at(r.length() - 1)
+            if last == 47 || last == 92 {
                 return r.substring(0, r.length() - 1)
             }
         }
@@ -97,32 +97,31 @@ impl Path {
     fn mkdir_all(self, p: Str) -> Result[Empty, Str] {
         let os = Os {}
         let n = p.length()
-        let mut cur = ""
+        let mut cur = StrBuf { handle: 0 }
         let mut i = 0
         // preserve leading separator for absolute paths
-        if n > 0 && (p[0] == "/" || p[0] == "\\") {
-            cur = p.substring(0, 1)
+        if n > 0 && (p.byte_at(0) == 47 || p.byte_at(0) == 92) {
+            cur.append_byte(p.byte_at(0))
             i = 1
         }
         while i < n {
-            let c = p[i]
-            if c == "/" || c == "\\" {
-                if cur != "" {
-                    let r = os.mkdir(cur)
+            let b = p.byte_at(i)
+            if b == 47 || b == 92 {
+                if cur.len() > 0 {
+                    let r = os.mkdir(cur.to_string())
                 }
-                cur = cur + c
-            } else {
-                cur = cur + c
             }
+            cur.append_byte(b)
             i = i + 1
         }
-        if cur != "" {
-            let r = os.mkdir(cur)
+        if cur.len() > 0 {
+            let text = cur.to_string()
+            let r = os.mkdir(text)
             match r {
                 ok(x) => { }
                 err(e) => {
-                    if !os.is_dir(cur) {
-                        return err("could not create directory " + cur)
+                    if !os.is_dir(text) {
+                        return err("could not create directory " + text)
                     }
                 }
             }

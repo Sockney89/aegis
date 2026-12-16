@@ -99,24 +99,34 @@ impl Http {
     // Escape a string for safe inclusion in a JSON string literal.
     fn json_escape(self, s: Str) -> Str {
         let mut b: List[Str] = []
+        let mut run = 0
         let mut i = 0
         let n = s.length()
         while i < n {
-            let c = s[i]
-            if c == "\"" {
-                b.append("\\\"")
-            } else if c == "\\" {
-                b.append("\\\\")
-            } else if c == "\n" {
-                b.append("\\n")
-            } else if c == "\r" {
-                b.append("\\r")
-            } else if c == "\t" {
-                b.append("\\t")
-            } else {
-                b.append(c)
+            let c = s.byte_at(i)
+            let mut esc = ""
+            if c == 34 {
+                esc = "\\\""
+            } else if c == 92 {
+                esc = "\\\\"
+            } else if c == 10 {
+                esc = "\\n"
+            } else if c == 13 {
+                esc = "\\r"
+            } else if c == 9 {
+                esc = "\\t"
+            }
+            if esc.length() > 0 {
+                if i > run {
+                    b.append(s.substring(run, i))
+                }
+                b.append(esc)
+                run = i + 1
             }
             i = i + 1
+        }
+        if run < n {
+            b.append(s.substring(run, n))
         }
         return b.join("")
     }
@@ -155,16 +165,20 @@ impl Http {
     }
 
     fn lower(self, c: Str) -> Str {
-        if c >= "A" && c <= "Z" {
-            let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            let low = "abcdefghijklmnopqrstuvwxyz"
-            loop i in 0..26 {
-                if upper[i] == c {
-                    return low[i]
-                }
+        if c.length() == 1 {
+            let b = c.byte_at(0)
+            if b >= 65 && b <= 90 {
+                return chr(b + 32)
             }
         }
         return c
+    }
+
+    fn lower_byte(self, b: Int) -> Int {
+        if b >= 65 && b <= 90 {
+            return b + 32
+        }
+        return b
     }
 
     fn ci_eq(self, a: Str, b: Str) -> Bool {
@@ -172,7 +186,7 @@ impl Http {
             return false
         }
         loop i in 0..a.length() {
-            if self.lower(a[i]) != self.lower(b[i]) {
+            if self.lower_byte(a.byte_at(i)) != self.lower_byte(b.byte_at(i)) {
                 return false
             }
         }
@@ -216,21 +230,11 @@ impl Http {
     }
 
     fn substring(self, s: Str, start: Int, end: Int) -> Str {
-        let mut parts: List[Str] = []
-        let mut i = start
-        while i < end && i < s.length() {
-            parts.append(s[i])
-            i = i + 1
-        }
-        return parts.join("")
+        return s.substring(start, end)
     }
 
     fn take(self, s: Str, n: Int) -> Str {
-        let mut parts: List[Str] = []
-        loop i in 0..n {
-            parts.append(s[i])
-        }
-        return parts.join("")
+        return s.substring(0, n)
     }
 
     fn contains_ci(self, s: Str, sub: Str) -> Bool {
@@ -246,15 +250,14 @@ impl Http {
         let mut need = -1  // -1 headers pending; -2 chunked mode; >=0 content-length mode
         let mut chunked = false
         let mut probe = ""
+        let mut tail = ""
+        let mut saw_terminator = false
         loop {
             if need >= 0 && total >= need {
                 break
             }
-            if need == -2 {
-                let joined = chunks.join("")
-                if joined.index_of("\r\n0\r\n") >= 0 {
-                    break
-                }
+            if need == -2 && saw_terminator {
+                break
             }
             if total >= 65536 {
                 break
@@ -265,6 +268,18 @@ impl Http {
             }
             chunks.append(chunk)
             total = total + chunk.length()
+            if !saw_terminator {
+                // Scan incrementally instead of re-joining every chunk.
+                let scan = tail + chunk
+                if scan.index_of("\r\n0\r\n") >= 0 {
+                    saw_terminator = true
+                }
+                if scan.length() > 4 {
+                    tail = scan.substring(scan.length() - 4, scan.length())
+                } else {
+                    tail = scan
+                }
+            }
             if need < 0 {
                 probe = probe + chunk
                 if self.header_end(probe) >= 0 {
@@ -653,12 +668,12 @@ impl Http {
         // protocol-relative or path-absolute
         let u = self.parse_url("http://" + base_host + ":" + str(base_port) + base_path)
         let mut path = loc
-        if loc.length() > 0 && loc[0] != "/" {
+        if loc.length() > 0 && loc.byte_at(0) != 47 {
             // relative to current path's directory
             let mut idx = -1
             let mut ii = base_path.length() - 1
             while ii >= 0 {
-                if base_path[ii] == "/" {
+                if base_path.byte_at(ii) == 47 {
                     idx = ii
                     ii = -1
                 } else {
@@ -772,14 +787,10 @@ impl Http {
             parts.append(digits[v % 16])
             v = v / 16
         }
-        // reverse
-        let mut out = ""
-        let mut i = parts.length() - 1
-        while i >= 0 {
-            out = out + parts[i]
-            i = i - 1
+        if parts.length() == 0 {
+            return "0"
         }
-        return out
+        return parts.reverse().join("")
     }
 
     fn decode_chunked(self, raw: Str) -> Str {
@@ -789,15 +800,15 @@ impl Http {
             return raw
         }
         let body = raw.substring(he, raw.length())
-        let mut out = ""
+        let mut parts: List[Str] = []
         let mut i = 0
         let n = body.length()
         while i < n {
             // read chunk size line
             let mut line_end = -1
             let mut j = i
-            while j < n - 1 {
-                if body[j] == "\r" && body[j + 1] == "\n" {
+            while j + 1 < n {
+                if body.byte_at(j) == 13 && body.byte_at(j + 1) == 10 {
                     line_end = j
                     j = n
                 } else {
@@ -813,11 +824,11 @@ impl Http {
             let mut si = 0
             let slen = size_str.length()
             while si < slen {
-                let c = size_str[si]
+                let c = size_str.byte_at(si)
                 let mut d = 0
-                if c >= "0" && c <= "9" { d = self.char_code(c) - 48 }
-                else if c >= "a" && c <= "f" { d = self.char_code(c) - 97 + 10 }
-                else if c >= "A" && c <= "F" { d = self.char_code(c) - 65 + 10 }
+                if c >= 48 && c <= 57 { d = c - 48 }
+                else if c >= 97 && c <= 102 { d = c - 97 + 10 }
+                else if c >= 65 && c <= 70 { d = c - 65 + 10 }
                 si = si + 1
                 size = size * 16 + d
             }
@@ -825,15 +836,10 @@ impl Http {
                 break
             }
             let chunk_start = line_end + 2
-            out = out + body.substring(chunk_start, chunk_start + size)
+            parts.append(body.substring(chunk_start, chunk_start + size))
             i = chunk_start + size + 2
         }
-        return out
-    }
-
-    fn char_code(self, c: Str) -> Int {
-        // minimal: handle digits via ord builtin
-        return ord(c)
+        return parts.join("")
     }
 
     // HTTP proxy: send absolute URI to proxy.
@@ -895,20 +901,9 @@ impl Http {
                 valid = false
             }
             loop i in 0..plen {
-                let c = pstr[i]
-                if c >= "0" && c <= "9" {
-                    // digit value
-                    let mut d = 0
-                    if c == "1" { d = 1 }
-                    if c == "2" { d = 2 }
-                    if c == "3" { d = 3 }
-                    if c == "4" { d = 4 }
-                    if c == "5" { d = 5 }
-                    if c == "6" { d = 6 }
-                    if c == "7" { d = 7 }
-                    if c == "8" { d = 8 }
-                    if c == "9" { d = 9 }
-                    portval = portval * 10 + d
+                let c = pstr.byte_at(i)
+                if c >= 48 && c <= 57 {
+                    portval = portval * 10 + (c - 48)
                 } else {
                     valid = false
                 }
@@ -1043,11 +1038,11 @@ impl Http {
         let mut i = n - 1
         let mut ext = ""
         while i >= 0 {
-            let c = path[i]
-            if c == "." {
+            let c = path.byte_at(i)
+            if c == 46 {
                 ext = path.substring(i + 1, n)
                 i = -1
-            } else if c == "/" || c == "\\" {
+            } else if c == 47 || c == 92 {
                 i = -1
             } else {
                 i = i - 1

@@ -592,6 +592,26 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
     (K=7 medians): json_parse 374->309ms, json_serialize 409->215ms,
     csv_parse 203->77ms, csv_parse_encode 252->110ms.
 
+## Stdlib Uplift (U-track, in progress)
+
+Byte-level sweep of the existing stdlib onto the S5/S6 string runtime
+(`byte_at`, zero-copy `substring` views, `StrBuf`).
+
+- [x] U1 - pre-S5 idioms removed from the hot modules:
+  `mathstr` predicates (`starts_with`/`ends_with` via views, `contains` via the
+  runtime `index_of`), and its dead `index_of`/`substring`/`replace` Aegis impls
+  (compiler builtins own those names);
+  `http` byte scanners (`json_escape` runs, `ci_eq`, chunk-size hex, port,
+  mime), view-based `substring`/`take`, `to_hex` without reverse concat,
+  `decode_chunked` joined once, and `read_request` scanning the chunk
+  terminator incrementally instead of re-joining per recv;
+  `encoding` `append_byte` in every `StrBuf` byte path plus the `url_decode`
+  uppercase-hex fix (it accepted only lowercase);
+  `auth` constant-time compare, `path`/`yaml` byte scanners, `path.mkdir_all`
+  on a `StrBuf`.
+  Verified by the module suites (`mathstr`, `path`, `http_smoke`), encoding/
+  yaml round-trip drivers, and the full e2e gate.
+
 ## Post-0.4 Implementation Program
 
 The detailed execution plan for the nine requested areas is maintained in
