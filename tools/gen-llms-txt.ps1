@@ -37,7 +37,8 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/time-rand.md"; Summary="Time & randomness builtins: now_ms and a seeded PRNG" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/hashing.md"; Summary="Hashing builtin: hash(x) FNV-1a over Int/Bool/String" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/encoding.md"; Summary="Base64, hex, and URL percent-encoding helpers" }
-    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/db.md"; Summary="Database interface traits (Go-style drivers)" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/db.md"; Summary="Database interface: driver-injected DbDriver trait + Db/Stmt/Rows facade" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/sqlite.md"; Summary="SQLite driver implementing DbDriver (opt-in, links SQLite)" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/regex.md"; Summary="Minimal recursive regex matcher" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/log.md"; Summary="Structured logger with levels and timestamps" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/auth.md"; Summary="Basic auth and cookie helpers" }

@@ -289,7 +289,7 @@ value vs. size of the Aegis runtime surface.
 
 ### P2 (medium)
 - [x] Database interface: Go-style traits (`DbDriver`, `DbConn`, `DbRows`) in
-      `stdlib/db.aegis` (drivers implement; SQLite driver stays opt-in).
+      `stdlib/db/db.aegis` (drivers implement; SQLite driver stays opt-in).
 - [x] HTTP client maturity: cookies, redirects, multipart/form-data, chunked responses, timeouts, retries, proxy; `client_get_follow`. (Only **streaming request/response bodies** remain, see `[ ]`.)
       streaming bodies remain.
 - [ ] WebSocket: full framing (ping/pong/close) on top of the existing handshake.
@@ -339,7 +339,7 @@ From rel-test feedback; prioritize discoverability and bridging stdlib/runtime b
 ### Language & Interop Docs
 - [x] Document string interpolation brace escaping (\{/\}), multiline boolean expressions constraints
 - [x] Document JSON Unicode/NUL boundary: \\u0000 accepted by parser but not safe across C APIs (SQLite) - validation guidance
-- [x] Add SQLite FFI example under examples/ + I7 e2e. `examples/ffi/api_sqlite.aegis` + `examples/ffi/sqlite_helper.c`; `tests/e2e/sqlite_suite.aegis` + vendored SQLite 3.54.0 amalgamation `tests/e2e/vendor/sqlite3/sqlite_local.c`, linked in one `--emit-exe`; out-params (`out db`, `out stmt`, `out errmsg`), `Handle[Db]`, `Str` snapshots, `i32`, sized returns, bound statements. Proves FFI, **not** an `stdlib/sqlite.aegis` driver.
+- [x] Add SQLite FFI example under examples/ + I7 e2e. `examples/ffi/api_sqlite.aegis` + `examples/ffi/sqlite_helper.c`; `tests/e2e/sqlite_suite.aegis` + vendored SQLite 3.54.0 amalgamation `tests/e2e/vendor/sqlite3/sqlite_local.c`, linked in one `--emit-exe`; out-params (`out db`, `out stmt`, `out errmsg`), `Handle[Db]`, `Str` snapshots, `i32`, sized returns, bound statements. Proves FFI, **not** an `stdlib/db/sqlite.aegis` driver.
 
 ### HTTP/UX
 - [x] TLS/HTTPS end to end: `Net.connect_tls` / `listen_tls`, `Http.client_get_tls` / `serve_tls`, SChannel (Windows) + dlopen-OpenSSL (POSIX), verified against a test CA
@@ -375,7 +375,7 @@ Planned (runtime / larger work), grouped by assessment area:
 - [ ] WebSocket: binary frames, ping/pong, client support, close codes; SSE helpers.
 
 ### Data
-- [ ] SQLite driver implementing `DbDriver`/`DbConn`/`DbRows` (stdlib/db.aegis; drivers implement; SQLite driver stays opt-in per I-track note) + transactions, prepared statements, migrations; **bundled, not FFI-linked**. FFI + vendored-amalgamation example already exists (see `[x]` SQLite FFI milestone above); **no `stdlib/sqlite.aegis` driver**.
+- [x] SQLite driver + portable db facade: `stdlib/db/db.aegis` defines a driver-injected `DbDriver` trait (handle-based: `Handle[Conn]`/`Handle[Stmt]` phantom tags; signatures limited to what the vtable ABI supports - scalars/Str/List/Handle) and the `Db`/`Stmt`/`Rows` facade (typed column access, `Result` error mapping, prepared statements with bound params, `begin/commit/rollback`). `stdlib/db/sqlite.aegis` is the reference driver, opt-in because it links SQLite. `tests/e2e/sqlite_driver_suite.aegis` runs in both gates (open, DDL, bound inserts, row/metadata reads, rollback+commit, error path, close). Any additional driver implements the same trait; migrations stay user-provided.
 - [ ] JSON pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path, schema validation, arbitrary-precision numbers (subset done).
 - [ ] CSV/TSV configurable delimiters, streaming encode/decode, typed columns; Table alignment/CSV import-export.
 - [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf).
@@ -420,7 +420,7 @@ Excluded (per request): package manager.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
 ### Data & serialization
-- [ ] SQLite driver implementing `DbDriver`/`DbConn`/`DbRows`, transactions, prepared statements, migrations. (Traits exist in stdlib/db.aegis; driver pending. Separate from `[x]` SQLite **FFI** milestone + `examples/ffi` + vendored `sqlite3` e2e.)
+- [x] SQLite driver implementing `DbDriver` + the `Db` facade, transactions, prepared statements. Migrations remain user-provided. (Separate from the `[x]` SQLite **FFI** milestone + `examples/ffi` + vendored `sqlite3` e2e; see `stdlib/sqlite.md`.)
 - [~] JSON: pretty-print/indent + JSON Lines + JSON Pointer added; full Unicode, streaming, schema, arbitrary-precision pending. (subset done)
 - [~] CSV/TSV: configurable delimiters + append_file (streaming append) added; typed columns pending.
 - [ ] Config formats beyond JSON (TOML/YAML) and env/dotenv helpers. (TOML + YAML done)

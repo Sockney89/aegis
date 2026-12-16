@@ -23,6 +23,7 @@ sandbox.aegis=sandbox.md
 set.aegis=collections.md
 shared.aegis=collections.md
 sortedmap.aegis=collections.md
+sqlite.aegis=sqlite.md
 sortedset.aegis=collections.md
 stack.aegis=collections.md
 strbuf.aegis=strbuf.md

@@ -1,0 +1,148 @@
+// SQLite driver over the db facade (stdlib/db.aes + stdlib/sqlite.aes),
+// linked against the vendored SQLite amalgamation. Exercises open, exec,
+// prepared statements with bound params, row/column reads, column metadata,
+// transactions (rollback + commit) and the error path.
+
+struct Suite { }
+
+impl Suite {
+    fn expect(self, cond: Bool, code: Int) -> Int {
+        if !cond {
+            return code
+        }
+        return 0
+    }
+
+    fn run(self) -> Int {
+        let drv = SqliteDriver { }
+        let conn = drv.open(":memory:")
+        if conn == null {
+            println("driver: open failed")
+            return 1
+        }
+        let db = Db { driver: &DbDriver(drv), conn: conn }
+
+        match db.exec("CREATE TABLE items(x INTEGER PRIMARY KEY, name TEXT, price REAL)") {
+            ok(n) => { }
+            err(m) => { println("driver: create: " + m); return 2 }
+        }
+
+        let names: List[Str] = ["alpha", "beta", "gamma"]
+        let prices: List[Float] = [0.5, 1.5, 2.5]
+        loop i in 0..3 {
+            match db.prepare("INSERT INTO items(name, price) VALUES(?, ?)") {
+                ok(st) => {
+                    let b1 = st.bind_text(1, names[i])
+                    let b2 = st.bind_float(2, prices[i])
+                    let s = st.step()
+                    let c = st.close()
+                    if b1 != 0 || b2 != 0 || s != 0 || c != 0 {
+                        return 3
+                    }
+                }
+                err(m) => { println("driver: prepare insert: " + m); return 4 }
+            }
+        }
+
+        match db.query("SELECT name, price, x FROM items ORDER BY x") {
+            ok(rows) => {
+                let cols = rows.columns()
+                if cols.length() != 3 {
+                    rows.close()
+                    return 5
+                }
+                if cols[0] != "name" || cols[1] != "price" || cols[2] != "x" {
+                    rows.close()
+                    return 6
+                }
+                let mut seen = 0
+                let mut psum = 0.0
+                while rows.next() {
+                    let nm = rows.get_str(0)
+                    let pr = rows.get_float(1)
+                    let id = rows.get_int(2)
+                    if id != seen + 1 {
+                        rows.close()
+                        return 7
+                    }
+                    if nm != names[seen] {
+                        rows.close()
+                        return 8
+                    }
+                    psum = psum + pr
+                    seen = seen + 1
+                }
+                rows.close()
+                if seen != 3 || psum != 4.5 {
+                    return 9
+                }
+            }
+            err(m) => { println("driver: query: " + m); return 10 }
+        }
+
+        match db.begin() {
+            ok(n) => { }
+            err(m) => { return 11 }
+        }
+        match db.exec("INSERT INTO items(name, price) VALUES('delta', 3.5)") {
+            ok(n) => { }
+            err(m) => { return 12 }
+        }
+        match db.rollback() {
+            ok(n) => { }
+            err(m) => { return 13 }
+        }
+        if self.count(db) != 3 {
+            return 14
+        }
+
+        match db.begin() {
+            ok(n) => { }
+            err(m) => { return 15 }
+        }
+        match db.exec("INSERT INTO items(name, price) VALUES('delta', 3.5)") {
+            ok(n) => { }
+            err(m) => { return 16 }
+        }
+        match db.commit() {
+            ok(n) => { }
+            err(m) => { return 17 }
+        }
+        if self.count(db) != 4 {
+            return 18
+        }
+
+        let mut got_err = false
+        match db.exec("NOT VALID SQL") {
+            ok(n) => { }
+            err(m) => {
+                if m.length() > 0 {
+                    got_err = true
+                }
+            }
+        }
+        if !got_err {
+            return 19
+        }
+
+        if db.close() != 0 {
+            return 20
+        }
+        println("sqlite driver suite OK")
+        return 0
+    }
+
+    fn count(self, db: Db) -> Int {
+        match db.query("SELECT count(*) FROM items") {
+            ok(rows) => {
+                let mut n = -1
+                if rows.next() {
+                    n = rows.get_int(0)
+                }
+                rows.close()
+                return n
+            }
+            err(m) => { return -1 }
+        }
+    }
+}
