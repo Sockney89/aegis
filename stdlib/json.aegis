@@ -39,13 +39,7 @@ impl Jbuf {
     }
 
     fn slice(self, a: Int, b: Int) -> String {
-        let mut chars: List[Int] = []
-        let mut k = a
-        while k < b && k < self.src.length() {
-            chars.append(self.src.byte_at(k))
-            k = k + 1
-        }
-        return str_from_chars(chars)
+        return self.src.substring(a, b)
     }
 
     fn is_digit(self, b: Int) -> Bool {
@@ -125,43 +119,70 @@ impl Jbuf {
 
     fn string_raw(mut self) -> Result[String, Str] {
         self.i = self.i + 1
-        let mut chars: List[Int] = []
+        let start = self.i
         while self.i < self.src.length() {
             let c = self.peek()
             if c == 34 {
+                let s = self.src.substring(start, self.i)
                 self.i = self.i + 1
-                return ok(str_from_chars(chars))
+                return ok(s)
             }
             if c == 92 {
+                break
+            }
+            self.i = self.i + 1
+        }
+        if self.i >= self.src.length() {
+            return err("unterminated string")
+        }
+        let mut parts: List[Str] = []
+        parts.append(self.src.substring(start, self.i))
+        loop {
+            if self.i >= self.src.length() {
+                return err("unterminated string")
+            }
+            let c = self.peek()
+            if c == 34 {
+                self.i = self.i + 1
+                return ok(parts.join(""))
+            }
+            if c != 92 {
+                self.i = self.i + 1
+            } else {
                 self.i = self.i + 1
                 let e = self.peek()
                 self.i = self.i + 1
                 if e == 34 {
-                    chars.append(34)
+                    parts.append("\"")
                 } else if e == 92 {
-                    chars.append(92)
+                    parts.append("\\")
                 } else if e == 47 {
-                    chars.append(47)
+                    parts.append("/")
                 } else if e == 110 {
-                    chars.append(10)
+                    parts.append("\n")
                 } else if e == 116 {
-                    chars.append(9)
+                    parts.append("\t")
                 } else if e == 114 {
-                    chars.append(13)
+                    parts.append("\r")
                 } else if e == 117 {
                     match self.unicode_escape() {
-                        ok(b) => { chars.append(b) }
+                        ok(b) => { parts.append(chr(b)) }
                         err(m) => { return err(m) }
                     }
                 } else {
                     return err("invalid escape")
                 }
-            } else {
-                chars.append(c)
-                self.i = self.i + 1
+                let run = self.i
+                while self.i < self.src.length() {
+                    let b = self.peek()
+                    if b == 34 || b == 92 {
+                        break
+                    }
+                    self.i = self.i + 1
+                }
+                parts.append(self.src.substring(run, self.i))
             }
         }
-        return err("unterminated string")
     }
 
     fn string_node(mut self) -> Result[Json, Str] {
@@ -414,73 +435,90 @@ impl JsonParser {
         }
     }
 
-    fn quote(self, s: String) -> String {
-        let mut parts: List[Str] = []
+    fn quote_into(self, s: String, mut parts: List[Str]) -> Empty {
         parts.append("\"")
+        let mut run = 0
         let mut i = 0
         while i < s.length() {
             let b = s.byte_at(i)
+            let mut esc = ""
             if b == 34 {
-                parts.append("\\\"")
+                esc = "\\\""
             } else if b == 92 {
-                parts.append("\\\\")
+                esc = "\\\\"
             } else if b == 10 {
-                parts.append("\\n")
+                esc = "\\n"
             } else if b == 9 {
-                parts.append("\\t")
+                esc = "\\t"
             } else if b == 13 {
-                parts.append("\\r")
-            } else {
-                parts.append(chr(b))
+                esc = "\\r"
+            }
+            if esc.length() > 0 {
+                if i > run {
+                    parts.append(s.substring(run, i))
+                }
+                parts.append(esc)
+                run = i + 1
             }
             i = i + 1
         }
+        if run < s.length() {
+            parts.append(s.substring(run, s.length()))
+        }
         parts.append("\"")
+    }
+
+    fn quote(self, s: String) -> String {
+        let mut parts: List[Str] = []
+        self.quote_into(s, parts)
         return parts.join("")
     }
 
-    fn to_string(self, j: Json) -> String {
+    fn encode_into(self, j: Json, mut parts: List[Str]) -> Empty {
         match j {
-            Json::Null => { return "null" }
+            Json::Null => { parts.append("null") }
             Json::Bool(b) => {
                 if b {
-                    return "true"
+                    parts.append("true")
+                } else {
+                    parts.append("false")
                 }
-                return "false"
             }
-            Json::Num(f) => { return str(f) }
-            Json::Str(s) => { return self.quote(s) }
+            Json::Num(f) => { parts.append(str(f)) }
+            Json::Str(s) => { self.quote_into(s, parts) }
             Json::Arr(xs) => {
-                let mut parts: List[Str] = []
                 parts.append("[")
                 let mut n = 0
                 loop item in xs {
                     if n > 0 {
                         parts.append(",")
                     }
-                    parts.append(self.to_string(item))
+                    self.encode_into(item, parts)
                     n = n + 1
                 }
                 parts.append("]")
-                return parts.join("")
             }
             Json::Obj(m) => {
-                let mut parts: List[Str] = []
                 parts.append("\{")
                 let mut n = 0
                 loop (key, v) in m {
                     if n > 0 {
                         parts.append(",")
                     }
-                    parts.append(self.quote(key))
+                    self.quote_into(key, parts)
                     parts.append(":")
-                    parts.append(self.to_string(v))
+                    self.encode_into(v, parts)
                     n = n + 1
                 }
                 parts.append("\}")
-                return parts.join("")
             }
         }
+    }
+
+    fn to_string(self, j: Json) -> String {
+        let mut parts: List[Str] = []
+        self.encode_into(j, parts)
+        return parts.join("")
     }
 
     fn to_string_pretty(self, j: Json) -> Str {

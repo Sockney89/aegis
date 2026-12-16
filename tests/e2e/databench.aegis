@@ -1,0 +1,89 @@
+// Data-path benchmark: JSON parse/serialize + CSV parse/encode.
+// Compiled together with stdlib/strbuf.aegis, stdlib/json.aegis, stdlib/csv.aegis.
+// Run via tools/bench-data.ps1 (or tools/bench-data.sh).
+
+struct Bench {}
+
+impl Bench {
+    fn run(self) -> Int {
+        let mut b = StrBuf { handle: 0 }
+        b.append("[")
+        loop i in 0..2000 {
+            if i > 0 { b.append(",") }
+            b.append("\{\"id\":")
+            b.append_int(i)
+            b.append(",\"name\":\"item-")
+            b.append_int(i % 97)
+            b.append("\",\"tags\":[\"alpha\",\"beta\",\"gamma\"],\"ok\":true,\"score\":")
+            b.append_int(i * 3)
+            b.append(",\"nested\":\{\"a\":\"x\\ny\",\"b\":[1,2,3]\}\}")
+        }
+        b.append("]")
+        let text = b.to_string()
+        println("json bytes: " + str(text.length()))
+
+        let jp = JsonParser {}
+        let mut t0 = now_ms()
+        let mut acc = 0
+        loop k in 0..20 {
+            match jp.parse(text) {
+                ok(j) => { acc = acc + jp.type_of(j).length() }
+                err(e) => { println("parse err: " + e); return 1 }
+            }
+        }
+        let t_parse = now_ms() - t0
+        println("json_parse(20 x " + str(text.length()) + "B): " + str(t_parse) + "ms")
+
+        let mut root = Json::Null
+        match jp.parse(text) {
+            ok(j) => { root = j }
+            err(e) => { return 1 }
+        }
+        t0 = now_ms()
+        let mut out_len = 0
+        loop k in 0..20 {
+            out_len = out_len + jp.to_string(root).length()
+        }
+        let t_ser = now_ms() - t0
+        println("json_serialize(20): " + str(t_ser) + "ms (out " + str(out_len) + ")")
+
+        let mut cb = StrBuf { handle: 0 }
+        loop r in 0..2000 {
+            loop c in 0..10 {
+                if c > 0 { cb.append(",") }
+                cb.append("field")
+                cb.append_int(r)
+                cb.append("_")
+                cb.append_int(c)
+            }
+            cb.append("\n")
+        }
+        let csv_text = cb.to_string()
+        let csv = Csv {}
+        t0 = now_ms()
+        let mut rows_total = 0
+        loop k in 0..20 {
+            let rows = csv.parse(csv_text)
+            rows_total = rows_total + rows.length()
+        }
+        let t_csv = now_ms() - t0
+        println("csv_parse(20 x " + str(csv_text.length()) + "B): " + str(t_csv) + "ms")
+
+        t0 = now_ms()
+        let mut enc_len = 0
+        loop k in 0..20 {
+            let rows = csv.parse(csv_text)
+            enc_len = enc_len + csv.encode(rows).length()
+        }
+        let t_enc = now_ms() - t0
+        println("csv_parse_encode(20): " + str(t_enc) + "ms (out " + str(enc_len) + ")")
+
+        let checksum = acc + out_len + rows_total + enc_len
+        if checksum == 0 {
+            println("databench failed: checksum vanished")
+            return 1
+        }
+        println("databench OK (checksum=" + str(checksum) + ")")
+        return 0
+    }
+}
