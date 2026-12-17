@@ -349,13 +349,13 @@ two pieces:
 The callsite that owns the closure records the pairing
 (`call void @aegis_registry_set(ptr @aegis.cb.N, ptr %cb.env)`) right before
 the extern call and passes the thunk address where C expects the callback. The
-registry is a fixed 256-slot runtime table (runtime.c, next to `aegis_env_set`),
-keyed by thunk address, and entries are never removed: an env block stays
-retrievable for the whole program, so the C side may invoke the callback after
-the calling statement has returned (e.g. a UDF or a callback that only fires
-during a later call), and the captures it closes over are still live. Per-call
-sites create fresh thunk+closure pairs, so a callback registered in a loop
-captures per-iteration state correctly.
+registry is a growable, mutex-guarded runtime table (runtime.c, next to
+`aegis_env_set`), keyed by thunk address, and entries are never removed: an
+env block stays retrievable for the whole program, so the C side may invoke
+the callback after the calling statement has returned (e.g. a UDF or a
+callback that only fires during a later call), and the captures it closes
+over are still live. Per-call sites create fresh thunk+closure pairs, so a
+callback registered in a loop captures per-iteration state correctly.
 
 ## C-layout extern structs (I6/I9)
 

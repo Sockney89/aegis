@@ -28,6 +28,13 @@ impl Harness {
         send(alpha, Bump(2))
         send(beta, Bump(3))
 
+        // the actor table is growable: spawning past the old fixed cap works
+        let mut n = 0
+        while n < 300 {
+            let scale = spawn Counter { value: n }
+            n = n + 1
+        }
+
         on Finish(n: Int) {
             println("actor suite OK")
         }

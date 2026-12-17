@@ -831,11 +831,10 @@ void aegis_env_set(int64_t *env, int64_t i, int64_t v) {
 /* C call (sqlite3 stores the callback and fires it later).            */
 /* ------------------------------------------------------------------ */
 
-#define AEGIS_REGISTRY_MAX 256
-
-static void *aegis_registry_keys[AEGIS_REGISTRY_MAX];
-static int64_t *aegis_registry_envs[AEGIS_REGISTRY_MAX];
-static int aegis_registry_count = 0;
+static void **aegis_registry_keys = NULL;
+static int64_t **aegis_registry_envs = NULL;
+static size_t aegis_registry_cap = 0;
+static size_t aegis_registry_count = 0;
 
 #ifdef _WIN32
 static SRWLOCK g_registry_lock = SRWLOCK_INIT;
@@ -849,17 +848,25 @@ static void registry_unlock(void) { pthread_mutex_unlock(&g_registry_lock); }
 
 void aegis_registry_set(void *thunk, int64_t *env) {
     registry_lock();
-    for (int i = 0; i < aegis_registry_count; i++) {
+    for (size_t i = 0; i < aegis_registry_count; i++) {
         if (aegis_registry_keys[i] == thunk) {
             aegis_registry_envs[i] = env;
             registry_unlock();
             return;
         }
     }
-    if (aegis_registry_count >= AEGIS_REGISTRY_MAX) {
-        registry_unlock();
-        fault_report("ffi", "callback registry full");
-        abort();
+    if (aegis_registry_count == aegis_registry_cap) {
+        size_t ncap = aegis_registry_cap ? aegis_registry_cap * 2 : 64;
+        void **nk = (void **)realloc(aegis_registry_keys, ncap * sizeof(*nk));
+        int64_t **ne = (int64_t **)realloc(aegis_registry_envs, ncap * sizeof(*ne));
+        if (nk == NULL || ne == NULL) {
+            registry_unlock();
+            fault_report("oom", "callback registry grow failed");
+            abort();
+        }
+        aegis_registry_keys = nk;
+        aegis_registry_envs = ne;
+        aegis_registry_cap = ncap;
     }
     aegis_registry_keys[aegis_registry_count] = thunk;
     aegis_registry_envs[aegis_registry_count] = env;
@@ -869,7 +876,7 @@ void aegis_registry_set(void *thunk, int64_t *env) {
 
 int64_t *aegis_registry_get(void *thunk) {
     registry_lock();
-    for (int i = 0; i < aegis_registry_count; i++) {
+    for (size_t i = 0; i < aegis_registry_count; i++) {
         if (aegis_registry_keys[i] == thunk) {
             int64_t *env = aegis_registry_envs[i];
             registry_unlock();
@@ -1694,7 +1701,6 @@ static int64_t g_thread_count = 1;
 
 /* ------------------------------------------------------------------ */
 /* MT3: worker thread pool with per-actor affinity                    */
-#define AEGIS_ACTOR_MAX 256
 /* ------------------------------------------------------------------ */
 
 typedef struct {
@@ -1704,8 +1710,10 @@ typedef struct {
     size_t len;
 #ifdef _WIN32
     CRITICAL_SECTION lock;
+    CONDITION_VARIABLE cv;
 #else
     pthread_mutex_t lock;
+    pthread_cond_t cv;
 #endif
 } aegis_wq;
 
@@ -1749,6 +1757,31 @@ static void wq_unlock(aegis_wq *Q) {
 #endif
 }
 
+/* Workers block on the queue's condition instead of spinning. */
+static void wq_wait(aegis_wq *Q) {
+#ifdef _WIN32
+    SleepConditionVariableCS(&Q->cv, &Q->lock, INFINITE);
+#else
+    pthread_cond_wait(&Q->cv, &Q->lock);
+#endif
+}
+
+static void wq_signal(aegis_wq *Q) {
+#ifdef _WIN32
+    WakeConditionVariable(&Q->cv);
+#else
+    pthread_cond_signal(&Q->cv);
+#endif
+}
+
+static void wq_broadcast(aegis_wq *Q) {
+#ifdef _WIN32
+    WakeAllConditionVariable(&Q->cv);
+#else
+    pthread_cond_broadcast(&Q->cv);
+#endif
+}
+
 static void ensure_workers(int n) {
     if (n < 1) n = 1;
     if (g_workers && g_nworkers == n) return;
@@ -1758,6 +1791,7 @@ static void ensure_workers(int n) {
             DeleteCriticalSection(&g_workers[i].lock);
 #else
             pthread_mutex_destroy(&g_workers[i].lock);
+            pthread_cond_destroy(&g_workers[i].cv);
 #endif
             free(g_workers[i].q);
         }
@@ -1770,8 +1804,10 @@ static void ensure_workers(int n) {
     for (int i = 0; i < n; i++) {
 #ifdef _WIN32
         InitializeCriticalSection(&g_workers[i].lock);
+        InitializeConditionVariable(&g_workers[i].cv);
 #else
         pthread_mutex_init(&g_workers[i].lock, NULL);
+        pthread_cond_init(&g_workers[i].cv, NULL);
 #endif
         g_workers[i].q = NULL;
         g_workers[i].cap = 0;
@@ -1792,15 +1828,13 @@ int64_t aegis_threads_count(void) {
     return g_thread_count;
 }
 
-/* actor -> worker affinity */
-static int actor_worker[AEGIS_ACTOR_MAX];
+/* Defined with the actor table below; reads the affinity under its lock. */
+static int actor_worker_for(int64_t target);
 
 static int worker_for_target(int64_t target) {
     if (g_nworkers <= 0) ensure_workers(1);
-    if (target >= 0 && target < AEGIS_ACTOR_MAX && actor_worker[target] >= 0) {
-        return actor_worker[target] % g_nworkers;
-    }
-    return 0;
+    int w = actor_worker_for(target);
+    return w >= 0 ? w % g_nworkers : 0;
 }
 
 /* enqueue into the chosen worker's queue */
@@ -1821,6 +1855,7 @@ static void wq_enqueue(int w, aegis_event ev) {
     }
     Q->q[(Q->head + Q->len) % Q->cap] = ev;
     Q->len++;
+    wq_signal(Q);
     wq_unlock(Q);
 }
 
@@ -1857,31 +1892,92 @@ static int64_t aegis_time_ms(void) {
 #endif
 }
 
-/* Move ready timers to the event queue */
+static void timer_swap(size_t a, size_t b) {
+    aegis_timer t = timer_queue[a];
+    timer_queue[a] = timer_queue[b];
+    timer_queue[b] = t;
+}
+
+static void timer_sift_up(size_t i) {
+    while (i > 0) {
+        size_t parent = (i - 1) / 2;
+        if (timer_queue[parent].fire_time_ms <= timer_queue[i].fire_time_ms) break;
+        timer_swap(parent, i);
+        i = parent;
+    }
+}
+
+static void timer_sift_down(size_t i) {
+    for (;;) {
+        size_t left = i * 2 + 1;
+        size_t right = left + 1;
+        size_t best = i;
+        if (left < timer_len && timer_queue[left].fire_time_ms < timer_queue[best].fire_time_ms) best = left;
+        if (right < timer_len && timer_queue[right].fire_time_ms < timer_queue[best].fire_time_ms) best = right;
+        if (best == i) break;
+        timer_swap(i, best);
+        i = best;
+    }
+}
+
+/* Append one timer to the min-heap (call under event_lock). */
+static void timer_push(aegis_timer t) {
+    if (timer_len == timer_cap) {
+        size_t ncap = timer_cap ? timer_cap * 2 : 16;
+        aegis_timer *grown = (aegis_timer *)malloc(ncap * sizeof(aegis_timer));
+        if (grown == NULL) {
+            fault_report("oom", "timer queue alloc failed");
+            abort();
+        }
+        for (size_t i = 0; i < timer_len; i++) {
+            grown[i] = timer_queue[i];
+        }
+        free(timer_queue);
+        timer_queue = grown;
+        timer_cap = ncap;
+    }
+    timer_queue[timer_len] = t;
+    timer_sift_up(timer_len);
+    timer_len++;
+}
+
+/* Pop the earliest timer (call under event_lock when non-empty). */
+static aegis_timer timer_pop(void) {
+    aegis_timer top = timer_queue[0];
+    timer_len--;
+    if (timer_len > 0) {
+        timer_queue[0] = timer_queue[timer_len];
+        timer_sift_down(0);
+    }
+    return top;
+}
+
+/* Move ready timers to the event queue. */
 static void aegis_timer_check(void) {
     event_lock();
-    if (timer_len == 0) { event_unlock(); return; }
-    
     int64_t now = aegis_time_ms();
-    size_t i = 0;
-    while (i < timer_len) {
-        if (timer_queue[i].fire_time_ms <= now) {
-            /* Timer is ready, move to event queue */
-            aegis_timer ready = timer_queue[i];
-            /* Remove from timer queue by swapping with last */
-            timer_queue[i] = timer_queue[timer_len - 1];
-            timer_len--;
-            /* Enqueue the event */
-            aegis_event_enqueue(ready.event.id, ready.event.target, ready.event.n,
-                               ready.event.args[0], ready.event.args[1],
-                               ready.event.args[2], ready.event.args[3],
-                               ready.event.args[4], ready.event.args[5],
-                               ready.event.args[6], ready.event.args[7]);
-        } else {
-            i++;
-        }
+    while (timer_len > 0 && timer_queue[0].fire_time_ms <= now) {
+        aegis_timer ready = timer_pop();
+        aegis_event_enqueue(ready.event.id, ready.event.target, ready.event.n,
+                           ready.event.args[0], ready.event.args[1],
+                           ready.event.args[2], ready.event.args[3],
+                           ready.event.args[4], ready.event.args[5],
+                           ready.event.args[6], ready.event.args[7]);
     }
     event_unlock();
+}
+
+/* Milliseconds until the next timer, capped at `cap`. */
+static int64_t aegis_next_wait_ms(int64_t cap) {
+    event_lock();
+    int64_t wait = cap;
+    if (timer_len > 0) {
+        int64_t d = timer_queue[0].fire_time_ms - aegis_time_ms();
+        if (d < 0) d = 0;
+        if (d < wait) wait = d;
+    }
+    event_unlock();
+    return wait;
 }
 
 void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
@@ -1922,37 +2018,21 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t 
     }
     
     event_lock();
-    /* Grow timer queue if needed */
-    if (timer_len == timer_cap) {
-        size_t ncap = timer_cap ? timer_cap * 2 : 16;
-        aegis_timer *grown = (aegis_timer *)malloc(ncap * sizeof(aegis_timer));
-        if (grown == NULL) {
-            fault_report("oom", "timer queue alloc failed");
-            abort();
-        }
-        for (size_t i = 0; i < timer_len; i++) {
-            grown[i] = timer_queue[i];
-        }
-        free(timer_queue);
-        timer_queue = grown;
-        timer_cap = ncap;
-    }
-    
-    /* Add timer entry */
-    aegis_timer *slot = &timer_queue[timer_len];
-    slot->event.id = id;
-    slot->event.target = target;
-    slot->event.n = n;
-    slot->event.args[0] = a0;
-    slot->event.args[1] = a1;
-    slot->event.args[2] = a2;
-    slot->event.args[3] = a3;
-    slot->event.args[4] = a4;
-    slot->event.args[5] = a5;
-    slot->event.args[6] = a6;
-    slot->event.args[7] = a7;
-    slot->fire_time_ms = aegis_time_ms() + delay_ms;
-    timer_len++;
+    aegis_timer t;
+    memset(&t, 0, sizeof(t));
+    t.event.id = id;
+    t.event.target = target;
+    t.event.n = n;
+    t.event.args[0] = a0;
+    t.event.args[1] = a1;
+    t.event.args[2] = a2;
+    t.event.args[3] = a3;
+    t.event.args[4] = a4;
+    t.event.args[5] = a5;
+    t.event.args[6] = a6;
+    t.event.args[7] = a7;
+    t.fire_time_ms = aegis_time_ms() + delay_ms;
+    timer_push(t);
     event_unlock();
 }
 
@@ -2079,8 +2159,6 @@ int64_t aegis_thread_spawn(void *fn, void *env) {
 /* index. Message handlers fetch it back with aegis_actor_instance.    */
 /* ------------------------------------------------------------------ */
 
-#define AEGIS_ACTOR_MAX 256
-
 typedef struct {
     void *instance;
     int64_t version;
@@ -2088,7 +2166,9 @@ typedef struct {
     void *module;
 } aegis_actor_slot;
 
-static aegis_actor_slot actor_table[AEGIS_ACTOR_MAX];
+static aegis_actor_slot *actor_table = NULL;
+static int *actor_worker = NULL;
+static size_t actor_cap = 0;
 static int64_t actor_count = 0;
 #ifdef _WIN32
 static SRWLOCK actor_table_lock = SRWLOCK_INIT;
@@ -2112,6 +2192,13 @@ static void actor_unlock(void) {
 #endif
 }
 
+static int actor_worker_for(int64_t target) {
+    actor_lock();
+    int w = (target >= 0 && target < actor_count) ? actor_worker[target] : -1;
+    actor_unlock();
+    return w;
+}
+
 /* Returns the handle (table index) of a fresh actor instance. The
    runtime takes an owned heap copy so the source frame can unwind. */
 int64_t aegis_actor_spawn(void *instance, int64_t size) {
@@ -2122,12 +2209,18 @@ int64_t aegis_actor_spawn(void *instance, int64_t size) {
         abort();
     }
     actor_lock();
-    if (actor_count >= AEGIS_ACTOR_MAX) {
-        actor_unlock();
-        char detail[64];
-        snprintf(detail, sizeof(detail), "actor table full: %d instances", (int)AEGIS_ACTOR_MAX);
-        fault_report("actor", detail);
-        abort();
+    if ((size_t)actor_count == actor_cap) {
+        size_t ncap = actor_cap ? actor_cap * 2 : 64;
+        aegis_actor_slot *grown = (aegis_actor_slot *)realloc(actor_table, ncap * sizeof(*grown));
+        int *grownw = (int *)realloc(actor_worker, ncap * sizeof(*grownw));
+        if (grown == NULL || grownw == NULL) {
+            actor_unlock();
+            fault_report("oom", "actor table grow failed");
+            abort();
+        }
+        actor_table = grown;
+        actor_worker = grownw;
+        actor_cap = ncap;
     }
     void *copy = malloc((size_t)size);
     if (copy == NULL) {
@@ -2200,13 +2293,7 @@ static void *aegis_worker_main(void *arg) {
         aegis_wq *Q = &g_workers[wid];
         wq_lock(Q);
         while (Q->len == 0 && g_workers_running) {
-            wq_unlock(Q);
-#ifdef _WIN32
-            Sleep(1);
-#else
-            usleep(1000);
-#endif
-            wq_lock(Q);
+            wq_wait(Q);
         }
         if (!g_workers_running) { wq_unlock(Q); break; }
         if (Q->len == 0) { wq_unlock(Q); continue; }
@@ -2487,11 +2574,7 @@ void aegis_event_loop(void) {
                     continue;
                 }
                 if (aegis_timer_count() == 0 && g_inflight == 0 && aegis_io_watch_count() == 0) break;
-#ifdef _WIN32
-                Sleep(10);
-#else
-                usleep(10000);
-#endif
+                aegis_sleep_ms(aegis_next_wait_ms(10));
                 continue;
             }
             event_current = Q->q[Q->head];
@@ -2574,6 +2657,11 @@ void aegis_event_loop(void) {
     }
 
     g_workers_running = 0;
+    for (int i = 0; i < g_nworkers; i++) {
+        wq_lock(&g_workers[i]);
+        wq_broadcast(&g_workers[i]);
+        wq_unlock(&g_workers[i]);
+    }
     /* wake workers */
     for (int i = 0; i < nspawn; i++) {
 #ifdef _WIN32
