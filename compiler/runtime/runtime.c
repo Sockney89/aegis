@@ -229,6 +229,7 @@ void aegis_fault_context(const char *s) {
 
 static void fault_report(const char *kind, const char *detail) {
     g_fault_reported = 1;
+    fflush(stdout);
     fprintf(stderr, "AEGIS FAULT [%s] %s\n", kind, detail);
     if (g_fault_context[0] != '\0') fprintf(stderr, "  context: %s\n", g_fault_context);
     fflush(stderr);
@@ -375,11 +376,12 @@ static void list_grow(aegis_list *l, size_t need) {
     size_t cap = l->cap ? l->cap : 8;
     while (cap < need)
         cap *= 2;
-    l->data = (int64_t *)realloc(l->data, cap * sizeof(int64_t));
-    if (l->data == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+    int64_t *nd = (int64_t *)realloc(l->data, cap * sizeof(int64_t));
+    if (nd == NULL) {
+        fault_report("oom", "list grow failed");
         abort();
     }
+    l->data = nd;
     l->cap = cap;
 }
 
@@ -387,12 +389,14 @@ static void list_grow(aegis_list *l, size_t need) {
  * reference (rc = 1). */
 int64_t *aegis_list_alloc(int64_t n) {
     if (n < 0) {
-        fprintf(stderr, "AEGIS: negative list size %lld\n", (long long)n);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "negative list size %lld", (long long)n);
+        fault_report("invalid_handle", detail);
         abort();
     }
     aegis_list *l = (aegis_list *)malloc(sizeof(aegis_list));
     if (l == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "list alloc failed");
         abort();
     }
     l->len = (size_t)n;
@@ -402,7 +406,7 @@ int64_t *aegis_list_alloc(int64_t n) {
     } else {
         l->data = (int64_t *)calloc((size_t)n, sizeof(int64_t));
         if (l->data == NULL) {
-            fprintf(stderr, "AEGIS OOM\n");
+            fault_report("oom", "list data alloc failed");
             abort();
         }
     }
@@ -416,7 +420,7 @@ int64_t *aegis_list_alloc(int64_t n) {
 void *aegis_box_alloc(int64_t n) {
     void *p = malloc((size_t)n);
     if (p == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "box alloc failed");
         abort();
     }
     return p;
@@ -484,7 +488,7 @@ static void list_resync(aegis_list *l) {
         }
         l->data = (int64_t *)calloc(l->len, sizeof(int64_t));
         if (l->data == NULL) {
-            fprintf(stderr, "AEGIS OOM\n");
+            fault_report("oom", "list resync alloc failed");
             abort();
         }
         l->cap = l->len;
@@ -496,7 +500,7 @@ static void list_resync(aegis_list *l) {
             cap *= 2;
         int64_t *nd = (int64_t *)realloc(l->data, cap * sizeof(int64_t));
         if (nd == NULL) {
-            fprintf(stderr, "AEGIS OOM\n");
+            fault_report("oom", "list resync grow failed");
             abort();
         }
         /* zero-initialise the new slots */
@@ -685,23 +689,25 @@ static aegis_env *env_of(int64_t *env) {
 /* `captures` excludes the function-pointer slot, which is always present. */
 int64_t *aegis_env_alloc(int64_t captures) {
     if (captures < 0) {
-        fprintf(stderr, "AEGIS: negative env captures %lld\n", (long long)captures);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "negative env captures %lld", (long long)captures);
+        fault_report("invalid_handle", detail);
         abort();
     }
     aegis_env *e = (aegis_env *)malloc(sizeof(aegis_env));
     if (e == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "closure env alloc failed");
         abort();
     }
     e->n = captures + 1;
     e->slots = (int64_t *)calloc((size_t)e->n, sizeof(int64_t));
     if (e->slots == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "closure env slots alloc failed");
         abort();
     }
     e->kinds = (int64_t *)calloc((size_t)e->n, sizeof(int64_t));
     if (e->kinds == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "closure env kinds alloc failed");
         abort();
     }
     e->rc = 1;
@@ -751,7 +757,9 @@ void aegis_env_release(int64_t *env) {
 void aegis_env_tag(int64_t *env, int64_t i, int64_t kind) {
     aegis_env *e = env_of(env);
     if (i < 0 || i >= e->n) {
-        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "closure slot %lld out of range (n %lld)", (long long)i, (long long)e->n);
+        fault_report("closure_slot", detail);
         abort();
     }
     e->kinds[i] = kind;
@@ -760,7 +768,9 @@ void aegis_env_tag(int64_t *env, int64_t i, int64_t kind) {
 int64_t aegis_env_get(int64_t *env, int64_t i) {
     aegis_env *e = env_of(env);
     if (i < 0 || i >= e->n) {
-        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "closure slot %lld out of range (n %lld)", (long long)i, (long long)e->n);
+        fault_report("closure_slot", detail);
         abort();
     }
     return e->slots[i];
@@ -769,7 +779,9 @@ int64_t aegis_env_get(int64_t *env, int64_t i) {
 void aegis_env_set(int64_t *env, int64_t i, int64_t v) {
     aegis_env *e = env_of(env);
     if (i < 0 || i >= e->n) {
-        fprintf(stderr, "AEGIS CLOSURE SLOT %lld OUT OF RANGE (n %lld)\n", (long long)i, (long long)e->n);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "closure slot %lld out of range (n %lld)", (long long)i, (long long)e->n);
+        fault_report("closure_slot", detail);
         abort();
     }
     e->slots[i] = v;
@@ -799,7 +811,7 @@ void aegis_registry_set(void *thunk, int64_t *env) {
         }
     }
     if (aegis_registry_count >= AEGIS_REGISTRY_MAX) {
-        fprintf(stderr, "AEGIS CALLBACK REGISTRY FULL\n");
+        fault_report("ffi", "callback registry full");
         abort();
     }
     aegis_registry_keys[aegis_registry_count] = thunk;
@@ -1281,7 +1293,7 @@ static void map_grow(aegis_map *m, size_t need) {
     int64_t *vals = (int64_t *)calloc(cap, sizeof(int64_t));
     uint8_t *used = (uint8_t *)calloc(cap, 1);
     if (keys == NULL || vals == NULL || used == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "map grow failed");
         abort();
     }
     for (size_t i = 0; i < m->cap; i++) {
@@ -1311,12 +1323,14 @@ static void map_resync(aegis_map *m) {
  * one reference (rc = 1). */
 int64_t *aegis_map_alloc(int64_t n) {
     if (n < 0) {
-        fprintf(stderr, "AEGIS: negative map capacity %lld\n", (long long)n);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "negative map capacity %lld", (long long)n);
+        fault_report("invalid_handle", detail);
         abort();
     }
     aegis_map *m = (aegis_map *)malloc(sizeof(aegis_map));
     if (m == NULL) {
-        fprintf(stderr, "AEGIS OOM\n");
+        fault_report("oom", "map alloc failed");
         abort();
     }
     m->len = 0;
@@ -1679,7 +1693,7 @@ static void ensure_workers(int n) {
         g_nworkers = 0;
     }
     g_workers = (aegis_wq *)calloc((size_t)n, sizeof(aegis_wq));
-    if (!g_workers) { fprintf(stderr, "AEGIS WORKER ALLOC FAILED\n"); fflush(stderr); abort(); }
+    if (!g_workers) { fault_report("oom", "worker pool alloc failed"); abort(); }
     for (int i = 0; i < n; i++) {
 #ifdef _WIN32
         InitializeCriticalSection(&g_workers[i].lock);
@@ -1725,7 +1739,7 @@ static void wq_enqueue(int w, aegis_event ev) {
     if (Q->len == Q->cap) {
         size_t ncap = Q->cap ? Q->cap * 2 : 16;
         aegis_event *grown = (aegis_event *)malloc(ncap * sizeof(aegis_event));
-        if (!grown) { fprintf(stderr, "AEGIS WORKER QUEUE ALLOC FAILED\n"); fflush(stderr); abort(); }
+        if (!grown) { fault_report("oom", "worker queue alloc failed"); abort(); }
         for (size_t i = 0; i < Q->len; i++) grown[i] = Q->q[(Q->head + i) % Q->cap];
         free(Q->q);
         Q->q = grown;
@@ -1800,9 +1814,10 @@ static void aegis_timer_check(void) {
 void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                          int64_t a4, int64_t a5, int64_t a6, int64_t a7) {
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
-        fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
-                AEGIS_EVENT_MAX_ARGS);
-        fflush(stderr);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "event payload out of range: %lld (max %d)", (long long)n,
+                 AEGIS_EVENT_MAX_ARGS);
+        fault_report("event_payload", detail);
         abort();
     }
     if (g_nworkers <= 0) ensure_workers(1);
@@ -1820,14 +1835,16 @@ void aegis_event_enqueue(int64_t id, int64_t target, int64_t n, int64_t a0, int6
 void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
                                   int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t delay_ms) {
     if (n < 0 || n > AEGIS_EVENT_MAX_ARGS) {
-        fprintf(stderr, "AEGIS EVENT PAYLOAD OUT OF RANGE: %lld (max %d)\n", (long long)n,
-                AEGIS_EVENT_MAX_ARGS);
-        fflush(stderr);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "event payload out of range: %lld (max %d)", (long long)n,
+                 AEGIS_EVENT_MAX_ARGS);
+        fault_report("event_payload", detail);
         abort();
     }
     if (delay_ms < 0) {
-        fprintf(stderr, "AEGIS EVENT DELAY OUT OF RANGE: %lld (must be >= 0)\n", (long long)delay_ms);
-        fflush(stderr);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "event delay out of range: %lld (must be >= 0)", (long long)delay_ms);
+        fault_report("event_payload", detail);
         abort();
     }
     
@@ -1837,8 +1854,7 @@ void aegis_event_enqueue_delayed(int64_t id, int64_t target, int64_t n, int64_t 
         size_t ncap = timer_cap ? timer_cap * 2 : 16;
         aegis_timer *grown = (aegis_timer *)malloc(ncap * sizeof(aegis_timer));
         if (grown == NULL) {
-            fprintf(stderr, "AEGIS TIMER QUEUE ALLOC FAILED\n");
-            fflush(stderr);
+            fault_report("oom", "timer queue alloc failed");
             abort();
         }
         for (size_t i = 0; i < timer_len; i++) {
@@ -1912,8 +1928,9 @@ int64_t aegis_event_id(void) {
 
 int64_t aegis_event_arg(int64_t i) {
     if (i < 0 || i >= event_current.n) {
-        fprintf(stderr, "AEGIS EVENT ARG OUT OF RANGE: %lld\n", (long long)i);
-        fflush(stderr);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "event arg out of range: %lld", (long long)i);
+        fault_report("event_payload", detail);
         abort();
     }
     return event_current.args[i];
@@ -2026,21 +2043,24 @@ static void actor_unlock(void) {
    runtime takes an owned heap copy so the source frame can unwind. */
 int64_t aegis_actor_spawn(void *instance, int64_t size) {
     if (instance == NULL || size <= 0) {
-        fprintf(stderr, "AEGIS ACTOR SPAWN INVALID: instance=%p size=%lld\n", instance, (long long)size);
-        fflush(stderr);
+        char detail[96];
+        snprintf(detail, sizeof(detail), "actor spawn invalid: instance=%p size=%lld", instance, (long long)size);
+        fault_report("actor", detail);
         abort();
     }
     actor_lock();
     if (actor_count >= AEGIS_ACTOR_MAX) {
         actor_unlock();
-        fprintf(stderr, "AEGIS ACTOR TABLE FULL: %d instances\n", (int)AEGIS_ACTOR_MAX);
-        fflush(stderr);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "actor table full: %d instances", (int)AEGIS_ACTOR_MAX);
+        fault_report("actor", detail);
         abort();
     }
     void *copy = malloc((size_t)size);
     if (copy == NULL) {
-        fprintf(stderr, "AEGIS ACTOR ALLOC FAILED\n");
-        fflush(stderr);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "actor alloc failed: %lld bytes", (long long)size);
+        fault_report("oom", detail);
         abort();
     }
     memcpy(copy, instance, (size_t)size);
@@ -2057,8 +2077,9 @@ void *aegis_actor_instance(int64_t id) {
     actor_lock();
     if (id < 0 || id >= actor_count) {
         actor_unlock();
-        fprintf(stderr, "AEGIS ACTOR HANDLE OUT OF RANGE: %lld\n", (long long)id);
-        fflush(stderr);
+        char detail[64];
+        snprintf(detail, sizeof(detail), "actor handle out of range: %lld", (long long)id);
+        fault_report("actor", detail);
         abort();
     }
     void *instance = actor_table[id].instance;
@@ -3118,7 +3139,7 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
     }
     size_t cap = sl + sl * tl + 1;
     char *out = (char *)malloc(cap);
-    if (out == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+    if (out == NULL) { fault_report("oom", "str replace alloc failed"); abort(); }
     size_t oi = 0;
     size_t pos = 0;
     for (;;) {
@@ -3129,7 +3150,7 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
         if (oi + seg + tl + 1 > cap) {
             cap = cap * 2 + tl + 1;
             char *nb = (char *)realloc(out, cap);
-            if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+            if (nb == NULL) { fault_report("oom", "str replace grow failed"); abort(); }
             out = nb;
         }
         memcpy(out + oi, sd + pos, seg);
@@ -3142,7 +3163,7 @@ aegis_str *aegis_str_replace(const aegis_str *s, const aegis_str *from,
     if (oi + tail + 1 > cap) {
         cap = oi + tail + 1;
         char *nb = (char *)realloc(out, cap);
-        if (nb == NULL) { fprintf(stderr, "AEGIS OOM\n"); abort(); }
+        if (nb == NULL) { fault_report("oom", "str replace tail grow failed"); abort(); }
         out = nb;
     }
     memcpy(out + oi, sd + pos, tail);
@@ -3310,7 +3331,7 @@ aegis_str *aegis_str_from_chars(int64_t *list) {
     size_t n = l->len;
     aegis_str *out = aegis_str_alloc(n);
     if (out == NULL) {
-        fprintf(stderr, "AEGIS OOM\\n");
+        fault_report("oom", "str from chars alloc failed");
         abort();
     }
     for (size_t i = 0; i < n; i++) {
@@ -3526,7 +3547,7 @@ int64_t aegis_secure_rand(void) {
             size_t rd = fread(buf, 1, sizeof(buf), f);
             fclose(f);
             if (rd != sizeof(buf)) {
-                fprintf(stderr, "AEGIS: secure_rand failed\n");
+                fault_report("ffi", "secure random failed");
                 abort();
             }
         } else {
@@ -8434,7 +8455,7 @@ void aegis_cond_free(void *c) {
 /* ------------------------------------------------------------------ */
 /* Runtime ABI identity.                                               */
 /* ------------------------------------------------------------------ */
-#define AEGIS_RUNTIME_ABI_VERSION 1
+#define AEGIS_RUNTIME_ABI_VERSION 2
 
 int64_t aegis_runtime_abi_version(void) {
     return AEGIS_RUNTIME_ABI_VERSION;

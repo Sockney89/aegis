@@ -22,7 +22,7 @@ resynchronize it (`list_resync`). The handle is a pointer to the struct above.
 
 | Helper | Signature | Role |
 | --- | --- | --- |
-| `aegis_list_alloc(cap)` | -> i64 ptr | new list |
+| `aegis_list_alloc(n)` | -> i64 ptr | new list with `n` logical elements (slots zeroed) |
 | `aegis_list_append(list, v)` | -> i64 | grow + store, return len |
 | `aegis_list_pop(list)` | -> i64 | truncate + return last element |
 | `aegis_list_len(list)` | -> i64 | authoritative length |
@@ -251,10 +251,12 @@ exec.
 ## Closures (L3a)
 
 Closures are `i64(i64 env, args...) -> i64` function pointers paired with a
-heap environment slot block. Environments are capture-by-value and scalar
-only; the runtime retains/releases them for the closure's lifetime, and the
-compiler emits saved/stored body closures so the environment is restored
-around every indirect call.
+heap environment slot block. Environments are capture-by-value; each capture
+slot carries a kind tag (0 scalar, 1 List, 2 Map, 3 String, 4 closure env) in a
+parallel `kinds` array. The runtime retains captures on capture and releases
+kinds 1/2/4 when the environment dies (strings are never freed); the compiler
+emits saved/stored body closures so the environment is restored around every
+indirect call.
 ## Opaque handles (I2)
 
 A `Handle[Tag]` needs nothing from the runtime: it is a bare LLVM `ptr`, and
