@@ -887,24 +887,51 @@ int64_t aegis_list_fold(int64_t *list, int64_t init, int64_t env, aegis_call2_fn
     return acc;
 }
 
-/* Returns a fresh sorted copy (value semantics: the input is untouched). */
-_Thread_local static int64_t g_sort_env;
-_Thread_local static aegis_call2_fn g_sort_cmp;
-static int sort_cmp_wrapper(const void *a, const void *b) {
-    int64_t va = *(const int64_t *)a;
-    int64_t vb = *(const int64_t *)b;
-    return g_sort_cmp(g_sort_env, va, vb);
+/* Returns a fresh sorted copy (value semantics: the input is untouched).
+   Stable bottom-up mergesort with the comparator as a parameter: a
+   comparator may itself sort another list, so no shared state. */
+static void sort_merge(const int64_t *src, int64_t *dst, size_t lo, size_t mid,
+                       size_t hi, int64_t env, aegis_call2_fn cmp) {
+    size_t i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) {
+        if (cmp(env, src[j], src[i]) < 0) dst[k++] = src[j++];
+        else dst[k++] = src[i++];
+    }
+    while (i < mid) dst[k++] = src[i++];
+    while (j < hi) dst[k++] = src[j++];
 }
 
 int64_t *aegis_list_sort_copy(int64_t *list, int64_t env, aegis_call2_fn cmp) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    size_t n = l->len;
+    int64_t *out = aegis_list_alloc((int64_t)n);
     aegis_list *o = (aegis_list *)out;
-    for (size_t i = 0; i < l->len; i++) o->data[i] = l->data[i];
-    g_sort_env = env;
-    g_sort_cmp = cmp;
-    qsort(o->data, l->len, sizeof(int64_t), sort_cmp_wrapper);
+    for (size_t i = 0; i < n; i++) o->data[i] = l->data[i];
+    if (n < 2 || cmp == NULL) return out;
+    int64_t *tmp = (int64_t *)malloc(n * sizeof(int64_t));
+    if (tmp == NULL) {
+        fault_report("oom", "sort scratch alloc failed");
+        abort();
+    }
+    int64_t *src = o->data;
+    int64_t *dst = tmp;
+    for (size_t width = 1; width < n; width *= 2) {
+        for (size_t lo = 0; lo < n; lo += 2 * width) {
+            size_t mid = lo + width < n ? lo + width : n;
+            size_t hi = lo + 2 * width < n ? lo + 2 * width : n;
+            if (mid >= hi) {
+                memcpy(dst + lo, src + lo, (hi - lo) * sizeof(int64_t));
+            } else {
+                sort_merge(src, dst, lo, mid, hi, env, cmp);
+            }
+        }
+        int64_t *t = src;
+        src = dst;
+        dst = t;
+    }
+    if (src != o->data) memcpy(o->data, src, n * sizeof(int64_t));
+    free(tmp);
     return out;
 }
 

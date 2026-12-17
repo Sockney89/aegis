@@ -24,6 +24,17 @@ impl Suite {
         self.expect(sorted[1] == "c")
         self.expect(sorted[2] == "a")
 
+        // a comparator may itself sort another list: no shared sort state
+        let probe = [5, 3, 1, 4, 2]
+        let outer = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+        let ordered = outer.sort(|x, y| {
+            let inner = probe.sort(|a, b| { return b - a })
+            if inner[0] != 5 { return x - y }
+            return x - y
+        })
+        self.expect(ordered[0] == 0)
+        self.expect(ordered[9] == 9)
+
         let filtered = names.filter(|x| rank.get_or(x, 0) >= 2)
         self.expect(filtered.length() == 2)
         self.expect(filtered[0] == "a")
