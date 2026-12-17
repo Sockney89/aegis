@@ -35,6 +35,20 @@ impl Suite {
         self.expect(in_range)
         self.expect(rand_int(5, 5) == 5)
 
+        // A span wider than i64 must not overflow the range math.
+        let wide_lo = 0 - 4611686018427387904
+        let wide_hi = 4611686018427387904
+        let mut wr = 0
+        let mut wide_ok = true
+        while wr < 50 {
+            let w = rand_int(wide_lo, wide_hi)
+            if w < wide_lo || w >= wide_hi {
+                wide_ok = false
+            }
+            wr = wr + 1
+        }
+        self.expect(wide_ok)
+
         // rand_float is in [0.0, 1.0).
         rand_seed(7)
         let mut j = 0

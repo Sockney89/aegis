@@ -49,6 +49,14 @@ impl Suite {
             println("connect_timeout: connected")
         }
 
+        // A refused connect must return null, never a half-open handle.
+        let l2 = net.listen("::1", 0)
+        if l2 == null { println("listen2 fail"); return 5 }
+        let dead = net.port(l2)
+        net.close_listener(l2)
+        let c3 = net.connect_timeout("::1", dead, 500)
+        self.expect(c3 == null)
+
         println("ipv6 OK")
         return 0
     }

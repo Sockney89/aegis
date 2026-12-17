@@ -99,9 +99,11 @@ uint64_t aegis_str_hash2(aegis_str *s) {
     return h;
 }
 
+/* Kept as a no-op symbol: strings are immutable and never freed (S5/S6
+   policy - views borrow their parent's bytes), so freeing one would
+   invalidate every alias. */
 void aegis_str_free(aegis_str *s) {
-    if (s == NULL || s == &g_aegis_str_empty) return;
-    free(s); /* unused: strings are never freed (policy) */
+    (void)s;
 }
 
 aegis_str *aegis_str_from_bytes(const char *src, size_t n) {
@@ -736,7 +738,7 @@ void aegis_env_release(int64_t *env) {
 #else
     rc = __atomic_sub_fetch(&e->rc, 1, __ATOMIC_SEQ_CST);
 #endif
-    if (rc <= 0) {
+    if (rc == 0) {
         for (int64_t i = 1; i < e->n; i++) {
             int64_t v = e->slots[i];
             if (e->kinds[i] == 1)
@@ -749,6 +751,8 @@ void aegis_env_release(int64_t *env) {
         free(e->slots);
         free(e->kinds);
         free(e);
+    } else if (rc < 0) {
+        fault_report("invalid_handle", "closure env double release");
     }
 }
 
@@ -968,7 +972,6 @@ aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintex
     const char *khd = str_bytes(kh);
     unsigned char keybytes[32];
     for (int i = 0; i < 32; i++) { unsigned int b; sscanf(khd + i*2, "%2x", &b); keybytes[i] = (unsigned char)b; }
-    aegis_str_free(kh);
     unsigned char nonce[12];
     BCryptGenRandom(NULL, nonce, 12, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     BCRYPT_ALG_HANDLE hAlg = NULL;
@@ -1013,7 +1016,6 @@ aegis_str *aegis_aes_gcm_decrypt(const aegis_str *key, const aegis_str *hexciphe
     const char *khd = str_bytes(kh);
     unsigned char keybytes[32];
     for (int i = 0; i < 32; i++) { unsigned int b; sscanf(khd + i*2, "%2x", &b); keybytes[i] = (unsigned char)b; }
-    aegis_str_free(kh);
     if (hexlen < (12+16)*2) return NULL;
     size_t ptlen = (hexlen/2) - 12 - 16;
     unsigned char nonce[12], tag[16];
@@ -2810,7 +2812,7 @@ int64_t aegis_str_to_int(const aegis_str *s, int64_t *out) {
     /* overflow check for signed range */
     if (!neg && v > ((1ULL << 63) - 1)) return 0;
     if (neg && v > (1ULL << 63)) return 0;
-    *out = neg ? -(int64_t)v : (int64_t)v;
+    *out = neg ? (int64_t)(0 - v) : (int64_t)v;
     return 1;
 }
 
@@ -2922,8 +2924,8 @@ void aegis_rand_seed(int64_t s) {
 /* Half-open [lo, hi); returns lo when the range is empty. */
 int64_t aegis_rand_int(int64_t lo, int64_t hi) {
     if (hi <= lo) return lo;
-    uint64_t span = (uint64_t)(hi - lo);
-    return lo + (int64_t)(aegis_rand_next() % span);
+    uint64_t span = (uint64_t)hi - (uint64_t)lo;
+    return (int64_t)((uint64_t)lo + (aegis_rand_next() % span));
 }
 
 /* Uniform in [0.0, 1.0). */
@@ -3534,8 +3536,16 @@ aegis_str *aegis_str_to_upper_utf8(const aegis_str *s) {
 int64_t aegis_secure_rand(void) {
 #ifdef _WIN32
     unsigned int hi = 0, lo = 0;
-    rand_s(&hi);
-    rand_s(&lo);
+    if (rand_s(&hi) != 0 || rand_s(&lo) != 0) {
+        unsigned char buf[8];
+        if (BCryptGenRandom(NULL, buf, sizeof(buf), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+            fault_report("ffi", "secure random failed");
+            abort();
+        }
+        int64_t v = 0;
+        for (int i = 0; i < 8; i++) v = (v << 8) | buf[i];
+        return v;
+    }
     return ((int64_t)hi << 32) | (int64_t)lo;
 #else
     unsigned char buf[8];
@@ -5039,6 +5049,10 @@ void *aegis_tcp_connect_timeout(const char *host, int64_t port, int64_t timeout_
         WSAPOLLFD pfd; pfd.fd = s; pfd.events = POLLOUT; pfd.revents = 0;
         int pr = WSAPoll(&pfd, 1, (int)(timeout_ms < 0 ? -1 : timeout_ms));
         if (pr <= 0) { aegis_sock_close(k); return NULL; }
+        int soerr = 0; int slen = sizeof(soerr);
+        if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&soerr, &slen) != 0 || soerr != 0) {
+            aegis_sock_close(k); return NULL;
+        }
     }
     mode = 0;
     ioctlsocket(s, FIONBIO, &mode);

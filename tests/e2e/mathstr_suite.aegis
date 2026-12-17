@@ -53,6 +53,7 @@ impl Suite {
         self.expect(self.to_int_ok("-17", -17))
         self.expect(self.to_int_ok("0", 0))
         self.expect(self.to_int_ok("999999", 999999))
+        self.expect(self.to_int_ok("-9223372036854775808", 0 - 9223372036854775807 - 1))
         self.expect(self.to_int_bad(""))
         self.expect(self.to_int_bad("12x"))
         self.expect(self.to_int_bad("hello"))
