@@ -598,6 +598,29 @@ int64_t aegis_list_index_of(int64_t *list, int64_t v) {
     return -1;
 }
 
+/* Content-based membership for List[Str]: a slot is an aegis_str*, and
+   pointer equality would only match interned literals (split/trim views
+   would never match an equal literal). */
+int64_t aegis_list_contains_str(int64_t *list, const aegis_str *v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    for (size_t i = 0; i < l->len; i++) {
+        if (aegis_str_eq_content((const aegis_str *)(intptr_t)l->data[i], v))
+            return 1;
+    }
+    return 0;
+}
+
+int64_t aegis_list_index_of_str(int64_t *list, const aegis_str *v) {
+    aegis_list *l = (aegis_list *)list;
+    list_resync(l);
+    for (size_t i = 0; i < l->len; i++) {
+        if (aegis_str_eq_content((const aegis_str *)(intptr_t)l->data[i], v))
+            return (int64_t)i;
+    }
+    return -1;
+}
+
 /* Fresh reversed copy of `list`. */
 int64_t *aegis_list_reverse(int64_t *list) {
     aegis_list *l = (aegis_list *)list;

@@ -7989,8 +7989,13 @@ block_terminated: false,
                     ));
                 }
                 let sv = self.to_slot64(av, &art)?;
+                let contains_fn = if matches!(elem.as_ref(), RType::Str) {
+                    "aegis_list_contains_str"
+                } else {
+                    "aegis_list_contains"
+                };
                 let f = self.ensure_function(
-                    "aegis_list_contains",
+                    contains_fn,
                     vec![
                         self.ctx.ptr_type(AddressSpace::default()).into(),
                         sv.get_type().into(),
@@ -8030,8 +8035,13 @@ block_terminated: false,
                     ));
                 }
                 let sv = self.to_slot64(av, &art)?;
+                let index_of_fn = if matches!(elem.as_ref(), RType::Str) {
+                    "aegis_list_index_of_str"
+                } else {
+                    "aegis_list_index_of"
+                };
                 let f = self.ensure_function(
-                    "aegis_list_index_of",
+                    index_of_fn,
                     vec![
                         self.ctx.ptr_type(AddressSpace::default()).into(),
                         sv.get_type().into(),

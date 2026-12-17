@@ -39,6 +39,14 @@ impl Suite {
         self.expect(words.index_of("c") == 2)
         self.expect(words.index_of("a") == 0)
 
+        // content equality for computed strings: split/trim return views,
+        // which are never pointer-equal to an interned literal.
+        let parts = "a,b,c".split(",")
+        self.expect(parts.contains("b"))
+        self.expect(parts.index_of("c") == 2)
+        self.expect(!parts.contains("zz"))
+        self.expect(parts.contains("  b ".trim()))
+
         let low = "aBcD".to_lower()
         let up = "aBcD".to_upper()
         self.expect(low == "abcd")
