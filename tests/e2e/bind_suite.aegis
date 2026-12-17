@@ -104,6 +104,27 @@ impl Suite {
             err(e) => { return 8 }
         }
 
+        // Map values that are enum payloads must survive .get, not just m[k].
+        let named_map: Map[Str, Json] = { "a": Json::Int(7), "b": Json::Str("x") }
+        match named_map.get("a") {
+            some(v) => {
+                match v {
+                    Json::Int(n) => { self.expect(n == 7) }
+                    _ => { return 14 }
+                }
+            }
+            none => { return 15 }
+        }
+        match named_map.get("b") {
+            some(v) => {
+                match v {
+                    Json::Str(s) => { self.expect(s == "x") }
+                    _ => { return 16 }
+                }
+            }
+            none => { return 17 }
+        }
+
         // CSV round-trip
         let csv = Csv { }
         let row = u.to_row()

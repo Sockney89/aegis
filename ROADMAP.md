@@ -619,8 +619,11 @@ Byte-level sweep of the existing stdlib onto the S5/S6 string runtime
   `Lru.get`/`SortedMap.get` via `Map.get`), and the duplicated `contains` in
   `SortedMap.remove` is gone.
   Known issue found here: `Map.get` on a `Map[..., Json]` (a `Named`/enum
-  payload) binds a corrupt value through `some(v)` - `json.get` keeps the
-  `contains` + index path until the runtime payload path is fixed.
+  payload) binds a corrupt value through `some(v)` - fixed in the runtime
+  remediation: `.get` was re-encoding the already-slot-encoded map value
+  through `to_slot64`, double-boxing enum payloads; it now uses the raw slot
+  like the `m[k]` index path (`bind_suite` covers it and `json.get` is back to
+  a single `Map.get` probe).
 
 ## Post-0.4 Implementation Program
 

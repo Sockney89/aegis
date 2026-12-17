@@ -8314,7 +8314,11 @@ block_terminated: false,
                     .builder
                     .build_load(self.ctx.i64_type(), slot, "get.raw")
                     .map_err(|e| e.to_string())?;
-                let payload = self.to_slot64(raw, &vty)?;
+                // The map stores slot-encoded values, so the loaded i64 is
+                // already the Option payload (same as the m[k] index path).
+                // Re-encoding it through to_slot64 would box a Named value a
+                // second time and corrupt the payload.
+                let payload = raw.into_int_value();
                 let tag = self
                     .builder
                     .build_int_compare(IntPredicate::NE, found, found.get_type().const_zero(), "get.tag")

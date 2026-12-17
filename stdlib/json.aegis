@@ -526,12 +526,7 @@ impl JsonParser {
 
     fn get(self, j: Json, key: String) -> Option[Json] {
         match j {
-            Json::Obj(m) => {
-                if m.contains(key) {
-                    return some(m[key])
-                }
-                return none
-            }
+            Json::Obj(m) => { return m.get(key) }
             _ => { return none }
         }
     }
