@@ -39,8 +39,11 @@ extern "C" fn aegis_service_listener() -> Handle[TcpListener]
 extern "C" fn aegis_service_port() -> Int
 extern "C" fn aegis_service_is_child() -> Int
 
-struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
+struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str], version: Str }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
+// One framed request off a connection: `raw` is the exact request bytes,
+// `rest` what follows it (pipelining), `bad` a status when framing failed.
+struct ReadResult { raw: Str, rest: Str, closed: Bool, bad: Int }
 // One multipart/form-data part (RFC 7578): a field name, an optional file
 // name, and the raw bytes.
 struct Part { name: Str, filename: Str, data: Str }
@@ -288,45 +291,11 @@ impl Http {
     // Index just past the blank line ending the headers, or -1 while that
     // terminator has not arrived yet.
     fn header_end(self, raw: Str) -> Int {
-        let parts = raw.split("\r\n\r\n")
-        if parts.length() < 2 {
+        let i = raw.index_of("\r\n\r\n")
+        if i < 0 {
             return -1
         }
-        let first = parts[0]
-        return first.length() + 4
-    }
-
-    // Content-Length from the header block, 0 when absent or unparsable.
-    fn content_length(self, raw: Str) -> Int {
-        let parts = raw.split("\r\n\r\n")
-        if parts.length() < 2 {
-            return 0
-        }
-        let head = parts[0]
-        let lines = head.split("\r\n")
-        loop i in 0..lines.length() {
-            let line = lines[i]
-            let kv = line.split(":")
-            if kv.length() >= 2 {
-                let name_field = kv[0]
-                let name = name_field.trim()
-                if self.ci_eq(name, "content-length") {
-                    let rest = kv.slice(1, kv.length())
-                    let joined = rest.join(":")
-                    let val = joined.trim()
-                    return self.parse_uint(val)
-                }
-            }
-        }
-        return 0
-    }
-
-    fn substring(self, s: Str, start: Int, end: Int) -> Str {
-        return s.substring(start, end)
-    }
-
-    fn take(self, s: Str, n: Int) -> Str {
-        return s.substring(0, n)
+        return i + 4
     }
 
     fn contains_ci(self, s: Str, sub: Str) -> Bool {
@@ -341,69 +310,198 @@ impl Http {
     }
 
     fn read_request_max(self, net: Net, conn: Handle[TcpConn], max: Int) -> Str {
-        let mut chunks: List[Str] = []
-        let mut total = 0
-        let mut need = -1  // -1 headers pending; -2 chunked mode; >=0 content-length mode
-        let mut chunked = false
-        let mut probe = ""
-        let mut tail = ""
-        let mut saw_terminator = false
+        let rr = self.read_request_on(net, conn, "", false, max)
+        return rr.raw
+    }
+
+    // Read one request, consuming exactly its bytes. `buf` is the leftover
+    // from the previous request on this connection (pipelining); the result's
+    // `rest` is what remains after it. `bad` is 0, 400 (malformed framing),
+    // 413 (over the cap) or 431 (header section too large).
+    fn read_request_on(self, net: Net, conn: Handle[TcpConn], buf0: Str, closed0: Bool, max: Int) -> ReadResult {
+        let mut buf = buf0
+        let mut closed = closed0
         loop {
-            if need >= 0 && total >= need {
-                break
+            let he = self.header_end(buf)
+            if he > 16384 || (he < 0 && buf.length() > 16384) {
+                return ReadResult { raw: "", rest: "", closed: true, bad: 431 }
             }
-            if need == -2 && saw_terminator {
-                break
+            let end = self.request_end(buf)
+            if end >= 0 {
+                return ReadResult {
+                    raw: buf.substring(0, end),
+                    rest: buf.substring(end, buf.length()),
+                    closed: closed,
+                    bad: 0
+                }
             }
-            if total >= max {
-                break
+            if end == -3 {
+                return ReadResult { raw: "", rest: "", closed: true, bad: 400 }
+            }
+            if closed {
+                return ReadResult { raw: "", rest: "", closed: true, bad: 0 }
+            }
+            if buf.length() >= max {
+                return ReadResult { raw: "", rest: "", closed: true, bad: 413 }
             }
             let chunk = net.recv(conn, 4096)
             if chunk == "" {
+                closed = true
+            } else {
+                buf = buf + chunk
+            }
+        }
+    }
+
+    // Exact end offset of the first request in `buf`: >=0 complete, -1 needs
+    // more bytes, -3 malformed framing (conflicting or invalid lengths).
+    fn request_end(self, buf: Str) -> Int {
+        let he = self.header_end(buf)
+        if he < 0 {
+            return -1
+        }
+        let head = buf.substring(0, he)
+        let te = self.header_line_values(head, "transfer-encoding")
+        let cls = self.header_line_values(head, "content-length")
+        if te.length() > 0 {
+            if cls.length() > 0 {
+                return -3
+            }
+            if te.join(",").to_lower().trim() != "chunked" {
+                return -3
+            }
+            return self.chunked_end(buf, he)
+        }
+        if cls.length() > 0 {
+            let first = cls[0]
+            loop v in cls {
+                if v != first {
+                    return -3
+                }
+            }
+            let n = self.parse_len(first)
+            if n < 0 {
+                return -3
+            }
+            let end = he + n
+            if buf.length() >= end {
+                return end
+            }
+            return -1
+        }
+        return he
+    }
+
+    fn header_line_values(self, head: Str, want: Str) -> List[Str] {
+        let mut out: List[Str] = []
+        let lines = head.split("\r\n")
+        loop line in lines {
+            let ci = line.index_of(":")
+            if ci > 0 {
+                let name = line.substring(0, ci).trim().to_lower()
+                if name == want {
+                    out.append(line.substring(ci + 1, line.length()).trim())
+                }
+            }
+        }
+        return out
+    }
+
+    fn parse_len(self, s: Str) -> Int {
+        let t = s.trim()
+        if t.length() == 0 {
+            return -1
+        }
+        let mut v = 0
+        loop i in 0..t.length() {
+            let b = t.byte_at(i)
+            if b < 48 || b > 57 {
+                return -1
+            }
+            v = v * 10 + (b - 48)
+        }
+        return v
+    }
+
+    fn parse_hex(self, s: Str) -> Int {
+        let t = s.trim()
+        if t.length() == 0 {
+            return -1
+        }
+        let mut v = 0
+        loop i in 0..t.length() {
+            let b = t.byte_at(i)
+            let mut d = -1
+            if b >= 48 && b <= 57 {
+                d = b - 48
+            } else if b >= 97 && b <= 102 {
+                d = b - 97 + 10
+            } else if b >= 65 && b <= 70 {
+                d = b - 65 + 10
+            }
+            if d < 0 {
+                return -1
+            }
+            v = v * 16 + d
+        }
+        return v
+    }
+
+    // End offset of a chunked body starting at `start`: >=0 complete,
+    // -1 needs more bytes, -3 malformed.
+    fn chunked_end(self, buf: Str, start: Int) -> Int {
+        let mut i = start
+        let n = buf.length()
+        loop {
+            let rest = buf.substring(i, n)
+            let le = rest.index_of("\r\n")
+            if le < 0 {
+                return -1
+            }
+            let size = self.parse_hex(rest.substring(0, le))
+            if size < 0 {
+                return -3
+            }
+            i = i + le + 2
+            if size == 0 {
+                if i + 2 <= n && buf.byte_at(i) == 13 && buf.byte_at(i + 1) == 10 {
+                    return i + 2
+                }
+                let trailers = buf.substring(i, n).index_of("\r\n\r\n")
+                if trailers < 0 {
+                    return -1
+                }
+                return i + trailers + 4
+            }
+            if i + size + 2 > n {
+                return -1
+            }
+            i = i + size + 2
+        }
+    }
+
+    fn decode_chunks(self, body: Str) -> Str {
+        let mut parts: List[Str] = []
+        let mut i = 0
+        let n = body.length()
+        while i < n {
+            let rest = body.substring(i, n)
+            let le = rest.index_of("\r\n")
+            if le < 0 {
                 break
             }
-            chunks.append(chunk)
-            total = total + chunk.length()
-            if !saw_terminator {
-                // Scan incrementally instead of re-joining every chunk.
-                let scan = tail + chunk
-                if scan.index_of("\r\n0\r\n") >= 0 {
-                    saw_terminator = true
-                }
-                if scan.length() > 4 {
-                    tail = scan.substring(scan.length() - 4, scan.length())
-                } else {
-                    tail = scan
-                }
+            let size = self.parse_hex(rest.substring(0, le))
+            if size <= 0 {
+                break
             }
-            if need < 0 {
-                probe = probe + chunk
-                if self.header_end(probe) >= 0 {
-                    let joined = chunks.join("")
-                    let he = self.header_end(joined)
-                    if he >= 0 {
-                        if self.contains_ci(joined.substring(0, he), "transfer-encoding") && self.contains_ci(joined.substring(0, he), "chunked") {
-                            chunked = true
-                            need = -2
-                        } else {
-                            need = he + self.content_length(joined)
-                        }
-                    } else {
-                        need = total
-                    }
-                } else if probe.length() > 4 {
-                    probe = self.substring(probe, probe.length() - 4, probe.length())
-                }
+            i = i + le + 2
+            if i + size > n {
+                break
             }
+            parts.append(body.substring(i, i + size))
+            i = i + size + 2
         }
-        let buf = chunks.join("")
-        if need >= 0 && buf.length() > need {
-            return self.take(buf, need)
-        }
-        if chunked {
-            return self.take(buf, buf.length())
-        }
-        return buf
+        return parts.join("")
     }
 
     // Header lines after the request line -> Map. Duplicate names collapse
@@ -427,28 +525,31 @@ impl Http {
     // struct inside Option[...] across a return, so the empty sentinel is the
     // error channel rather than `none`.
     fn parse_request(self, raw: Str) -> Request {
-        let bad = Request { method: "", path: "", params: {}, headers: {}, body: "", query: {} }
-        let parts = raw.split("\r\n\r\n")
-        if parts.length() < 2 {
+        let bad = Request { method: "", path: "", params: {}, headers: {}, body: "", query: {}, version: "" }
+        let he = self.header_end(raw)
+        if he < 0 {
             return bad
         }
-        let lines = parts[0].split("\r\n")
-        if lines.length() == 0 {
-            return bad
-        }
+        let head_block = raw.substring(0, he)
+        let lines = head_block.split("\r\n")
         let head = lines[0]
         let fields = head.split(" ")
-        if fields.length() < 2 {
+        if fields.length() < 3 {
             return bad
         }
         let rest = lines.slice(1, lines.length())
         let headers = self.parse_headers(rest)
-        let tail = parts.slice(1, parts.length())
-        let body = tail.join("\r\n\r\n")
+        let mut body = raw.substring(he, raw.length())
+        let te = self.header_line_values(head_block, "transfer-encoding")
+        if te.length() > 0 {
+            if te.join(",").to_lower().trim() == "chunked" {
+                body = self.decode_chunks(body)
+            }
+        }
         let params: Map[Str, Str] = {}
         let query = self.parse_query(fields[1])
         let path = self.strip_query(fields[1])
-        return Request { method: fields[0], path: path, params: params, headers: headers, body: body, query: query }
+        return Request { method: fields[0], path: path, params: params, headers: headers, body: body, query: query, version: fields[2] }
     }
 
     fn strip_query(self, raw_path: Str) -> Str {
@@ -655,22 +756,49 @@ impl Http {
     }
 
     fn status_phrase(self, status: Int) -> Str {
-        if status == 101 {
-            return "Switching Protocols"
-        }
-        if status == 200 {
-            return "OK"
-        }
-        if status == 404 {
-            return "Not Found"
-        }
-        if status == 400 {
-            return "Bad Request"
-        }
-        if status == 413 {
-            return "Payload Too Large"
-        }
+        if status == 100 { return "Continue" }
+        if status == 101 { return "Switching Protocols" }
+        if status == 200 { return "OK" }
+        if status == 201 { return "Created" }
+        if status == 202 { return "Accepted" }
+        if status == 204 { return "No Content" }
+        if status == 206 { return "Partial Content" }
+        if status == 301 { return "Moved Permanently" }
+        if status == 302 { return "Found" }
+        if status == 303 { return "See Other" }
+        if status == 304 { return "Not Modified" }
+        if status == 307 { return "Temporary Redirect" }
+        if status == 308 { return "Permanent Redirect" }
+        if status == 400 { return "Bad Request" }
+        if status == 401 { return "Unauthorized" }
+        if status == 403 { return "Forbidden" }
+        if status == 404 { return "Not Found" }
+        if status == 405 { return "Method Not Allowed" }
+        if status == 408 { return "Request Timeout" }
+        if status == 409 { return "Conflict" }
+        if status == 413 { return "Payload Too Large" }
+        if status == 418 { return "I'm a Teapot" }
+        if status == 422 { return "Unprocessable Entity" }
+        if status == 429 { return "Too Many Requests" }
+        if status == 431 { return "Request Header Fields Too Large" }
+        if status == 500 { return "Internal Server Error" }
+        if status == 501 { return "Not Implemented" }
+        if status == 503 { return "Service Unavailable" }
+        if status == 505 { return "HTTP Version Not Supported" }
         return "Unknown"
+    }
+
+    fn error_response(self, code: Int) -> Response {
+        if code == 413 {
+            return self.respond_status(413, "payload too large")
+        }
+        if code == 431 {
+            return self.respond_status(431, "request header fields too large")
+        }
+        if code == 505 {
+            return self.respond_status(505, "HTTP version not supported")
+        }
+        return self.respond_status(400, "bad request")
     }
 
     fn response_text(self, r: Response) -> Str {
@@ -682,8 +810,18 @@ impl Http {
     }
 
     fn response_text_ex(self, r: Response, keep_alive: Bool) -> Str {
+        return self.response_full(r, keep_alive, false)
+    }
+
+    // HEAD: the same headers as GET (including Content-Length) without a body.
+    fn response_head_ex(self, r: Response, keep_alive: Bool) -> Str {
+        return self.response_full(r, keep_alive, true)
+    }
+
+    fn response_full(self, r: Response, keep_alive: Bool, head_only: Bool) -> Str {
         let phrase = self.status_phrase(r.status)
         let n = r.body.length()
+        let no_body = r.status == 204 || r.status == 304
         let mut parts: List[Str] = []
         parts.append("HTTP/1.1 {r.status} {phrase}\r\n")
         let mut has_ct = false
@@ -707,7 +845,13 @@ impl Http {
                 parts.append("Connection: close\r\n")
             }
         }
-        parts.append("Content-Length: {n}\r\n\r\n{r.body}")
+        if no_body {
+            parts.append("\r\n")
+        } else if head_only {
+            parts.append("Content-Length: {n}\r\n\r\n")
+        } else {
+            parts.append("Content-Length: {n}\r\n\r\n{r.body}")
+        }
         return parts.join("")
     }
 
@@ -975,52 +1119,11 @@ impl Http {
     }
 
     fn decode_chunked(self, raw: Str) -> Str {
-        // Find body after headers
         let he = self.header_end(raw)
         if he < 0 {
             return raw
         }
-        let body = raw.substring(he, raw.length())
-        let mut parts: List[Str] = []
-        let mut i = 0
-        let n = body.length()
-        while i < n {
-            // read chunk size line
-            let mut line_end = -1
-            let mut j = i
-            while j + 1 < n {
-                if body.byte_at(j) == 13 && body.byte_at(j + 1) == 10 {
-                    line_end = j
-                    j = n
-                } else {
-                    j = j + 1
-                }
-            }
-            if line_end < 0 {
-                break
-            }
-            let size_str = body.substring(i, line_end).trim()
-            // parse hex
-            let mut size = 0
-            let mut si = 0
-            let slen = size_str.length()
-            while si < slen {
-                let c = size_str.byte_at(si)
-                let mut d = 0
-                if c >= 48 && c <= 57 { d = c - 48 }
-                else if c >= 97 && c <= 102 { d = c - 97 + 10 }
-                else if c >= 65 && c <= 70 { d = c - 65 + 10 }
-                si = si + 1
-                size = size * 16 + d
-            }
-            if size == 0 {
-                break
-            }
-            let chunk_start = line_end + 2
-            parts.append(body.substring(chunk_start, chunk_start + size))
-            i = chunk_start + size + 2
-        }
-        return parts.join("")
+        return self.decode_chunks(raw.substring(he, raw.length()))
     }
 
     // HTTP proxy: send absolute URI to proxy.
@@ -1175,8 +1278,8 @@ impl Http {
         while i < pparts.length() {
             let pp = pparts[i]
             let aa = apart[i]
-            if pp.length() > 2 && pp[0] == "\{" && pp[pp.length() - 1] == "\}" {
-                let name = self.substring(pp, 1, pp.length() - 1)
+            if pp.length() > 2 && pp.byte_at(0) == 123 && pp.byte_at(pp.length() - 1) == 125 {
+                let name = pp.substring(1, pp.length() - 1)
                 params.insert(name, aa)
             } else if pp != aa {
                 matched = false
@@ -1300,7 +1403,7 @@ impl Http {
         let mut i = 0
         while i < pparts.length() {
             let pp = pparts[i]
-            if !(pp.length() > 2 && pp[0] == "\{" && pp[pp.length() - 1] == "\}") {
+            if !(pp.length() > 2 && pp.byte_at(0) == 123 && pp.byte_at(pp.length() - 1) == 125) {
                 if pp != apart[i] {
                     return false
                 }
@@ -1398,7 +1501,7 @@ impl Http {
             net.close_listener(l)
             return 3
         }
-        let rc = self.handle_conn(net, conn, handler, max, false)
+        let rc = self.handle_conn(net, conn, handler, max)
         net.close_listener(l)
         return rc
     }
@@ -1411,7 +1514,7 @@ impl Http {
         if conn == null {
             return 3
         }
-        return self.handle_conn(net, conn, handler, 65536, false)
+        return self.handle_conn(net, conn, handler, 65536)
     }
 
     // Real server: listen, then answer connections until the listener dies.
@@ -1423,44 +1526,57 @@ impl Http {
                 net.close_listener(l)
                 return 3
             }
-            let rc = self.handle_conn(net, conn, handler, 65536, true)
+            let rc = self.handle_conn(net, conn, handler, 65536)
         }
     }
 
     // One connection: parse requests until the keep-alive policy says close.
     // `default_keep` is the policy when the request has no Connection header.
-    fn handle_conn(self, net: Net, conn: Handle[TcpConn], handler: fn(Request) -> Response, max: Int, default_keep: Bool) -> Int {
+    fn handle_conn(self, net: Net, conn: Handle[TcpConn], handler: fn(Request) -> Response, max: Int) -> Int {
         net.set_timeout(conn, 30000, 30000)
+        let mut buf = ""
+        let mut closed = false
         let mut sent = 0
         loop {
-            let raw = self.read_request_max(net, conn, max)
-            if raw == "" {
+            let rr = self.read_request_on(net, conn, buf, closed, max)
+            buf = rr.rest
+            closed = rr.closed
+            if rr.bad != 0 {
+                sent = net.send(conn, self.response_text(self.error_response(rr.bad)))
                 break
             }
-            if raw.length() >= max {
-                sent = net.send(conn, self.response_text(self.respond_413()))
+            let raw = rr.raw
+            if raw == "" {
                 break
             }
             let req = self.parse_request(raw)
             if !self.is_valid(req) {
-                sent = net.send(conn, self.response_text(self.respond_400()))
+                sent = net.send(conn, self.response_text(self.error_response(400)))
+                break
+            }
+            if req.version != "HTTP/1.0" && req.version != "HTTP/1.1" {
+                sent = net.send(conn, self.response_text(self.error_response(505)))
                 break
             }
             aegis_fault_context(req.method + " " + req.path)
             let resp = handler(req)
             aegis_fault_context("")
-            let mut keep = default_keep
+            // HTTP/1.1 keeps the connection by default; 1.0 closes unless the
+            // client asked for keep-alive.
+            let mut keep = req.version == "HTTP/1.1"
             if req.headers.contains("Connection") {
                 let conn_h = req.headers["Connection"].trim()
-                if default_keep {
-                    if self.ci_eq(conn_h, "close") {
-                        keep = false
-                    }
+                if self.ci_eq(conn_h, "close") {
+                    keep = false
                 } else if self.ci_eq(conn_h, "keep-alive") {
                     keep = true
                 }
             }
-            sent = net.send(conn, self.response_text_ex(resp, keep))
+            let mut text = self.response_text_ex(resp, keep)
+            if req.method == "HEAD" {
+                text = self.response_head_ex(resp, keep)
+            }
+            sent = net.send(conn, text)
             if !keep {
                 break
             }

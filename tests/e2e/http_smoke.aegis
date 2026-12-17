@@ -80,7 +80,7 @@ impl Suite {
             return 4
         }
 
-        let get = "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        let get = "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         if net.send(client, get) != get.length() {
             println("http smoke failed: send request")
             return 5
@@ -112,7 +112,7 @@ impl Suite {
         let l2 = net.listen("127.0.0.1", 0)
         let port2 = net.port(l2)
         let client2 = net.connect("127.0.0.1", port2)
-        net.send(client2, "GET /nope HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        net.send(client2, "GET /nope HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         let rc2 = http.serve_on(net, l2, self.handler())
         self.expect(rc2 == 0)
         let mut resp2 = ""
@@ -158,7 +158,7 @@ impl Suite {
         let l4 = net.listen("127.0.0.1", 0)
         let port4 = net.port(l4)
         let client4 = net.connect("127.0.0.1", port4)
-        let req4 = "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + str(big.length()) + "\r\n\r\n" + big
+        let req4 = "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + str(big.length()) + "\r\nConnection: close\r\n\r\n" + big
         if net.send(client4, req4) != req4.length() {
             println("http smoke failed: send split request")
             return 7
@@ -185,7 +185,7 @@ impl Suite {
         let l5 = net.listen("127.0.0.1", 0)
         let port5 = net.port(l5)
         let client5 = net.connect("127.0.0.1", port5)
-        net.send(client5, "GET /json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        net.send(client5, "GET /json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         let rc5 = http.serve_on(net, l5, self.handler())
         self.expect(rc5 == 0)
         let mut resp5 = ""
@@ -209,7 +209,7 @@ impl Suite {
         let l6 = net.listen("127.0.0.1", 0)
         let port6 = net.port(l6)
         let client6 = net.connect("127.0.0.1", port6)
-        net.send(client6, "GET /flag HTTP/1.1\r\nHost: localhost\r\nX-Flag: on\r\n\r\n")
+        net.send(client6, "GET /flag HTTP/1.1\r\nHost: localhost\r\nX-Flag: on\r\nConnection: close\r\n\r\n")
         let rc6 = http.serve_on(net, l6, self.handler())
         self.expect(rc6 == 0)
         let mut resp6 = ""

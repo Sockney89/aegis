@@ -24,7 +24,7 @@ let rc = http.serve(8080, handler())   // supervised by default
 
 | Type | Fields |
 | --- | --- |
-| `Request` | `method: Str`, `path: Str`, `params: Map[Str, Str]`, `headers: Map[Str, Str]`, `body: Str`, `query: Map[Str, Str]` |
+| `Request` | `method: Str`, `path: Str`, `params: Map[Str, Str]`, `headers: Map[Str, Str]`, `body: Str`, `query: Map[Str, Str]`, `version: Str` |
 | `Response` | `status: Int`, `headers: Map[Str, Str]`, `body: Str` |
 
 | Method | Returns | Notes |
@@ -62,19 +62,32 @@ keep their case; lookups on `Request.headers` are case-sensitive, and a
 duplicate request header collapses to the last value. Custom
 `Content-Length`/`Connection` entries cannot be overridden.
 
-## Request parsing
+## Request parsing and connections
 
-`parse_request` splits the raw bytes on the first blank line
-(`"\r\n\r\n"`), parses the header lines into `Request.headers` (a
-`Map[Str, Str]`), and sets `path` to include the query string (split on `?`
-yourself). Reads stop at the header terminator or the request cap (64 KiB by
-default, `read_request_max`/`serve_on_max` for more), which covers GET and
-POST-with-body; chunked request bodies are decoded. Keep-alive is supported: `response_text_ex(r, true)` emits
-`Connection: keep-alive` and `serve`/`serve_on` reuse the connection for
-subsequent requests until the peer closes. A
-malformed request is reported as a `Request` whose `method` is `""` (check with
-`is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the empty
-sentinel is the error channel rather than `none`.
+`parse_request` splits the request at the header terminator, parses the header
+lines into `Request.headers` (a `Map[Str, Str]`), records the request line's
+`method`, `path` (query included - use `strip_query`) and `version`, and decodes
+a chunked body.
+
+Requests are framed exactly: one ends at `header_end + Content-Length` (or at
+the end of the chunked body), and bytes after it stay buffered for the next
+request. **Pipelining works**, and a body never contains the next request.
+`max` caps the whole request (64 KiB by default; `read_request_max` /
+`serve_on_max` for more); the header section has its own 16 KiB cap and is
+answered with 431.
+
+Connection behavior follows HTTP/1.1: HTTP/1.1 keeps the connection open unless
+`Connection: close`; HTTP/1.0 closes unless `Connection: keep-alive`. Any
+400/413/431/505 response closes the connection. Conflicting framing is rejected
+with 400 (`Transfer-Encoding` together with `Content-Length`, disagreeing
+duplicate `Content-Length` values, a non-numeric length); only
+`Transfer-Encoding: chunked` is accepted. `HEAD` responses carry the headers
+(including `Content-Length`) but no body, and `204`/`304` responses carry no
+body.
+
+A malformed request line is reported as a `Request` whose `method` is `""`
+(check with `is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the
+empty sentinel is the error channel rather than `none`.
 
 ## Forms, middleware, static files and streaming
 

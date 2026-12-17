@@ -90,7 +90,14 @@ impl Suite {
         if client == null {
             return ""
         }
-        let sent = net.send(client, req)
+        // Read-to-EOF clients close the connection unless the request already
+        // says otherwise (HTTP/1.1 keeps it alive by default).
+        let mut req2 = req
+        let he = req.index_of("\r\n\r\n")
+        if he >= 0 && req.index_of("Connection:") < 0 && req.index_of("HTTP/1.0") < 0 {
+            req2 = req.substring(0, he) + "\r\nConnection: close" + req.substring(he, req.length())
+        }
+        let sent = net.send(client, req2)
         let http = Http { }
         let rc = http.serve_on_max(net, l, handler, max)
         let mut resp = ""
@@ -192,10 +199,10 @@ impl Suite {
             handler: self.handler(),
             pre: [
                 |req: Request| -> Request {
-                    return Request { method: req.method, path: req.path + "-b1", params: req.params, headers: req.headers, body: req.body, query: req.query }
+                    return Request { method: req.method, path: req.path + "-b1", params: req.params, headers: req.headers, body: req.body, query: req.query, version: req.version }
                 },
                 |req: Request| -> Request {
-                    return Request { method: req.method, path: req.path + "-b2", params: req.params, headers: req.headers, body: req.body, query: req.query }
+                    return Request { method: req.method, path: req.path + "-b2", params: req.params, headers: req.headers, body: req.body, query: req.query, version: req.version }
                 }
             ],
             post: [
@@ -279,9 +286,64 @@ impl Suite {
             return 32
         }
 
-        // A pipelined second request is not handled yet: read_request returns
-        // the whole received buffer, so the server answers only the first.
-        // Keep-alive is exercised by the real server tests instead.
+        // pipelining: two requests in one buffer, both answered in order
+        let two = "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        let rp = self.roundtrip(net, two)
+        if self.expect(rp.split("HTTP/1.1 200 OK").length() == 3, "pipelining") != 0 {
+            return 33
+        }
+
+        // exact body: bytes past Content-Length belong to the next request
+        let exact = "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 7\r\n\r\npayloadGET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        let re = self.roundtrip(net, exact)
+        if self.expect(self.has(re, "payload") && self.has(re, "hello"), "exact body") != 0 {
+            return 34
+        }
+
+        // chunked request body is decoded
+        let chunked = "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        let rc2 = self.roundtrip(net, chunked)
+        if self.expect(self.has(rc2, "hello"), "chunked body") != 0 {
+            return 35
+        }
+
+        // Transfer-Encoding + Content-Length is rejected (smuggling)
+        let both = "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        let rb = self.roundtrip(net, both)
+        if self.expect(self.has(rb, "400 Bad Request"), "te+cl") != 0 {
+            return 36
+        }
+
+        // invalid Content-Length is rejected
+        let rbadcl = self.roundtrip(net, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\nConnection: close\r\n\r\n")
+        if self.expect(self.has(rbadcl, "400 Bad Request"), "bad content-length") != 0 {
+            return 37
+        }
+
+        // HTTP/1.0 closes by default
+        let r10 = self.roundtrip(net, "GET /hello HTTP/1.0\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r10, "Connection: close"), "http/1.0 close") != 0 {
+            return 38
+        }
+
+        // HEAD: headers with the GET length, no body
+        let rh = self.roundtrip(net, "HEAD /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        if self.expect(self.has(rh, "Content-Length: 5") && !self.has(rh, "hello"), "head") != 0 {
+            return 39
+        }
+
+        // request line without a version is malformed
+        let rnover = self.roundtrip(net, "GET /hello\r\nHost: x\r\nConnection: close\r\n\r\n")
+        if self.expect(self.has(rnover, "400 Bad Request"), "no version") != 0 {
+            return 40
+        }
+
+        // oversized header section -> 431
+        let bighdr = "GET /hello HTTP/1.1\r\nHost: x\r\nX-Big: " + "a".repeat(17000) + "\r\nConnection: close\r\n\r\n"
+        let r431 = self.roundtrip(net, bighdr)
+        if self.expect(self.has(r431, "431"), "header cap") != 0 {
+            return 41
+        }
 
         let rm = os.remove("tests/http_server_fixture.txt")
         println("http server suite OK")

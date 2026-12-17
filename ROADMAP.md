@@ -415,7 +415,7 @@ Excluded (per request): package manager.
 
 ### Networking & HTTP
 - [x] HTTP client maturity (incl. cookies, multipart, redirects, chunked, timeouts, retries, proxy); `[ ]` Streaming request/response bodies also listed in Networking.
-- [~] HTTP server: middleware (`Server { pre, post }` + `compose`), multipart parsing, static directory serving with MIME + traversal guard, configurable request size limits and chunked response streaming (`Stream`) landed; routing trie, CORS helpers, gzip, rate limiting still open.
+- [~] HTTP server: middleware (`Server { pre, post }` + `compose`), multipart parsing, static directory serving with MIME + traversal guard, configurable request size limits, chunked response streaming (`Stream`), pipelining with exact request framing, chunked request decoding, TE/CL smuggling rejection, version-based keep-alive and HEAD/204/304 responses landed; routing trie, CORS helpers, gzip, rate limiting still open.
 - [~] WebSocket: binary frame send (ws_send_binary) added; ping/pong/close already present; client support/SSE helpers pending.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
