@@ -1094,9 +1094,9 @@ aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintex
 }
 
 aegis_str *aegis_aes_gcm_decrypt(const aegis_str *key, const aegis_str *hexcipher) {
+#ifdef _WIN32
     const char *hd = str_bytes(hexcipher);
     size_t hexlen = hexcipher ? (size_t)hexcipher->len : 0;
-#ifdef _WIN32
     aegis_str *kh = aegis_sha256_hex(key);
     const char *khd = str_bytes(kh);
     unsigned char keybytes[32];
