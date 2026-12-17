@@ -378,7 +378,7 @@ Planned (runtime / larger work), grouped by assessment area:
 - [x] SQLite driver + portable db facade: `stdlib/db/db.aegis` defines a driver-injected `DbDriver` trait (handle-based: `Handle[Conn]`/`Handle[Stmt]` phantom tags; signatures limited to what the vtable ABI supports - scalars/Str/List/Handle) and the `Db`/`Stmt`/`Rows` facade (typed column access, `Result` error mapping, prepared statements with bound params, `begin/commit/rollback`). `stdlib/db/sqlite.aegis` is the reference driver, opt-in because it links SQLite. `tests/e2e/sqlite_driver_suite.aegis` runs in both gates (open, DDL, bound inserts, row/metadata reads, rollback+commit, error path, close). Any additional driver implements the same trait; migrations stay user-provided.
 - [ ] JSON pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path, schema validation, arbitrary-precision numbers (subset done).
 - [ ] CSV/TSV configurable delimiters, streaming encode/decode, typed columns; Table alignment/CSV import-export.
-- [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf).
+- [~] Serialization binding: `Json::Int` keeps i64 precision, and `JsonCodec`/`CsvCodec` traits plus field/column helpers bind structs to JSON and CSV (`tests/e2e/bind_suite.aegis`). Compiler-synthesized derives and binary formats (CBOR/MessagePack/protobuf) remain open.
 - [ ] Regex captures (minimal recursive matcher present).
 
 ### Extensibility

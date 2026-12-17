@@ -1,0 +1,135 @@
+// Data binding: JsonCodec and CsvCodec round-trips plus field-precise
+// errors. Run together with stdlib/json.aegis and stdlib/csv.aegis.
+
+struct User {
+    id: Int,
+    name: Str,
+    score: Float,
+    active: Bool
+}
+
+impl JsonCodec for User {
+    fn to_json(self) -> Json {
+        return Json::Obj({
+            "id": Json::Int(self.id),
+            "name": Json::Str(self.name),
+            "score": Json::Num(self.score),
+            "active": Json::Bool(self.active)
+        })
+    }
+
+    fn from_json(self, j: Json) -> Result[User, Str] {
+        let jp = JsonParser { }
+        return ok(User {
+            id: jp.req_int(j, "id")?,
+            name: jp.req_str(j, "name")?,
+            score: jp.req_float(j, "score")?,
+            active: jp.req_bool(j, "active")?
+        })
+    }
+}
+
+impl CsvCodec for User {
+    fn to_row(self) -> List[Str] {
+        return [str(self.id), self.name, str(self.score), str(self.active)]
+    }
+
+    fn from_row(self, row: List[Str]) -> Result[User, Str] {
+        let csv = Csv { }
+        return ok(User {
+            id: csv.col_int(row, 0)?,
+            name: csv.col(row, 1),
+            score: csv.col_float(row, 2)?,
+            active: csv.col(row, 3) == "true"
+        })
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let jp = JsonParser { }
+        let u = User { id: 7, name: "ada", score: 1.5, active: true }
+
+        let text = jp.to_string(u.to_json())
+        let mut parsed = Json::Null
+        match jp.parse(text) {
+            ok(v) => { parsed = v }
+            err(e) => { println("json parse: " + e); return 1 }
+        }
+        match u.from_json(parsed) {
+            ok(v) => {
+                self.expect(v.id == 7)
+                self.expect(v.name == "ada")
+                self.expect(v.score == 1.5)
+                self.expect(v.active)
+            }
+            err(m) => { println("from_json: " + m); return 2 }
+        }
+
+        // missing field names the field
+        match jp.parse("\{\"id\":1\}") {
+            ok(v) => {
+                match u.from_json(v) {
+                    ok(x) => { return 3 }
+                    err(m) => {
+                        if m.index_of("name") < 0 {
+                            println("msg: " + m)
+                            return 4
+                        }
+                    }
+                }
+            }
+            err(e) => { return 5 }
+        }
+
+        // wrong type names the field and the type
+        match jp.parse("\{\"id\":\"x\",\"name\":\"a\",\"score\":1.0,\"active\":true\}") {
+            ok(v) => {
+                match u.from_json(v) {
+                    ok(x) => { return 6 }
+                    err(m) => {
+                        if m.index_of("id") < 0 || m.index_of("Int") < 0 {
+                            println("msg: " + m)
+                            return 7
+                        }
+                    }
+                }
+            }
+            err(e) => { return 8 }
+        }
+
+        // CSV round-trip
+        let csv = Csv { }
+        let row = u.to_row()
+        let text2 = csv.encode([row])
+        let rows = csv.parse(text2)
+        if rows.length() != 1 {
+            return 9
+        }
+        match u.from_row(rows[0]) {
+            ok(v) => {
+                if v.id != 7 || v.name != "ada" || v.score != 1.5 || !v.active {
+                    return 10
+                }
+            }
+            err(m) => { println("from_row: " + m); return 11 }
+        }
+        match u.from_row(["notanint", "x", "y", "z"]) {
+            ok(x) => { return 12 }
+            err(m) => {
+                if m.index_of("column 0") < 0 {
+                    return 13
+                }
+            }
+        }
+
+        println("bind suite OK")
+        return 0
+    }
+}

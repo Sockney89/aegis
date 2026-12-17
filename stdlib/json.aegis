@@ -18,6 +18,8 @@ enum Json {
     Null,
     Bool(Bool),
     Num(Float),
+    // Integer JSON numbers keep full i64 precision (Num is f64).
+    Int(Int),
     Str(String),
     Arr(List[Json]),
     Obj(Map[String, Json]),
@@ -231,6 +233,13 @@ impl Jbuf {
             }
         }
         let text = self.slice(start, self.i)
+        // No fraction or exponent: keep it an exact integer when it fits.
+        if text.index_of(".") < 0 && text.index_of("e") < 0 && text.index_of("E") < 0 {
+            match text.to_int() {
+                ok(v) => { return ok(Json::Int(v)) }
+                err(e) => { }
+            }
+        }
         match text.to_float() {
             ok(v) => { return ok(Json::Num(v)) }
             err(e) => { return err("invalid number '" + text + "'") }
@@ -329,6 +338,23 @@ impl Jbuf {
     }
 }
 
+// Struct <-> Json binding. Implement it per type and the field helpers do
+// the extraction with field-precise errors:
+//
+//   impl JsonCodec for User {
+//       fn to_json(self) -> Json {
+//           return Json::Obj({ "id": Json::Int(self.id), "name": Json::Str(self.name) })
+//       }
+//       fn from_json(self, j: Json) -> Result[User, Str] {
+//           let jp = JsonParser { }
+//           return ok(User { id: jp.req_int(j, "id")?, name: jp.req_str(j, "name")? })
+//       }
+//   }
+trait JsonCodec {
+    fn to_json(self) -> Json
+    fn from_json(self, j: Json) -> Result[Self, Str]
+}
+
 struct JsonParser {}
 
 impl JsonParser {
@@ -351,6 +377,7 @@ impl JsonParser {
             Json::Null => { return "null" }
             Json::Bool(b) => { return "bool" }
             Json::Num(f) => { return "num" }
+            Json::Int(i) => { return "num" }
             Json::Str(s) => { return "str" }
             Json::Arr(xs) => { return "arr" }
             Json::Obj(m) => { return "obj" }
@@ -374,12 +401,14 @@ impl JsonParser {
     fn as_float(self, j: Json) -> Option[Float] {
         match j {
             Json::Num(f) => { return some(f) }
+            Json::Int(i) => { return some(i.to_float()) }
             _ => { return none }
         }
     }
 
     fn as_int(self, j: Json) -> Option[Int] {
         match j {
+            Json::Int(i) => { return some(i) }
             Json::Num(f) => {
                 if f == f.floor() {
                     return some(f.to_int())
@@ -387,6 +416,90 @@ impl JsonParser {
                 return none
             }
             _ => { return none }
+        }
+    }
+
+    fn req_str(self, j: Json, key: Str) -> Result[Str, Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_str(v) {
+                    some(s) => { return ok(s) }
+                    none => { return err("field '" + key + "': expected Str, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn req_int(self, j: Json, key: Str) -> Result[Int, Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_int(v) {
+                    some(n) => { return ok(n) }
+                    none => { return err("field '" + key + "': expected Int, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn req_float(self, j: Json, key: Str) -> Result[Float, Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_float(v) {
+                    some(f) => { return ok(f) }
+                    none => { return err("field '" + key + "': expected Float, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn req_bool(self, j: Json, key: Str) -> Result[Bool, Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_bool(v) {
+                    some(b) => { return ok(b) }
+                    none => { return err("field '" + key + "': expected Bool, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn req_arr(self, j: Json, key: Str) -> Result[List[Json], Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_arr(v) {
+                    some(xs) => { return ok(xs) }
+                    none => { return err("field '" + key + "': expected Arr, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn req_obj(self, j: Json, key: Str) -> Result[Map[String, Json], Str] {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_obj(v) {
+                    some(m) => { return ok(m) }
+                    none => { return err("field '" + key + "': expected Obj, got " + self.type_of(v)) }
+                }
+            }
+            none => { return err("missing field '" + key + "'") }
+        }
+    }
+
+    fn opt_str(self, j: Json, key: Str) -> Str {
+        match self.get(j, key) {
+            some(v) => {
+                match self.as_str(v) {
+                    some(s) => { return s }
+                    none => { return "" }
+                }
+            }
+            none => { return "" }
         }
     }
 
@@ -485,6 +598,7 @@ impl JsonParser {
                 }
             }
             Json::Num(f) => { parts.append(str(f)) }
+            Json::Int(i) => { parts.append(str(i)) }
             Json::Str(s) => { self.quote_into(s, parts) }
             Json::Arr(xs) => {
                 parts.append("[")
@@ -603,6 +717,7 @@ impl JsonParser {
                 return "false"
             }
             Json::Num(f) => { return str(f) }
+            Json::Int(i) => { return str(i) }
             Json::Str(s) => { return self.quote(s) }
             Json::Arr(xs) => {
                 if xs.length() == 0 { return "[]" }

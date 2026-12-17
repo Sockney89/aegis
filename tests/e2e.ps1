@@ -1389,6 +1389,16 @@ foreach ($m in $formatMods) {
     }
 }
 
+# --- W5.4 data binding: JsonCodec + CsvCodec round-trips (stdlib\json + csv) ---
+
+$bindExe = Join-Path $tmp "bind_suite.exe"
+Remove-Item $bindExe -ErrorAction SilentlyContinue
+& $compiler (Join-Path $root "stdlib\json.aegis") (Join-Path $root "stdlib\csv.aegis") (Join-Path $root "tests\e2e\bind_suite.aegis") --main Suite::run --emit-exe $bindExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (bind_suite.aegis) failed" }
+$bindOut = & $bindExe
+if ($LASTEXITCODE -ne 0) { throw "bind_suite.exe failed with exit $LASTEXITCODE" }
+if (($bindOut -join ",") -ne "bind suite OK") { throw "bind_suite.exe unexpected output: $bindOut" }
+
 # --- I7 SQLite milestone: FFI + vendored amalgamation, single --emit-exe ---
 
 $sqliteExe = Join-Path $tmp "sqlite.exe"

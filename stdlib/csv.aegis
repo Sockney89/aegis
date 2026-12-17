@@ -6,7 +6,45 @@
 
 struct Csv {}
 
+// Struct <-> CSV row binding. Implement it per type:
+//
+//   impl CsvCodec for User {
+//       fn to_row(self) -> List[Str] { return [str(self.id), self.name] }
+//       fn from_row(self, row: List[Str]) -> Result[User, Str] {
+//           let csv = Csv { }
+//           return ok(User { id: csv.col_int(row, 0)?, name: csv.col(row, 1) })
+//       }
+//   }
+trait CsvCodec {
+    fn to_row(self) -> List[Str]
+    fn from_row(self, row: List[Str]) -> Result[Self, Str]
+}
+
 impl Csv {
+    // Column `i` of a row, "" when the row is short.
+    fn col(self, row: List[Str], i: Int) -> Str {
+        if i < 0 || i >= row.length() {
+            return ""
+        }
+        return row[i]
+    }
+
+    fn col_int(self, row: List[Str], i: Int) -> Result[Int, Str] {
+        let s = self.col(row, i)
+        match s.to_int() {
+            ok(v) => { return ok(v) }
+            err(e) => { return err("column " + str(i) + ": expected Int, got '" + s + "'") }
+        }
+    }
+
+    fn col_float(self, row: List[Str], i: Int) -> Result[Float, Str] {
+        let s = self.col(row, i)
+        match s.to_float() {
+            ok(v) => { return ok(v) }
+            err(e) => { return err("column " + str(i) + ": expected Float, got '" + s + "'") }
+        }
+    }
+
     fn parse(self, text: Str) -> List[List[Str]] {
         return self.parse_delim(text, ",")
     }

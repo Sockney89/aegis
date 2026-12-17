@@ -1041,6 +1041,15 @@ for mod in csv table; do
 done
 echo "ok: M7 format stdlib ok (csv+table)"
 
+# --- W5.4 data binding: JsonCodec + CsvCodec round-trips (stdlib/json + csv) ---
+
+bindExe="$tmp/bind_suite"
+rm -f "$bindExe"
+run_ok compile-bind "$compiler" "$root/stdlib/json.aegis" "$root/stdlib/csv.aegis" "$root/tests/e2e/bind_suite.aegis" --main Suite::run --emit-exe "$bindExe"
+run_ok run-bind "$bindExe"
+[ "$(out_of run-bind)" = "bind suite OK" ] || die "bind suite unexpected output: $(out_of run-bind)"
+echo "ok: data binding ok"
+
 # --- I7 SQLite milestone: FFI + vendored amalgamation, single --emit-exe ---
 
 sqliteExe="$tmp/sqlite"

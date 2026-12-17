@@ -113,6 +113,22 @@ impl Suite {
             some(n) => { self.expect(false) }
             none => { self.expect(true) }
         }
+        // integers keep full i64 precision (Num is f64)
+        let jbig = self.parse_ok(jp, "9007199254740993")
+        match jp.as_int(jbig) {
+            some(n) => { self.expect(n == 9007199254740993) }
+            none => { self.expect(false) }
+        }
+        self.expect(jp.to_string(jbig) == "9007199254740993")
+        match jp.as_int(self.parse_ok(jp, "-42")) {
+            some(n) => { self.expect(n == -42) }
+            none => { self.expect(false) }
+        }
+        // an Int still reads as a float when asked
+        match jp.as_float(j42) {
+            some(f) => { self.expect(f == 42.0) }
+            none => { self.expect(false) }
+        }
         self.expect(self.is_err(jp, "01"))
         self.expect(self.is_err(jp, "-"))
         self.expect(self.is_err(jp, "1."))
