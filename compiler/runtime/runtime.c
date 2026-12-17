@@ -1087,7 +1087,9 @@ aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintex
     free(out);
     return res;
 #else
-    return aegis_str_from_bytes("", 0);
+    (void)ptd;
+    (void)ptlen;
+    return NULL; /* AES-GCM is Windows-only (BCrypt) for now */
 #endif
 }
 
@@ -5688,132 +5690,82 @@ static int64_t ws_send_raw(aegis_sock *k, const unsigned char *buf, size_t len) 
     return sent;
 }
 
-int64_t aegis_ws_send_text(void *conn, const char *text) {
-    aegis_sock *k = (aegis_sock *)conn;
-    if (k == NULL || text == NULL) return -1;
-    size_t len = strlen(text);
+/* Frame header for `len` payload bytes; returns its size. */
+static size_t ws_header(unsigned char *out, unsigned char opcode, size_t len,
+                        int masked, const unsigned char mask[4]) {
+    size_t pos = 0;
+    out[pos++] = (unsigned char)(0x80 | opcode);
+    unsigned char mb = masked ? 0x80 : 0;
+    if (len < 126) {
+        out[pos++] = (unsigned char)(mb | len);
+    } else if (len < 65536) {
+        out[pos++] = (unsigned char)(mb | 126);
+        out[pos++] = (unsigned char)((len >> 8) & 0xFF);
+        out[pos++] = (unsigned char)(len & 0xFF);
+    } else {
+        out[pos++] = (unsigned char)(mb | 127);
+        for (int i = 7; i >= 0; i--) out[pos++] = (unsigned char)((len >> (i * 8)) & 0xFF);
+    }
+    if (masked) {
+        memcpy(out + pos, mask, 4);
+        pos += 4;
+    }
+    return pos;
+}
+
+/* One complete frame: opcode, payload, FIN set, masked when this end is
+   the WebSocket client. */
+static int64_t ws_send_message(aegis_sock *k, unsigned char opcode,
+                               const char *data, size_t len) {
+    if (k == NULL) return -1;
     int masked = k->ws_client;
     unsigned char mask[4];
     if (masked) {
         uint64_t r = (uint64_t)aegis_secure_rand();
-        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
+        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i * 8)) & 0xFF);
     }
-    size_t cap = len + 32;
-    unsigned char *buf = (unsigned char *)malloc(cap);
+    unsigned char *buf = (unsigned char *)malloc(len + 32);
     if (!buf) return -1;
-    size_t pos = 0;
-    buf[pos++] = 0x81; /* FIN + text */
-    unsigned char b1 = masked ? 0x80 : 0;
-    if (len < 126) {
-        buf[pos++] = (unsigned char)(b1 | len);
-    } else if (len < 65536) {
-        buf[pos++] = (unsigned char)(b1 | 126);
-        buf[pos++] = (unsigned char)((len>>8)&0xFF);
-        buf[pos++] = (unsigned char)(len&0xFF);
-    } else {
-        free(buf); return -1;
-    }
-    if (masked) {
-        memcpy(buf + pos, mask, 4);
-        pos += 4;
-        for (size_t i = 0; i < len; i++) buf[pos + i] = (unsigned char)(text[i] ^ mask[i % 4]);
-    } else {
-        memcpy(buf + pos, text, len);
+    size_t pos = ws_header(buf, opcode, len, masked, mask);
+    for (size_t i = 0; i < len; i++) {
+        buf[pos + i] = masked ? (unsigned char)(data[i] ^ mask[i % 4]) : (unsigned char)data[i];
     }
     pos += len;
     int64_t sent = ws_send_raw(k, buf, pos);
     free(buf);
     return sent;
+}
+
+int64_t aegis_ws_send_text(void *conn, const char *text) {
+    aegis_sock *k = (aegis_sock *)conn;
+    if (k == NULL || text == NULL) return -1;
+    return ws_send_message(k, 0x01, text, strlen(text));
 }
 
 int64_t aegis_ws_send_binary(void *conn, const char *data, int64_t len) {
     aegis_sock *k = (aegis_sock *)conn;
     if (k == NULL || data == NULL || len < 0) return -1;
-    int masked = k->ws_client;
-    unsigned char mask[4];
-    if (masked) {
-        uint64_t r = (uint64_t)aegis_secure_rand();
-        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
-    }
-    size_t cap = (size_t)len + 32;
-    unsigned char *buf = (unsigned char *)malloc(cap);
-    if (!buf) return -1;
-    size_t pos = 0;
-    buf[pos++] = 0x82; /* FIN + binary */
-    unsigned char b1 = masked ? 0x80 : 0;
-    if ((size_t)len < 126) {
-        buf[pos++] = (unsigned char)(b1 | (size_t)len);
-    } else if ((size_t)len < 65536) {
-        buf[pos++] = (unsigned char)(b1 | 126);
-        buf[pos++] = (unsigned char)(((size_t)len>>8)&0xFF);
-        buf[pos++] = (unsigned char)((size_t)len&0xFF);
-    } else {
-        free(buf); return -1;
-    }
-    if (masked) {
-        memcpy(buf + pos, mask, 4);
-        pos += 4;
-        for (size_t i = 0; i < (size_t)len; i++) buf[pos + i] = (unsigned char)(data[i] ^ mask[i % 4]);
-    } else {
-        memcpy(buf + pos, data, (size_t)len);
-    }
-    pos += (size_t)len;
-    int64_t sent = ws_send_raw(k, buf, pos);
-    free(buf);
-    return sent;
+    return ws_send_message(k, 0x02, data, (size_t)len);
 }
 
-static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *text, int masked) {
-    aegis_sock *k = (aegis_sock *)conn;
-    if (k == NULL) return -1;
-    size_t len = text ? strlen(text) : 0;
-    unsigned char mask[4];
-    if (masked) {
-        uint64_t r = (uint64_t)aegis_secure_rand();
-        for (int i = 0; i < 4; i++) mask[i] = (unsigned char)((r >> (i*8)) & 0xFF);
-    }
-    size_t cap = len + 32;
-    unsigned char *buf = (unsigned char *)malloc(cap);
-    if (!buf) return -1;
-    size_t pos = 0;
-    buf[pos++] = (unsigned char)(0x80 | opcode);
-    unsigned char b1 = masked ? 0x80 : 0;
-    if (len < 126) {
-        buf[pos++] = (unsigned char)(b1 | len);
-    } else if (len < 65536) {
-        buf[pos++] = (unsigned char)(b1 | 126);
-        buf[pos++] = (unsigned char)((len>>8)&0xFF);
-        buf[pos++] = (unsigned char)(len&0xFF);
-    } else {
-        free(buf); return -1;
-    }
-    if (masked) {
-        memcpy(buf + pos, mask, 4);
-        pos += 4;
-    }
-    if (len && text) {
-        if (masked) {
-            for (size_t i = 0; i < len; i++) buf[pos + i] = (unsigned char)(text[i] ^ mask[i % 4]);
-        } else {
-            memcpy(buf + pos, text, len);
-        }
-    }
-    pos += len;
-    int64_t sent = ws_send_raw(k, buf, pos);
-    free(buf);
-    return sent;
+static int64_t ws_send_frame(void *conn, unsigned char opcode, const char *data, size_t len) {
+    return ws_send_message((aegis_sock *)conn, opcode, data, len);
 }
 
-int64_t aegis_ws_send_ping(void *conn, const char *text) { aegis_sock *k = (aegis_sock *)conn; return ws_send_frame(conn, 0x09, text, k && k->ws_client); }
-int64_t aegis_ws_send_pong(void *conn, const char *text) { aegis_sock *k = (aegis_sock *)conn; return ws_send_frame(conn, 0x0A, text, k && k->ws_client); }
+int64_t aegis_ws_send_ping(void *conn, const char *text) {
+    return ws_send_frame(conn, 0x09, text ? text : "", text ? strlen(text) : 0);
+}
+
+int64_t aegis_ws_send_pong(void *conn, const char *text) {
+    return ws_send_frame(conn, 0x0A, text ? text : "", text ? strlen(text) : 0);
+}
+
 int64_t aegis_ws_send_close(void *conn, int64_t code) {
-    char buf[4];
+    char buf[2];
     if (code <= 0) code = 1000;
-    buf[0] = (char)((code>>8)&0xFF);
-    buf[1] = (char)(code&0xFF);
-    buf[2] = '\0';
-    aegis_sock *k = (aegis_sock *)conn;
-    return ws_send_frame(conn, 0x08, buf, k && k->ws_client);
+    buf[0] = (char)((code >> 8) & 0xFF);
+    buf[1] = (char)(code & 0xFF);
+    return ws_send_frame(conn, 0x08, buf, 2);
 }
 
 /* Read one (possibly fragmented? no) text frame and return its payload. */
@@ -5828,66 +5780,159 @@ static int ws_recv_raw(aegis_sock *k, void *buf, int len) {
 #endif
 }
 
-char *aegis_ws_recv_text(void *conn, int64_t max) {
-    aegis_sock *k = (aegis_sock *)conn;
-    if (k == NULL || max <= 0) return str_copy_n("", 0);
+/* Read exactly n bytes from the connection. */
+static int ws_read_exact(aegis_sock *k, void *buf, size_t n) {
+    unsigned char *p = (unsigned char *)buf;
+    size_t got = 0;
+    while (got < n) {
+        size_t want = n - got;
+        if (want > (size_t)INT_MAX) want = (size_t)INT_MAX;
+        int r = ws_recv_raw(k, p + got, (int)want);
+        if (r <= 0) return -1;
+        got += (size_t)r;
+    }
+    return 0;
+}
+
+/* One frame header, including extended length and mask key. */
+static int ws_read_header(aegis_sock *k, int *fin, int *opcode, int *masked,
+                          uint64_t *plen, unsigned char mask[4]) {
     unsigned char hdr[2];
-    /* read 2-byte header */
-    int got = 0;
-    while (got < 2) {
-        int n = ws_recv_raw(k, (char *)hdr + got, 2 - got);
-        if (n <= 0) return str_copy_n("", 0);
-        got += (int)n;
-    }
-    int opcode = hdr[0] & 0x0F;
-    int masked = (hdr[1] & 0x80) != 0;
-    uint64_t plen = hdr[1] & 0x7F;
-    if (plen == 126) {
+    if (ws_read_exact(k, hdr, 2) != 0) return -1;
+    *fin = (hdr[0] & 0x80) != 0;
+    *opcode = hdr[0] & 0x0F;
+    *masked = (hdr[1] & 0x80) != 0;
+    *plen = hdr[1] & 0x7F;
+    if (*plen == 126) {
         unsigned char ext[2];
-        got = 0;
-        while (got < 2) {
-            int n = ws_recv_raw(k, (char *)ext + got, 2 - got);
-            if (n <= 0) return str_copy_n("", 0);
-            got += (int)n;
+        if (ws_read_exact(k, ext, 2) != 0) return -1;
+        *plen = ((uint64_t)ext[0] << 8) | ext[1];
+    } else if (*plen == 127) {
+        unsigned char ext[8];
+        if (ws_read_exact(k, ext, 8) != 0) return -1;
+        uint64_t v = 0;
+        for (int i = 0; i < 8; i++) v = (v << 8) | ext[i];
+        *plen = v;
+    }
+    if (*masked && ws_read_exact(k, mask, 4) != 0) return -1;
+    return 0;
+}
+
+/* Read `plen` payload bytes, unmask, and append at most `store_cap` total
+   bytes to *acc (the rest is consumed for framing but dropped). */
+static int ws_append_payload(aegis_sock *k, uint64_t plen, int masked,
+                             const unsigned char mask[4], char **acc,
+                             size_t *acc_len, size_t *acc_cap, size_t store_cap) {
+    unsigned char chunk[8192];
+    uint64_t left = plen, off = 0;
+    while (left > 0) {
+        size_t want = left < sizeof(chunk) ? (size_t)left : sizeof(chunk);
+        if (ws_read_exact(k, chunk, want) != 0) return -1;
+        if (masked) {
+            for (size_t i = 0; i < want; i++) chunk[i] ^= mask[(off + i) % 4];
         }
-        plen = ((uint64_t)ext[0] << 8) | ext[1];
-    } else if (plen == 127) {
-        /* not supported for v1 */
-        return str_copy_n("", 0);
-    }
-    unsigned char mask[4];
-    if (masked) {
-        got = 0;
-        while (got < 4) {
-            int n = ws_recv_raw(k, (char *)mask + got, 4 - got);
-            if (n <= 0) return str_copy_n("", 0);
-            got += (int)n;
+        size_t keep = 0;
+        if (*acc_len < store_cap) {
+            keep = want;
+            if (*acc_len + keep > store_cap) keep = store_cap - *acc_len;
         }
+        if (keep > 0) {
+            if (*acc_len + keep + 1 > *acc_cap) {
+                size_t ncap = *acc_cap ? *acc_cap : 256;
+                while (ncap < *acc_len + keep + 1) ncap *= 2;
+                char *grown = (char *)realloc(*acc, ncap);
+                if (grown == NULL) return -1;
+                *acc = grown;
+                *acc_cap = ncap;
+            }
+            memcpy(*acc + *acc_len, chunk, keep);
+            *acc_len += keep;
+            (*acc)[*acc_len] = '\0';
+        }
+        off += want;
+        left -= want;
     }
-    uint64_t return_len = plen;
-    if (return_len > (uint64_t)max) return_len = (uint64_t)max;
-    char *payload = (char *)malloc((size_t)plen + 1);
-    if (!payload) return str_copy_n("", 0);
-    size_t total = 0;
-    while (total < plen) {
-        size_t want = plen - total;
-        if (want > (size_t)INT_MAX) want = INT_MAX;
-        int n = ws_recv_raw(k, payload + total, (int)want);
-        if (n <= 0) { free(payload); return str_copy_n("", 0); }
-        total += (size_t)n;
+    return 0;
+}
+
+/* One complete message, reassembling continuation frames and answering
+   interleaved pings. Returns up to `max` payload bytes; the opcode is
+   mapped 0 text, 1 binary, 2 close, 3 ping, 4 pong, 5 other. */
+static char *ws_recv_message(aegis_sock *k, int64_t max, int64_t *out_opcode,
+                             int64_t *out_close_code) {
+    if (out_opcode) *out_opcode = 0;
+    if (out_close_code) *out_close_code = -1;
+    if (k == NULL || max <= 0) return str_copy_n("", 0);
+    size_t store_cap = (size_t)max;
+    char *acc = NULL;
+    size_t acc_len = 0, acc_cap = 0;
+    int msg_opcode = -1;
+    for (;;) {
+        int fin = 0, opcode = 0, masked = 0;
+        unsigned char mask[4] = {0, 0, 0, 0};
+        uint64_t plen = 0;
+        if (ws_read_header(k, &fin, &opcode, &masked, &plen, mask) != 0) goto fail;
+        /* RFC 6455: clients mask, servers do not. */
+        if (masked != (k->ws_client ? 0 : 1)) goto fail;
+        if (opcode >= 8) {
+            char *ctrl = NULL;
+            size_t ctrl_len = 0, ctrl_cap = 0;
+            if (!fin || plen > 125) goto fail;
+            if (ws_append_payload(k, plen, masked, mask, &ctrl, &ctrl_len, &ctrl_cap, 125) != 0) {
+                free(ctrl);
+                goto fail;
+            }
+            if (ctrl == NULL) {
+                ctrl = (char *)malloc(1);
+                if (ctrl == NULL) goto fail;
+                ctrl[0] = '\0';
+            }
+            if (opcode == 9) {
+                ws_send_message(k, 0x0A, ctrl, ctrl_len);
+                if (out_opcode) *out_opcode = 3;
+                free(acc);
+                return ctrl;
+            }
+            if (opcode == 10) {
+                if (out_opcode) *out_opcode = 4;
+                free(acc);
+                return ctrl;
+            }
+            if (opcode == 8) {
+                int64_t code = -1;
+                if (ctrl_len >= 2) code = ((unsigned char)ctrl[0] << 8) | (unsigned char)ctrl[1];
+                if (code >= 0) ws_last_close_code = (int)code;
+                if (out_close_code) *out_close_code = code;
+                if (out_opcode) *out_opcode = 2;
+                free(ctrl);
+                free(acc);
+                return str_copy_n("", 0);
+            }
+            free(ctrl);
+            continue;
+        }
+        if (opcode == 0) {
+            if (msg_opcode < 0) goto fail;
+        } else if (opcode == 1 || opcode == 2) {
+            if (msg_opcode >= 0) goto fail;
+            msg_opcode = opcode;
+        } else {
+            goto fail;
+        }
+        if (ws_append_payload(k, plen, masked, mask, &acc, &acc_len, &acc_cap, store_cap) != 0) goto fail;
+        if (fin) break;
     }
-    if (masked) {
-        for (size_t i=0;i<plen;i++) payload[i] ^= mask[i % 4];
-    }
-    payload[plen] = '\0';
-    /* handle close */
-    if (opcode == 8) {
-        if (plen >= 2) ws_last_close_code = ((unsigned char)payload[0] << 8) | (unsigned char)payload[1];
-        free(payload); return str_copy_n("", 0);
-    }
-    char *out = str_copy_n(payload, (size_t)return_len);
-    free(payload);
-    return out;
+    if (out_opcode) *out_opcode = (msg_opcode == 2) ? 1 : 0;
+    if (acc == NULL) return str_copy_n("", 0);
+    return acc;
+
+fail:
+    free(acc);
+    return str_copy_n("", 0);
+}
+
+char *aegis_ws_recv_text(void *conn, int64_t max) {
+    return ws_recv_message((aegis_sock *)conn, max, NULL, NULL);
 }
 
 #include <ctype.h>
@@ -6070,88 +6115,7 @@ void *aegis_ws_connect_tls(const char *host, int64_t port, const char *path,
 }
 
 char *aegis_ws_recv_frame(void *conn, int64_t max, int64_t *out_opcode, int64_t *out_close_code) {
-    aegis_sock *k = (aegis_sock *)conn;
-    if (out_opcode) *out_opcode = 0;
-    if (out_close_code) *out_close_code = -1;
-    if (k == NULL || max <= 0) return str_copy_n("", 0);
-
-    unsigned char hdr[2];
-    int got = 0;
-    while (got < 2) {
-        int n = ws_recv_raw(k, (char *)hdr + got, 2 - got);
-        if (n <= 0) return str_copy_n("", 0);
-        got += n;
-    }
-    int opcode = hdr[0] & 0x0F;
-    int masked = (hdr[1] & 0x80) != 0;
-    uint64_t plen = hdr[1] & 0x7F;
-    if (plen == 126) {
-        unsigned char ext[2];
-        got = 0;
-        while (got < 2) {
-            int n = ws_recv_raw(k, (char *)ext + got, 2 - got);
-            if (n <= 0) return str_copy_n("", 0);
-            got += n;
-        }
-        plen = ((uint64_t)ext[0] << 8) | ext[1];
-    } else if (plen == 127) {
-        return str_copy_n("", 0);
-    }
-    unsigned char mask[4];
-    if (masked) {
-        got = 0;
-        while (got < 4) {
-            int n = ws_recv_raw(k, (char *)mask + got, 4 - got);
-            if (n <= 0) return str_copy_n("", 0);
-            got += n;
-        }
-    }
-    uint64_t return_len = plen;
-    if (return_len > (uint64_t)max) return_len = (uint64_t)max;
-    char *payload = (char *)malloc((size_t)plen + 1);
-    if (!payload) return str_copy_n("", 0);
-    size_t total = 0;
-    while (total < plen) {
-        size_t want = plen - total;
-        if (want > (size_t)INT_MAX) want = INT_MAX;
-        int n = ws_recv_raw(k, payload + total, (int)want);
-        if (n <= 0) { free(payload); return str_copy_n("", 0); }
-        total += (size_t)n;
-    }
-    if (masked) {
-        for (size_t i = 0; i < plen; i++) payload[i] ^= mask[i % 4];
-    }
-    payload[plen] = '\0';
-
-    int close_code = -1;
-    if (opcode == 8) {
-        if (plen >= 2) close_code = ((unsigned char)payload[0] << 8) | (unsigned char)payload[1];
-    }
-    if (opcode == 9) {
-        ws_send_frame(conn, 0x0A, payload, k->ws_client);
-    }
-    if (opcode == 8 && close_code >= 0) {
-        ws_last_close_code = close_code;
-    }
-
-    int op_out = 0;
-    if (opcode == 1) op_out = 0;
-    else if (opcode == 2) op_out = 1;
-    else if (opcode == 8) op_out = 2;
-    else if (opcode == 9) op_out = 3;
-    else if (opcode == 10) op_out = 4;
-    else op_out = 5;
-
-    if (out_opcode) *out_opcode = op_out;
-    if (out_close_code) *out_close_code = close_code;
-
-    if (opcode == 8) {
-        free(payload);
-        return str_copy_n("", 0);
-    }
-    char *out = str_copy_n(payload, (size_t)return_len);
-    free(payload);
-    return out;
+    return ws_recv_message((aegis_sock *)conn, max, out_opcode, out_close_code);
 }
 
 char *aegis_ws_recv_binary(void *conn, int64_t max) {
