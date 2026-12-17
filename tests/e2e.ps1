@@ -972,6 +972,17 @@ if (($httpOut -join ",") -ne "http smoke OK") {
     throw "http_smoke.exe unexpected output: $httpOut"
 }
 
+# (c) server suite: routing, keep-alive, static file, SSE (H-Kit gate)
+$httpServerExe = Join-Path $tmp "http_server_suite.exe"
+Remove-Item $httpServerExe -ErrorAction SilentlyContinue
+& $compiler $strbufFile (Join-Path $root "stdlib\os.aegis") $netFile $httpFile (Join-Path $root "tests\e2e\http_server_suite.aegis") --main Suite::run --emit-exe $httpServerExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (net + http + http_server_suite) failed" }
+$httpServerOut = & $httpServerExe
+if ($LASTEXITCODE -ne 0) { throw "http_server_suite.exe failed with exit $LASTEXITCODE" }
+if (($httpServerOut -join ",") -ne "http server suite OK") {
+    throw "http_server_suite.exe unexpected output: $httpServerOut"
+}
+
 # (c) negative: a handler that is not fn(Request) -> Response must NOT compile
 & $compiler $netFile $httpFile (Join-Path $root "tests\e2e\httpbad.aegis") --emit-obj (Join-Path $tmp "httpbad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "httpbad.aegis (wrong handler type) must NOT compile" }

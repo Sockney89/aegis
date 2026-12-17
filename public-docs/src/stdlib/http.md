@@ -36,6 +36,10 @@ let rc = http.serve(8080, handler())   // supervised by default
 | `respond_json(body)` | `Response` | status 200 with `Content-Type: application/json; charset=utf-8` |
 | `json_escape(s)` | `Str` | escape a string for safe inclusion in a JSON string literal |
 | `serve_on(net, listener, handler)` | `Int` | answer exactly one connection on a pre-bound listener, then release it |
+| `serve_on_max(net, listener, handler, max)` | `Int` | `serve_on` with a request size cap in bytes |
+| `respond_status(code, body)` | `Response` | arbitrary status code |
+| `redirect(code, location)` | `Response` | status + `Location` header |
+| `with_cookie(r, name, value)` | `Response` | sets `Set-Cookie: name=value` |
 | `serve(port, handler)` | `Int` | listen on `127.0.0.1` and run a supervised multi-process service (workers restart on fault) |
 | `serve_inline(port, handler)` | `Int` | single-process accept loop (old `serve` behavior) |
 | `Service.start(port, workers)` | `Int` | runtime supervisor entry: `0` parent, `1` worker, `2` inline fallback, `<0` bind failure |
@@ -63,14 +67,68 @@ duplicate request header collapses to the last value. Custom
 `parse_request` splits the raw bytes on the first blank line
 (`"\r\n\r\n"`), parses the header lines into `Request.headers` (a
 `Map[Str, Str]`), and sets `path` to include the query string (split on `?`
-yourself). Reads stop at the header terminator or the 64 KiB cap
-(`read_request`), which covers GET and POST-with-body; there is no chunked
-encoding. Keep-alive is supported: `response_text_ex(r, true)` emits
+yourself). Reads stop at the header terminator or the request cap (64 KiB by
+default, `read_request_max`/`serve_on_max` for more), which covers GET and
+POST-with-body; chunked request bodies are decoded. Keep-alive is supported: `response_text_ex(r, true)` emits
 `Connection: keep-alive` and `serve`/`serve_on` reuse the connection for
 subsequent requests until the peer closes. A
 malformed request is reported as a `Request` whose `method` is `""` (check with
 `is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the empty
 sentinel is the error channel rather than `none`.
+
+## Forms, middleware, static files and streaming
+
+**Multipart forms.** `parse_multipart(req)` decodes a `multipart/form-data`
+body into `List[Part]`, where `Part { name: Str, filename: Str, data: Str }`
+holds the field name, the optional file name and the raw bytes. `boundary_of`
+extracts the boundary from a `Content-Type` value, and `header_param` reads a
+`key="value"` parameter from a part header.
+
+```aegis
+let http = Http {}
+let parts = http.parse_multipart(req)
+loop p in parts {
+    println(p.name + " = " + p.data)
+}
+```
+
+**Middleware.** `Server { handler, pre, post }` composes a handler:
+`pre` functions transform the `Request` in order, `post` functions transform the
+`Response` in reverse order (onion model), and `compose()` returns a plain
+`fn(Request) -> Response` for `serve_on`/`serve`.
+
+```aegis
+let srv = Server {
+    handler: handler(),
+    pre: [|req: Request| -> Request { return req }],
+    post: [|req: Request, resp: Response| -> Response { return resp }]
+}
+let composed = srv.compose()
+```
+
+**Static files.** `static_dir(url_path, root)` maps a URL path under a root
+directory (`"/"` -> `index.html`), rejects `..`/backslash traversal and missing
+files with 404, and sets the MIME type from the extension. `static_handler(root)`
+wraps it as a handler; `static_file(path)` serves one file.
+
+**Streaming responses.** `serve_stream_on(net, listener, handler)` calls
+`handler(req, stream)` where `Stream` writes the response incrementally:
+`begin(code, headers)` sends the status line and headers with
+`Transfer-Encoding: chunked`, `write_chunk(text)` / `sse(event, data)` append
+chunks, and `end()` sends the terminator.
+
+```aegis
+fn handler(self) -> fn(Request, Stream) -> Empty {
+    return |req: Request, st: Stream| -> Empty {
+        let mut hs: Map[Str, Str] = {}
+        hs.insert("Content-Type", "text/event-stream")
+        let b = st.begin(200, hs)
+        let w = st.sse("tick", "1")
+        let e = st.end()
+        return
+    }
+}
+```
 
 ## TLS clients
 

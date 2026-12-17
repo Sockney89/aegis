@@ -707,6 +707,13 @@ rm -f "$httpExe"
 run_ok compile-http-smoke "$compiler" "$strbufFile" "$netFile" "$httpFile" "$root/tests/e2e/http_smoke.aegis" --main Suite::run --emit-exe "$httpExe"
 run_ok run-http-smoke "$httpExe"
 [ "$(out_of run-http-smoke)" = "http smoke OK" ] || die "http_smoke unexpected output: $(out_of run-http-smoke)"
+
+# (c) server suite: routing, keep-alive, static file, SSE (H-Kit gate)
+httpServerExe="$tmp/http_server_suite"
+rm -f "$httpServerExe"
+run_ok compile-http-server "$compiler" "$strbufFile" "$root/stdlib/os.aegis" "$netFile" "$httpFile" "$root/tests/e2e/http_server_suite.aegis" --main Suite::run --emit-exe "$httpServerExe"
+run_ok run-http-server "$httpServerExe"
+[ "$(out_of run-http-server)" = "http server suite OK" ] || die "http_server_suite unexpected output: $(out_of run-http-server)"
 echo "ok: http smoke (bind 0 + backlog connect + serve_one)"
 
 # http client maturity suite

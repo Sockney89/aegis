@@ -41,11 +41,88 @@ extern "C" fn aegis_service_is_child() -> Int
 
 struct Request { method: Str, path: Str, mut params: Map[Str, Str], headers: Map[Str, Str], body: Str, query: Map[Str, Str] }
 struct Response { status: Int, headers: Map[Str, Str], body: Str }
+// One multipart/form-data part (RFC 7578): a field name, an optional file
+// name, and the raw bytes.
+struct Part { name: Str, filename: Str, data: Str }
 struct Url { host: Str, port: Int, path: Str, tls: Bool }
 
 struct Http {}
 
 struct Service {}
+
+// Incremental response writer: `begin` sends the status line + headers with
+// chunked transfer encoding, `write_chunk`/`sse` append chunks, `end` sends
+// the terminator. The connection stays open between writes.
+struct Stream {
+    conn: Handle[TcpConn]
+}
+
+impl Stream {
+    fn write(self, s: Str) -> Int {
+        let net = Net { }
+        return net.send(self.conn, s)
+    }
+
+    fn begin(self, code: Int, headers: Map[Str, Str]) -> Int {
+        let http = Http { }
+        let phrase = http.status_phrase(code)
+        let mut parts: List[Str] = []
+        parts.append("HTTP/1.1 {code} {phrase}\r\n")
+        loop (k, v) in headers {
+            parts.append(k + ": " + v + "\r\n")
+        }
+        parts.append("Transfer-Encoding: chunked\r\n\r\n")
+        return self.write(parts.join(""))
+    }
+
+    fn write_chunk(self, s: Str) -> Int {
+        let http = Http { }
+        let head = http.to_hex(s.length()) + "\r\n"
+        let a = self.write(head)
+        let b = self.write(s)
+        let c = self.write("\r\n")
+        return a + b + c
+    }
+
+    fn sse(self, event: Str, data: Str) -> Int {
+        let http = Http { }
+        return self.write_chunk(http.sse_event(event, data))
+    }
+
+    fn end(self) -> Int {
+        return self.write("0\r\n\r\n")
+    }
+}
+
+// Middleware wrapper: `before` sees each Request in order, `after` sees each
+// Response in reverse order (onion model). `compose` turns it into a plain
+// handler for serve_on/serve.
+struct Server {
+    handler: fn(Request) -> Response,
+    pre: List[fn(Request) -> Request],
+    post: List[fn(Request, Response) -> Response]
+}
+
+impl Server {
+    fn compose(self) -> fn(Request) -> Response {
+        let pre = self.pre
+        let post = self.post
+        let handler = self.handler
+        return |req: Request| -> Response {
+            let mut r = req
+            loop f in pre {
+                r = f(r)
+            }
+            let mut resp = handler(r)
+            let mut i = post.length() - 1
+            while i >= 0 {
+                resp = post[i](r, resp)
+                i = i - 1
+            }
+            return resp
+        }
+    }
+}
 
 impl Service {
     fn start(self, port: Int, workers: Int) -> Int {
@@ -84,6 +161,21 @@ impl Http {
 
     fn respond_413(self) -> Response {
         return Response { status: 413, headers: {}, body: "payload too large" }
+    }
+
+    fn respond_status(self, code: Int, body: Str) -> Response {
+        return Response { status: code, headers: {}, body: body }
+    }
+
+    fn redirect(self, code: Int, location: Str) -> Response {
+        let r = Response { status: code, headers: {}, body: "" }
+        return self.with_header(r, "Location", location)
+    }
+
+    fn with_cookie(self, r: Response, name: Str, value: Str) -> Response {
+        let mut headers = r.headers
+        headers.insert("Set-Cookie", name + "=" + value)
+        return Response { status: r.status, headers: headers, body: r.body }
     }
 
     fn with_header(self, r: Response, name: Str, value: Str) -> Response {
@@ -245,6 +337,10 @@ impl Http {
     }
 
     fn read_request(self, net: Net, conn: Handle[TcpConn]) -> Str {
+        return self.read_request_max(net, conn, 65536)
+    }
+
+    fn read_request_max(self, net: Net, conn: Handle[TcpConn], max: Int) -> Str {
         let mut chunks: List[Str] = []
         let mut total = 0
         let mut need = -1  // -1 headers pending; -2 chunked mode; >=0 content-length mode
@@ -259,7 +355,7 @@ impl Http {
             if need == -2 && saw_terminator {
                 break
             }
-            if total >= 65536 {
+            if total >= max {
                 break
             }
             let chunk = net.recv(conn, 4096)
@@ -447,6 +543,90 @@ impl Http {
             parts.append(k + "=" + v)
         }
         return parts.join("; ")
+    }
+
+    // Boundary out of a Content-Type header ("multipart/form-data;
+    // boundary=xyz"), or "" when absent. Quotes around it are stripped.
+    fn boundary_of(self, content_type: Str) -> Str {
+        let i = content_type.index_of("boundary=")
+        if i < 0 {
+            return ""
+        }
+        let b = content_type.substring(i + 9, content_type.length()).trim()
+        if b.length() >= 2 {
+            if b.byte_at(0) == 34 && b.byte_at(b.length() - 1) == 34 {
+                return b.substring(1, b.length() - 1)
+            }
+        }
+        return b
+    }
+
+    // Value of `key="..."` inside a header line (Content-Disposition). The
+    // `; ` prefix keeps `name` from matching inside `filename`.
+    fn header_param(self, header: Str, key: Str) -> Str {
+        let mut needle = "; " + key + "=\""
+        let mut i = header.index_of(needle)
+        if i < 0 {
+            needle = key + "=\""
+            i = header.index_of(needle)
+        }
+        if i < 0 {
+            return ""
+        }
+        let rest = header.substring(i + needle.length(), header.length())
+        let j = rest.index_of("\"")
+        if j < 0 {
+            return rest
+        }
+        return rest.substring(0, j)
+    }
+
+    // Parse a multipart/form-data request body into its parts. Returns an
+    // empty list when the request is not multipart.
+    fn parse_multipart(self, req: Request) -> List[Part] {
+        let mut out: List[Part] = []
+        let ct = req.headers.get_or("Content-Type", "")
+        let b = self.boundary_of(ct)
+        if b == "" {
+            return out
+        }
+        let segs = req.body.split("--" + b)
+        let mut i = 1
+        while i < segs.length() {
+            let seg = segs[i]
+            if seg.index_of("--") == 0 {
+                i = segs.length()
+            } else {
+                let mut s = seg
+                if s.length() >= 2 {
+                    if s.byte_at(0) == 13 && s.byte_at(1) == 10 {
+                        s = s.substring(2, s.length())
+                    }
+                }
+                let he = s.index_of("\r\n\r\n")
+                if he >= 0 {
+                    let headers = s.substring(0, he)
+                    let mut data = s.substring(he + 4, s.length())
+                    if data.length() >= 2 {
+                        if data.byte_at(data.length() - 2) == 13 && data.byte_at(data.length() - 1) == 10 {
+                            data = data.substring(0, data.length() - 2)
+                        }
+                    }
+                    let mut name = ""
+                    let mut filename = ""
+                    let lines = headers.split("\r\n")
+                    loop line in lines {
+                        if line.to_lower().index_of("content-disposition:") == 0 {
+                            name = self.header_param(line, "name")
+                            filename = self.header_param(line, "filename")
+                        }
+                    }
+                    out.append(Part { name: name, filename: filename, data: data })
+                }
+                i = i + 1
+            }
+        }
+        return out
     }
 
     fn parse_form(self, body: Str) -> Map[Str, Str] {
@@ -1054,6 +1234,40 @@ impl Http {
         return "application/octet-stream"
     }
 
+    // Serve `path` (a URL path like "/a/b.txt") from `root`. Rejects traversal:
+    // "..", backslashes and anything that would leave the root. "/" maps to
+    // index.html. Missing files are 404.
+    fn static_dir(self, path: Str, root: Str) -> Response {
+        if path.index_of("..") >= 0 || path.index_of("\\") >= 0 {
+            return self.respond_404()
+        }
+        let mut rel = path
+        if rel.length() > 0 {
+            if rel.byte_at(0) == 47 {
+                rel = rel.substring(1, rel.length())
+            }
+        }
+        if rel == "" {
+            rel = "index.html"
+        }
+        let full = root + "/" + rel
+        match read_file(full) {
+            ok(text) => {
+                let r = self.respond_ok(text)
+                return self.with_header(r, "Content-Type", self.mime_type(full))
+            }
+            err(e) => { return self.respond_404() }
+        }
+    }
+
+    fn static_handler(self, root: Str) -> fn(Request) -> Response {
+        let root_s = root
+        return |req: Request| -> Response {
+            let h = Http { }
+            return h.static_dir(req.path, root_s)
+        }
+    }
+
     fn static_file(self, path: Str) -> Response {
         // Reject path traversal attempts.
         if path.index_of("..") >= 0 {
@@ -1175,47 +1389,18 @@ impl Http {
     // ephemeral port, read it back, and publish it before blocking in
     // accept - which is what makes a one-process test deterministic.
     fn serve_on(self, net: Net, l: Handle[TcpListener], handler: fn(Request) -> Response) -> Int {
+        return self.serve_on_max(net, l, handler, 65536)
+    }
+
+    fn serve_on_max(self, net: Net, l: Handle[TcpListener], handler: fn(Request) -> Response, max: Int) -> Int {
         let conn = net.accept(l)
         if conn == null {
             net.close_listener(l)
             return 3
         }
-        net.set_timeout(conn, 30000, 30000)
-        let mut sent = 0
-        loop {
-            let raw = self.read_request(net, conn)
-            if raw == "" {
-                break
-            }
-            if raw.length() >= 65536 {
-                sent = net.send(conn, self.response_text(self.respond_413()))
-                break
-            }
-            let req = self.parse_request(raw)
-            if !self.is_valid(req) {
-                sent = net.send(conn, self.response_text(self.respond_400()))
-                break
-            }
-            aegis_fault_context(req.method + " " + req.path)
-            let resp = handler(req)
-            aegis_fault_context("")
-            let mut keep = false
-            if req.headers.contains("Connection") {
-                if self.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
-                    keep = true
-                }
-            }
-            sent = net.send(conn, self.response_text_ex(resp, keep))
-            if !keep {
-                break
-            }
-        }
-        net.close_conn(conn)
+        let rc = self.handle_conn(net, conn, handler, max, false)
         net.close_listener(l)
-        if sent <= 0 {
-            return 5
-        }
-        return 0
+        return rc
     }
 
     // Answer exactly one connection on a pre-bound listener but keep the
@@ -1226,41 +1411,7 @@ impl Http {
         if conn == null {
             return 3
         }
-        net.set_timeout(conn, 30000, 30000)
-        let mut sent = 0
-        loop {
-            let raw = self.read_request(net, conn)
-            if raw == "" {
-                break
-            }
-            if raw.length() >= 65536 {
-                sent = net.send(conn, self.response_text(self.respond_413()))
-                break
-            }
-            let req = self.parse_request(raw)
-            if !self.is_valid(req) {
-                sent = net.send(conn, self.response_text(self.respond_400()))
-                break
-            }
-            aegis_fault_context(req.method + " " + req.path)
-            let resp = handler(req)
-            aegis_fault_context("")
-            let mut keep = false
-            if req.headers.contains("Connection") {
-                if self.ci_eq(req.headers["Connection"].trim(), "keep-alive") {
-                    keep = true
-                }
-            }
-            sent = net.send(conn, self.response_text_ex(resp, keep))
-            if !keep {
-                break
-            }
-        }
-        net.close_conn(conn)
-        if sent <= 0 {
-            return 5
-        }
-        return 0
+        return self.handle_conn(net, conn, handler, 65536, false)
     }
 
     // Real server: listen, then answer connections until the listener dies.
@@ -1272,37 +1423,74 @@ impl Http {
                 net.close_listener(l)
                 return 3
             }
-            net.set_timeout(conn, 30000, 30000)
-            loop {
-                let raw = self.read_request(net, conn)
-                if raw == "" {
-                    break
-                }
-                if raw.length() >= 65536 {
-                    net.send(conn, self.response_text(self.respond_413()))
-                    break
-                }
-                let req = self.parse_request(raw)
-                if !self.is_valid(req) {
-                    net.send(conn, self.response_text(self.respond_400()))
-                    break
-                }
+            let rc = self.handle_conn(net, conn, handler, 65536, true)
+        }
+    }
+
+    // One connection: parse requests until the keep-alive policy says close.
+    // `default_keep` is the policy when the request has no Connection header.
+    fn handle_conn(self, net: Net, conn: Handle[TcpConn], handler: fn(Request) -> Response, max: Int, default_keep: Bool) -> Int {
+        net.set_timeout(conn, 30000, 30000)
+        let mut sent = 0
+        loop {
+            let raw = self.read_request_max(net, conn, max)
+            if raw == "" {
+                break
+            }
+            if raw.length() >= max {
+                sent = net.send(conn, self.response_text(self.respond_413()))
+                break
+            }
+            let req = self.parse_request(raw)
+            if !self.is_valid(req) {
+                sent = net.send(conn, self.response_text(self.respond_400()))
+                break
+            }
             aegis_fault_context(req.method + " " + req.path)
             let resp = handler(req)
             aegis_fault_context("")
-                let mut keep = true
-                if req.headers.contains("Connection") {
-                    if self.ci_eq(req.headers["Connection"].trim(), "close") {
+            let mut keep = default_keep
+            if req.headers.contains("Connection") {
+                let conn_h = req.headers["Connection"].trim()
+                if default_keep {
+                    if self.ci_eq(conn_h, "close") {
                         keep = false
                     }
-                }
-                net.send(conn, self.response_text_ex(resp, keep))
-                if !keep {
-                    break
+                } else if self.ci_eq(conn_h, "keep-alive") {
+                    keep = true
                 }
             }
-            net.close_conn(conn)
+            sent = net.send(conn, self.response_text_ex(resp, keep))
+            if !keep {
+                break
+            }
         }
+        net.close_conn(conn)
+        if sent <= 0 {
+            return 5
+        }
+        return 0
+    }
+
+    // Streaming server: the handler writes the response incrementally through
+    // a Stream instead of returning a buffered Response.
+    fn serve_stream_on(self, net: Net, l: Handle[TcpListener], handler: fn(Request, Stream) -> Empty) -> Int {
+        let conn = net.accept(l)
+        if conn == null {
+            net.close_listener(l)
+            return 3
+        }
+        net.set_timeout(conn, 30000, 30000)
+        let raw = self.read_request_max(net, conn, 65536)
+        if raw == "" {
+            net.close_conn(conn)
+            net.close_listener(l)
+            return 5
+        }
+        let req = self.parse_request(raw)
+        let st = Stream { conn: conn }
+        handler(req, st)
+        net.close_conn(conn)
         net.close_listener(l)
         return 0
     }

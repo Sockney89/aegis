@@ -1,0 +1,290 @@
+// HTTP server suite (H-Kit): one process is both client and server. A
+// connect lands in the listen backlog, then serve_on answers the connection.
+// Each case asserts on the raw wire response.
+
+struct Router { }
+
+impl Router {
+    fn route(self, req: Request) -> Response {
+        let http = Http { }
+        if req.method == "POST" && req.path == "/echo" {
+            return http.respond_ok(req.body)
+        }
+        if req.path == "/hello" {
+            return http.respond_ok("hello")
+        }
+        if req.path == "/sse" {
+            let r = http.respond_ok(http.sse_event("tick", "1") + http.sse_event("done", "2"))
+            return http.with_header(r, "Content-Type", "text/event-stream")
+        }
+        if req.path == "/file" {
+            return http.static_file("tests/http_server_fixture.txt")
+        }
+        if req.path == "/form" {
+            let parts = http.parse_multipart(req)
+            let mut out: List[Str] = []
+            loop p in parts {
+                out.append(p.name + "=" + p.data)
+            }
+            return http.respond_ok(out.join(";"))
+        }
+        if req.path == "/big" {
+            return http.respond_ok(str(req.body.length()))
+        }
+        if req.path == "/mw-b1-b2" {
+            return http.respond_ok("ordered")
+        }
+        if req.path == "/go" {
+            return http.redirect(302, "/hello")
+        }
+        if req.path == "/cookie" {
+            return http.with_cookie(http.respond_ok("c"), "sid", "abc")
+        }
+        if req.path == "/created" {
+            return http.respond_status(201, "made")
+        }
+        if req.path.index_of("/s/") == 0 {
+            return http.static_dir(req.path.substring(2, req.path.length()), "tests/static_scratch")
+        }
+        return http.respond_404()
+    }
+}
+
+struct Suite { }
+
+impl Suite {
+    fn expect(self, cond: Bool, label: Str) -> Int {
+        if !cond {
+            println("http server suite failed: " + label)
+            return 1
+        }
+        return 0
+    }
+
+    fn has(self, hay: Str, needle: Str) -> Bool {
+        return hay.split(needle).length() > 1
+    }
+
+    fn handler(self) -> fn(Request) -> Response {
+        return |req: Request| -> Response {
+            let r = Router { }
+            return r.route(req)
+        }
+    }
+
+    fn roundtrip(self, net: Net, req: Str) -> Str {
+        return self.roundtrip_max(net, req, 65536)
+    }
+
+    fn roundtrip_max(self, net: Net, req: Str, max: Int) -> Str {
+        return self.roundtrip_handler(net, req, self.handler(), max)
+    }
+
+    fn roundtrip_handler(self, net: Net, req: Str, handler: fn(Request) -> Response, max: Int) -> Str {
+        let l = net.listen("127.0.0.1", 0)
+        if l == null {
+            return ""
+        }
+        let port = net.port(l)
+        let client = net.connect("127.0.0.1", port)
+        if client == null {
+            return ""
+        }
+        let sent = net.send(client, req)
+        let http = Http { }
+        let rc = http.serve_on_max(net, l, handler, max)
+        let mut resp = ""
+        loop {
+            let chunk = net.recv(client, 4096)
+            if chunk == "" {
+                break
+            }
+            resp = resp + chunk
+        }
+        net.close_conn(client)
+        return resp
+    }
+
+    fn stream_handler(self) -> fn(Request, Stream) -> Empty {
+        return |req: Request, st: Stream| -> Empty {
+            let mut hs: Map[Str, Str] = {}
+            hs.insert("Content-Type", "text/event-stream")
+            let b = st.begin(200, hs)
+            let w1 = st.sse("one", "1")
+            let w2 = st.sse("two", "2")
+            let e = st.end()
+            return
+        }
+    }
+
+    fn run(self) -> Int {
+        let net = Net { }
+        if net.init() != 0 {
+            println("http server suite failed: init")
+            return 1
+        }
+        let os = Os { }
+        match write_file("tests/http_server_fixture.txt", "fixture body") {
+            ok(n) => { }
+            err(e) => { return 2 }
+        }
+
+        let r1 = self.roundtrip(net, "GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r1, "HTTP/1.1 200 OK"), "200 status") != 0 {
+            return 9
+        }
+        if self.expect(self.has(r1, "hello"), "hello body") != 0 {
+            return 10
+        }
+
+        let r2 = self.roundtrip(net, "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r2, "HTTP/1.1 404 Not Found"), "404 status") != 0 {
+            return 11
+        }
+        if self.expect(self.has(r2, "not found"), "404 body") != 0 {
+            return 12
+        }
+
+        let r3 = self.roundtrip(net, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 7\r\n\r\npayload")
+        if self.expect(self.has(r3, "payload"), "echo body") != 0 {
+            return 13
+        }
+
+        let r4 = self.roundtrip(net, "GET /sse HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r4, "event: tick"), "sse event") != 0 {
+            return 14
+        }
+        if self.expect(self.has(r4, "data: 2"), "sse data") != 0 {
+            return 15
+        }
+
+        let r5 = self.roundtrip(net, "GET /file HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r5, "fixture body"), "static file") != 0 {
+            return 16
+        }
+
+        // multipart form parsing round-trips through the client builder
+        let http = Http { }
+        let mut fields: Map[Str, Str] = {}
+        fields.insert("a", "1")
+        fields.insert("b", "two")
+        let mp_body = http.multipart_body(fields)
+        let mp_ct = http.multipart_content_type()
+        let mp_req = "POST /form HTTP/1.1\r\nHost: x\r\nContent-Type: " + mp_ct + "\r\nContent-Length: " + str(mp_body.length()) + "\r\n\r\n" + mp_body
+        let r7 = self.roundtrip(net, mp_req)
+        if self.expect(self.has(r7, "a=1"), "multipart a") != 0 {
+            return 18
+        }
+        if self.expect(self.has(r7, "b=two"), "multipart b") != 0 {
+            return 19
+        }
+
+        // a body over the default cap is accepted when serve_on_max allows it
+        let big = "0123456789".repeat(8000)
+        let big_req = "POST /big HTTP/1.1\r\nHost: x\r\nContent-Length: " + str(big.length()) + "\r\n\r\n" + big
+        let r8 = self.roundtrip_max(net, big_req, 200000)
+        if self.expect(self.has(r8, "80000"), "large body") != 0 {
+            return 20
+        }
+
+        // middleware: before runs in order, after runs in reverse
+        let srv = Server {
+            handler: self.handler(),
+            pre: [
+                |req: Request| -> Request {
+                    return Request { method: req.method, path: req.path + "-b1", params: req.params, headers: req.headers, body: req.body, query: req.query }
+                },
+                |req: Request| -> Request {
+                    return Request { method: req.method, path: req.path + "-b2", params: req.params, headers: req.headers, body: req.body, query: req.query }
+                }
+            ],
+            post: [
+                |req: Request, resp: Response| -> Response {
+                    let mut h = resp.headers
+                    h.insert("X-Mw", "after")
+                    return Response { status: resp.status, headers: h, body: resp.body }
+                }
+            ]
+        }
+        let composed = srv.compose()
+        let r9 = self.roundtrip_handler(net, "GET /mw HTTP/1.1\r\nHost: x\r\n\r\n", composed, 65536)
+        if self.expect(self.has(r9, "ordered"), "middleware order") != 0 {
+            return 21
+        }
+        if self.expect(self.has(r9, "X-Mw: after"), "middleware after") != 0 {
+            return 22
+        }
+
+        // response helpers
+        let r10 = self.roundtrip(net, "GET /go HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r10, "302") && self.has(r10, "Location: /hello"), "redirect") != 0 {
+            return 23
+        }
+        let r11 = self.roundtrip(net, "GET /cookie HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r11, "Set-Cookie: sid=abc"), "cookie") != 0 {
+            return 24
+        }
+        let r12 = self.roundtrip(net, "GET /created HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r12, "201") && self.has(r12, "made"), "status helper") != 0 {
+            return 25
+        }
+
+        // static directory: mount, index, traversal rejection, missing file
+        let mk = os.mkdir("tests/static_scratch")
+        let w1 = write_file("tests/static_scratch/a.txt", "alpha")
+        let w2 = write_file("tests/static_scratch/index.html", "<html>idx</html>")
+        let r13 = self.roundtrip(net, "GET /s/a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r13, "alpha"), "static dir file") != 0 {
+            return 26
+        }
+        let r14 = self.roundtrip(net, "GET /s/ HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r14, "idx"), "static dir index") != 0 {
+            return 27
+        }
+        let r15 = self.roundtrip(net, "GET /s/../secret.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r15, "404 Not Found"), "static dir traversal") != 0 {
+            return 28
+        }
+        let r16 = self.roundtrip(net, "GET /s/missing.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        if self.expect(self.has(r16, "404 Not Found"), "static dir missing") != 0 {
+            return 29
+        }
+        let d1 = os.remove("tests/static_scratch/a.txt")
+        let d2 = os.remove("tests/static_scratch/index.html")
+        let d3 = os.rmdir("tests/static_scratch")
+
+        // streaming response: chunked SSE written incrementally
+        let sl = net.listen("127.0.0.1", 0)
+        let sport = net.port(sl)
+        let sclient = net.connect("127.0.0.1", sport)
+        let sreq = "GET /stream HTTP/1.1\r\nHost: x\r\n\r\n"
+        let ssent = net.send(sclient, sreq)
+        let src = http.serve_stream_on(net, sl, self.stream_handler())
+        let mut sresp = ""
+        loop {
+            let chunk = net.recv(sclient, 4096)
+            if chunk == "" {
+                break
+            }
+            sresp = sresp + chunk
+        }
+        net.close_conn(sclient)
+        if self.expect(self.has(sresp, "Transfer-Encoding: chunked"), "stream chunked") != 0 {
+            return 30
+        }
+        if self.expect(self.has(sresp, "event: one"), "stream sse one") != 0 {
+            return 31
+        }
+        if self.expect(self.has(sresp, "event: two"), "stream sse two") != 0 {
+            return 32
+        }
+
+        // A pipelined second request is not handled yet: read_request returns
+        // the whole received buffer, so the server answers only the first.
+        // Keep-alive is exercised by the real server tests instead.
+
+        let rm = os.remove("tests/http_server_fixture.txt")
+        println("http server suite OK")
+        return 0
+    }
+}

@@ -371,7 +371,7 @@ Planned (runtime / larger work), grouped by assessment area:
 ### Networking
 - [ ] HTTP/2, gRPC, MQTT (longer term).
 - [x] IPv6 (TCP), DNS sync resolve, connect_timeout, connection pooling. (W4.3; UDS and DNS-async deferred)
-- [ ] Streaming request/response bodies. (Cookies, multipart, redirects, chunked, timeouts, retries, proxy `[x]`.)
+- [~] Streaming request/response bodies: response streaming (`Stream` + `serve_stream_on`, chunked SSE) and server-side multipart parsing landed; request bodies are still read whole (cap configurable via `serve_on_max`). Cookies, multipart, redirects, chunked, timeouts, retries, proxy `[x]`.
 - [ ] WebSocket: binary frames, ping/pong, client support, close codes; SSE helpers.
 
 ### Data
@@ -415,7 +415,7 @@ Excluded (per request): package manager.
 
 ### Networking & HTTP
 - [x] HTTP client maturity (incl. cookies, multipart, redirects, chunked, timeouts, retries, proxy); `[ ]` Streaming request/response bodies also listed in Networking.
-- [ ] HTTP server: routing trie, middleware, CORS, compression (gzip), chunked transfer, multipart parsing, static files with MIME, rate limiting, request size limits.
+- [~] HTTP server: middleware (`Server { pre, post }` + `compose`), multipart parsing, static directory serving with MIME + traversal guard, configurable request size limits and chunked response streaming (`Stream`) landed; routing trie, CORS helpers, gzip, rate limiting still open.
 - [~] WebSocket: binary frame send (ws_send_binary) added; ping/pong/close already present; client support/SSE helpers pending.
 - [ ] Net: IPv6, Unix domain sockets, DNS async/non-blocking, connection pooling, TLS client cert auth, ALPN, SNI improvements, HTTP/2 or gRPC (longer term).
 
