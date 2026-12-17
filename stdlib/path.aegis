@@ -85,6 +85,7 @@ impl Path {
             i = i + 1
         }
         let r = out.to_string()
+        out.free()
         if r.length() > 1 {
             let last = r.byte_at(r.length() - 1)
             if last == 47 || last == 92 {
@@ -121,11 +122,13 @@ impl Path {
                 ok(x) => { }
                 err(e) => {
                     if !os.is_dir(text) {
+                        cur.free()
                         return err("could not create directory " + text)
                     }
                 }
             }
         }
+        cur.free()
         return ok
     }
 

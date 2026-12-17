@@ -166,7 +166,9 @@ list's own slot array and bookkeeping. Nested elements - strings, boxed
 structs/enums, and referenced containers - are intentionally **not**
 released: strings are never freed (see Strings above), boxes are
 intentionally never freed, and a referenced container keeps its own ARC
-count. Callers therefore either retain ownership or accept the documented
+count. `aegis_buf_free` releases a `StrBuf` backing buffer (the stdlib
+`StrBuf.free` calls it); an unfreed buffer leaks exactly like a string or a
+box. Callers therefore either retain ownership or accept the documented
 leak; there is no deep-free path anywhere in the runtime.
 
 ## Fault reporting (M1 robustness)

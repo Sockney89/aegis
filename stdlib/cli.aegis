@@ -80,6 +80,8 @@ impl Cli {
         b.append(" - ")
         b.append(desc)
         b.append("\n")
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 }

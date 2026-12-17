@@ -2,7 +2,8 @@
 // Avoids O(n^2) repeated concatenation and per-char Str allocations.
 
 extern "C" fn aegis_buf_new() -> Int
-extern "C" fn aegis_buf_reserve(buf: Int, n: Int)
+extern "C" fn aegis_buf_reserve(buf: Int, n: Int) -> Int
+extern "C" fn aegis_buf_free(buf: Int)
 extern "C" fn aegis_buf_append_char(buf: Int, c: Str)
 extern "C" fn aegis_buf_append_byte(buf: Int, byte: Int)
 extern "C" fn aegis_buf_append_str(buf: Int, s: Str)
@@ -62,6 +63,15 @@ impl StrBuf {
     fn to_string(self) -> Str {
         if self.handle == 0 { return "" }
         return aegis_buf_to_str(self.handle)
+    }
+
+    // Release the backing buffer. The handle is cleared, so a later append
+    // starts a fresh buffer and freeing twice is a no-op.
+    fn free(mut self) -> Empty {
+        if self.handle != 0 {
+            aegis_buf_free(self.handle)
+            self.handle = 0
+        }
     }
 
     fn write_file(self, path: Str) -> Result[Int, Str] {

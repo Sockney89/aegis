@@ -54,7 +54,9 @@ impl Toml {
             b.append(k + " = \"" + v + "\"\n")
             i = i + 1
         }
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 
     fn get(self, m: Map[Str, Str], key: Str) -> Str {

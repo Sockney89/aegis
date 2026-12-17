@@ -2971,30 +2971,41 @@ static aegis_buf *buf_of(int64_t h) {
     return (aegis_buf *)(intptr_t)h;
 }
 
-void aegis_buf_reserve(int64_t h, int64_t n) {
+int64_t aegis_buf_reserve(int64_t h, int64_t n) {
     aegis_buf *b = buf_of(h);
-    if (b == NULL || n <= 0) return;
-    if ((size_t)n <= b->cap) return;
+    if (b == NULL) return -1;
+    if (n <= 0) return 0;
+    if ((size_t)n <= b->cap) return 0;
     size_t cap = b->cap ? b->cap : 16;
-    while (cap < (size_t)n) cap *= 2;
+    while (cap < (size_t)n) {
+        if (cap > SIZE_MAX / 2) { cap = (size_t)n; break; }
+        cap *= 2;
+    }
     char *nd = (char *)realloc(b->data, cap);
-    if (nd == NULL) return;
+    if (nd == NULL) return -1;
     if (cap > b->cap) memset(nd + b->cap, 0, cap - b->cap);
     b->data = nd;
     b->cap = cap;
+    return 0;
+}
+
+void aegis_buf_free(int64_t h) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL) return;
+    free(b->data);
+    free(b);
 }
 
 void aegis_buf_append_char(int64_t h, const char *c) {
     aegis_buf *b = buf_of(h);
     if (b == NULL) return;
-    if (b->len + 2 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + 16));
-    char ch = (c != NULL && c[0] != '\0') ? c[0] : '\0';
-    if (b->data == NULL) {
-        b->data = (char *)malloc(16);
-        if (b->data == NULL) return;
-        b->cap = 16;
-        b->len = 0;
+    if (b->len + 2 > b->cap) {
+        if (aegis_buf_reserve(h, (int64_t)(b->len + 16)) != 0) {
+            fault_report("oom", "buffer append failed");
+            abort();
+        }
     }
+    char ch = (c != NULL && c[0] != '\0') ? c[0] : '\0';
     b->data[b->len++] = ch;
     b->data[b->len] = '\0';
 }
@@ -3002,13 +3013,12 @@ void aegis_buf_append_char(int64_t h, const char *c) {
 void aegis_buf_append_byte(int64_t h, int64_t byte) {
     aegis_buf *b = buf_of(h);
     if (b == NULL) return;
-    if (b->data == NULL) {
-        b->data = (char *)malloc(16);
-        if (b->data == NULL) return;
-        b->cap = 16;
-        b->len = 0;
+    if (b->len + 2 > b->cap) {
+        if (aegis_buf_reserve(h, (int64_t)(b->len + 16)) != 0) {
+            fault_report("oom", "buffer append failed");
+            abort();
+        }
     }
-    if (b->len + 2 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + 16));
     b->data[b->len++] = (char)byte;
     b->data[b->len] = '\0';
 }
@@ -3018,15 +3028,12 @@ void aegis_buf_append_str(int64_t h, const char *s) {
     if (b == NULL || s == NULL) return;
     size_t sl = strlen(s);
     if (sl == 0) return;
-    if (b->data == NULL) {
-        size_t cap = sl + 16;
-        b->data = (char *)malloc(cap);
-        if (b->data == NULL) return;
-        b->cap = cap;
-        b->len = 0;
+    if (b->len + sl + 1 > b->cap) {
+        if (aegis_buf_reserve(h, (int64_t)(b->len + sl + 1)) != 0) {
+            fault_report("oom", "buffer append failed");
+            abort();
+        }
     }
-    if (b->len + sl + 1 > b->cap) aegis_buf_reserve(h, (int64_t)(b->len + sl + 1));
-    if (b->data == NULL) return;
     memcpy(b->data + b->len, s, sl);
     b->len += sl;
     b->data[b->len] = '\0';

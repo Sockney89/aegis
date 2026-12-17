@@ -40,7 +40,9 @@ impl Encoding {
             }
             i = i + 3
         }
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 
     fn base64url_decode(self, s: Str) -> Str {
@@ -103,7 +105,9 @@ impl Encoding {
             }
             k = k + 4
         }
-        return out.to_string()
+        let done = out.to_string()
+        out.free()
+        return done
     }
 
     fn hex_encode(self, s: Str) -> Str {
@@ -117,7 +121,9 @@ impl Encoding {
             b.append_byte(hex.byte_at(v % 16))
             i = i + 1
         }
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 
     fn hex_decode(self, s: Str) -> Str {
@@ -138,7 +144,9 @@ impl Encoding {
             out.append_byte(hv * 16 + lv)
             i = i + 2
         }
-        return out.to_string()
+        let done = out.to_string()
+        out.free()
+        return done
     }
 
     fn url_encode(self, s: Str) -> Str {
@@ -157,7 +165,9 @@ impl Encoding {
             }
             i = i + 1
         }
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 
     fn base64url_encode(self, s: Str) -> Str {
@@ -211,7 +221,9 @@ impl Encoding {
                 i = i + 1
             }
         }
-        return b.to_string()
+        let done = b.to_string()
+        b.free()
+        return done
     }
 }
 

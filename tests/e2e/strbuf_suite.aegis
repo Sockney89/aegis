@@ -36,6 +36,15 @@ impl Suite {
             err(e) => { self.expect(false) }
         }
 
+        // free releases the buffer; the handle is cleared so a later append
+        // starts a fresh buffer and a second free is a no-op.
+        c.free()
+        self.expect(c.len() == 0)
+        c.free()
+        c.append("again")
+        self.expect(c.to_string() == "again")
+        c.free()
+
         println("strbuf suite OK")
         return 0
     }
