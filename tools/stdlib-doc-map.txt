@@ -17,6 +17,7 @@ net.aegis=net.md
 os.aegis=os.md
 path.aegis=path.md
 platform.aegis=platform.md
+process.aegis=os.md
 queue.aegis=collections.md
 regex.aegis=regex.md
 sandbox.aegis=sandbox.md

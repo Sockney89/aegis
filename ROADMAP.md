@@ -386,7 +386,7 @@ Planned (runtime / larger work), grouped by assessment area:
 - [ ] `export fn` beyond scalars (structs/handles) for plugin/hot-reload agents.
 
 ### Process/runtime
-- [ ] Process API: streaming stdin/stdout/stderr, PTY, signals, kill/wait, env inheritance, working dir, detach/daemonize, recursive fs ops, file watching.
+- [~] Process API: streaming stdin/stdout/stderr, kill/wait/timeout and per-child working dir landed (`stdlib/process.aegis`: `Process.spawn/spawn_in/shell/output`, `Child.read_out/read_err/write_in/close_in/try_wait/wait/wait_timeout/wait_output/kill/close`, gated by `tests/e2e/process_suite.aegis`). Still open: PTY, signals beyond kill, per-child env, detach/daemonize, async stream watching on Windows, recursive fs ops, file watching.
 - [ ] Better file IO: buffered read/write, byte arrays, atomic writes, file locks, metadata, directory walk.
 - [ ] CLI framework: argument/flag/subcommand parsing with help and validation.
 - [ ] Platform detection and well-known dirs.
@@ -427,7 +427,7 @@ Excluded (per request): package manager.
 - [ ] Serialization derives (struct<->JSON/CSV) and binary formats (CBOR/MessagePack/protobuf) for interop.
 
 ### OS & process
-- [ ] Process API: streaming stdin/stdout/stderr, PTY, signals, kill/wait, env inheritance, working dir, detach/daemonize, recursive filesystem ops, file watching (inotify/FSEvents/ReadDirectoryChanges).
+- [~] Process API: streaming stdin/stdout/stderr, kill/wait/timeout and working dir done (`stdlib/process.aegis`); PTY, signals, per-child env, detach/daemonize, recursive filesystem ops and file watching (inotify/FSEvents/ReadDirectoryChanges) pending.
 - [~] Better file IO: atomic_write + recursive walk added to Os; buffered/byte arrays/locks/metadata pending.
 - [x] CLI framework: minimal flag/option/positional parsing + usage builder (stdlib/cli.aegis).
 - [ ] Platform detection and well-known dirs (home, config, cache, temp).

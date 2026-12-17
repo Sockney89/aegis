@@ -1,0 +1,143 @@
+// Process API: streaming child processes (spawn, stream read, stdin, wait,
+// timeout, kill, cwd, spawn error). Platform-specific commands are chosen at
+// runtime from the path separator.
+
+struct Suite { }
+
+impl Suite {
+    fn read_all(self, c: Child) -> Str {
+        let mut parts: List[Str] = []
+        loop {
+            let chunk = c.read_out(4096)
+            if chunk == "" {
+                break
+            }
+            parts.append(chunk)
+        }
+        return parts.join("")
+    }
+
+    fn run(self) -> Int {
+        let os = Os { }
+        let win = os.separator() == "\\"
+        let p = Process { }
+
+        // stream stdout, then exit code
+        match p.shell("echo hello") {
+            ok(c) => {
+                let out = self.read_all(c)
+                let code = c.wait()
+                c.close()
+                if code != 0 {
+                    return 1
+                }
+                if out.trim() != "hello" {
+                    println("stream: '" + out + "'")
+                    return 2
+                }
+            }
+            err(m) => { println("spawn: " + m); return 3 }
+        }
+
+        // nonzero exit code
+        match p.shell("exit 7") {
+            ok(c) => {
+                let o = c.wait_output()
+                c.close()
+                if o.status != 7 {
+                    println("exit status: " + str(o.status))
+                    return 4
+                }
+            }
+            err(m) => { return 5 }
+        }
+
+        // stdin pipe: child echoes what we write
+        let mut prog = "/bin/cat"
+        let mut args: List[Str] = []
+        if win {
+            prog = "cmd.exe"
+            args = ["/c", "more"]
+        }
+        match p.spawn_in(prog, args, "", true) {
+            ok(c) => {
+                let w = c.write_in("streamed\n")
+                c.close_in()
+                let out = self.read_all(c)
+                c.wait()
+                c.close()
+                if w <= 0 || out.index_of("streamed") < 0 {
+                    println("stdin out: '" + out + "'")
+                    return 6
+                }
+            }
+            err(m) => { return 7 }
+        }
+
+        // timeout + kill a long-running child
+        prog = "/bin/sh"
+        args = ["-c", "sleep 10"]
+        if win {
+            prog = "cmd.exe"
+            args = ["/c", "ping -n 10 127.0.0.1"]
+        }
+        match p.spawn(prog, args) {
+            ok(c) => {
+                if c.try_wait() != -1 {
+                    c.close()
+                    return 8
+                }
+                if c.wait_timeout(200) != -2 {
+                    c.close()
+                    return 9
+                }
+                c.kill()
+                let code = c.wait()
+                c.close()
+                if code < 0 {
+                    return 10
+                }
+            }
+            err(m) => { return 11 }
+        }
+
+        // working directory is honored
+        let dir = "aegis_proc_cwd_test"
+        let mk = os.mkdir(dir)
+        prog = "/bin/sh"
+        args = ["-c", "pwd"]
+        if win {
+            prog = "cmd.exe"
+            args = ["/c", "cd"]
+        }
+        match p.spawn_in(prog, args, dir, false) {
+            ok(c) => {
+                let o = c.wait_output()
+                c.close()
+                if o.stdout.index_of(dir) < 0 {
+                    println("cwd out: '" + o.stdout + "'")
+                    return 12
+                }
+            }
+            err(m) => { return 13 }
+        }
+        let rm = os.rmdir(dir)
+
+        // spawn failure is a recoverable error
+        match p.spawn("definitely-not-a-real-program-xyz", []) {
+            ok(c) => {
+                c.kill()
+                c.close()
+                return 14
+            }
+            err(m) => {
+                if m.length() == 0 {
+                    return 15
+                }
+            }
+        }
+
+        println("process suite OK")
+        return 0
+    }
+}

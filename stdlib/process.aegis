@@ -1,0 +1,143 @@
+// process: streaming child processes. `Process.spawn` starts a program with
+// piped stdout/stderr (and stdin on request) and returns a Child handle:
+// read the streams while it runs, write stdin, then wait/kill/close.
+//
+//   let p = Process { }
+//   match p.spawn("cmd.exe", ["/c", "dir"]) {
+//       ok(c) => {
+//           let out = c.read_out(4096)
+//           let code = c.wait()
+//           c.close()
+//       }
+//       err(m) => { println(m) }
+//   }
+//
+// `wait_output` is the safe default: it drains both streams to EOF (so a
+// chatty child cannot block on a full pipe) and then waits. A bare `wait`
+// while the child is still writing to an unread stream can deadlock.
+
+struct Process { }
+
+struct Child {
+    handle: Handle[Proc]
+}
+
+extern "C" fn aegis_proc_spawn(program: Str, args_blob: Str, cwd: Str, want_stdin: Int) -> Handle[Proc]
+extern "C" fn aegis_proc_error() -> Str
+extern "C" fn aegis_proc_pid(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_read_out(p: Handle[Proc], max: Int) -> Str
+extern "C" fn aegis_proc_read_err(p: Handle[Proc], max: Int) -> Str
+extern "C" fn aegis_proc_write_in(p: Handle[Proc], s: Str) -> Int
+extern "C" fn aegis_proc_close_in(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_try_wait(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_wait(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_wait_output(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_stdout(p: Handle[Proc]) -> Str
+extern "C" fn aegis_proc_stderr(p: Handle[Proc]) -> Str
+extern "C" fn aegis_proc_kill(p: Handle[Proc]) -> Int
+extern "C" fn aegis_proc_free(p: Handle[Proc]) -> Int
+
+impl Process {
+    fn spawn(self, program: Str, args: List[Str]) -> Result[Child, Str] {
+        return self.spawn_in(program, args, "", false)
+    }
+
+    // `cwd` empty means "inherit"; `stdin` opens a writable stdin pipe.
+    fn spawn_in(self, program: Str, args: List[Str], cwd: Str, stdin: Bool) -> Result[Child, Str] {
+        let mut flag = 0
+        if stdin {
+            flag = 1
+        }
+        let h = aegis_proc_spawn(program, args.join("\n"), cwd, flag)
+        if h == null {
+            return err(aegis_proc_error())
+        }
+        return ok(Child { handle: h })
+    }
+
+    // Run through the platform shell (cmd.exe on Windows, /bin/sh on POSIX).
+    fn shell(self, command: Str) -> Result[Child, Str] {
+        let os = Os { }
+        if os.separator() == "\\" {
+            return self.spawn("cmd.exe", ["/c", command])
+        }
+        return self.spawn("/bin/sh", ["-c", command])
+    }
+
+    // Spawn, drain both streams, wait, and return the captured Output.
+    fn output(self, program: Str, args: List[Str]) -> Result[Output, Str] {
+        match self.spawn(program, args) {
+            ok(c) => {
+                let o = c.wait_output()
+                c.close()
+                return ok(o)
+            }
+            err(m) => { return err(m) }
+        }
+    }
+}
+
+impl Child {
+    fn pid(self) -> Int {
+        return aegis_proc_pid(self.handle)
+    }
+
+    // Blocking read: up to `max` bytes from stdout, "" at EOF.
+    fn read_out(self, max: Int) -> Str {
+        return aegis_proc_read_out(self.handle, max)
+    }
+
+    fn read_err(self, max: Int) -> Str {
+        return aegis_proc_read_err(self.handle, max)
+    }
+
+    fn write_in(self, s: Str) -> Int {
+        return aegis_proc_write_in(self.handle, s)
+    }
+
+    fn close_in(self) -> Int {
+        return aegis_proc_close_in(self.handle)
+    }
+
+    // -1 while the child runs, else its exit code.
+    fn try_wait(self) -> Int {
+        return aegis_proc_try_wait(self.handle)
+    }
+
+    fn wait(self) -> Int {
+        return aegis_proc_wait(self.handle)
+    }
+
+    // Waits up to `ms`: the exit code, or -2 on timeout.
+    fn wait_timeout(self, ms: Int) -> Int {
+        let deadline = now_ms() + ms
+        loop {
+            let st = self.try_wait()
+            if st != -1 {
+                return st
+            }
+            if now_ms() >= deadline {
+                return -2
+            }
+            sleep(10)
+        }
+    }
+
+    fn wait_output(self) -> Output {
+        let status = aegis_proc_wait_output(self.handle)
+        return Output {
+            status: status,
+            stdout: aegis_proc_stdout(self.handle),
+            stderr: aegis_proc_stderr(self.handle)
+        }
+    }
+
+    fn kill(self) -> Int {
+        return aegis_proc_kill(self.handle)
+    }
+
+    // Closes the pipes and the child handle (no wait). Call after wait.
+    fn close(self) -> Int {
+        return aegis_proc_free(self.handle)
+    }
+}

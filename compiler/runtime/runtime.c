@@ -6836,6 +6836,438 @@ int64_t aegis_os_shell(const char *command, int64_t capture) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Streaming child processes (Process API).                            */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    int64_t pid;
+#ifdef _WIN32
+    HANDLE proc;
+    HANDLE out_r;
+    HANDLE err_r;
+    HANDLE in_w;
+#else
+    int out_fd;
+    int err_fd;
+    int in_fd;
+#endif
+    int64_t status;
+    int reaped;
+    int in_closed;
+    char *out_text;
+    char *err_text;
+} aegis_proc;
+
+static aegis_proc *as_proc(void *h) { return (aegis_proc *)h; }
+
+const char *aegis_proc_error(void) {
+    return g_exec_error != NULL ? g_exec_error : "";
+}
+
+/* Spawn a child with piped stdout/stderr (and stdin when want_stdin).
+ * Returns an opaque process handle, or NULL with aegis_proc_error() set.
+ * `args_blob` is the newline-separated argument convention of Os.exec. */
+void *aegis_proc_spawn(const char *program, const char *args_blob, const char *cwd, int64_t want_stdin) {
+    os_exec_reset();
+    char **argv = os_split_args(program, args_blob, NULL);
+    if (argv == NULL) { os_exec_set_error("out of memory"); return NULL; }
+    aegis_proc *p = (aegis_proc *)calloc(1, sizeof(aegis_proc));
+    if (p == NULL) { os_free_argv(argv); os_exec_set_error("out of memory"); return NULL; }
+    p->status = -1;
+    const char *dir = (cwd != NULL && cwd[0] != '\0') ? cwd : NULL;
+
+#ifdef _WIN32
+    char *cmdline = os_win_build_cmdline(argv);
+    if (cmdline == NULL) {
+        free(p); os_free_argv(argv); os_exec_set_error("out of memory"); return NULL;
+    }
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+    HANDLE rOut = NULL, wOut = NULL, rErr = NULL, wErr = NULL, rIn = NULL, wIn = NULL;
+    if (!CreatePipe(&rOut, &wOut, &sa, 0) || !CreatePipe(&rErr, &wErr, &sa, 0)
+        || (want_stdin && !CreatePipe(&rIn, &wIn, &sa, 0))) {
+        if (rOut) CloseHandle(rOut);
+        if (wOut) CloseHandle(wOut);
+        if (rErr) CloseHandle(rErr);
+        if (wErr) CloseHandle(wErr);
+        free(cmdline); free(p); os_free_argv(argv);
+        os_exec_set_error("could not create a pipe for the child process");
+        return NULL;
+    }
+    SetHandleInformation(rOut, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(rErr, HANDLE_FLAG_INHERIT, 0);
+    if (wIn) SetHandleInformation(wIn, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOEXA siex;
+    memset(&siex, 0, sizeof(siex));
+    siex.StartupInfo.cb = sizeof(siex);
+    siex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    siex.StartupInfo.hStdOutput = wOut;
+    siex.StartupInfo.hStdError = wErr;
+    siex.StartupInfo.hStdInput = want_stdin ? rIn : GetStdHandle(STD_INPUT_HANDLE);
+
+    HANDLE inherit[3];
+    DWORD inherit_n = 0;
+    inherit[inherit_n++] = wOut;
+    inherit[inherit_n++] = wErr;
+    if (want_stdin) {
+        inherit[inherit_n++] = rIn;
+    } else if (siex.StartupInfo.hStdInput != NULL
+               && siex.StartupInfo.hStdInput != INVALID_HANDLE_VALUE) {
+        inherit[inherit_n++] = siex.StartupInfo.hStdInput;
+    }
+    SIZE_T attr_size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+    PPROC_THREAD_ATTRIBUTE_LIST attrs = (PPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_size);
+    if (attrs == NULL
+        || !InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size)
+        || !UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                      inherit, inherit_n * sizeof(HANDLE), NULL, NULL)) {
+        if (attrs != NULL) { DeleteProcThreadAttributeList(attrs); free(attrs); }
+        CloseHandle(rOut); CloseHandle(wOut);
+        CloseHandle(rErr); CloseHandle(wErr);
+        if (rIn) CloseHandle(rIn);
+        if (wIn) CloseHandle(wIn);
+        free(cmdline); free(p); os_free_argv(argv);
+        os_exec_set_error("could not restrict handle inheritance for the child process");
+        return NULL;
+    }
+    siex.lpAttributeList = attrs;
+    char *resolved = os_win_find_program(argv[0]);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    BOOL ok = CreateProcessA(resolved, cmdline, NULL, NULL, TRUE,
+                             CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                             NULL, dir, &siex.StartupInfo, &pi);
+    free(cmdline);
+    if (resolved != NULL) free(resolved);
+    DeleteProcThreadAttributeList(attrs);
+    free(attrs);
+    CloseHandle(wOut);
+    CloseHandle(wErr);
+    if (rIn) CloseHandle(rIn);
+    if (!ok) {
+        CloseHandle(rOut);
+        CloseHandle(rErr);
+        if (wIn) CloseHandle(wIn);
+        free(p); os_free_argv(argv);
+        os_exec_set_error("could not start the program");
+        return NULL;
+    }
+    CloseHandle(pi.hThread);
+    p->proc = pi.hProcess;
+    p->pid = (int64_t)pi.dwProcessId;
+    p->out_r = rOut;
+    p->err_r = rErr;
+    p->in_w = wIn;
+#else
+    int outp[2] = {-1, -1}, errp[2] = {-1, -1}, inp[2] = {-1, -1}, errpipe[2] = {-1, -1};
+    if (pipe(outp) != 0 || pipe(errp) != 0 || (want_stdin && pipe(inp) != 0) || pipe(errpipe) != 0) {
+        if (outp[0] >= 0) { close(outp[0]); close(outp[1]); }
+        if (errp[0] >= 0) { close(errp[0]); close(errp[1]); }
+        if (inp[0] >= 0) { close(inp[0]); close(inp[1]); }
+        free(p); os_free_argv(argv);
+        os_exec_set_error("could not create a pipe for the child process");
+        return NULL;
+    }
+    fcntl(outp[0], F_SETFD, FD_CLOEXEC);
+    fcntl(errp[0], F_SETFD, FD_CLOEXEC);
+    if (want_stdin) fcntl(inp[1], F_SETFD, FD_CLOEXEC);
+    fcntl(errpipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(errpipe[1], F_SETFD, FD_CLOEXEC);
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(outp[0]); close(outp[1]);
+        close(errp[0]); close(errp[1]);
+        if (want_stdin) { close(inp[0]); close(inp[1]); }
+        close(errpipe[0]); close(errpipe[1]);
+        free(p); os_free_argv(argv);
+        os_exec_set_error("could not fork a child process");
+        return NULL;
+    }
+    if (pid == 0) {
+        close(errpipe[0]);
+        dup2(outp[1], 1);
+        dup2(errp[1], 2);
+        if (want_stdin) dup2(inp[0], 0);
+        close(outp[0]); close(outp[1]);
+        close(errp[0]); close(errp[1]);
+        if (want_stdin) { close(inp[0]); close(inp[1]); }
+        if (dir != NULL && chdir(dir) != 0) {
+            int e = errno;
+            (void)!write(errpipe[1], &e, sizeof(e));
+            _exit(127);
+        }
+        execvp(argv[0], argv);
+        int e = errno;
+        (void)!write(errpipe[1], &e, sizeof(e));
+        _exit(127);
+    }
+    close(outp[1]);
+    close(errp[1]);
+    if (want_stdin) close(inp[0]);
+    close(errpipe[1]);
+    int spawn_errno = 0;
+    {
+        int e = 0;
+        ssize_t got = read(errpipe[0], &e, sizeof(e));
+        if (got == (ssize_t)sizeof(e)) spawn_errno = e;
+    }
+    close(errpipe[0]);
+    if (spawn_errno != 0) {
+        close(outp[0]); close(errp[0]);
+        if (want_stdin) close(inp[1]);
+        free(p); os_free_argv(argv);
+        os_exec_set_error(strerror(spawn_errno));
+        return NULL;
+    }
+    p->pid = (int64_t)pid;
+    p->out_fd = outp[0];
+    p->err_fd = errp[0];
+    p->in_fd = want_stdin ? inp[1] : -1;
+#endif
+    os_free_argv(argv);
+    return p;
+}
+
+int64_t aegis_proc_pid(void *h) {
+    aegis_proc *p = as_proc(h);
+    return p != NULL ? p->pid : -1;
+}
+
+static aegis_str *proc_read_str(void *h, int64_t max, int which) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL) return aegis_str_from_bytes("", 0);
+    if (max <= 0) max = 4096;
+    if (max > 65536) max = 65536;
+    char *buf = (char *)malloc((size_t)max);
+    if (buf == NULL) return aegis_str_from_bytes("", 0);
+    int64_t got = 0;
+#ifdef _WIN32
+    HANDLE src = which == 0 ? p->out_r : p->err_r;
+    if (src != NULL) {
+        DWORD n = 0;
+        if (ReadFile(src, buf, (DWORD)max, &n, NULL)) got = (int64_t)n;
+    }
+#else
+    int fd = which == 0 ? p->out_fd : p->err_fd;
+    if (fd >= 0) {
+        ssize_t n;
+        do { n = read(fd, buf, (size_t)max); } while (n < 0 && errno == EINTR);
+        if (n > 0) got = (int64_t)n;
+    }
+#endif
+    aegis_str *s = aegis_str_from_bytes(buf, (size_t)got);
+    free(buf);
+    return s;
+}
+
+aegis_str *aegis_proc_read_out(void *h, int64_t max) { return proc_read_str(h, max, 0); }
+aegis_str *aegis_proc_read_err(void *h, int64_t max) { return proc_read_str(h, max, 1); }
+
+int64_t aegis_proc_write_in(void *h, const char *s) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL || p->in_closed || s == NULL) return -1;
+    size_t n = strlen(s);
+#ifdef _WIN32
+    if (p->in_w == NULL) return -1;
+    DWORD wrote = 0;
+    if (!WriteFile(p->in_w, s, (DWORD)n, &wrote, NULL)) return -1;
+    return (int64_t)wrote;
+#else
+    if (p->in_fd < 0) return -1;
+    ssize_t w;
+    do { w = write(p->in_fd, s, n); } while (w < 0 && errno == EINTR);
+    return w < 0 ? -1 : (int64_t)w;
+#endif
+}
+
+int64_t aegis_proc_close_in(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL || p->in_closed) return 0;
+#ifdef _WIN32
+    if (p->in_w != NULL) { CloseHandle(p->in_w); p->in_w = NULL; }
+#else
+    if (p->in_fd >= 0) { close(p->in_fd); p->in_fd = -1; }
+#endif
+    p->in_closed = 1;
+    return 0;
+}
+
+int64_t aegis_proc_try_wait(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL) return -1;
+    if (p->reaped) return p->status;
+#ifdef _WIN32
+    if (p->proc == NULL) return -1;
+    if (WaitForSingleObject(p->proc, 0) != WAIT_OBJECT_0) return -1;
+    DWORD code = 0;
+    GetExitCodeProcess(p->proc, &code);
+    p->status = (int64_t)code;
+#else
+    int st = 0;
+    pid_t r = waitpid((pid_t)p->pid, &st, WNOHANG);
+    if (r <= 0) return -1;
+    if (WIFEXITED(st)) p->status = (int64_t)WEXITSTATUS(st);
+    else if (WIFSIGNALED(st)) p->status = 128 + (int64_t)WTERMSIG(st);
+    else p->status = -1;
+#endif
+    p->reaped = 1;
+    return p->status;
+}
+
+int64_t aegis_proc_wait(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL) return -1;
+    if (p->reaped) return p->status;
+#ifdef _WIN32
+    if (p->proc == NULL) return -1;
+    WaitForSingleObject(p->proc, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(p->proc, &code);
+    p->status = (int64_t)code;
+#else
+    int st = 0;
+    while (waitpid((pid_t)p->pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (WIFEXITED(st)) p->status = (int64_t)WEXITSTATUS(st);
+    else if (WIFSIGNALED(st)) p->status = 128 + (int64_t)WTERMSIG(st);
+    else p->status = -1;
+#endif
+    p->reaped = 1;
+    return p->status;
+}
+
+/* Drain stdout+stderr to EOF (the safe way to avoid a full-pipe deadlock),
+ * keep the text on the handle, then wait. */
+int64_t aegis_proc_wait_output(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL) return -1;
+    os_buf out_b, err_b;
+    memset(&out_b, 0, sizeof(out_b));
+    memset(&err_b, 0, sizeof(err_b));
+#ifdef _WIN32
+    HANDLE handles[2];
+    os_buf *bufs[2];
+    handles[0] = p->out_r; handles[1] = p->err_r;
+    bufs[0] = &out_b; bufs[1] = &err_b;
+    int open_count = (handles[0] != NULL ? 1 : 0) + (handles[1] != NULL ? 1 : 0);
+    while (open_count > 0) {
+        int progressed = 0;
+        for (int i = 0; i < 2; i++) {
+            if (handles[i] == NULL) continue;
+            DWORD avail = 0;
+            if (!PeekNamedPipe(handles[i], NULL, 0, NULL, &avail, NULL)) {
+                CloseHandle(handles[i]); handles[i] = NULL; open_count--; continue;
+            }
+            if (avail > 0) {
+                char tmp[4096];
+                DWORD to_read = avail < sizeof(tmp) ? avail : (DWORD)sizeof(tmp);
+                DWORD got = 0;
+                if (ReadFile(handles[i], tmp, to_read, &got, NULL) && got > 0) {
+                    os_buf_append(bufs[i], tmp, (size_t)got);
+                    progressed = 1;
+                }
+            }
+        }
+        if (WaitForSingleObject(p->proc, 0) == WAIT_OBJECT_0 && !progressed) {
+            for (int i = 0; i < 2; i++) {
+                if (handles[i] == NULL) continue;
+                for (;;) {
+                    DWORD avail = 0;
+                    if (!PeekNamedPipe(handles[i], NULL, 0, NULL, &avail, NULL) || avail == 0) break;
+                    char tmp[4096];
+                    DWORD to_read = avail < sizeof(tmp) ? avail : (DWORD)sizeof(tmp);
+                    DWORD got = 0;
+                    if (!ReadFile(handles[i], tmp, to_read, &got, NULL) || got == 0) break;
+                    os_buf_append(bufs[i], tmp, (size_t)got);
+                }
+                CloseHandle(handles[i]); handles[i] = NULL; open_count--;
+            }
+        }
+    }
+    p->out_r = NULL;
+    p->err_r = NULL;
+#else
+    int fds[2];
+    os_buf *bufs[2];
+    fds[0] = p->out_fd; fds[1] = p->err_fd;
+    bufs[0] = &out_b; bufs[1] = &err_b;
+    int open_count = (fds[0] >= 0 ? 1 : 0) + (fds[1] >= 0 ? 1 : 0);
+    while (open_count > 0) {
+        struct pollfd pfds[2];
+        for (int i = 0; i < 2; i++) {
+            pfds[i].fd = fds[i];
+            pfds[i].events = POLLIN;
+            pfds[i].revents = 0;
+        }
+        int rc = poll(pfds, 2, 100);
+        if (rc < 0) { if (errno == EINTR) continue; break; }
+        for (int i = 0; i < 2; i++) {
+            if (fds[i] < 0 || pfds[i].revents == 0) continue;
+            char tmp[4096];
+            ssize_t got = read(fds[i], tmp, sizeof(tmp));
+            if (got > 0) {
+                os_buf_append(bufs[i], tmp, (size_t)got);
+            } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
+                close(fds[i]); fds[i] = -1; open_count--;
+            }
+        }
+    }
+    p->out_fd = -1;
+    p->err_fd = -1;
+#endif
+    if (p->out_text != NULL) free(p->out_text);
+    if (p->err_text != NULL) free(p->err_text);
+    p->out_text = out_b.data;
+    p->err_text = err_b.data;
+    return aegis_proc_wait(h);
+}
+
+const char *aegis_proc_stdout(void *h) {
+    aegis_proc *p = as_proc(h);
+    return (p != NULL && p->out_text != NULL) ? p->out_text : "";
+}
+
+const char *aegis_proc_stderr(void *h) {
+    aegis_proc *p = as_proc(h);
+    return (p != NULL && p->err_text != NULL) ? p->err_text : "";
+}
+
+int64_t aegis_proc_kill(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL || p->reaped) return 0;
+#ifdef _WIN32
+    if (p->proc != NULL) TerminateProcess(p->proc, 1);
+#else
+    if (p->pid > 0) kill((pid_t)p->pid, SIGKILL);
+#endif
+    return 0;
+}
+
+int64_t aegis_proc_free(void *h) {
+    aegis_proc *p = as_proc(h);
+    if (p == NULL) return 0;
+#ifdef _WIN32
+    if (p->out_r != NULL) CloseHandle(p->out_r);
+    if (p->err_r != NULL) CloseHandle(p->err_r);
+    if (p->in_w != NULL) CloseHandle(p->in_w);
+    if (p->proc != NULL) CloseHandle(p->proc);
+#else
+    if (p->out_fd >= 0) close(p->out_fd);
+    if (p->err_fd >= 0) close(p->err_fd);
+    if (p->in_fd >= 0) close(p->in_fd);
+#endif
+    if (p->out_text != NULL) free(p->out_text);
+    if (p->err_text != NULL) free(p->err_text);
+    free(p);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Hot-swap module loading (H1).                                       */
 /* ------------------------------------------------------------------ */
 
