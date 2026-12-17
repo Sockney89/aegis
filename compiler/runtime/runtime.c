@@ -1,4 +1,4 @@
-static int ws_last_close_code = -1;
+static _Thread_local int ws_last_close_code = -1;
 #ifdef _WIN32
 #define _CRT_RAND_S
 #define _CRT_SECURE_NO_WARNINGS
@@ -90,12 +90,13 @@ size_t aegis_str_len2(const aegis_str *s) {
 
 uint64_t aegis_str_hash2(aegis_str *s) {
     if (s == NULL) s = &g_aegis_str_empty;
-    if (s->hash != 0) return s->hash;
+    uint64_t cached = __atomic_load_n(&s->hash, __ATOMIC_RELAXED);
+    if (cached != 0) return cached;
     uint64_t h = fnv1a_bytes(1469598103934665603ULL,
                              (const unsigned char *)(s->data ? s->data : ""),
                              (size_t)s->len);
     if (h == 0) h = 1;
-    s->hash = h;
+    __atomic_store_n(&s->hash, h, __ATOMIC_RELAXED);
     return h;
 }
 
@@ -180,18 +181,24 @@ static int aegis_str_eq_content(const aegis_str *a, const aegis_str *b) {
    data[len] == '\0' invariant holds even for byte 0. */
 static char g_byte_chars[512];
 static aegis_str g_byte_strs[256];
-static volatile int g_byte_strs_ready = 0;
+static int g_byte_strs_state = 0; /* 0 uninit, 1 initializing, 2 ready (accessed atomically) */
 
 static aegis_str *byte_str(unsigned char b) {
-    if (!g_byte_strs_ready) {
-        for (int i = 0; i < 256; i++) {
-            g_byte_chars[i * 2] = (char)i;
-            g_byte_chars[i * 2 + 1] = '\0';
-            g_byte_strs[i].len = 1;
-            g_byte_strs[i].hash = 0;
-            g_byte_strs[i].data = &g_byte_chars[i * 2];
+    if (__atomic_load_n(&g_byte_strs_state, __ATOMIC_ACQUIRE) != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&g_byte_strs_state, &expected, 1, 0,
+                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            for (int i = 0; i < 256; i++) {
+                g_byte_chars[i * 2] = (char)i;
+                g_byte_chars[i * 2 + 1] = '\0';
+                g_byte_strs[i].len = 1;
+                g_byte_strs[i].hash = 0;
+                g_byte_strs[i].data = &g_byte_chars[i * 2];
+            }
+            __atomic_store_n(&g_byte_strs_state, 2, __ATOMIC_RELEASE);
+        } else {
+            while (__atomic_load_n(&g_byte_strs_state, __ATOMIC_ACQUIRE) != 2) { }
         }
-        g_byte_strs_ready = 1;
     }
     return &g_byte_strs[b];
 }
@@ -830,27 +837,46 @@ static void *aegis_registry_keys[AEGIS_REGISTRY_MAX];
 static int64_t *aegis_registry_envs[AEGIS_REGISTRY_MAX];
 static int aegis_registry_count = 0;
 
+#ifdef _WIN32
+static SRWLOCK g_registry_lock = SRWLOCK_INIT;
+static void registry_lock(void) { AcquireSRWLockExclusive(&g_registry_lock); }
+static void registry_unlock(void) { ReleaseSRWLockExclusive(&g_registry_lock); }
+#else
+static pthread_mutex_t g_registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static void registry_lock(void) { pthread_mutex_lock(&g_registry_lock); }
+static void registry_unlock(void) { pthread_mutex_unlock(&g_registry_lock); }
+#endif
+
 void aegis_registry_set(void *thunk, int64_t *env) {
+    registry_lock();
     for (int i = 0; i < aegis_registry_count; i++) {
         if (aegis_registry_keys[i] == thunk) {
             aegis_registry_envs[i] = env;
+            registry_unlock();
             return;
         }
     }
     if (aegis_registry_count >= AEGIS_REGISTRY_MAX) {
+        registry_unlock();
         fault_report("ffi", "callback registry full");
         abort();
     }
     aegis_registry_keys[aegis_registry_count] = thunk;
     aegis_registry_envs[aegis_registry_count] = env;
     aegis_registry_count++;
+    registry_unlock();
 }
 
 int64_t *aegis_registry_get(void *thunk) {
+    registry_lock();
     for (int i = 0; i < aegis_registry_count; i++) {
-        if (aegis_registry_keys[i] == thunk)
-            return aegis_registry_envs[i];
+        if (aegis_registry_keys[i] == thunk) {
+            int64_t *env = aegis_registry_envs[i];
+            registry_unlock();
+            return env;
+        }
     }
+    registry_unlock();
     return NULL;
 }
 
@@ -1634,11 +1660,6 @@ typedef struct {
     int64_t args[AEGIS_EVENT_MAX_ARGS];
 } aegis_event;
 
-static aegis_event *event_queue = NULL;
-static size_t event_cap = 0;
-static size_t event_head = 0;
-static size_t event_len = 0;
-
 static _Thread_local aegis_event event_current;
 /* Actor whose handler is executing on this thread, -1 outside dispatch.
    Hot-swap rejects swapping the actor currently running (reentrancy). */
@@ -2220,6 +2241,7 @@ typedef struct aegis_sock aegis_sock;
 /* accessors defined after aegis_sock is fully declared */
 long long aegis_sock_fd_of(void *k);
 int aegis_sock_is_tls(void *k);
+static int tls_session_pending(aegis_sock *k);
 
 #define AIO_MASK_READ  1
 #define AIO_MASK_WRITE 2
@@ -2242,6 +2264,7 @@ static SRWLOCK io_watch_lock = SRWLOCK_INIT;
 #else
 static pthread_mutex_t io_watch_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
+static void io_watch_compact(void);
 static void io_watch_lock_acquire(void) {
 #ifdef _WIN32
     AcquireSRWLockExclusive(&io_watch_lock);
@@ -2316,6 +2339,9 @@ int64_t aegis_io_unwatch(void *sock) {
             io_watches[i].sock = NULL;
             io_watches[i].env = NULL;
             io_watches[i].fn = NULL;
+            size_t active = 0;
+            for (size_t j = 0; j < io_watch_count; j++) if (io_watches[j].active) active++;
+            if (io_watch_count > 64 && active * 2 < io_watch_count) io_watch_compact();
             io_watch_lock_release();
             if (env != NULL) aegis_env_release((int64_t *)env);
             return 0;
@@ -2386,12 +2412,25 @@ void aegis_io_reactor_step(int timeout_ms) {
     }
 
     /* poll */
+    int have_pending = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (snap[i].sock != NULL && tls_session_pending((aegis_sock *)snap[i].sock)) {
+            have_pending = 1;
+        }
+    }
 #ifdef _WIN32
-    int rc = WSAPoll(pfds, (ULONG)n, timeout_ms < 0 ? -1 : (int)timeout_ms);
+    int rc = WSAPoll(pfds, (ULONG)n, have_pending ? 0 : (timeout_ms < 0 ? -1 : (int)timeout_ms));
 #else
-    int rc = poll(pfds, (nfds_t)n, timeout_ms < 0 ? -1 : (int)timeout_ms);
+    int rc = poll(pfds, (nfds_t)n, have_pending ? 0 : (timeout_ms < 0 ? -1 : (int)timeout_ms));
 #endif
     (void)rc;
+    if (have_pending) {
+        for (size_t i = 0; i < n; i++) {
+            if (snap[i].sock != NULL && tls_session_pending((aegis_sock *)snap[i].sock)) {
+                pfds[i].revents |= POLLIN;
+            }
+        }
+    }
 
     /* invoke ready callbacks */
     int any_ran = 0;
@@ -2956,7 +2995,7 @@ int64_t aegis_now_ms(void) {
     return aegis_time_ms();
 }
 
-static uint64_t aegis_rand_state = 0x9E3779B97F4A7C15ULL;
+static _Thread_local uint64_t aegis_rand_state = 0x9E3779B97F4A7C15ULL;
 
 static uint64_t aegis_rand_next(void) {
     uint64_t x = aegis_rand_state;

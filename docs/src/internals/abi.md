@@ -205,11 +205,23 @@ listener handle. `serve_inline` keeps the single-loop behavior.
   `aegis_os_exec` calls on different threads cannot overwrite each
   other's captured output, and `exec_stdout()`/`exec_error()` must be
   called on the thread that ran the exec.
-- **Init-once process globals** (`g_wsa_init`, the crypto/SSL state)
-  are not mutex-protected: they follow an init-once pattern where the
-  first call initializes and later calls are no-ops; the benign race on
-  the flag writes identical state. They are not hot paths, so no lock is
-  taken.
+- **Init-once process globals** (`g_wsa_init`, the crypto/SSL state, the
+  interned one-byte string table) are not mutex-protected: they follow an
+  init-once pattern where the first call initializes and later calls are
+  no-ops. The byte-string table uses an atomic state so a racing thread
+  waits for the initializer instead of observing half-written entries;
+  the other flags write identical state. They are not hot paths, so no
+  lock is taken.
+- **Thread-local mutable state** (`g_tls_err`, the exec capture buffers,
+  the PRNG state, the WebSocket close code): each thread has its own
+  copy, so `rand_seed` and the last WS close code only affect the
+  calling thread.
+- **String hash cache** writes are relaxed atomics: concurrent readers
+  of the same `aegis_str` observe either 0 or the final hash (the value
+  never changes once computed), so the lazy cache is a defined race.
+- **FFI callback registry** (`aegis_registry_set/get`) is mutex-guarded
+  on both platforms; entries are never removed, so callback environments
+  live for the whole program (see Callbacks).
 - **Collections are thread-unsafe for shared mutation.** List/Map
   bookkeeping has no internal locking; the ARC atomics protect only the
   refcount. Concurrent structural mutation of the same List/Map from
