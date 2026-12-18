@@ -1,0 +1,45 @@
+// Memory benchmark: retained-allocation churn across the three heap classes
+// (containers, enum boxes, strings). Run via tools/bench-mem.ps1/.sh, which
+// samples peak RSS; this program only keeps the work observable.
+// Compiled together with stdlib/json.aegis.
+
+struct Bench {}
+
+impl Bench {
+    fn run(self) -> Int {
+        let mut acc = 0
+
+        // container class: maps of lists built and dropped
+        loop i in 0..2000 {
+            let mut m: Map[Str, List[Int]] = {}
+            let mut j = 0
+            while j < 20 {
+                let xs: List[Int] = [j, j + 1, j + 2]
+                m.insert("k" + str(j), xs)
+                j = j + 1
+            }
+            acc = acc + m.length()
+        }
+
+        // box/enum class: JSON trees parsed and dropped
+        let doc = "\{\"id\":1,\"name\":\"item\",\"tags\":[\"a\",\"b\"],\"nested\":\{\"x\":[1,2,3],\"ok\":true\}\}"
+        let jp = JsonParser { }
+        loop i in 0..200 {
+            match jp.parse(doc) {
+                ok(j) => { acc = acc + jp.type_of(j).length() }
+                err(e) => { println("parse err: " + e); return 1 }
+            }
+        }
+
+        // string class: split/join/trim churn
+        loop i in 0..20000 {
+            let parts = "alpha,beta,gamma,delta".split(",")
+            let joined = parts.join("-")
+            acc = acc + joined.trim().length()
+        }
+
+        println("membench acc=" + str(acc))
+        println("membench OK")
+        return 0
+    }
+}

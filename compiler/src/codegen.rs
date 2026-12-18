@@ -2202,6 +2202,19 @@ block_terminated: false,
         matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _))
     }
 
+    /// Runtime slot kind for an element type: the tag a container stores so
+    /// it can release its elements when it dies. Unknown/never-freed classes
+    /// map to 0 (conservative: leak, never double free).
+    fn slot_kind(rt: &RType) -> i64 {
+        match rt {
+            RType::List(_) => 1,
+            RType::Map(_, _) => 2,
+            RType::Str => 3,
+            RType::Func(_, _) => 4,
+            _ => 0,
+        }
+    }
+
     /// Compiler/runtime builtin methods that return a freshly allocated
     /// container (nothing else owns it).
     fn builtin_fresh_name(name: &str) -> bool {
@@ -2821,21 +2834,9 @@ block_terminated: false,
                             self.to_slot64(v.0, &v.1)?
                         };
                         match &bt {
-                            RType::List(elem_rt) => {
+                            RType::List(_) => {
                                 if irt != RType::Int {
                                     return Err(String::from("codegen: list index must be an Int"));
-                                }
-                                if Self::container_ty(elem_rt) {
-                                    let fget = self.ensure_function(
-                                        "aegis_list_get",
-                                        vec![self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.i64_type().into()],
-                                        Some(self.ctx.i64_type().into()),
-                                    )?;
-                                    let old_slot = self.builder.build_call(fget, &[runtime_ptr.into(), iv.into()], "list.get.old").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
-                                    let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
-                                    let old_ptr = self.builder.build_int_to_ptr(old_slot.into_int_value(), ptr_ty, "old.ptr").map_err(|e| e.to_string())?;
-                                    let frel = self.container_release_fn(elem_rt)?;
-                                    self.builder.build_call(frel, &[old_ptr.into()], "").map_err(|e| e.to_string())?;
                                 }
                                 let f = self.ensure_function(
                                     "aegis_list_set",
@@ -2848,25 +2849,8 @@ block_terminated: false,
                                 )?;
                                 self.builder.build_call(f, &[runtime_ptr.into(), iv.into(), slot.into()], "list.set").map_err(|e| e.to_string())?;
                             }
-                            RType::Map(_, v_rt) => {
+                            RType::Map(_, _) => {
                                 let (kind, a, b, _) = self.map_key_slot(idx)?;
-                                if Self::container_ty(v_rt) {
-                                    let fget = self.ensure_function(
-                                        "aegis_map_get",
-                                        vec![
-                                            self.ctx.ptr_type(AddressSpace::default()).into(),
-                                            kind.get_type().into(),
-                                            a.get_type().into(),
-                                            b.get_type().into(),
-                                        ],
-                                        Some(self.ctx.i64_type().into()),
-                                    )?;
-                                    let old_slot = self.builder.build_call(fget, &[runtime_ptr.into(), kind.into(), a.into(), b.into()], "map.get.old").map_err(|e| e.to_string())?.try_as_basic_value().unwrap_basic();
-                                    let ptr_ty = self.ctx.ptr_type(AddressSpace::default());
-                                    let old_ptr = self.builder.build_int_to_ptr(old_slot.into_int_value(), ptr_ty, "old.ptr").map_err(|e| e.to_string())?;
-                                    let frel = self.container_release_fn(v_rt)?;
-                                    self.builder.build_call(frel, &[old_ptr.into()], "").map_err(|e| e.to_string())?;
-                                }
                                 let f = self.ensure_function(
                                     "aegis_map_set",
                                     vec![
@@ -5828,6 +5812,15 @@ block_terminated: false,
             .try_as_basic_value()
             .unwrap_basic()
             .into_pointer_value();
+        let set_kind = self.ensure_function(
+            "aegis_list_set_kind",
+            vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into()],
+            None,
+        )?;
+        let ok_kind = i64t.const_int(Self::slot_kind(&out_rt) as u64, false);
+        self.builder
+            .build_call(set_kind, &[out.into(), ok_kind.into()], "map.kind")
+            .map_err(|e| e.to_string())?;
         let lenf = self.ensure_function(
             "aegis_list_len",
             vec![self.ctx.ptr_type(AddressSpace::default()).into()],
@@ -7200,6 +7193,9 @@ block_terminated: false,
             // Spill a non-primitive temp receiver into a slot so methods that
             // need an lvalue (containers, structs, Os, ...) can run on it.
             if let Some((v, t)) = tmp_self.take() {
+                // A container/index result can be the bare runtime handle;
+                // materialize the full value form before storing it.
+                let v = self.value_expr(v, &t)?;
                 let slot = self.entry_alloca(self.basic_ty(&t)?, "tmprecv")?;
                 self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
                 // A fresh container receiver is a temporary: adopt it so the
@@ -9045,14 +9041,16 @@ block_terminated: false,
         let wrapper = self.basic_ty(&list_rt)?;
         let i64t = self.ctx.i64_type();
         let alloc = self.ensure_function(
-            "aegis_list_alloc",
-            vec![i64t.into()],
+            "aegis_list_alloc_typed",
+            vec![i64t.into(), i64t.into()],
             Some(self.ctx.ptr_type(AddressSpace::default()).into()),
         )?;
         let n = i64t.const_int(items.len() as u64, false);
+        let elem_kind = match &list_rt { RType::List(e) => Self::slot_kind(e), _ => 0 };
+        let kind = i64t.const_int(elem_kind as u64, false);
         let runtime = self
             .builder
-            .build_call(alloc, &[n.into()], "list.alloc")
+            .build_call(alloc, &[n.into(), kind.into()], "list.alloc")
             .map_err(|e| e.to_string())?
             .try_as_basic_value()
             .unwrap_basic()
@@ -9171,6 +9169,16 @@ block_terminated: false,
             .first()
             .map(|(_, _, _, _, _, vrt)| vrt.clone())
             .unwrap_or(RType::Any);
+        let set_kind = self.ensure_function(
+            "aegis_map_set_kind",
+            vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into(), i64t.into()],
+            None,
+        )?;
+        let kk = i64t.const_int(Self::slot_kind(&kt) as u64, false);
+        let vk = i64t.const_int(Self::slot_kind(&vt) as u64, false);
+        self.builder
+            .build_call(set_kind, &[runtime.into(), kk.into(), vk.into()], "map.kind")
+            .map_err(|e| e.to_string())?;
         let set = self.ensure_function(
             "aegis_map_set",
             vec![

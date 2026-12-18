@@ -147,6 +147,35 @@ impl Suite {
             return 1
         }
 
+        // Deep release: containers stored inside containers, plus the
+        // overwrite / remove / pop paths. LSan proves each slot reference is
+        // dropped exactly once.
+        let mut nested: List[List[Int]] = []
+        loop k in 0..4 {
+            nested.append([k, k + 1])
+        }
+        if nested.length() != 4 {
+            return 1
+        }
+
+        let mut by_name: Map[String, List[Int]] = {}
+        by_name.insert("a", [1, 2])
+        by_name.insert("b", [3])
+        by_name.insert("a", [9])
+        let removed = by_name.remove("b")
+        if !removed {
+            return 1
+        }
+        if by_name["a"].length() != 1 {
+            return 1
+        }
+
+        let mut stackish: List[List[Int]] = [[7]]
+        let last = stackish.pop()
+        if last.length() != 1 {
+            return 1
+        }
+
         println("arc leak suite OK")
         return 0
     }

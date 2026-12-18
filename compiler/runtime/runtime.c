@@ -377,7 +377,40 @@ typedef struct {
     size_t cap;
     int64_t *data;
     int64_t rc;
+    int64_t elem_kind; /* 0 none, 1 List, 2 Map, 3 String, 4 Env, 5 Box */
 } aegis_list;
+
+/* Slot element kinds, shared by containers and closure environments.
+   Releasing a slot dispatches on the kind so a container can be destroyed
+   recursively. Unknown kinds (0) are never released - leaks, never a
+   double free. */
+#define AEGIS_SLOT_NONE   0
+#define AEGIS_SLOT_LIST   1
+#define AEGIS_SLOT_MAP    2
+#define AEGIS_SLOT_STR    3
+#define AEGIS_SLOT_ENV    4
+#define AEGIS_SLOT_BOX    5
+
+void aegis_list_release(int64_t *list);
+void aegis_list_retain(int64_t *list);
+void aegis_map_release(int64_t *map);
+void aegis_map_retain(int64_t *map);
+void aegis_env_release(int64_t *env);
+void aegis_env_retain(int64_t *env);
+
+static void slot_retain(int64_t kind, int64_t v) {
+    if (v == 0) return;
+    if (kind == AEGIS_SLOT_LIST) aegis_list_retain((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_MAP) aegis_map_retain((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_ENV) aegis_env_retain((int64_t *)(intptr_t)v);
+}
+
+static void slot_release(int64_t kind, int64_t v) {
+    if (v == 0) return;
+    if (kind == AEGIS_SLOT_LIST) aegis_list_release((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_MAP) aegis_map_release((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_ENV) aegis_env_release((int64_t *)(intptr_t)v);
+}
 
 static void list_grow(aegis_list *l, size_t need) {
     if (need <= l->cap)
@@ -394,9 +427,10 @@ static void list_grow(aegis_list *l, size_t need) {
     l->cap = cap;
 }
 
-/* Allocate the backing array for a new list literal. The caller owns one
- * reference (rc = 1). */
-int64_t *aegis_list_alloc(int64_t n) {
+/* Allocate the backing array for a new list. The caller owns one
+ * reference (rc = 1). `kind` describes what the slots hold so the list
+ * can release them when it dies (0 = unknown, never released). */
+int64_t *aegis_list_alloc_typed(int64_t n, int64_t kind) {
     if (n < 0) {
         char detail[64];
         snprintf(detail, sizeof(detail), "negative list size %lld", (long long)n);
@@ -420,7 +454,19 @@ int64_t *aegis_list_alloc(int64_t n) {
         }
     }
     l->rc = 1;
+    l->elem_kind = kind;
     return (int64_t *)l;
+}
+
+int64_t *aegis_list_alloc(int64_t n) {
+    return aegis_list_alloc_typed(n, AEGIS_SLOT_NONE);
+}
+
+/* Set (or correct) the element kind after a runtime helper produced the
+ * list. Conservative: only called with a kind the static type proves. */
+void aegis_list_set_kind(int64_t *list, int64_t kind) {
+    aegis_list *l = (aegis_list *)list;
+    if (l != NULL) l->elem_kind = kind;
 }
 
 /* A heap box for composite values (enum payload structs) that live in
@@ -435,13 +481,17 @@ void *aegis_box_alloc(int64_t n) {
     return p;
 }
 
-/* Lists hold untyped 64-bit slots. Nested container elements (List/Map/env/String)
-   are NOT released here; callers retain ownership or accept the leak, consistent
-   with the string-argument leak policy. Only env captures are kind-aware. */
+/* Releases the list's own slot array and bookkeeping, plus one reference
+   per slot element (by elem_kind). Callers retain ownership of anything they
+   copied out; unknown kinds are never released. */
 void aegis_list_free(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     if (l == NULL)
         return;
+    if (l->data != NULL) {
+        for (size_t i = 0; i < l->len; i++)
+            slot_release(l->elem_kind, l->data[i]);
+    }
     free(l->data);
     free(l);
 }
@@ -530,6 +580,7 @@ void aegis_list_set(int64_t *list, int64_t i, int64_t v) {
         fault_report("bounds", detail);
         abort();
     }
+    slot_release(l->elem_kind, l->data[i]);
     l->data[i] = v;
 }
 
@@ -632,10 +683,12 @@ int64_t aegis_list_index_of_str(int64_t *list, const aegis_str *v) {
 int64_t *aegis_list_reverse(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    int64_t *out = aegis_list_alloc_typed((int64_t)l->len, l->elem_kind);
     aegis_list *o = (aegis_list *)out;
     for (size_t i = 0; i < l->len; i++) {
-        o->data[i] = l->data[l->len - 1 - i];
+        int64_t v = l->data[l->len - 1 - i];
+        slot_retain(l->elem_kind, v);
+        o->data[i] = v;
     }
     return out;
 }
@@ -654,7 +707,7 @@ void aegis_map_release(int64_t *m);
 int64_t *aegis_list_dedupe(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    int64_t *out = aegis_list_alloc_typed((int64_t)l->len, l->elem_kind);
     aegis_list *o = (aegis_list *)out;
     int64_t *seen = aegis_map_alloc(0);
     size_t n = 0;
@@ -662,6 +715,7 @@ int64_t *aegis_list_dedupe(int64_t *list) {
         int64_t slot = l->data[i];
         if (aegis_map_contains(seen, 1, slot, 0)) continue;
         aegis_map_set(seen, 1, slot, 0, 1);
+        slot_retain(l->elem_kind, slot);
         o->data[n++] = slot;
     }
     o->len = n;
@@ -676,7 +730,7 @@ int64_t *aegis_list_dedupe(int64_t *list) {
 int64_t *aegis_list_dedupe_str(int64_t *list) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    int64_t *out = aegis_list_alloc_typed((int64_t)l->len, l->elem_kind);
     aegis_list *o = (aegis_list *)out;
     int64_t *seen = aegis_map_alloc(0);
     size_t n = 0;
@@ -893,9 +947,10 @@ typedef int64_t (*aegis_call2_fn)(int64_t env, int64_t a, int64_t b);
 int64_t *aegis_list_map(int64_t *list, int64_t env, aegis_call1_fn f) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc((int64_t)l->len);
+    /* The result element type is the closure's return type; codegen sets
+       the kind after the call when it is a releasable class. */
+    int64_t *out = aegis_list_alloc_typed((int64_t)l->len, AEGIS_SLOT_NONE);
     aegis_list *o = (aegis_list *)out;
-    list_resync(o);
     for (size_t i = 0; i < l->len; i++)
         o->data[i] = f(env, l->data[i]);
     return out;
@@ -904,10 +959,13 @@ int64_t *aegis_list_map(int64_t *list, int64_t env, aegis_call1_fn f) {
 int64_t *aegis_list_filter(int64_t *list, int64_t env, aegis_call1_fn pred) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
-    int64_t *out = aegis_list_alloc(0);
-    for (size_t i = 0; i < l->len; i++)
-        if (pred(env, l->data[i]))
+    int64_t *out = aegis_list_alloc_typed(0, l->elem_kind);
+    for (size_t i = 0; i < l->len; i++) {
+        if (pred(env, l->data[i])) {
+            slot_retain(l->elem_kind, l->data[i]);
             aegis_list_append(out, l->data[i]);
+        }
+    }
     return out;
 }
 
@@ -938,9 +996,12 @@ int64_t *aegis_list_sort_copy(int64_t *list, int64_t env, aegis_call2_fn cmp) {
     aegis_list *l = (aegis_list *)list;
     list_resync(l);
     size_t n = l->len;
-    int64_t *out = aegis_list_alloc((int64_t)n);
+    int64_t *out = aegis_list_alloc_typed((int64_t)n, l->elem_kind);
     aegis_list *o = (aegis_list *)out;
-    for (size_t i = 0; i < n; i++) o->data[i] = l->data[i];
+    for (size_t i = 0; i < n; i++) {
+        slot_retain(l->elem_kind, l->data[i]);
+        o->data[i] = l->data[i];
+    }
     if (n < 2 || cmp == NULL) return out;
     int64_t *tmp = (int64_t *)malloc(n * sizeof(int64_t));
     if (tmp == NULL) {
@@ -1338,6 +1399,8 @@ typedef struct {
     int64_t *vals;
     uint8_t *used;
     int64_t rc;
+    int64_t key_kind; /* slot kinds of keys/values (0 = unknown) */
+    int64_t val_kind;
 } aegis_map;
 
 static uint64_t map_hash(const aegis_map_key *k) {
@@ -1408,7 +1471,7 @@ static void map_resync(aegis_map *m) {
 
 /* Allocate an empty map that can hold at least `n` entries. The caller owns
  * one reference (rc = 1). */
-int64_t *aegis_map_alloc(int64_t n) {
+int64_t *aegis_map_alloc_typed(int64_t n, int64_t key_kind, int64_t val_kind) {
     if (n < 0) {
         char detail[64];
         snprintf(detail, sizeof(detail), "negative map capacity %lld", (long long)n);
@@ -1426,9 +1489,22 @@ int64_t *aegis_map_alloc(int64_t n) {
     m->vals = NULL;
     m->used = NULL;
     m->rc = 1;
+    m->key_kind = key_kind;
+    m->val_kind = val_kind;
     if (n > 0)
         map_grow(m, (size_t)n);
     return (int64_t *)m;
+}
+
+int64_t *aegis_map_alloc(int64_t n) {
+    return aegis_map_alloc_typed(n, AEGIS_SLOT_NONE, AEGIS_SLOT_NONE);
+}
+
+void aegis_map_set_kind(int64_t *m, int64_t key_kind, int64_t val_kind) {
+    aegis_map *map = (aegis_map *)m;
+    if (map == NULL) return;
+    map->key_kind = key_kind;
+    map->val_kind = val_kind;
 }
 
 void aegis_map_retain(int64_t *m) {
@@ -1454,6 +1530,9 @@ void aegis_map_release(int64_t *m) {
 #endif
     if (rc == 0) {
         map->rc = -1;
+        for (size_t i = 0; i < map->cap; i++) {
+            if (map->used[i]) slot_release(map->val_kind, map->vals[i]);
+        }
         free(map->keys);
         free(map->vals);
         free(map->used);
@@ -1487,6 +1566,7 @@ int64_t aegis_map_set(int64_t *m, int64_t kind, int64_t a, int64_t b, int64_t v)
     aegis_map_key k = { kind, a, b };
     int64_t *slot = map_find_slot(map, &k);
     if (slot != NULL) {
+        slot_release(map->val_kind, *slot);
         *slot = v;
         return (int64_t)map->len;
     }
@@ -1558,6 +1638,7 @@ int64_t aegis_map_remove(int64_t *m, int64_t kind, int64_t a, int64_t b) {
     size_t i = start;
     while (map->used[i]) {
         if (map_keys_eq(&map->keys[i], &k)) {
+            slot_release(map->val_kind, map->vals[i]);
             map->used[i] = 0;
             map->len--;
             /* Backward-shift deletion: any entry whose probe chain passes
@@ -1598,7 +1679,8 @@ int64_t aegis_map_rc(int64_t *m) {
  * their pointer, exactly as elsewhere. */
 int64_t *aegis_map_keys(int64_t *mp) {
     aegis_map *m = (aegis_map *)mp;
-    int64_t *out = aegis_list_alloc(m == NULL ? 0 : (int64_t)m->len);
+    int64_t kind = m == NULL ? AEGIS_SLOT_NONE : m->key_kind;
+    int64_t *out = aegis_list_alloc_typed(m == NULL ? 0 : (int64_t)m->len, kind);
     if (m == NULL) return out;
     int64_t j = 0;
     for (size_t i = 0; i < m->cap; i++) {
@@ -1606,6 +1688,7 @@ int64_t *aegis_map_keys(int64_t *mp) {
         int64_t slot = (m->keys[i].kind == 3)
             ? (int64_t)(intptr_t)m->keys[i].a
             : m->keys[i].a;
+        slot_retain(kind, slot);
         aegis_list_set(out, j++, slot);
     }
     return out;
@@ -1613,11 +1696,13 @@ int64_t *aegis_map_keys(int64_t *mp) {
 
 int64_t *aegis_map_values(int64_t *mp) {
     aegis_map *m = (aegis_map *)mp;
-    int64_t *out = aegis_list_alloc(m == NULL ? 0 : (int64_t)m->len);
+    int64_t kind = m == NULL ? AEGIS_SLOT_NONE : m->val_kind;
+    int64_t *out = aegis_list_alloc_typed(m == NULL ? 0 : (int64_t)m->len, kind);
     if (m == NULL) return out;
     int64_t j = 0;
     for (size_t i = 0; i < m->cap; i++) {
         if (!m->used[i]) continue;
+        slot_retain(kind, m->vals[i]);
         aegis_list_set(out, j++, m->vals[i]);
     }
     return out;
@@ -1639,9 +1724,12 @@ int64_t *aegis_list_slice(int64_t *list, int64_t start, int64_t end) {
     if (end > n) end = n;
     if (end < start) end = start;
     int64_t count = end - start;
-    int64_t *out = aegis_list_alloc(count);
-    for (int64_t i = 0; i < count; i++)
-        aegis_list_set(out, i, aegis_list_get(list, start + i));
+    int64_t *out = aegis_list_alloc_typed(count, ((aegis_list *)list)->elem_kind);
+    for (int64_t i = 0; i < count; i++) {
+        int64_t v = aegis_list_get(list, start + i);
+        slot_retain(((aegis_list *)list)->elem_kind, v);
+        aegis_list_set(out, i, v);
+    }
     return out;
 }
 
@@ -3383,7 +3471,7 @@ aegis_str *aegis_str_trim(const aegis_str *s) {
 /* Split on a non-empty literal delim into a List[String]. Pieces are
    zero-copy views over the source (or the shared empty string). */
 int64_t *aegis_str_split(const aegis_str *s, const aegis_str *delim) {
-    int64_t *out = aegis_list_alloc(0);
+    int64_t *out = aegis_list_alloc_typed(0, AEGIS_SLOT_STR);
     const char *sd = str_bytes(s);
     const char *dd = str_bytes(delim);
     size_t sl = s ? (size_t)s->len : 0;
