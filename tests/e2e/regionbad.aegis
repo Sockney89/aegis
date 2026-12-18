@@ -1,31 +1,66 @@
-// region escape negatives (R-5.2): every block must be rejected at compile
-// time - a value created in a region may not outlive it.
+// region escape negatives (R-5.2/R-5.3): cases the checker still rejects.
+// Strings are promoted out of a region (R-5.3); the constructs below are not.
+
+actor Counter {
+    mut value: Int
+}
+
+impl Counter {
+    fn create() -> Int {
+        return 0
+    }
+}
 
 struct Suite {}
 
 impl Suite {
-    fn into_binding(self) -> Int {
-        let mut leaked = ""
+    // a list still cannot be promoted out of a region
+    fn list_escape(self) -> Int {
+        let mut leaked: List[Str] = []
         region {
-            let s = "abc".repeat(2)
-            leaked = s
+            let parts = "a,b".split(",")
+            leaked = parts
         }
         return leaked.length()
     }
 
-    fn through_return(self) -> Str {
-        region {
-            let s = "abc".repeat(2)
-            return s
-        }
-        return ""
-    }
-
+    // tainted call arguments are still rejected
     fn into_container(self) -> Empty {
         let mut out: List[Str] = []
         region {
             let s = "abc".repeat(2)
             out.append(s)
         }
+    }
+
+    // a value from the outer region may not leak out through an inner one
+    // (reported once: the taint walk covers the whole region tree)
+    fn nested_escape(self) -> Int {
+        let mut leaked: List[Str] = []
+        region {
+            let a = "a,b".split(",")
+            region {
+                leaked = a
+            }
+        }
+        return leaked.length()
+    }
+
+    // actor state outlives the region
+    fn spawn_escape(self) -> Int {
+        region {
+            let c = spawn Counter { value: 0 }
+            return 1
+        }
+        return 0
+    }
+
+    // closures inside a region are rejected
+    fn closure_escape(self) -> Int {
+        region {
+            let f = |x: Int| x + 1
+            return f(1)
+        }
+        return 0
     }
 }

@@ -156,6 +156,18 @@ int64_t aegis_region_bytes(void) {
     return g_region != NULL ? (int64_t)g_region->bytes : 0;
 }
 
+/* R-5.3 promotion: while a value is deep-copied out of a region, suspend the
+   arena so every allocation in the copy lands on the global heap. */
+void *aegis_region_suspend(void) {
+    void *prev = g_region;
+    g_region = NULL;
+    return prev;
+}
+
+void aegis_region_resume(void *prev) {
+    g_region = (aegis_region *)prev;
+}
+
 /* Shared empty string: NULL/empty producers return this instead of
    allocating. hash writes on it are benign (idempotent). */
 static aegis_str g_aegis_str_empty = {0, 0, ""};
@@ -207,6 +219,17 @@ aegis_str *aegis_str_from_bytes(const char *src, size_t n) {
     if (src != NULL) memcpy(s->data, src, n);
     s->data[n] = '\0';
     return s;
+}
+
+/* R-5.3: deep-copy a string (or view) out of the active region. Views copy
+   their bytes, never the parent header - the parent may live in the region.
+   Always returns a fresh global string; NULL stays NULL. */
+aegis_str *aegis_str_promote(aegis_str *s) {
+    if (s == NULL) return NULL;
+    void *prev = aegis_region_suspend();
+    aegis_str *out = aegis_str_from_bytes(s->data, (size_t)s->len);
+    aegis_region_resume(prev);
+    return out;
 }
 
 aegis_str *aegis_str_from_cstr2(const char *c) {

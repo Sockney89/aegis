@@ -20,6 +20,14 @@ impl Suite {
         return 0
     }
 
+    fn promoted(self) -> Str {
+        region {
+            let s = "x".repeat(4)
+            return s
+        }
+        return ""
+    }
+
     fn run(self) -> Int {
         let mut acc = 0
         region {
@@ -66,9 +74,22 @@ impl Suite {
             return 6
         }
 
+        // promotion: an escaping string is deep-copied out of the region
+        let mut kept = ""
+        region {
+            let s = "ab".repeat(3)
+            kept = s
+        }
+        if kept != "ababab" {
+            return 8
+        }
+        if self.promoted() != "xxxx" {
+            return 9
+        }
+
         // no region is left open
         if aegis_region_bytes() != 0 {
-            return 7
+            return 10
         }
 
         println("region suite OK")

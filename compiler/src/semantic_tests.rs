@@ -3203,3 +3203,52 @@ impl Suite { fn run(self) -> Int { let n = actor_id(1); return n } }
         bad
     );
 }
+#[test]
+fn region_string_escape_is_promoted() {
+    let diags = analyze(
+        r#"
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut kept = ""
+        region {
+            let s = "ab".repeat(3)
+            kept = s
+        }
+        return kept.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags.iter().all(|(c, _)| c != "region"),
+        "a Str escape must be promoted, not rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn region_list_escape_is_rejected() {
+    let diags = analyze(
+        r#"
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut leaked: List[Str] = []
+        region {
+            let parts = "a,b".split(",")
+            leaked = parts
+        }
+        return leaked.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "region" && m.contains("escapes into 'leaked'")),
+        "a List escape has no copy glue yet and must be rejected: {:?}",
+        diags
+    );
+}

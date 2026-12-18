@@ -51,8 +51,9 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 
 - Boxes (kind 5) and their contents: refcounted with generated drop glue (R-3).
 - Strings and views: never released unless a region is active. `region { ... }`
-  (R-5.2) pops the arena on every exit path; a value that would escape is a
-  compile error until promotion lands (R-5.3).
+  (R-5.2) pops the arena on every exit path; an escaping `Str` is deep-copied to
+  the global heap (R-5.3), other heap types are a compile error until their
+  copy glue lands.
 - An unused `get_or` default argument is not released when the key exists
   (one container leaked per call).
 - `Option`/`Result` payload temporaries, event payload slots: retained but not

@@ -2792,6 +2792,56 @@ block_terminated: false,
         Ok(())
     }
 
+    /// R-5.3: deep-copy a value out of the active region into the global heap.
+    /// Only types with copy glue are accepted; anything else fails closed.
+    fn promote_value(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match rt {
+            RType::Str => {
+                let ptr = self.ctx.ptr_type(AddressSpace::default());
+                let f = self.ensure_function(
+                    "aegis_str_promote",
+                    vec![ptr.into()],
+                    Some(ptr.into()),
+                )?;
+                Ok(self
+                    .builder
+                    .build_call(f, &[v.into()], "promote")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic())
+            }
+            other => Err(format!(
+                "codegen: region promotion of {} is not implemented yet",
+                describe_rt(other)
+            )),
+        }
+    }
+
+    /// Promote the value expression when the region checker recorded it.
+    /// `addr` is `Expr::addr` of the expression being stored.
+    fn promote_stmt_value(
+        &mut self,
+        addr: usize,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if self.analyzer.region_promotions.contains(&addr) {
+            let fn_name = self
+                .cur_fn
+                .map(|f| f.get_name().to_string_lossy().to_string())
+                .unwrap_or_default();
+            self.promote_value(v, rt).map_err(|e| {
+                format!("{} (value address {:#x} in {})", e, addr, fn_name)
+            })
+        } else {
+            Ok(v)
+        }
+    }
+
     /// Release owned container locals from index `base` upward, optionally
     /// keeping one slot alive (e.g. the slot being returned by value).
     fn release_range(&mut self, base: usize, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
@@ -3036,7 +3086,8 @@ block_terminated: false,
                             // for maps we re-derive below. Here just require Int for lists.
                         }
                         let (v0, vt) = self.lower_expr(&a.value)?;
-                        let v = (self.value_expr(v0, &vt)?, vt);
+                        let mut v = (self.value_expr(v0, &vt)?, vt);
+                        v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
                         // A fresh handle is handed to the element slot; a
                         // borrowed one is retained by to_slot64.
                         let slot = if Self::container_ty(&v.1) && self.expr_fresh_container(&a.value) {
@@ -3087,7 +3138,8 @@ block_terminated: false,
                         .map(|(_, rt)| rt.clone())
                     {
                         let (v0, vt) = self.lower_expr(&a.value)?;
-                        let v = (self.value_expr(v0, &vt)?, vt);
+                        let mut v = (self.value_expr(v0, &vt)?, vt);
+                        v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
                         // retain first: if src == dst the old handle must not
                         // drop below 1 before the new value is stored. A fresh
                         // RHS already owns its reference and is handed over.
@@ -3112,16 +3164,18 @@ block_terminated: false,
                         self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
                     } else {
                         let (v0, vt) = self.lower_expr(&a.value)?;
-                        let v = (self.value_expr(v0, &vt)?, vt);
+                        let mut v = (self.value_expr(v0, &vt)?, vt);
+                        v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
                         if Self::container_ty(&v.1) {
                             self.arc_retain_value(v.0, &v.1)?;
                         }
                         self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
                     }
                 }
-                Stmt::Return(Some(e), ..) => {
+                Stmt::Return(Some(e), _, ..) => {
                 if self.closure_mode {
-                    let v = self.lower_expr(e)?;
+                    let (v0, vt) = self.lower_expr(e)?;
+                    let v = (self.promote_stmt_value(e.addr(), v0, &vt)?, vt);
                     if self.inferred_closure_ret.is_some() {
                         self.inferred_closure_ret = Some(v.1.clone());
                     }
@@ -3145,7 +3199,8 @@ block_terminated: false,
                 }
                 self.emit_ensures()?;
                 let (rv, rt) = self.lower_expr(e)?;
-                let v = (self.value_expr(rv, &rt)?, rt);
+                let mut v = (self.value_expr(rv, &rt)?, rt);
+                v.0 = self.promote_stmt_value(e.addr(), v.0, &v.1)?;
                     let skip = if Self::container_ty(&v.1) {
                         if let Expr::Ident(name) = e {
                             if let Some(cv) = self.lookup_var(name) {
@@ -3207,6 +3262,13 @@ block_terminated: false,
                         self.pop_regions_to(depth - 1)?;
                     }
                     self.region_depth = depth - 1;
+                    // A terminated body (return/break/continue) leaves the
+                    // builder in a terminated block; later statements continue
+                    // in an unreachable join, mirroring `if` and `loop`.
+                    if self.block_terminated {
+                        let join = self.append_block("region.join");
+                        self.move_to(join);
+                    }
                 }
                 Stmt::Break => {
                     let lc = *self

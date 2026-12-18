@@ -417,6 +417,13 @@ pub struct Analyzer {
     /// following statements.
     out_bindings: Vec<(String, RType)>,
     threads: u32,
+    /// R-5.3: addresses of value expressions that must be promoted
+    /// (deep-copied out of the active region) before the store. Keyed by
+    /// `Expr::addr` because NodeIds repeat across separately parsed files.
+    pub region_promotions: HashSet<usize>,
+    /// Region statements currently being type-checked: the taint walk runs
+    /// once per outermost region tree, so nested regions skip their own.
+    region_stmt_depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -518,6 +525,8 @@ impl Analyzer {
             inferred_lambda_ret: None,
             out_bindings: Vec::new(),
             threads: 1,
+            region_promotions: HashSet::new(),
+            region_stmt_depth: 0,
         }
     }
 
@@ -2202,10 +2211,15 @@ impl Analyzer {
             Stmt::Break | Stmt::Continue | Stmt::Transition(_) => {}
             Stmt::Region(r) => {
                 let mut inner = Scope::new(Some(Box::new(scope.clone())));
+                self.region_stmt_depth += 1;
                 for s in &r.body {
                     self.check_stmt(s, &mut inner, ret_ty, target, gated);
                 }
-                self.check_region(&r.body, &inner, ret_ty);
+                let outermost = self.region_stmt_depth == 1;
+                self.region_stmt_depth -= 1;
+                if outermost {
+                    self.check_region(&r.body, &inner, ret_ty);
+                }
             }
         }
         // I3: an extern call in this statement claimed fresh locals via `out`
@@ -2257,17 +2271,22 @@ impl Analyzer {
                 match &a.target {
                     Expr::Ident(n) if st.is_local(n) => st.set_tainted(n, t),
                     Expr::Ident(n) => {
-                        let dest_heap = scope
-                            .lookup(n)
-                            .map(|v| Self::region_heap_ty(&v.ty))
+                        let dest_ty = scope.lookup(n).map(|v| v.ty.clone());
+                        let dest_heap = dest_ty
+                            .as_ref()
+                            .map(Self::region_heap_ty)
                             .unwrap_or(true);
                         if t && dest_heap {
-                            self.err(
-                                "region",
-                                format!("region value escapes into '{}'", n),
-                                line,
-                                col,
-                            );
+                            if matches!(dest_ty, Some(RType::Str)) {
+                                self.region_promotions.insert(a.value.addr());
+                            } else {
+                                self.err(
+                                    "region",
+                                    format!("region value escapes into '{}'", n),
+                                    line,
+                                    col,
+                                );
+                            }
                         }
                     }
                     Expr::Index(base, _) => {
@@ -2320,17 +2339,21 @@ impl Analyzer {
                     }
                 }
             }
-            Stmt::Return(e, ..) => {
+            Stmt::Return(e, _id, ..) => {
                 if let Some(e) = e {
                     if self.region_may_taint(e, scope, st) {
                         let ret_heap = ret_ty.map(Self::region_heap_ty).unwrap_or(true);
                         if ret_heap {
-                            self.err(
-                                "region",
-                                "region value escapes through 'return'",
-                                line,
-                                col,
-                            );
+                            if matches!(ret_ty, Some(RType::Str)) {
+                                self.region_promotions.insert(e.addr());
+                            } else {
+                                self.err(
+                                    "region",
+                                    "region value escapes through 'return'",
+                                    line,
+                                    col,
+                                );
+                            }
                         }
                     }
                 }

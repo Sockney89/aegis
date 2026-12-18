@@ -498,6 +498,16 @@ pub enum Expr {
     TraitRef(Box<Expr>, String),
 }
 
+impl Expr {
+    /// Identity of this node within one Program instance (the AST is not
+    /// cloned between analysis and codegen). NodeId alone is not unique:
+    /// every source file is parsed with its own generator. Side tables that
+    /// must survive from the analyzer to codegen key on this.
+    pub fn addr(&self) -> usize {
+        self as *const Expr as usize
+    }
+}
+
 impl LambdaDef {
     /// Free variables used in the body that are not bound by the lambda's own
     /// params or local binders — these become the closure's captured slots.

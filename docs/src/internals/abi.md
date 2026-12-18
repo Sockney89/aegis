@@ -183,6 +183,9 @@ A thread-local arena stack (`g_region`) backs the `region { ... }` statement:
 | `aegis_region_push()` | -> i64 | push an arena frame (64 KiB blocks) |
 | `aegis_region_pop()` | -> i64 | free every block of the top frame; contract fault if unbalanced |
 | `aegis_region_bytes()` | -> i64 | live bytes in the top frame (0 outside) |
+| `aegis_region_suspend()` | -> void* | clear the active arena, returning it (promotion copies) |
+| `aegis_region_resume(prev)` | void | restore the arena suspended above |
+| `aegis_str_promote(s)` | aegis_str* -> aegis_str* | deep-copy a string/view out of the region |
 
 While a frame is active, `aegis_str_alloc` (inline bytes and view headers),
 box headers and `aegis_buf_new` allocate from it through the internal
@@ -192,6 +195,12 @@ allocated inside a frame must not outlive its `pop` - the frontend's
 `[region]` escape checker enforces that statically. Codegen emits a push for
 each `region` statement and a pop on every exit path (block end, `break`,
 `continue`, `return`, `?`).
+
+R-5.3 promotion: when a `Str` must leave the region, the analyzer records its
+value expression and codegen calls `aegis_str_promote` before the store. The
+copy runs with the arena suspended, so the new header and bytes land on the
+global heap; a view's bytes are copied, never the parent header. Other heap
+types are still rejected at compile time until their copy glue exists.
 
 ## Fault reporting (M1 robustness)
 

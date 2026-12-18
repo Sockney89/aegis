@@ -1,10 +1,11 @@
 # String reclamation
 
 Status: **R-5.2 landed - the `region { ... }` statement is implemented** with
-a conservative compile-time escape checker; promotion of values out of a
-region (R-5.3) and per-string ownership are not. Containers and boxes are
-owned (R-2/R-3); strings and views remain never-freed by policy unless a
-region is active.
+a conservative compile-time escape checker, and **R-5.3 promotion landed for
+strings**: an escaping `Str` is deep-copied to the global heap. Promotion of
+containers, structs and enum payloads, and per-string ownership, are not
+implemented. Containers and boxes are owned (R-2/R-3); strings and views
+remain never-freed by policy unless a region is active.
 
 ## Prototype results (R-5.1)
 
@@ -45,10 +46,18 @@ outer arena outlives the inner one. A rejected program gets a
 `semantic error [region]` diagnostic at the escaping statement;
 `tests/e2e/regionbad.aegis` is the negative fixture.
 
-Deferred to R-5.3: promotion - deep-copying a value out of the region into the
-global heap using per-type copy glue (the sibling of the R-3 drop glue) - the
-expression form, and wiring regions into the server loop and CLI entry. Until
-then the rule is pointer safety by rejection, not by copying.
+R-5.3 promotion (first increment): an escaping `Str` is no longer rejected -
+the checker records the value expression and codegen calls `aegis_str_promote`
+with the arena suspended, so header and bytes land on the global heap (views
+copy their bytes, never the parent header). Assignment into an outer `Str`
+binding and `return` of a `Str` are promoted; promoted values are ordinary
+global strings and follow the never-free policy.
+
+Still rejected (each needs its copy glue): lists, maps, structs, enum
+payloads, `Any`, tainted call arguments (e.g. storing into an outer
+container), `emit`, `?`, `spawn`, handlers and closures. Also deferred: the
+`region` expression form and wiring regions into the server loop and CLI
+entry.
 
 ## Why strings are different
 
