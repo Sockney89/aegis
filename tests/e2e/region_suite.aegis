@@ -3,6 +3,16 @@
 
 extern "C" fn aegis_region_bytes() -> Int
 
+struct Pair {
+    label: Str,
+    count: Int,
+}
+
+enum Shape {
+    Dot,
+    Ring(Str),
+}
+
 struct Suite {}
 
 impl Suite {
@@ -24,6 +34,49 @@ impl Suite {
         region {
             let s = "x".repeat(4)
             return s
+        }
+        return ""
+    }
+
+    fn struct_escape(self) -> Str {
+        let mut p = Pair { label: "", count: 0 }
+        region {
+            let s = "ab".repeat(2)
+            p = Pair { label: s, count: 2 }
+        }
+        return p.label
+    }
+
+    fn enum_escape(self) -> Str {
+        let mut sh = Shape::Dot
+        region {
+            let s = "xy".repeat(2)
+            sh = Shape::Ring(s)
+        }
+        match sh {
+            Shape::Dot => {
+                return ""
+            }
+            Shape::Ring(t) => {
+                return t
+            }
+        }
+        return ""
+    }
+
+    fn option_escape(self) -> Str {
+        let mut o: Option[Str] = none
+        region {
+            let s = "q".repeat(3)
+            o = some(s)
+        }
+        match o {
+            some(t) => {
+                return t
+            }
+            none => {
+                return ""
+            }
         }
         return ""
     }
@@ -112,9 +165,33 @@ impl Suite {
             return 14
         }
 
+        // named types copy field by field (structs, enum payloads, Option)
+        if self.struct_escape() != "abab" {
+            return 16
+        }
+        if self.enum_escape() != "xyxy" {
+            return 17
+        }
+        if self.option_escape() != "qqq" {
+            return 18
+        }
+
+        // a boxed payload inside a promoted container goes through the box copy glue
+        let mut kept_items: List[Pair] = []
+        region {
+            let s = "m".repeat(2)
+            kept_items = [Pair { label: s, count: 1 }]
+        }
+        if kept_items.length() != 1 {
+            return 19
+        }
+        if kept_items[0].label != "mm" {
+            return 20
+        }
+
         // no region is left open
         if aegis_region_bytes() != 0 {
-            return 15
+            return 21
         }
 
         println("region suite OK")

@@ -38,11 +38,13 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "Built prebuilt runtime objects in $prebuiltDir"
 Get-ChildItem $prebuiltDir -Filter "runtime-*" | Format-Table Name, Length
 
-# Generate companion metadata for runtime provenance validation.
+# Generate companion metadata for runtime provenance validation. The ABI
+# version is read from runtime.c so the metadata can never drift from it.
+$abiVersion = (Select-String -Path (Join-Path $repoRoot "compiler\runtime\runtime.c") -Pattern '#define AEGIS_RUNTIME_ABI_VERSION (\d+)').Matches[0].Groups[1].Value
 $metaWin = @"
 {
     "target": "x86_64-pc-windows-msvc",
-    "abi_version": 2,
+    "abi_version": $abiVersion,
     "runtime_c": "runtime.c",
     "build_mode": "clang -O2 (prebuilt)"
 }

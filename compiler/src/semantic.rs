@@ -2279,7 +2279,7 @@ impl Analyzer {
                         if t && dest_heap {
                             if dest_ty
                                 .as_ref()
-                                .map(Self::region_promotable_ty)
+                                .map(|t| self.region_promotable_ty(t))
                                 .unwrap_or(false)
                             {
                                 self.region_promotions.insert(a.value.addr());
@@ -2348,7 +2348,7 @@ impl Analyzer {
                     if self.region_may_taint(e, scope, st) {
                         let ret_heap = ret_ty.map(Self::region_heap_ty).unwrap_or(true);
                         if ret_heap {
-                            if ret_ty.map(Self::region_promotable_ty).unwrap_or(false) {
+                            if ret_ty.map(|t| self.region_promotable_ty(t)).unwrap_or(false) {
                                 self.region_promotions.insert(e.addr());
                             } else {
                                 self.err(
@@ -2625,16 +2625,64 @@ impl Analyzer {
         }
     }
 
-    /// R-5.3: types whose values codegen can deep-copy out of a region.
-    /// Kept in lockstep with `promote_value`'s copy glue: anything not listed
-    /// here stays a compile error instead of reaching an unimplemented copy.
-    fn region_promotable_ty(rt: &RType) -> bool {
+    /// R-5.3: types whose values codegen can deep-copy out of a region at a
+    /// direct store. Kept in lockstep with `promote_value`'s copy glue:
+    /// anything not listed here stays a compile error instead of reaching an
+    /// unimplemented copy.
+    pub fn region_promotable_ty(&self, rt: &RType) -> bool {
+        let mut visited = HashSet::new();
+        self.region_promotable_in(rt, &mut visited)
+    }
+
+    fn region_promotable_in(&self, rt: &RType, visited: &mut HashSet<String>) -> bool {
         match rt {
             RType::Str => true,
-            RType::List(e) => Self::region_promotable_ty(e),
+            RType::List(e) => self.region_slot_copyable(e, visited),
             RType::Map(k, v) => {
-                Self::region_promotable_ty(k) && Self::region_promotable_ty(v)
+                self.region_slot_copyable(k, visited) && self.region_slot_copyable(v, visited)
             }
+            // The payload travels in a slot, so it must be slot-copyable:
+            // nested Option/Result wrappers are stack pointers.
+            RType::Option(t) => self.region_slot_copyable(t, visited),
+            RType::Result(t, e) => {
+                self.region_slot_copyable(t, visited) && self.region_slot_copyable(e, visited)
+            }
+            RType::Named(n) => {
+                if !visited.insert(n.clone()) {
+                    return false;
+                }
+                let ok = if let Some(si) = self.structs.get(n) {
+                    si.fields
+                        .iter()
+                        .all(|f| self.region_promotable_in(&f.ty, visited))
+                } else if let Some(ei) = self.enums.get(n) {
+                    ei.variants
+                        .iter()
+                        .all(|va| va.fields.iter().all(|t| self.region_promotable_in(t, visited)))
+                } else {
+                    false
+                };
+                visited.remove(n);
+                ok
+            }
+            RType::Int | RType::Float | RType::Bool | RType::I8 | RType::I16 | RType::I32
+            | RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::F32 | RType::Empty
+            | RType::Error | RType::Handle(_) | RType::Actor(_) => true,
+            _ => false,
+        }
+    }
+
+    /// R-5.3: types a container slot may hold so the runtime can copy it by
+    /// kind. Option/Result slots are stack wrappers (not copyable) and `Any`
+    /// has no static type to copy through.
+    fn region_slot_copyable(&self, rt: &RType, visited: &mut HashSet<String>) -> bool {
+        match rt {
+            RType::Str => true,
+            RType::List(e) => self.region_slot_copyable(e, visited),
+            RType::Map(k, v) => {
+                self.region_slot_copyable(k, visited) && self.region_slot_copyable(v, visited)
+            }
+            RType::Named(n) => self.region_promotable_in(&RType::Named(n.clone()), visited),
             RType::Int | RType::Float | RType::Bool | RType::I8 | RType::I16 | RType::I32
             | RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::F32 | RType::Empty
             | RType::Error | RType::Handle(_) | RType::Actor(_) => true,

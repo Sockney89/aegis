@@ -1,5 +1,6 @@
 // region escape negatives (R-5.2/R-5.3): cases the checker still rejects.
-// Strings are promoted out of a region (R-5.3); the constructs below are not.
+// Strings, containers of copyable elements, structs, enums and Option are
+// promoted out of a region (R-5.3); the constructs below are not.
 
 actor Counter {
     mut value: Int
@@ -11,18 +12,16 @@ impl Counter {
     }
 }
 
-struct Item {
-    text: Str,
-}
-
 struct Suite {}
 
 impl Suite {
-    // a list of boxed structs still cannot be promoted out of a region
+    // Option elements are stack wrappers in container slots, so a list of
+    // them cannot be deep-copied
     fn list_escape(self) -> Int {
-        let mut leaked: List[Item] = []
+        let mut leaked: List[Option[Str]] = []
         region {
-            let items = [Item { text: "a" }]
+            let s = "a".repeat(1)
+            let items: List[Option[Str]] = [some(s)]
             leaked = items
         }
         return leaked.length()
@@ -40,9 +39,10 @@ impl Suite {
     // a value from the outer region may not leak out through an inner one
     // (reported once: the taint walk covers the whole region tree)
     fn nested_escape(self) -> Int {
-        let mut leaked: List[Item] = []
+        let mut leaked: List[Option[Str]] = []
         region {
-            let a = [Item { text: "x" }]
+            let s = "x".repeat(1)
+            let a: List[Option[Str]] = [some(s)]
             region {
                 leaked = a
             }

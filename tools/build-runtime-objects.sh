@@ -23,11 +23,13 @@ fi
 echo "Built prebuilt runtime objects in $prebuilt_dir"
 ls -lh "$prebuilt_dir"/runtime-* 2>/dev/null || true
 
-# Generate companion metadata for runtime provenance validation.
-cat > "$prebuilt_dir/runtime-x86_64-unknown-linux-gnu.o.json" <<'JSON'
+# Generate companion metadata for runtime provenance validation. The ABI
+# version is read from runtime.c so the metadata can never drift from it.
+abi_version="$(grep -o 'AEGIS_RUNTIME_ABI_VERSION [0-9][0-9]*' "$runtime_src" | head -n 1 | awk '{print $2}')"
+cat > "$prebuilt_dir/runtime-x86_64-unknown-linux-gnu.o.json" <<JSON
 {
     "target": "x86_64-unknown-linux-gnu",
-    "abi_version": 2,
+    "abi_version": $abi_version,
     "runtime_c": "runtime.c",
     "build_mode": "clang -O2 -fPIC (prebuilt)"
 }

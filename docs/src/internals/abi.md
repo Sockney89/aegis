@@ -40,7 +40,8 @@ What a container slot holds depends on the element type:
   (`to_slot64`). A box is refcounted and carries the generated drop function
   for its payload, so its slot references are released like any other ARC
   value and the payload's own heap references are released when the last box
-  reference dies.
+  reference dies. Since R-5.3 the header also carries the payload size and a
+  copy callback (generated per type) used by region promotion.
 - **Containers and closures** (List/Map/env) are slot-encoded handles
   with an ARC refcount: storing one retains it (`arc_retain_value`),
   releasing the owning slot/frame releases it. `rc == 0` poisons the
@@ -198,11 +199,13 @@ allocated inside a frame must not outlive its `pop` - the frontend's
 each `region` statement and a pop on every exit path (block end, `break`,
 `continue`, `return`, `?`).
 
-R-5.3 promotion: when a `Str` must leave the region, the analyzer records its
-value expression and codegen calls `aegis_str_promote` before the store. The
-copy runs with the arena suspended, so the new header and bytes land on the
-global heap; a view's bytes are copied, never the parent header. Other heap
-types are still rejected at compile time until their copy glue exists.
+R-5.3 promotion: when a value must leave the region, the analyzer records its
+value expression and codegen copies it before the store, with the arena
+suspended so the copy lands on the global heap. `Str` copies header and bytes
+(a view's bytes, never the parent header); containers copy slot by slot;
+`Named` payloads go through generated `aegis.copy.<Type>` glue, and box slots
+clone via the header's size + copy callback. Types without copy glue are still
+rejected at compile time.
 
 ## Fault reporting (M1 robustness)
 

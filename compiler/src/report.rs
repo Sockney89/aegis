@@ -399,10 +399,11 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
                                 }
                             }
                             if let Some(v) = val.get("abi_version").and_then(|v| v.as_i64()) {
-                                // S5: the runtime string ABI moved to version 2
-                                // (Str is an aegis_str*); a version-1 prebuilt
-                                // would crash every emitted program.
-                                if v != 2 {
+                                // The runtime ABI is versioned in runtime.c
+                                // (AEGIS_RUNTIME_ABI_VERSION): v2 moved Str to
+                                // aegis_str*, v3 added the box copy/size header
+                                // fields. A mismatch would crash emitted programs.
+                                if v != 3 {
                                     return Err(format!("runtime: prebuilt ABI version {} is not supported", v));
                                 }
                             }

@@ -286,6 +286,8 @@ struct Backend<'ctx, 'p> {
     enum_tys: HashMap<String, StructType<'ctx>>,
     // R-3: generated per-type drop functions for boxed payloads.
     drop_fns: HashMap<String, FunctionValue<'ctx>>,
+    // R-5.3: generated per-type copy functions for boxed payloads.
+    copy_fns: HashMap<String, FunctionValue<'ctx>>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -404,6 +406,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             enums: HashMap::new(),
             enum_tys: HashMap::new(),
             drop_fns: HashMap::new(),
+            copy_fns: HashMap::new(),
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -2558,6 +2561,137 @@ block_terminated: false,
         Ok(Some(f))
     }
 
+    /// R-5.3: the generated copy function for a boxed payload type. Named
+    /// types have one; it promotes every heap field of the payload in place.
+    /// The caller (runtime slot copy, or `promote_value`) owns the box.
+    fn copy_fn_for(&mut self, rt: &RType) -> Result<Option<FunctionValue<'ctx>>, String> {
+        let RType::Named(n) = rt else {
+            return Ok(None);
+        };
+        let name = mangle_name(n);
+        if let Some(f) = self.copy_fns.get(&name) {
+            return Ok(Some(*f));
+        }
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let f = self.module.add_function(
+            &format!("aegis.copy.{}", name),
+            self.ctx.void_type().fn_type(&[ptr.into()], false),
+            Some(Linkage::Internal),
+        );
+        // Insert before filling: a recursive payload type resolves to the
+        // declared function instead of looping.
+        self.copy_fns.insert(name, f);
+        self.fill_copy_fn(n, f)?;
+        Ok(Some(f))
+    }
+
+    /// Emit the body of `aegis.copy.<Type>`: promote every heap field the
+    /// payload owns (struct fields, or the active enum variant's slots).
+    fn fill_copy_fn(&mut self, name: &str, f: FunctionValue<'ctx>) -> Result<(), String> {
+        let state = self.save_fn_state();
+        self.begin_function(f);
+        let i64t = self.ctx.i64_type();
+        let p = f
+            .get_nth_param(0)
+            .ok_or("codegen: copy function has no parameter")?
+            .into_pointer_value();
+        if self.enums.contains_key(name) {
+            let enum_ty = *self.enum_tys.get(name).unwrap();
+            let variants = self.enums.get(name).unwrap().clone();
+            let merge = self.ctx.append_basic_block(f, "copy.merge");
+            let default = self.ctx.append_basic_block(f, "copy.default");
+            let disc_p = self
+                .builder
+                .build_struct_gep(enum_ty, p, 0, "disc.p")
+                .map_err(|e| e.to_string())?;
+            let disc = self
+                .builder
+                .build_load(i64t, disc_p, "disc")
+                .map_err(|e| e.to_string())?
+                .into_int_value();
+            let mut cases: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
+            for i in 0..variants.len() {
+                cases.push((i64t.const_int(i as u64, false), self.ctx.append_basic_block(f, &format!("copy.c{}", i))));
+            }
+            self.builder
+                .build_switch(disc, default, &cases)
+                .map_err(|e| e.to_string())?;
+            for (i, vname) in variants.iter().enumerate() {
+                self.builder.position_at_end(cases[i].1);
+                let fields = self.enum_fields(name, vname)?;
+                for (fi, fty) in fields.iter().enumerate() {
+                    let sp = self
+                        .builder
+                        .build_struct_gep(enum_ty, p, (fi + 1) as u32, "pl.p")
+                        .map_err(|e| e.to_string())?;
+                    let sv = self
+                        .builder
+                        .build_load(i64t, sp, "pl")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let native = self.from_slot64(sv.into(), fty)?;
+                    let promoted = self.promote_value(native, fty)?;
+                    let slot = self.promoted_slot(promoted, fty)?;
+                    self.builder.build_store(sp, slot).map_err(|e| e.to_string())?;
+                }
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|e| e.to_string())?;
+            }
+            self.builder.position_at_end(default);
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|e| e.to_string())?;
+            self.builder.position_at_end(merge);
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        } else {
+            let (sty, fields) = self
+                .layouts
+                .get(name)
+                .map(|l| (l.ty, l.fields.clone()))
+                .ok_or_else(|| format!("codegen: unknown copy type '{}'", name))?;
+            for (i, field) in fields.iter().enumerate() {
+                let fp = self
+                    .builder
+                    .build_struct_gep(sty, p, i as u32, "fld.p")
+                    .map_err(|e| e.to_string())?;
+                let fty = field.ty.clone();
+                let fv = self
+                    .builder
+                    .build_load(self.basic_ty(&fty)?, fp, "fld.v")
+                    .map_err(|e| e.to_string())?;
+                let nv = self.promote_value(fv, &fty)?;
+                self.builder.build_store(fp, nv).map_err(|e| e.to_string())?;
+            }
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        }
+        self.restore_fn_state(state);
+        Ok(())
+    }
+
+    /// Drop + copy glue pointers for a boxed payload type (null when absent).
+    fn box_glue(
+        &mut self,
+        rt: &RType,
+    ) -> Result<(PointerValue<'ctx>, PointerValue<'ctx>), String> {
+        let null = self.ctx.ptr_type(AddressSpace::default()).const_null();
+        let drop = self
+            .drop_fn_for(rt)?
+            .map(|d| d.as_global_value().as_pointer_value())
+            .unwrap_or(null);
+        // Only types the region checker can promote get copy glue; others get
+        // a null callback (copying them faults, which the checker prevents).
+        let promotable = self.analyzer.region_promotable_ty(rt);
+        let copy = if promotable {
+            self.copy_fn_for(rt)?
+                .map(|c| c.as_global_value().as_pointer_value())
+                .unwrap_or(null)
+        } else {
+            null
+        };
+        Ok((drop, copy))
+    }
+
     /// Release one heap reference held by a slot value of type `rt`.
     fn emit_slot_release(&mut self, slot: IntValue<'ctx>, rt: &RType) -> Result<(), String> {
         let name = match Self::slot_kind(rt) {
@@ -2869,6 +3003,91 @@ block_terminated: false,
                     .try_as_basic_value()
                     .unwrap_basic())
             }
+            // Named values are aggregates: copy them into a temp slot and let
+            // the per-type copy glue promote every heap field in place. The
+            // glue may materialize enum payload boxes through `to_slot64`, so
+            // the arena is suspended for the whole copy (nested suspends are
+            // balanced).
+            RType::Named(_) => {
+                let bt = self.basic_ty(rt)?;
+                let tmp = self.entry_alloca(bt, "promo.n")?;
+                self.builder.build_store(tmp, v).map_err(|e| e.to_string())?;
+                let susp =
+                    self.ensure_function("aegis_region_suspend", vec![], Some(ptr.into()))?;
+                let prev = self
+                    .builder
+                    .build_call(susp, &[], "susp")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic();
+                if let Some(cf) = self.copy_fn_for(rt)? {
+                    self.builder
+                        .build_call(cf, &[tmp.into()], "")
+                        .map_err(|e| e.to_string())?;
+                }
+                let res = self.ensure_function("aegis_region_resume", vec![ptr.into()], None)?;
+                self.builder
+                    .build_call(res, &[prev.into()], "")
+                    .map_err(|e| e.to_string())?;
+                self.builder.build_load(bt, tmp, "promo.nv").map_err(|e| e.to_string())
+            }
+            RType::Option(t) => {
+                let sv = v.into_struct_value();
+                let sty = sv.get_type();
+                let flag = self
+                    .builder
+                    .build_extract_value(sv, 0, "of")
+                    .map_err(|e| e.to_string())?;
+                let payload = self
+                    .builder
+                    .build_extract_value(sv, 1, "op")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let newp = self.promote_slot_value(payload, t)?;
+                let mut agg = sty.const_zero();
+                agg = self.insert_struct(agg, flag, 0)?.into_struct_value();
+                agg = self.insert_struct(agg, newp.into(), 1)?.into_struct_value();
+                Ok(agg.into())
+            }
+            RType::Result(t, e) => {
+                let sv = v.into_struct_value();
+                let sty = sv.get_type();
+                let flag = self
+                    .builder
+                    .build_extract_value(sv, 0, "rf")
+                    .map_err(|er| er.to_string())?;
+                let payload = self
+                    .builder
+                    .build_extract_value(sv, 1, "rp")
+                    .map_err(|er| er.to_string())?
+                    .into_int_value();
+                let ok_b = self.append_block("promo.ok");
+                let err_b = self.append_block("promo.err");
+                let join = self.append_block("promo.join");
+                let cond = self.to_i1(flag)?;
+                self.builder
+                    .build_conditional_branch(cond, ok_b, err_b)
+                    .map_err(|er| er.to_string())?;
+                self.move_to(ok_b);
+                let okv = self.promote_slot_value(payload, t)?;
+                let ok_end = self.cur_block.unwrap();
+                self.builder
+                    .build_unconditional_branch(join)
+                    .map_err(|er| er.to_string())?;
+                self.move_to(err_b);
+                let errv = self.promote_slot_value(payload, e)?;
+                let err_end = self.cur_block.unwrap();
+                self.builder
+                    .build_unconditional_branch(join)
+                    .map_err(|er| er.to_string())?;
+                self.move_to(join);
+                let phi = self.builder.build_phi(self.ctx.i64_type(), "rval").map_err(|er| er.to_string())?;
+                phi.add_incoming(&[(&okv, ok_end), (&errv, err_end)]);
+                let mut agg = sty.const_zero();
+                agg = self.insert_struct(agg, flag, 0)?.into_struct_value();
+                agg = self.insert_struct(agg, phi.as_basic_value(), 1)?.into_struct_value();
+                Ok(agg.into())
+            }
             // Scalars carry no region pointer.
             RType::Int | RType::Float | RType::Bool | RType::I8 | RType::I16 | RType::I32
             | RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::F32 | RType::Empty
@@ -2877,6 +3096,32 @@ block_terminated: false,
                 "codegen: region promotion of {} is not implemented yet",
                 describe_rt(other)
             )),
+        }
+    }
+
+    /// Promote one slot-encoded value. The promoted copy is fresh, so a
+    /// container is handed to the slot without an extra retain.
+    fn promote_slot_value(
+        &mut self,
+        slot: IntValue<'ctx>,
+        rt: &RType,
+    ) -> Result<IntValue<'ctx>, String> {
+        let native = self.from_slot64(slot.into(), rt)?;
+        let promoted = self.promote_value(native, rt)?;
+        self.promoted_slot(promoted, rt)
+    }
+
+    /// Encode a promoted value into a slot. Promoted containers are fresh
+    /// references: hand them over instead of retaining.
+    fn promoted_slot(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<IntValue<'ctx>, String> {
+        if Self::container_ty(rt) {
+            self.container_to_slot64_noretain(v, rt)
+        } else {
+            self.to_slot64(v, rt)
         }
     }
 
@@ -9655,18 +9900,15 @@ block_terminated: false,
                         .map_err(|e| e.to_string())?,
                     sv => sv,
                 };
-                let drop = self
-                    .drop_fn_for(&RType::Named(n.clone()))?
-                    .map(|d| d.as_global_value().as_pointer_value())
-                    .unwrap_or_else(|| self.ctx.ptr_type(AddressSpace::default()).const_null());
+                let (drop, copy) = self.box_glue(&RType::Named(n.clone()))?;
                 let box_f = self.ensure_function(
                     "aegis_box_alloc",
-                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into()],
+                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.ptr_type(AddressSpace::default()).into()],
                     Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
                 let box_p = self
                     .builder
-                    .build_call(box_f, &[i64t.const_int(40, false).into(), drop.into()], "box")
+                    .build_call(box_f, &[i64t.const_int(40, false).into(), drop.into(), copy.into()], "box")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic()
@@ -9698,18 +9940,15 @@ block_terminated: false,
             (RType::Named(n), BasicValueEnum::StructValue(sv)) => {
                 let sty = self.struct_ty(n)?;
                 let size = sty.size_of().unwrap_or_else(|| i64t.const_zero());
-                let drop = self
-                    .drop_fn_for(&RType::Named(n.clone()))?
-                    .map(|d| d.as_global_value().as_pointer_value())
-                    .unwrap_or_else(|| self.ctx.ptr_type(AddressSpace::default()).const_null());
+                let (drop, copy) = self.box_glue(&RType::Named(n.clone()))?;
                 let box_f = self.ensure_function(
                     "aegis_box_alloc",
-                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into()],
+                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.ptr_type(AddressSpace::default()).into()],
                     Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
                 let raw = self
                     .builder
-                    .build_call(box_f, &[size.into(), drop.into()], "box")
+                    .build_call(box_f, &[size.into(), drop.into(), copy.into()], "box")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic()

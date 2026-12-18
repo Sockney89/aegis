@@ -3252,16 +3252,16 @@ impl Suite {
 }
 
 #[test]
-fn region_boxed_list_escape_is_rejected() {
+fn region_option_element_list_escape_is_rejected() {
     let diags = analyze(
         r#"
-struct Item { text: Str }
 struct Suite {}
 impl Suite {
     fn run(self) -> Int {
-        let mut leaked: List[Item] = []
+        let mut leaked: List[Option[Str]] = []
         region {
-            let items = [Item { text: "a" }]
+            let s = "a".repeat(1)
+            let items: List[Option[Str]] = [some(s)]
             leaked = items
         }
         return leaked.length()
@@ -3273,7 +3273,32 @@ impl Suite {
         diags
             .iter()
             .any(|(c, m)| c == "region" && m.contains("escapes into 'leaked'")),
-        "a List of boxed structs has no copy glue yet and must be rejected: {:?}",
+        "Option container slots are stack wrappers and must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn region_struct_escape_is_promoted() {
+    let diags = analyze(
+        r#"
+struct Pair { label: Str, count: Int }
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut p = Pair { label: "", count: 0 }
+        region {
+            let s = "ab".repeat(2)
+            p = Pair { label: s, count: 2 }
+        }
+        return p.label.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags.iter().all(|(c, _)| c != "region"),
+        "a struct of copyable fields must be promoted: {:?}",
         diags
     );
 }

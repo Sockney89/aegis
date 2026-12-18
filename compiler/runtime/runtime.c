@@ -602,9 +602,13 @@ typedef struct {
     int64_t rc;
     void (*drop)(void *payload);
     int64_t arena; /* 1 when the region owns the storage (never free it here) */
+    /* R-5.3: deep-copy of the payload for region promotion (NULL = the
+       frontend proved this payload can never be promoted). */
+    void (*copy)(void *payload);
+    int64_t size;
 } aegis_box_hdr;
 
-void *aegis_box_alloc(int64_t n, void (*drop)(void *)) {
+void *aegis_box_alloc(int64_t n, void (*drop)(void *), void (*copy)(void *)) {
     aegis_box_hdr *h;
     int64_t arena = 0;
     if (g_region != NULL) {
@@ -621,6 +625,8 @@ void *aegis_box_alloc(int64_t n, void (*drop)(void *)) {
     h->rc = 1;
     h->drop = drop;
     h->arena = arena;
+    h->copy = copy;
+    h->size = n;
     return (void *)(h + 1);
 }
 
@@ -1931,10 +1937,20 @@ static int64_t region_slot_copy(int64_t kind, int64_t v) {
            the copy shares it and takes its own reference. */
         aegis_env_retain((int64_t *)(intptr_t)v);
         return v;
-    case AEGIS_SLOT_BOX:
-        /* Boxes need per-type copy glue; the frontend rejects them. */
-        fault_report("contract", "region promotion of a boxed slot");
-        abort();
+    case AEGIS_SLOT_BOX: {
+        /* Clone the box through its generated copy glue. Non-box pointers
+           are borrowed stack values (same rule as box_retain/release). */
+        aegis_box_hdr *h = (aegis_box_hdr *)(intptr_t)v - 1;
+        if (h->magic != AEGIS_BOX_MAGIC) return v;
+        if (h->copy == NULL) {
+            fault_report("contract", "region promotion of a box without copy glue");
+            abort();
+        }
+        void *nb = aegis_box_alloc(h->size, h->drop, h->copy);
+        memcpy(nb, (void *)(intptr_t)v, (size_t)h->size);
+        h->copy(nb);
+        return (int64_t)nb;
+    }
     default:
         return v; /* scalar */
     }
@@ -8961,7 +8977,7 @@ void aegis_cond_free(void *c) {
 /* ------------------------------------------------------------------ */
 /* Runtime ABI identity.                                               */
 /* ------------------------------------------------------------------ */
-#define AEGIS_RUNTIME_ABI_VERSION 2
+#define AEGIS_RUNTIME_ABI_VERSION 3
 
 int64_t aegis_runtime_abi_version(void) {
     return AEGIS_RUNTIME_ABI_VERSION;

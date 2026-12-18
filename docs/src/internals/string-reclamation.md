@@ -1,11 +1,11 @@
 # String reclamation
 
 Status: **R-5.2 landed - the `region { ... }` statement is implemented** with
-a conservative compile-time escape checker, and **R-5.3 promotion landed for
-strings**: an escaping `Str` is deep-copied to the global heap. Promotion of
-containers, structs and enum payloads, and per-string ownership, are not
-implemented. Containers and boxes are owned (R-2/R-3); strings and views
-remain never-freed by policy unless a region is active.
+a conservative compile-time escape checker, and **R-5.3 promotion landed** for
+strings, lists/maps of copyable elements, structs, enums, boxes and
+`Option`/`Result` at direct stores. Per-string ownership is still not
+implemented: values outside regions remain never-freed by policy. Containers
+and boxes are owned (R-2/R-3).
 
 ## Prototype results (R-5.1)
 
@@ -46,23 +46,25 @@ outer arena outlives the inner one. A rejected program gets a
 `semantic error [region]` diagnostic at the escaping statement;
 `tests/e2e/regionbad.aegis` is the negative fixture.
 
-R-5.3 promotion (first increment): an escaping `Str` is no longer rejected -
-the checker records the value expression and codegen calls `aegis_str_promote`
-with the arena suspended, so header and bytes land on the global heap (views
-copy their bytes, never the parent header). Assignment into an outer `Str`
-binding and `return` of a `Str` are promoted; promoted values are ordinary
-global strings and follow the never-free policy.
+R-5.3 promotion: an escaping value is no longer rejected when codegen has
+copy glue for its type. The checker records the value expression and codegen
+copies it with the arena suspended, so the copy lands on the global heap:
 
-Lists and maps are promoted too when their element types are promotable:
-`aegis_list_promote`/`aegis_map_promote` build a fresh global container and
-copy each slot by its runtime kind (nested containers recurse, string keys
-are copied, closure envs are retained because they are global by
-construction).
+- `Str`: `aegis_str_promote` copies header and bytes (a view copies its bytes,
+  never the parent header). Promoted strings follow the never-free policy.
+- `List`/`Map`: `aegis_list_promote`/`aegis_map_promote` build a fresh global
+  container and copy each slot by its runtime kind (nested containers
+  recurse, string keys are copied, global closure envs are retained).
+- Structs, enums and boxes: per-type `aegis.copy.<Type>` glue (the sibling of
+  the R-3 drop glue) promotes every heap field in place; box slots clone
+  through the copy callback the box header now carries.
+- `Option`/`Result` at direct stores: only the active payload slot is copied.
 
-Still rejected (each needs its copy glue): structs, enum payloads, boxes,
-`Any`, tainted call arguments (e.g. storing into an outer container),
-`emit`, `?`, `spawn`, handlers and closures. Also deferred: the `region`
-expression form and wiring regions into the server loop and CLI entry.
+Still rejected: `Any`, tainted call arguments (e.g. storing into an outer
+container), `emit`, `?`, `spawn`, handlers and closures; `Option`/`Result`
+inside container slots (their slots are stack wrappers). Also deferred: the
+`region` expression form and wiring regions into the server loop and CLI
+entry.
 
 ## Why strings are different
 
