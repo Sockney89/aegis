@@ -1,8 +1,29 @@
 # String reclamation
 
-Status: **design decision, not implemented.** Containers and boxes are owned
-(R-2/R-3); strings and views remain never-freed by policy. This page records
-the options, the recommendation, and what would have to be built.
+Status: **prototype measured (R-5.1); the region language feature is not
+implemented.** Containers and boxes are owned (R-2/R-3); strings and views
+remain never-freed by policy unless a region is active.
+
+## Prototype results (R-5.1)
+
+`tests/e2e/regionbench.aegis` churns the string-heavy paths (split/join/trim/
+replace/substring/repeat, interpolation-free) in two modes; the region mode
+wraps each iteration in `aegis_region_push`/`pop`. Peak RSS from
+`tools/bench-region.ps1`:
+
+| Iterations | plain | region |
+| --- | --- | --- |
+| 20,000 | 5.4 MB | 7.5 MB (startup dominates; not meaningful) |
+| 200,000 | 110.7 MB | 19.0 MB |
+
+Region memory is bounded while plain grows linearly: an **83% peak
+reduction** at 200k, past the >50% decision threshold. Conclusion: proceed to
+the taint analysis / `region` statement (R-5.2).
+
+An earlier variant used `m.get_or(key, [])`, which raised the region peak to
+29.7 MB: the unused default list is not released when the key exists (an
+ownership gap recorded in `ownership.md`). ASan covers the prototype via the
+`regionbench` entry in the leak manifests.
 
 ## Why strings are different
 

@@ -49,8 +49,11 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 
 ## Known open gaps
 
-- Boxes (kind 5) and their contents: never released (R-3).
-- Strings and views: never released (R-5).
+- Boxes (kind 5) and their contents: refcounted with generated drop glue (R-3).
+- Strings and views: never released unless a region is active (R-5.1
+  prototype: `aegis_region_push/pop`).
+- An unused `get_or` default argument is not released when the key exists
+  (one container leaked per call).
 - `Option`/`Result` payload temporaries, event payload slots: retained but not
   released on every path; kind 0 in containers means they are not deep-released.
 - Cycles: leaked by design.

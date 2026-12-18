@@ -1,0 +1,76 @@
+// R-5.1 arena prototype benchmark. The region externs are declared here and
+// nowhere in the stdlib: only this fixture can push/pop, and every value it
+// creates inside a region is consumed before pop.
+//
+// No args: small plain + region phases (the ASan-manifest mode).
+// 'plain' / 'region': one large phase for tools/bench-region.
+
+extern "C" fn aegis_region_push() -> Int
+extern "C" fn aegis_region_pop() -> Int
+extern "C" fn aegis_region_bytes() -> Int
+
+struct Bench {}
+
+impl Bench {
+    fn work(self, start: Int, count: Int) -> Int {
+        let doc = "\{\"id\":1,\"tags\":[\"alpha\",\"beta\"],\"name\":\"item\"\}"
+        let mut acc = 0
+        let mut i = start
+        let end = start + count
+        while i < end {
+            let parts = "alpha,beta,gamma,delta".split(",")
+            let joined = parts.join("-")
+            let trimmed = ("  " + joined + "  ").trim()
+            let again = trimmed.replace("-", "+")
+            let sub = again.substring(0, again.length() / 2)
+            let rep = sub.repeat(2)
+            let mut m: Map[Str, List[Int]] = {}
+            m.insert(rep, [i, i + 1])
+            let list = m[rep]
+            acc = acc + m.length() + list.length() + doc.length()
+            i = i + 1
+        }
+        return acc
+    }
+
+    fn run(self) -> Int {
+        let mut mode = "both"
+        if argc() > 1 {
+            mode = arg(1)
+        }
+        let mut n = 200
+        if mode == "plain" || mode == "region" {
+            n = 20000
+        }
+        if argc() > 2 {
+            match arg(2).to_int() {
+                ok(v) => { n = v }
+                err(e) => { return 2 }
+            }
+        }
+        let mut plain = 0
+        if mode == "both" || mode == "plain" {
+            plain = self.work(0, n)
+        }
+        let mut reg = 0
+        if mode == "both" || mode == "region" {
+            let mut i = 0
+            while i < n {
+                aegis_region_push()
+                reg = reg + self.work(i, 1)
+                if aegis_region_bytes() <= 0 {
+                    return 3
+                }
+                aegis_region_pop()
+                i = i + 1
+            }
+        }
+        if mode == "both" && plain != reg {
+            println("regionbench checksum mismatch: plain=" + str(plain) + " region=" + str(reg))
+            return 1
+        }
+        println("regionbench mode=" + mode + " n=" + str(n) + " checksum=" + str(plain + reg))
+        println("regionbench OK")
+        return 0
+    }
+}

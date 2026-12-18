@@ -65,6 +65,97 @@ _Static_assert(sizeof(aegis_str) == 24, "aegis_str header must be 24 bytes");
 
 static uint64_t fnv1a_bytes(uint64_t h, const unsigned char *p, size_t n);
 
+/* R-5.1 prototype: thread-local arena stack. While a region is active,
+   string, view and box allocations are bump-allocated from it and freed in
+   one shot at pop. Nothing in the stdlib exposes push/pop - only benchmark
+   fixtures that consume every region value declare the externs, so no
+   escaping value can dangle. */
+static void fault_report(const char *kind, const char *detail);
+
+typedef struct aegis_region_block {
+    struct aegis_region_block *next;
+    size_t used;
+    size_t cap;
+} aegis_region_block;
+
+typedef struct aegis_region {
+    struct aegis_region *prev;
+    aegis_region_block *head;
+    size_t block_size;
+    size_t bytes;
+} aegis_region;
+
+static _Thread_local aegis_region *g_region = NULL;
+
+#define AEGIS_REGION_DEFAULT_BLOCK (64 * 1024)
+#define AEGIS_REGION_MAX_BYTES ((size_t)1 << 32)
+
+static void *region_alloc(size_t n) {
+    aegis_region *r = g_region;
+    if (r == NULL) return NULL;
+    if (n == 0) n = 1;
+    n = (n + 15) & ~(size_t)15;
+    if (r->bytes + n > AEGIS_REGION_MAX_BYTES) {
+        fault_report("oom", "region limit exceeded");
+        abort();
+    }
+    aegis_region_block *b = r->head;
+    if (b == NULL || b->cap - b->used < n) {
+        size_t cap = r->block_size;
+        if (cap < n) cap = n;
+        aegis_region_block *nb =
+            (aegis_region_block *)malloc(sizeof(aegis_region_block) + cap);
+        if (nb == NULL) {
+            fault_report("oom", "region block alloc failed");
+            abort();
+        }
+        nb->next = b;
+        nb->used = 0;
+        nb->cap = cap;
+        r->head = nb;
+        b = nb;
+    }
+    void *p = (char *)(b + 1) + b->used;
+    b->used += n;
+    r->bytes += n;
+    return p;
+}
+
+int64_t aegis_region_push(void) {
+    aegis_region *r = (aegis_region *)malloc(sizeof(aegis_region));
+    if (r == NULL) {
+        fault_report("oom", "region alloc failed");
+        abort();
+    }
+    r->prev = g_region;
+    r->head = NULL;
+    r->block_size = AEGIS_REGION_DEFAULT_BLOCK;
+    r->bytes = 0;
+    g_region = r;
+    return 1;
+}
+
+int64_t aegis_region_pop(void) {
+    aegis_region *r = g_region;
+    if (r == NULL) {
+        fault_report("contract", "region pop without push");
+        abort();
+    }
+    g_region = r->prev;
+    aegis_region_block *b = r->head;
+    while (b != NULL) {
+        aegis_region_block *next = b->next;
+        free(b);
+        b = next;
+    }
+    free(r);
+    return 0;
+}
+
+int64_t aegis_region_bytes(void) {
+    return g_region != NULL ? (int64_t)g_region->bytes : 0;
+}
+
 /* Shared empty string: NULL/empty producers return this instead of
    allocating. hash writes on it are benign (idempotent). */
 static aegis_str g_aegis_str_empty = {0, 0, ""};
@@ -74,7 +165,9 @@ static aegis_str *aegis_str_alloc(size_t n) {
         fprintf(stderr, "AEGIS: string size overflow\n");
         return NULL;
     }
-    aegis_str *s = (aegis_str *)malloc(sizeof(aegis_str) + n + 1);
+    aegis_str *s = g_region != NULL
+        ? (aegis_str *)region_alloc(sizeof(aegis_str) + n + 1)
+        : (aegis_str *)malloc(sizeof(aegis_str) + n + 1);
     if (s == NULL) return NULL;
     s->len = n;
     s->hash = 0;
@@ -147,7 +240,9 @@ const char *aegis_str_data(const aegis_str *s) {
    aegis_str_data. */
 static aegis_str *str_view(const char *base, size_t len) {
     if (len == 0) return &g_aegis_str_empty;
-    aegis_str *v = (aegis_str *)malloc(sizeof(aegis_str));
+    aegis_str *v = g_region != NULL
+        ? (aegis_str *)region_alloc(sizeof(aegis_str))
+        : (aegis_str *)malloc(sizeof(aegis_str));
     if (v == NULL) return NULL;
     v->len = len;
     v->hash = 0;
@@ -483,10 +578,18 @@ typedef struct {
     uint64_t magic;
     int64_t rc;
     void (*drop)(void *payload);
+    int64_t arena; /* 1 when the region owns the storage (never free it here) */
 } aegis_box_hdr;
 
 void *aegis_box_alloc(int64_t n, void (*drop)(void *)) {
-    aegis_box_hdr *h = (aegis_box_hdr *)malloc(sizeof(aegis_box_hdr) + (size_t)n);
+    aegis_box_hdr *h;
+    int64_t arena = 0;
+    if (g_region != NULL) {
+        h = (aegis_box_hdr *)region_alloc(sizeof(aegis_box_hdr) + (size_t)n);
+        arena = 1;
+    } else {
+        h = (aegis_box_hdr *)malloc(sizeof(aegis_box_hdr) + (size_t)n);
+    }
     if (h == NULL) {
         fault_report("oom", "box alloc failed");
         abort();
@@ -494,6 +597,7 @@ void *aegis_box_alloc(int64_t n, void (*drop)(void *)) {
     h->magic = AEGIS_BOX_MAGIC;
     h->rc = 1;
     h->drop = drop;
+    h->arena = arena;
     return (void *)(h + 1);
 }
 
@@ -523,7 +627,7 @@ void aegis_box_release(void *p) {
     if (rc == 0) {
         h->magic = 0;
         if (h->drop != NULL) h->drop(p);
-        free(h);
+        if (!h->arena) free(h);
     } else if (rc < 0) {
         fault_report("invalid_handle", "box double release");
     }
