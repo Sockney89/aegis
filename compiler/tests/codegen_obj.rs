@@ -694,3 +694,27 @@ fn escaping_container_local_keeps_arc() {
     let body = fn_ir(&ir, "aegis_B_pick");
     assert!(body.contains("aegis_list_retain"), "escaping alias must retain:\n{}", body);
 }
+
+/// S8 probe: inside a loop body, the only ARC ops are the ones the
+/// per-iteration ownership truly needs - a read-only alias takes none, a
+/// fresh per-iteration list is released exactly once.
+#[test]
+fn loop_body_arc_is_minimal() {
+    let ir = ir_for(
+        "loop_arc_probe",
+        "struct B { }\nimpl B {\n  fn probe(self, xs: List[Int], n: Int) -> Int {\n    let mut acc = 0\n    loop i in 0..n {\n      let alias = xs\n      let fresh = [i]\n      acc = acc + alias.length() + fresh.length()\n    }\n    return acc\n  }\n}",
+    );
+    let body = fn_ir(&ir, "aegis_B_probe");
+    assert_eq!(
+        body.matches("call void @aegis_list_retain").count(),
+        0,
+        "a read-only alias must not retain inside the loop:\n{}",
+        body
+    );
+    assert_eq!(
+        body.matches("call void @aegis_list_release").count(),
+        1,
+        "only the fresh per-iteration list is released:\n{}",
+        body
+    );
+}

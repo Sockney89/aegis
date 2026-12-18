@@ -43,8 +43,8 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
   `export fn`. Open interop work on the I-track.
 - `Match as an expression` `[ ]` (statement-only today); `Deque` `[~]`; map keys
   beyond Int/Bool/String `[~]`; `H5` `[ ]`; `H7` `[ ]`; `MT6` `[ ]`.
-- **S8** retain/release loop optimization `[~]` (borrow elision landed; loop ARC
-  sinking open) + **S9** SIMD `[ ]`; **R7** `[ ]`;
+- **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
+  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7** `[ ]`;
   expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
