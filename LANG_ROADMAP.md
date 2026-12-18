@@ -42,10 +42,10 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 - C interop: C unions; `char**` callback payloads; passing C-layout structs *into*
   `export fn`. Open interop work on the I-track.
 - `Match as an expression` `[ ]` (statement-only today); `Deque` `[~]`; map keys
-  beyond Int/Bool/String `[~]`; `H5` `[ ]`; `H7` `[ ]`; `MT6` `[ ]`.
+  beyond Int/Bool/String `[~]`; `H7` `[ ]`; `MT6` `[ ]`.
 - **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
-  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7** `[ ]`;
-  expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`);
+  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7** `[ ]`
+  reclamation policy (see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
   direct stores, Ident call arguments, `emit` arguments, `?` error payloads;
@@ -61,8 +61,9 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 **Interop (I-track, SQLite as proving ground) landed through I9.** `extern "C"`
 spans C scalar widths + `Handle`, `Str`/`char*`, out-params, function-pointer
 callbacks, C-layout structs by-value + `out` + returns, `i32`, etc. `export fn`.
-Separate **SQLite FFI** milestone in `ROADMAP`, **not** a `stdlib/sqlite.aegis`
-driver. SQLite *driver* implementing `DbDriver`/`DbConn`/`DbRows` remains `[ ]`.
+The **SQLite FFI** milestone in `ROADMAP` and the W5.1 database facade landed:
+`stdlib/db/db.aegis` defines `DbDriver` plus the `Db`/`Stmt`/`Rows` facade, and
+`stdlib/db/sqlite.aegis` is the reference driver.
 
 **Concurrency.** Single-threaded deterministic execution by default; actors
 (`spawn` / `send` / `emit` / `on`, timers, event loop). Opt-in parallelism
@@ -84,9 +85,9 @@ worker process. `Http.serve` runs an S2 process-worker pool by default
 threading + verified runtime (R-track), full FFI (I9; remaining gaps), S-track
 string runtime + docs, and a growing Aegis stdlib; one-command native builds +
 agentic repair + formatter + MCP; run on Win/Linux. Remaining depth: match-as-
-expression, broader patterns + map keys + `Deque`, expression-temporary ARC +
-callee-freshness + reclamation policy (R7), streaming HTTP, S8/S9, MT6, H5/H7,
-C unions + `char**` + `export fn`-into-C-structs, SQLite driver.
+expression, broader patterns + map keys + `Deque`, reclamation policy (R7),
+HTTP client streaming bodies, S9, MT6, H7 + the H5 residual limits,
+C unions + `char**` + `export fn`-into-C-structs.
 
 ---
 
