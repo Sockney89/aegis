@@ -37,8 +37,10 @@ What a container slot holds depends on the element type:
 - **Strings** are `aegis_str*` pointers; strings are immutable and never
   freed, so a slot copy needs no retain/release.
 - **Named structs and enum payloads** are heap-*boxed* on slot-in
-  (`to_slot64`); boxes are intentionally never freed (see the leak
-  policy below), so a box pointer may be shared by any number of slots.
+  (`to_slot64`). A box is refcounted and carries the generated drop function
+  for its payload, so its slot references are released like any other ARC
+  value and the payload's own heap references are released when the last box
+  reference dies.
 - **Containers and closures** (List/Map/env) are slot-encoded handles
   with an ARC refcount: storing one retains it (`arc_retain_value`),
   releasing the owning slot/frame releases it. `rc == 0` poisons the
@@ -164,12 +166,13 @@ Aegis list value with `aegis_list_len` + `make_list_value`.
 **Leak policy (ownership contract):** `aegis_list_free` releases only the
 list's own slot array and bookkeeping. Nested elements - strings, boxed
 structs/enums, and referenced containers - are intentionally **not**
-released: strings are never freed (see Strings above), boxes are
-intentionally never freed, and a referenced container keeps its own ARC
-count. `aegis_buf_free` releases a `StrBuf` backing buffer (the stdlib
-`StrBuf.free` calls it); an unfreed buffer leaks exactly like a string or a
-box. Callers therefore either retain ownership or accept the documented
-leak; there is no deep-free path anywhere in the runtime.
+released: strings are never freed (see Strings above), boxes are released
+through their generated drop function when their last slot reference dies,
+and a referenced container keeps its own ARC count. `aegis_buf_free` releases
+a `StrBuf` backing buffer (the stdlib `StrBuf.free` calls it); an unfreed
+buffer leaks exactly like a string. Callers therefore either retain
+ownership or accept the documented leak; there is no deep-free path for
+strings anywhere in the runtime.
 
 ## Fault reporting (M1 robustness)
 

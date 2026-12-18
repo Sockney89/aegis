@@ -279,6 +279,8 @@ struct Backend<'ctx, 'p> {
     enums: HashMap<String, Vec<String>>,
     // L7: enum name -> the {i64 disc, i64 p0..p3} struct type.
     enum_tys: HashMap<String, StructType<'ctx>>,
+    // R-3: generated per-type drop functions for boxed payloads.
+    drop_fns: HashMap<String, FunctionValue<'ctx>>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -394,6 +396,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             actor_types,
             enums: HashMap::new(),
             enum_tys: HashMap::new(),
+            drop_fns: HashMap::new(),
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -2211,6 +2214,7 @@ block_terminated: false,
             RType::Map(_, _) => 2,
             RType::Str => 3,
             RType::Func(_, _) => 4,
+            RType::Named(_) => 5,
             _ => 0,
         }
     }
@@ -2510,6 +2514,169 @@ block_terminated: false,
             vec![self.ctx.ptr_type(AddressSpace::default()).into()],
             None,
         )
+    }
+
+    /// R-3: the generated drop function for a boxed payload type. Named types
+    /// have one; containers are released inline and return `None`.
+    fn drop_fn_for(&mut self, rt: &RType) -> Result<Option<FunctionValue<'ctx>>, String> {
+        let RType::Named(n) = rt else {
+            return Ok(None);
+        };
+        let name = mangle_name(n);
+        if let Some(f) = self.drop_fns.get(&name) {
+            return Ok(Some(*f));
+        }
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let fn_ty = self.ctx.void_type().fn_type(&[ptr.into()], false);
+        let f = self.module.add_function(
+            &format!("aegis.drop.{}", name),
+            fn_ty,
+            Some(Linkage::Internal),
+        );
+        // Insert before filling: a recursive payload type resolves to the
+        // declared function instead of looping.
+        self.drop_fns.insert(name, f);
+        self.fill_drop_fn(n, f)?;
+        Ok(Some(f))
+    }
+
+    /// Release one heap reference held by a slot value of type `rt`.
+    fn emit_slot_release(&mut self, slot: IntValue<'ctx>, rt: &RType) -> Result<(), String> {
+        let name = match Self::slot_kind(rt) {
+            1 => "aegis_list_release",
+            2 => "aegis_map_release",
+            4 => "aegis_env_release",
+            5 => "aegis_box_release",
+            _ => return Ok(()),
+        };
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let f = self.ensure_function(name, vec![ptr.into()], None)?;
+        let p = self
+            .builder
+            .build_int_to_ptr(slot, ptr, "rel.p")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_call(f, &[p.into()], "")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Release one heap reference held by a struct field.
+    fn emit_field_release(&mut self, fp: PointerValue<'ctx>, rt: &RType) -> Result<(), String> {
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        match rt {
+            RType::List(_) => {
+                let v = self
+                    .builder
+                    .build_load(self.basic_ty(rt)?, fp, "fld")
+                    .map_err(|e| e.to_string())?;
+                let h = self
+                    .builder
+                    .build_extract_value(v.into_struct_value(), 1, "fld.h")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let f = self.ensure_function("aegis_list_release", vec![ptr.into()], None)?;
+                self.builder
+                    .build_call(f, &[h.into()], "")
+                    .map_err(|e| e.to_string())?;
+            }
+            RType::Map(_, _) | RType::Func(_, _) => {
+                let v = self
+                    .builder
+                    .build_load(self.basic_ty(rt)?, fp, "fld")
+                    .map_err(|e| e.to_string())?;
+                let f = self.container_release_fn(rt)?;
+                self.builder
+                    .build_call(f, &[v.into()], "")
+                    .map_err(|e| e.to_string())?;
+            }
+            RType::Named(_) => {
+                if let Some(df) = self.drop_fn_for(rt)? {
+                    self.builder
+                        .build_call(df, &[fp.into()], "")
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Emit the body of `aegis.drop.<Type>`: release every heap reference the
+    /// payload owns (struct fields, or the active enum variant's slots).
+    fn fill_drop_fn(&mut self, name: &str, f: FunctionValue<'ctx>) -> Result<(), String> {
+        let state = self.save_fn_state();
+        self.begin_function(f);
+        let i64t = self.ctx.i64_type();
+        let p = f
+            .get_nth_param(0)
+            .ok_or("codegen: drop function has no parameter")?
+            .into_pointer_value();
+        if self.enums.contains_key(name) {
+            let enum_ty = *self.enum_tys.get(name).unwrap();
+            let variants = self.enums.get(name).unwrap().clone();
+            let merge = self.ctx.append_basic_block(f, "drop.merge");
+            let default = self.ctx.append_basic_block(f, "drop.default");
+            let disc_p = self
+                .builder
+                .build_struct_gep(enum_ty, p, 0, "disc.p")
+                .map_err(|e| e.to_string())?;
+            let disc = self
+                .builder
+                .build_load(i64t, disc_p, "disc")
+                .map_err(|e| e.to_string())?
+                .into_int_value();
+            let mut cases: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
+            for i in 0..variants.len() {
+                let bb = self.ctx.append_basic_block(f, &format!("drop.c{}", i));
+                cases.push((i64t.const_int(i as u64, false), bb));
+            }
+            self.builder
+                .build_switch(disc, default, &cases)
+                .map_err(|e| e.to_string())?;
+            for (i, vname) in variants.iter().enumerate() {
+                self.builder.position_at_end(cases[i].1);
+                let fields = self.enum_fields(name, vname)?;
+                for (fi, fty) in fields.iter().enumerate() {
+                    let sp = self
+                        .builder
+                        .build_struct_gep(enum_ty, p, (fi + 1) as u32, "pl.p")
+                        .map_err(|e| e.to_string())?;
+                    let sv = self
+                        .builder
+                        .build_load(i64t, sp, "pl")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    self.emit_slot_release(sv, fty)?;
+                }
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|e| e.to_string())?;
+            }
+            self.builder.position_at_end(default);
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|e| e.to_string())?;
+            self.builder.position_at_end(merge);
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        } else {
+            let (sty, fields) = self
+                .layouts
+                .get(name)
+                .map(|l| (l.ty, l.fields.clone()))
+                .ok_or_else(|| format!("codegen: unknown drop type '{}'", name))?;
+            for (i, field) in fields.iter().enumerate() {
+                let fp = self
+                    .builder
+                    .build_struct_gep(sty, p, i as u32, "fld.p")
+                    .map_err(|e| e.to_string())?;
+                let fty = field.ty.clone();
+                self.emit_field_release(fp, &fty)?;
+            }
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        }
+        self.restore_fn_state(state);
+        Ok(())
     }
 
     fn arc_list_ty(&self) -> Result<BasicTypeEnum<'ctx>, String> {
@@ -9294,14 +9461,18 @@ block_terminated: false,
                         .map_err(|e| e.to_string())?,
                     sv => sv,
                 };
+                let drop = self
+                    .drop_fn_for(&RType::Named(n.clone()))?
+                    .map(|d| d.as_global_value().as_pointer_value())
+                    .unwrap_or_else(|| self.ctx.ptr_type(AddressSpace::default()).const_null());
                 let box_f = self.ensure_function(
                     "aegis_box_alloc",
-                    vec![i64t.into()],
+                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into()],
                     Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
                 let box_p = self
                     .builder
-                    .build_call(box_f, &[i64t.const_int(40, false).into()], "box")
+                    .build_call(box_f, &[i64t.const_int(40, false).into(), drop.into()], "box")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic()
@@ -9312,6 +9483,16 @@ block_terminated: false,
                     .map_err(|e| e.to_string())?
             }
             (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
+                // The slot takes its own reference to the box; the magic
+                // check in the runtime ignores non-box (stack) pointers.
+                let retain = self.ensure_function(
+                    "aegis_box_retain",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                    None,
+                )?;
+                self.builder
+                    .build_call(retain, &[p.into()], "")
+                    .map_err(|e| e.to_string())?;
                 self.builder
                     .build_ptr_to_int(p, i64t, "slot")
                     .map_err(|e| e.to_string())?
@@ -9323,14 +9504,18 @@ block_terminated: false,
             (RType::Named(n), BasicValueEnum::StructValue(sv)) => {
                 let sty = self.struct_ty(n)?;
                 let size = sty.size_of().unwrap_or_else(|| i64t.const_zero());
+                let drop = self
+                    .drop_fn_for(&RType::Named(n.clone()))?
+                    .map(|d| d.as_global_value().as_pointer_value())
+                    .unwrap_or_else(|| self.ctx.ptr_type(AddressSpace::default()).const_null());
                 let box_f = self.ensure_function(
                     "aegis_box_alloc",
-                    vec![i64t.into()],
+                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into()],
                     Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
                 let raw = self
                     .builder
-                    .build_call(box_f, &[size.into()], "box")
+                    .build_call(box_f, &[size.into(), drop.into()], "box")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic()

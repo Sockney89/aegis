@@ -38,6 +38,7 @@ the three heap classes and reports peak RSS.
 | --- | --- | --- |
 | 2026-12-18 | before typed containers | 16.7 MB |
 | 2026-12-18 | R-2 deep container release | 17.1 MB |
+| 2026-12-18 | R-3 box refcount + drop glue | 8.7 MB |
 
 RSS is dominated by the string phase, so it is a coarse regression signal
 only. Per-class reclamation is proven by the LeakSanitizer gate

@@ -397,12 +397,15 @@ void aegis_map_release(int64_t *map);
 void aegis_map_retain(int64_t *map);
 void aegis_env_release(int64_t *env);
 void aegis_env_retain(int64_t *env);
+void aegis_box_retain(void *p);
+void aegis_box_release(void *p);
 
 static void slot_retain(int64_t kind, int64_t v) {
     if (v == 0) return;
     if (kind == AEGIS_SLOT_LIST) aegis_list_retain((int64_t *)(intptr_t)v);
     else if (kind == AEGIS_SLOT_MAP) aegis_map_retain((int64_t *)(intptr_t)v);
     else if (kind == AEGIS_SLOT_ENV) aegis_env_retain((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_BOX) aegis_box_retain((void *)(intptr_t)v);
 }
 
 static void slot_release(int64_t kind, int64_t v) {
@@ -410,6 +413,7 @@ static void slot_release(int64_t kind, int64_t v) {
     if (kind == AEGIS_SLOT_LIST) aegis_list_release((int64_t *)(intptr_t)v);
     else if (kind == AEGIS_SLOT_MAP) aegis_map_release((int64_t *)(intptr_t)v);
     else if (kind == AEGIS_SLOT_ENV) aegis_env_release((int64_t *)(intptr_t)v);
+    else if (kind == AEGIS_SLOT_BOX) aegis_box_release((void *)(intptr_t)v);
 }
 
 static void list_grow(aegis_list *l, size_t need) {
@@ -469,16 +473,60 @@ void aegis_list_set_kind(int64_t *list, int64_t kind) {
     if (l != NULL) l->elem_kind = kind;
 }
 
-/* A heap box for composite values (enum payload structs) that live in
- * container slots. Boxes are intentionally never freed (the value leaks),
- * matching the string-argument leak policy. */
-void *aegis_box_alloc(int64_t n) {
-    void *p = malloc((size_t)n);
-    if (p == NULL) {
+/* Composite values (Named structs and enum payloads) stored in slots are
+ * heap-boxed so the box outlives the source frame. Boxes are refcounted and
+ * carry the generated drop function for their payload, so a box dies when
+ * its last slot reference dies. */
+#define AEGIS_BOX_MAGIC 0x4145474953424F58ULL /* "AEGISBOX" */
+
+typedef struct {
+    uint64_t magic;
+    int64_t rc;
+    void (*drop)(void *payload);
+} aegis_box_hdr;
+
+void *aegis_box_alloc(int64_t n, void (*drop)(void *)) {
+    aegis_box_hdr *h = (aegis_box_hdr *)malloc(sizeof(aegis_box_hdr) + (size_t)n);
+    if (h == NULL) {
         fault_report("oom", "box alloc failed");
         abort();
     }
-    return p;
+    h->magic = AEGIS_BOX_MAGIC;
+    h->rc = 1;
+    h->drop = drop;
+    return (void *)(h + 1);
+}
+
+/* A pointer without the box magic is a stack struct handed in as an rvalue;
+ * the slot borrows it exactly as before, so nothing is retained. */
+void aegis_box_retain(void *p) {
+    if (p == NULL) return;
+    aegis_box_hdr *h = (aegis_box_hdr *)p - 1;
+    if (h->magic != AEGIS_BOX_MAGIC) return;
+#ifdef _WIN32
+    InterlockedIncrement64((LONGLONG *)&h->rc);
+#else
+    __atomic_add_fetch(&h->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+}
+
+void aegis_box_release(void *p) {
+    if (p == NULL) return;
+    aegis_box_hdr *h = (aegis_box_hdr *)p - 1;
+    if (h->magic != AEGIS_BOX_MAGIC) return;
+    int64_t rc;
+#ifdef _WIN32
+    rc = InterlockedDecrement64((LONGLONG *)&h->rc);
+#else
+    rc = __atomic_sub_fetch(&h->rc, 1, __ATOMIC_SEQ_CST);
+#endif
+    if (rc == 0) {
+        h->magic = 0;
+        if (h->drop != NULL) h->drop(p);
+        free(h);
+    } else if (rc < 0) {
+        fault_report("invalid_handle", "box double release");
+    }
 }
 
 /* Releases the list's own slot array and bookkeeping, plus one reference
@@ -831,6 +879,8 @@ void aegis_env_release(int64_t *env) {
                 aegis_map_release((int64_t *)(intptr_t)v);
             else if (e->kinds[i] == 4)
                 aegis_env_release((int64_t *)(intptr_t)v);
+            else if (e->kinds[i] == 5)
+                aegis_box_release((void *)(intptr_t)v);
         }
         free(e->slots);
         free(e->kinds);
