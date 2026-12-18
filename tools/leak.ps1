@@ -72,7 +72,8 @@ int main(int argc, char **argv) {
 
 $manifest = @(
     @{ Name = "arc_leak_suite";  Sources = @("tests\e2e\arc_leak_suite.aegis");                       Main = "Suite::run" },
-@{ Name = "regionbench";     Sources = @("tests\e2e\regionbench.aegis");                         Main = "Bench::run" },
+    @{ Name = "regionbench";    Sources = @("tests\e2e\regionbench.aegis");                         Main = "Bench::run" },
+    @{ Name = "region_suite";    Sources = @("tests\e2e\region_suite.aegis");                       Main = "Suite::run" },
     @{ Name = "scope_suite";     Sources = @("tests\e2e\scope_suite.aegis");                          Main = "Suite::run" },
     @{ Name = "enum_suite";      Sources = @("tests\e2e\enum_suite.aegis");                           Main = "Suite::run" },
     @{ Name = "coll_suite";      Sources = @("tests\e2e\coll_suite.aegis");                           Main = "Suite::run" },

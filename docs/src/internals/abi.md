@@ -174,6 +174,25 @@ buffer leaks exactly like a string. Callers therefore either retain
 ownership or accept the documented leak; there is no deep-free path for
 strings anywhere in the runtime.
 
+## Regions (R-5.2)
+
+A thread-local arena stack (`g_region`) backs the `region { ... }` statement:
+
+| Helper | Signature | Role |
+| --- | --- | --- |
+| `aegis_region_push()` | -> i64 | push an arena frame (64 KiB blocks) |
+| `aegis_region_pop()` | -> i64 | free every block of the top frame; contract fault if unbalanced |
+| `aegis_region_bytes()` | -> i64 | live bytes in the top frame (0 outside) |
+
+While a frame is active, `aegis_str_alloc` (inline bytes and view headers),
+box headers and `aegis_buf_new` allocate from it through the internal
+`region_alloc`, which grows a block list in 16-byte-aligned chunks and aborts
+with an `oom` fault past the 4 GiB per-frame cap. Allocation is LIFO: a value
+allocated inside a frame must not outlive its `pop` - the frontend's
+`[region]` escape checker enforces that statically. Codegen emits a push for
+each `region` statement and a pop on every exit path (block end, `break`,
+`continue`, `return`, `?`).
+
 ## Fault reporting (M1 robustness)
 
 Every fatal runtime path reports through one function and never resumes:

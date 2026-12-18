@@ -892,6 +892,14 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        // `region` is contextual: a statement starting `region {` opens an
+        // arena scope; a variable named region still parses as an expression.
+        if matches!(self.peek_kind(), TokenKind::Ident(n) if n == "region") {
+            let next = self.tokens[(self.pos + 1).min(self.tokens.len() - 1)].kind.clone();
+            if matches!(next, TokenKind::LBrace) {
+                return self.parse_region();
+            }
+        }
         match self.peek_kind() {
             TokenKind::Let => {
                 self.advance();
@@ -980,6 +988,16 @@ impl Parser {
             }
             _ => self.parse_expr_stmt(),
         }
+    }
+
+    fn parse_region(&mut self) -> Result<Stmt, ParseError> {
+        let t = self.peek().clone();
+        let id = self.nodes.fresh();
+        self.advance();
+        self.expect(&TokenKind::LBrace)?;
+        let body = self.parse_stmt_block_until_rbrace()?;
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Stmt::Region(crate::ast::RegionStmt { id, body, line: t.line, col: t.col }))
     }
 
     fn parse_on(&mut self) -> Result<Stmt, ParseError> {

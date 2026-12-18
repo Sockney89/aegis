@@ -1,0 +1,77 @@
+// region blocks: allocations are arena-backed and released when the block
+// exits, including on break and return. Self-checked: "region suite OK".
+
+extern "C" fn aegis_region_bytes() -> Int
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn early(self, flag: Bool) -> Int {
+        region {
+            let s = "abc".repeat(2)
+            if flag {
+                return s.length()
+            }
+        }
+        return 0
+    }
+
+    fn run(self) -> Int {
+        let mut acc = 0
+        region {
+            let parts = "a,b,c".split(",")
+            let joined = parts.join("-")
+            acc = acc + joined.length()
+        }
+        if acc != 5 {
+            return 2
+        }
+
+        // nested regions pop in LIFO order
+        region {
+            let a = "x".repeat(4)
+            region {
+                let b = a + "y"
+                acc = acc + b.length()
+            }
+            acc = acc + a.length()
+        }
+        if acc != 14 {
+            return 3
+        }
+
+        // break leaves the region (and pops it)
+        loop i in 0..3 {
+            region {
+                let s = "z".repeat(i + 1)
+                acc = acc + s.length()
+                if i == 0 {
+                    break
+                }
+            }
+        }
+        if acc != 15 {
+            return 4
+        }
+
+        // return leaves the region
+        if self.early(true) != 6 {
+            return 5
+        }
+        if self.early(false) != 0 {
+            return 6
+        }
+
+        // no region is left open
+        if aegis_region_bytes() != 0 {
+            return 7
+        }
+
+        println("region suite OK")
+        return 0
+    }
+}

@@ -550,6 +550,13 @@ fn walk_stmt(
             walk_expr(e, receivers, fallback, fallback_node, out);
         }
         Stmt::Break | Stmt::Continue => {}
+        Stmt::Region(r) => {
+            let pos = (r.line, r.col);
+            let node = Some(r.id);
+            for s in &r.body {
+                walk_stmt(s, receivers, pos, node, out);
+            }
+        }
     }
 }
 

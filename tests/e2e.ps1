@@ -276,6 +276,18 @@ $arcLeakOut = & $arcLeakExe
 if ($LASTEXITCODE -ne 0) { throw "arc_leak_suite.exe failed with exit $LASTEXITCODE" }
 if (($arcLeakOut -join ",") -ne "arc leak suite OK") { throw "arc_leak_suite.exe unexpected output: $arcLeakOut" }
 
+# --- region statement (R-5.2): the arena pops on every exit path ---
+$regionSuite = Join-Path $root "tests\e2e\region_suite.aegis"
+$regionExe = Join-Path $tmp "region_suite.exe"
+Remove-Item $regionExe -ErrorAction SilentlyContinue
+& $compiler $regionSuite --main Suite::run --emit-exe $regionExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (region_suite.aegis) failed" }
+$regionOut = & $regionExe
+if ($LASTEXITCODE -ne 0) { throw "region_suite.exe failed with exit $LASTEXITCODE" }
+if (($regionOut -join ",") -ne "region suite OK") { throw "region_suite.exe unexpected output: $regionOut" }
+& $compiler (Join-Path $root "tests\e2e\regionbad.aegis") --emit-obj (Join-Path $tmp "regionbad.o") | Out-Null
+if ($LASTEXITCODE -eq 0) { throw "regionbad.aegis (region value escape) must NOT compile" }
+
 # --- M6 flagship: stdlib-spliced text adventure, deterministic argv script ---
 $dunCombo = Join-Path $tmp "dungeon_combined.aegis"
 $dunNoBom = [System.Text.UTF8Encoding]::new($false)

@@ -1,0 +1,31 @@
+// region escape negatives (R-5.2): every block must be rejected at compile
+// time - a value created in a region may not outlive it.
+
+struct Suite {}
+
+impl Suite {
+    fn into_binding(self) -> Int {
+        let mut leaked = ""
+        region {
+            let s = "abc".repeat(2)
+            leaked = s
+        }
+        return leaked.length()
+    }
+
+    fn through_return(self) -> Str {
+        region {
+            let s = "abc".repeat(2)
+            return s
+        }
+        return ""
+    }
+
+    fn into_container(self) -> Empty {
+        let mut out: List[Str] = []
+        region {
+            let s = "abc".repeat(2)
+            out.append(s)
+        }
+    }
+}

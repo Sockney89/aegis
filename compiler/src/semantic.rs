@@ -449,6 +449,45 @@ impl Scope {
     }
 }
 
+/// R-5.2: taint state for the escape checker of one `region` block. A value
+/// created inside the region may point into its arena; a name is tainted
+/// while its current value may do so. Branch and nested-region bodies clone
+/// the state, so sibling arms never see each other's taint.
+#[derive(Clone, Default)]
+struct RegionState {
+    /// Names bound inside the region.
+    locals: Vec<String>,
+    /// Names whose current value may point into the region.
+    tainted: Vec<String>,
+}
+
+impl RegionState {
+    fn set_tainted(&mut self, name: &str, tainted: bool) {
+        if tainted {
+            if !self.tainted.iter().any(|n| n == name) {
+                self.tainted.push(name.to_string());
+            }
+        } else {
+            self.tainted.retain(|n| n != name);
+        }
+    }
+
+    fn declare(&mut self, name: &str, tainted: bool) {
+        if !self.locals.iter().any(|n| n == name) {
+            self.locals.push(name.to_string());
+        }
+        self.set_tainted(name, tainted);
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.locals.iter().any(|n| n == name)
+    }
+
+    fn is_tainted(&self, name: &str) -> bool {
+        self.tainted.iter().any(|n| n == name)
+    }
+}
+
 impl Analyzer {
     pub fn new() -> Self {
         Self {
@@ -2161,6 +2200,13 @@ impl Analyzer {
                 }
             }
             Stmt::Break | Stmt::Continue | Stmt::Transition(_) => {}
+            Stmt::Region(r) => {
+                let mut inner = Scope::new(Some(Box::new(scope.clone())));
+                for s in &r.body {
+                    self.check_stmt(s, &mut inner, ret_ty, target, gated);
+                }
+                self.check_region(&r.body, &inner, ret_ty);
+            }
         }
         // I3: an extern call in this statement claimed fresh locals via `out`
         // args. Bind them now so the enclosing block's *following* statements
@@ -2168,6 +2214,493 @@ impl Analyzer {
         // the surrounding statement, which is the documented surface).
         for (name, ty) in self.out_bindings.drain(..) {
             scope.push(name, ty, true);
+        }
+    }
+
+    // ----- R-5.2: region escape checking ---------------------------------
+
+    fn check_region(&mut self, body: &[Stmt], scope: &Scope, ret_ty: Option<&RType>) {
+        let mut st = RegionState::default();
+        self.region_stmts(body, scope, ret_ty, &mut st);
+    }
+
+    fn region_stmts(
+        &mut self,
+        stmts: &[Stmt],
+        scope: &Scope,
+        ret_ty: Option<&RType>,
+        st: &mut RegionState,
+    ) {
+        for s in stmts {
+            self.region_stmt(s, scope, ret_ty, st);
+        }
+    }
+
+    /// R-5.2 v1: a region value may not escape its region. Conservative by
+    /// design: every heap value created inside is tainted, and a tainted value
+    /// may only reach scalar/read-only builtins. Promotion is R-5.3.
+    fn region_stmt(
+        &mut self,
+        s: &Stmt,
+        scope: &Scope,
+        ret_ty: Option<&RType>,
+        st: &mut RegionState,
+    ) {
+        let (line, col) = stmt_pos(s);
+        match s {
+            Stmt::Let(l) => {
+                let t = self.region_may_taint(&l.value, scope, st);
+                st.declare(&l.name, t);
+            }
+            Stmt::Assign(a) => {
+                let t = self.region_may_taint(&a.value, scope, st);
+                match &a.target {
+                    Expr::Ident(n) if st.is_local(n) => st.set_tainted(n, t),
+                    Expr::Ident(n) => {
+                        let dest_heap = scope
+                            .lookup(n)
+                            .map(|v| Self::region_heap_ty(&v.ty))
+                            .unwrap_or(true);
+                        if t && dest_heap {
+                            self.err(
+                                "region",
+                                format!("region value escapes into '{}'", n),
+                                line,
+                                col,
+                            );
+                        }
+                    }
+                    Expr::Index(base, _) => {
+                        if let Expr::Ident(n) = base.as_ref() {
+                            if t && !st.is_local(n) {
+                                self.err(
+                                    "region",
+                                    format!("region value escapes into container '{}'", n),
+                                    line,
+                                    col,
+                                );
+                            }
+                        } else if t {
+                            self.err(
+                                "region",
+                                "region value escapes through an assignment target",
+                                line,
+                                col,
+                            );
+                        }
+                    }
+                    Expr::Field(base, f) => {
+                        if let Expr::Ident(n) = base.as_ref() {
+                            if t && !st.is_local(n) {
+                                self.err(
+                                    "region",
+                                    format!("region value escapes into field '{}.{}'", n, f),
+                                    line,
+                                    col,
+                                );
+                            }
+                        } else if t {
+                            self.err(
+                                "region",
+                                "region value escapes through an assignment target",
+                                line,
+                                col,
+                            );
+                        }
+                    }
+                    _ => {
+                        if t {
+                            self.err(
+                                "region",
+                                "region value escapes through an assignment target",
+                                line,
+                                col,
+                            );
+                        }
+                    }
+                }
+            }
+            Stmt::Return(e, ..) => {
+                if let Some(e) = e {
+                    if self.region_may_taint(e, scope, st) {
+                        let ret_heap = ret_ty.map(Self::region_heap_ty).unwrap_or(true);
+                        if ret_heap {
+                            self.err(
+                                "region",
+                                "region value escapes through 'return'",
+                                line,
+                                col,
+                            );
+                        }
+                    }
+                }
+            }
+            Stmt::Emit(em) => {
+                let mut esc = self.region_may_taint(&em.event, scope, st);
+                if let Some(d) = &em.delay {
+                    esc = self.region_may_taint(d, scope, st) || esc;
+                }
+                if esc {
+                    self.err("region", "region value escapes through 'emit'", line, col);
+                }
+            }
+            Stmt::On(_) => {
+                self.err(
+                    "region",
+                    "event handlers inside a region are not supported (the handler outlives the region)",
+                    line,
+                    col,
+                );
+            }
+            Stmt::Loop(l) => {
+                let it = l
+                    .iterable
+                    .as_ref()
+                    .map(|e| self.region_may_taint(e, scope, st))
+                    .unwrap_or(false);
+                let mut inner = st.clone();
+                if let Some(i) = &l.item {
+                    inner.declare(i, it);
+                }
+                if let Some((k, v)) = &l.pair {
+                    inner.declare(k, it);
+                    inner.declare(v, it);
+                }
+                self.region_stmts(&l.body, scope, ret_ty, &mut inner);
+            }
+            Stmt::If(f) => {
+                let _ = self.region_may_taint(&f.condition, scope, st);
+                let mut then_st = st.clone();
+                self.region_stmts(&f.then_body, scope, ret_ty, &mut then_st);
+                if let Some(eb) = &f.else_body {
+                    let mut else_st = st.clone();
+                    self.region_stmts(eb, scope, ret_ty, &mut else_st);
+                }
+            }
+            Stmt::Match(ms) => {
+                let scrut = self.region_may_taint(&ms.value, scope, st);
+                for arm in &ms.arms {
+                    let mut inner = st.clone();
+                    for pat in arm.all_patterns() {
+                        let mut binds = Vec::new();
+                        Self::region_pattern_binds(pat, &mut binds);
+                        for b in binds {
+                            inner.declare(&b, scrut);
+                        }
+                    }
+                    if let Some(g) = &arm.guard {
+                        let _ = self.region_may_taint(g, scope, &inner);
+                    }
+                    self.region_stmts(&arm.body, scope, ret_ty, &mut inner);
+                }
+            }
+            Stmt::Expr(e, ..) => self.region_expr(e, scope, st, (line, col)),
+            Stmt::Region(r) => {
+                // Nested regions are flattened: the outer arena outlives the
+                // inner one, so escaping the inner into the outer is fine.
+                let mut inner = st.clone();
+                self.region_stmts(&r.body, scope, ret_ty, &mut inner);
+            }
+            Stmt::Break | Stmt::Continue | Stmt::Transition(_) => {}
+        }
+    }
+
+    /// Walk an expression for region-unsafe constructs and tainted call args.
+    fn region_expr(&mut self, e: &Expr, scope: &Scope, st: &RegionState, pos: (usize, usize)) {
+        match e {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::None
+            | Expr::Ident(_)
+            | Expr::Out(_) => {}
+            Expr::Interp(parts) => {
+                for p in parts {
+                    if let InterpPart::Expr(x, _) = p {
+                        self.region_expr(x, scope, st, pos);
+                    }
+                }
+            }
+            Expr::Old(x) | Expr::Unary(_, x) | Expr::TraitRef(x, _) => {
+                self.region_expr(x, scope, st, pos);
+            }
+            Expr::Try(x) => {
+                if self.region_may_taint(x, scope, st) {
+                    self.err("region", "region value escapes through '?'", pos.0, pos.1);
+                }
+                self.region_expr(x, scope, st, pos);
+            }
+            Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
+                if let Some(x) = p {
+                    self.region_expr(x, scope, st, pos);
+                }
+            }
+            Expr::Binary(_, a, b) | Expr::Range(a, b) | Expr::Index(a, b) => {
+                self.region_expr(a, scope, st, pos);
+                self.region_expr(b, scope, st, pos);
+            }
+            Expr::Field(b, _) => self.region_expr(b, scope, st, pos),
+            Expr::Call(c, args) => {
+                let name = match c.as_ref() {
+                    Expr::Ident(n) => n.rsplit("::").next().unwrap_or(n).to_string(),
+                    _ => String::new(),
+                };
+                if !Self::region_consume_name(&name)
+                    && args.iter().any(|a| self.region_may_taint(a, scope, st))
+                {
+                    self.err(
+                        "region",
+                        format!("region value escapes through call to '{}'", name),
+                        pos.0,
+                        pos.1,
+                    );
+                }
+                self.region_expr(c, scope, st, pos);
+                for a in args {
+                    self.region_expr(a, scope, st, pos);
+                }
+            }
+            Expr::MethodCall(base, name, args) => {
+                if !Self::region_consume_name(name)
+                    && args.iter().any(|a| self.region_may_taint(a, scope, st))
+                {
+                    self.err(
+                        "region",
+                        format!("region value escapes through call to '{}'", name),
+                        pos.0,
+                        pos.1,
+                    );
+                }
+                self.region_expr(base, scope, st, pos);
+                for a in args {
+                    self.region_expr(a, scope, st, pos);
+                }
+            }
+            Expr::StructInit(_, fields) => {
+                for (_, x) in fields {
+                    self.region_expr(x, scope, st, pos);
+                }
+            }
+            Expr::List(items) => {
+                for x in items {
+                    self.region_expr(x, scope, st, pos);
+                }
+            }
+            Expr::Map(kvs) => {
+                for (k, v) in kvs {
+                    self.region_expr(k, scope, st, pos);
+                    self.region_expr(v, scope, st, pos);
+                }
+            }
+            Expr::Spawn(x) => {
+                self.region_expr(x, scope, st, pos);
+                self.err(
+                    "region",
+                    "'spawn' inside a region is not supported (actor state outlives the region)",
+                    pos.0,
+                    pos.1,
+                );
+            }
+            Expr::Lambda(l) => {
+                self.err(
+                    "region",
+                    "closures inside a region are not supported yet",
+                    l.line,
+                    l.col,
+                );
+            }
+        }
+    }
+
+    /// May this expression carry a pointer into the active region?
+    fn region_may_taint(&self, e: &Expr, scope: &Scope, st: &RegionState) -> bool {
+        match e {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Out(_)
+            | Expr::None => false,
+            // Literals are static globals, not region allocations.
+            Expr::Str(_) => false,
+            // Enum/state paths construct a boxed value.
+            Expr::Ident(n) => st.is_tainted(n) || n.contains("::"),
+            Expr::Interp(_) => true,
+            Expr::Old(x) | Expr::Unary(_, x) | Expr::Try(x) | Expr::TraitRef(x, _) => {
+                self.region_may_taint(x, scope, st)
+            }
+            Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => p
+                .as_ref()
+                .map(|x| self.region_may_taint(x, scope, st))
+                .unwrap_or(false),
+            Expr::Binary(op, a, b) => {
+                let ta = self.region_may_taint(a, scope, st);
+                let tb = self.region_may_taint(b, scope, st);
+                if matches!(op, BinaryOp::Add) {
+                    return ta || tb || self.region_heapish(a, scope) || self.region_heapish(b, scope);
+                }
+                ta || tb
+            }
+            Expr::Range(a, b) => {
+                self.region_may_taint(a, scope, st) || self.region_may_taint(b, scope, st)
+            }
+            Expr::Call(c, _) => {
+                let name = match c.as_ref() {
+                    Expr::Ident(n) => n.rsplit("::").next().unwrap_or(n),
+                    _ => "",
+                };
+                !Self::region_scalar_name(name)
+            }
+            Expr::MethodCall(_, name, _) => !Self::region_scalar_name(name),
+            Expr::Field(base, _) | Expr::Index(base, _) => self.region_may_taint(base, scope, st),
+            Expr::StructInit(_, _) | Expr::Lambda(_) | Expr::Spawn(_) => true,
+            Expr::List(items) => items.iter().any(|x| self.region_may_taint(x, scope, st)),
+            Expr::Map(kvs) => kvs.iter().any(|(k, v)| {
+                self.region_may_taint(k, scope, st) || self.region_may_taint(v, scope, st)
+            }),
+        }
+    }
+
+    /// Syntactically heap-typed: a tainted value here would really be a pointer.
+    fn region_heapish(&self, e: &Expr, scope: &Scope) -> bool {
+        match e {
+            Expr::Ident(n) => scope
+                .lookup(n)
+                .map(|v| Self::region_heap_ty(&v.ty))
+                .unwrap_or(false),
+            Expr::Str(_)
+            | Expr::Interp(_)
+            | Expr::StructInit(_, _)
+            | Expr::List(_)
+            | Expr::Map(_)
+            | Expr::Lambda(_)
+            | Expr::Spawn(_) => true,
+            Expr::Call(c, _) => {
+                let name = match c.as_ref() {
+                    Expr::Ident(n) => n.rsplit("::").next().unwrap_or(n),
+                    _ => "",
+                };
+                !Self::region_scalar_name(name)
+            }
+            Expr::MethodCall(_, name, _) => !Self::region_scalar_name(name),
+            Expr::Binary(_, a, b) | Expr::Range(a, b) | Expr::Index(a, b) => {
+                self.region_heapish(a, scope) || self.region_heapish(b, scope)
+            }
+            Expr::Field(b, _) | Expr::Try(b) | Expr::Old(b) | Expr::Unary(_, b) => {
+                self.region_heapish(b, scope)
+            }
+            Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
+                p.as_ref().map(|x| self.region_heapish(x, scope)).unwrap_or(false)
+            }
+            _ => false,
+        }
+    }
+
+    fn region_heap_ty(rt: &RType) -> bool {
+        !matches!(
+            rt,
+            RType::Int
+                | RType::Float
+                | RType::Bool
+                | RType::I8
+                | RType::I16
+                | RType::I32
+                | RType::U8
+                | RType::U16
+                | RType::U32
+                | RType::U64
+                | RType::F32
+                | RType::Empty
+                | RType::Error
+                | RType::Handle(_)
+                | RType::Actor(_)
+        )
+    }
+
+    /// Methods whose result is a scalar: no region pointer can flow out.
+    fn region_scalar_name(n: &str) -> bool {
+        matches!(
+            n,
+            "length"
+                | "len"
+                | "byte_at"
+                | "ord"
+                | "hash"
+                | "contains"
+                | "index_of"
+                | "is_empty"
+                | "char_count"
+                | "byte_index_of_char"
+                | "compare"
+                | "to_int"
+                | "to_float"
+                | "to_i8"
+                | "to_i16"
+                | "to_i32"
+                | "to_i64"
+                | "to_u8"
+                | "to_u16"
+                | "to_u32"
+                | "to_u64"
+                | "to_f32"
+                | "to_f64"
+                | "floor"
+                | "ceil"
+                | "round"
+                | "trunc"
+                | "sqrt"
+                | "pow"
+                | "sin"
+                | "cos"
+                | "tan"
+                | "log"
+                | "log10"
+                | "exp"
+                | "abs"
+                | "min"
+                | "max"
+        )
+    }
+
+    /// Methods that may receive a region value: they read it or copy it out.
+    fn region_consume_name(n: &str) -> bool {
+        Self::region_scalar_name(n) || matches!(n, "str" | "print" | "println" | "assert")
+    }
+
+    fn region_pattern_binds(p: &Expr, out: &mut Vec<String>) {
+        match p {
+            Expr::Ident(n) => {
+                if n != "_" && !n.contains("::") {
+                    out.push(n.clone());
+                }
+            }
+            Expr::Call(_, args) => {
+                for a in args {
+                    Self::region_pattern_binds(a, out);
+                }
+            }
+            Expr::Ok(x) | Expr::Err(x) | Expr::Some(x) => {
+                if let Some(x) = x {
+                    Self::region_pattern_binds(x, out);
+                }
+            }
+            Expr::Binary(_, a, b) => {
+                Self::region_pattern_binds(a, out);
+                Self::region_pattern_binds(b, out);
+            }
+            Expr::StructInit(_, fields) => {
+                for (_, f) in fields {
+                    Self::region_pattern_binds(f, out);
+                }
+            }
+            Expr::List(items) => {
+                for it in items {
+                    Self::region_pattern_binds(it, out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -4564,6 +5097,7 @@ fn stmt_pos(stmt: &Stmt) -> (usize, usize) {
         Stmt::Expr(_e, _id, line, col) => (*line, *col),
         Stmt::Return(_, _, line, col) => (*line, *col),
         Stmt::Break | Stmt::Continue | Stmt::Transition(_) => (0, 0),
+        Stmt::Region(r) => (r.line, r.col),
     }
 }
 
@@ -4579,6 +5113,7 @@ fn stmt_node_id(stmt: &Stmt) -> Option<NodeId> {
         Stmt::Expr(_e, id, _line, _col) => Some(*id),
         Stmt::Return(_v, id, _line, _col) => Some(*id),
         Stmt::Break | Stmt::Continue | Stmt::Transition(_) => None,
+        Stmt::Region(r) => Some(r.id),
     }
 }
 

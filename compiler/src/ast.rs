@@ -295,6 +295,17 @@ pub enum Stmt {
     Break,
     Continue,
     Transition(Expr),
+    Region(RegionStmt),
+}
+
+/// `region { ... }`: statements run with a thread-local allocation arena
+/// active; the arena is released when the block exits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RegionStmt {
+    pub id: NodeId,
+    pub body: Vec<Stmt>,
+    pub line: usize,
+    pub col: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -597,6 +608,7 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                 }
 
                 Stmt::Expr(..) | Stmt::Transition(_) | Stmt::Break | Stmt::Continue => {}
+                Stmt::Region(r) => bind_stmts(&r.body, bound),
             }
         }
     }
@@ -744,6 +756,7 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                     ref_expr(e, referenced, bound);
                 }
                 Stmt::Break | Stmt::Continue => {}
+                Stmt::Region(r) => ref_stmts(&r.body, referenced, bound),
             }
         }
     }

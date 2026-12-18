@@ -107,7 +107,7 @@ and will not link.
 
 `stream_source` accepts raw Aegis for a single top-level item
 (`struct`, `impl`, `state`, `on`, ...); pass multiple items separately. Raw
-wire chunks (`{"schema":4,"item":...}`) from a `chunk_source` call or a file
+wire chunks (`{"schema":5,"item":...}`) from a `chunk_source` call or a file
 can be streamed too, since the wire schema is shared.
 
 ### Stdlib preload

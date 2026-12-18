@@ -307,6 +307,17 @@ run_ok run-arc-leak "$arcLeakExe"
 [ "$(out_of run-arc-leak)" = "arc leak suite OK" ] || die "arc_leak_suite unexpected output: $(out_of run-arc-leak)"
 echo "ok: arc leak suite"
 
+# --- region statement (R-5.2): the arena pops on every exit path ---
+
+regionSuite="$root/tests/e2e/region_suite.aegis"
+regionExe="$tmp/region_suite"
+rm -f "$regionExe"
+run_ok compile-region "$compiler" "$regionSuite" --main Suite::run --emit-exe "$regionExe"
+run_ok run-region "$regionExe"
+[ "$(out_of run-region)" = "region suite OK" ] || die "region_suite unexpected output: $(out_of run-region)"
+echo "ok: region suite"
+must_not_compile regionbad "$root/tests/e2e/regionbad.aegis" --emit-obj "$tmp/regionbad.o"
+
 # --- M6 flagship: text adventure over the spliced stdlib (deterministic) ---
 
 dunCombo="$tmp/dungeon_combined.aegis"

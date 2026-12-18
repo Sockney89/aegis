@@ -194,6 +194,9 @@ struct LoopCtx<'ctx> {
     /// owned_containers length when the body was entered: break/continue
     /// release everything declared inside the iteration.
     owned_base: usize,
+    /// region depth when the body was entered: break/continue pop every
+    /// region opened inside the iteration.
+    region_base: usize,
 }
 
 /// I3: a declared extern param plus whether the C callee writes through it
@@ -226,6 +229,8 @@ struct FnState<'ctx, 'p> {
     /// L8: inferred return type of the innermost block-bodied closure being
     /// compiled (None when not inferring). Mirrors the semantic analyzer.
     inferred_closure_ret: Option<RType>,
+    /// R-5.2: active `region` blocks in the current function (stack depth).
+    region_depth: usize,
 }
 
 struct Backend<'ctx, 'p> {
@@ -299,6 +304,8 @@ struct Backend<'ctx, 'p> {
     // compile_stmts nesting depth: 0 in a function/closure body, >0 in a block
     // whose declarations leave the release set when the block ends.
     stmt_depth: usize,
+    // R-5.2: active `region` blocks in the current function (stack depth).
+    region_depth: usize,
     // old(expr) address -> (slot, value type)
     old_slots: HashMap<usize, (PointerValue<'ctx>, RType)>,
     cur_ensures: Option<(&'p Expr, String)>,
@@ -407,6 +414,7 @@ block_terminated: false,
             alloca_seq: 0,
             owned_containers: Vec::new(),
             stmt_depth: 0,
+            region_depth: 0,
             old_slots: HashMap::new(),
             cur_ensures: None,
             consts: HashMap::new(),
@@ -1719,6 +1727,7 @@ block_terminated: false,
     /// Emit a `return`, storing into the result pointer first when the
     /// function uses the explicit aggregate out-parameter ABI.
     fn emit_ret(&mut self, v: Option<BasicValueEnum<'ctx>>) -> Result<(), String> {
+        self.pop_regions_to(0)?;
         if let Some(rp) = self.result_ptr {
             if let Some(v) = v {
                 self.builder.build_store(rp, v).map_err(|e| e.to_string())?;
@@ -1742,6 +1751,7 @@ block_terminated: false,
         self.alloca_seq = 0;
         self.owned_containers.clear();
         self.stmt_depth = 0;
+        self.region_depth = 0;
         self.block_terminated = false;
         self.result_ptr = None;
         self.cur_ret_rt = None;
@@ -1765,6 +1775,7 @@ block_terminated: false,
             alloca_seq: self.alloca_seq,
             owned_containers: self.owned_containers.clone(),
             stmt_depth: self.stmt_depth,
+            region_depth: self.region_depth,
             cur_ret_rt: self.cur_ret_rt.clone(),
             cur_ensures: self.cur_ensures.clone(),
             closure_mode: self.closure_mode,
@@ -1783,6 +1794,7 @@ block_terminated: false,
         self.alloca_seq = s.alloca_seq;
         self.owned_containers = s.owned_containers;
         self.stmt_depth = s.stmt_depth;
+        self.region_depth = s.region_depth;
         self.cur_ret_rt = s.cur_ret_rt;
         self.cur_ensures = s.cur_ensures;
         self.closure_mode = s.closure_mode;
@@ -2749,6 +2761,37 @@ block_terminated: false,
         self.release_range(0, skip)
     }
 
+    /// R-5.2: open an arena region (the matching `pop_regions_to` closes it).
+    fn region_push(&mut self) -> Result<(), String> {
+        let push = self.ensure_function(
+            "aegis_region_push",
+            vec![],
+            Some(self.ctx.i64_type().into()),
+        )?;
+        self.builder
+            .build_call(push, &[], "")
+            .map_err(|e| e.to_string())?;
+        self.region_depth += 1;
+        Ok(())
+    }
+
+    /// Pop every region above `base` (leaving a region block, a loop body, a
+    /// return or a `?` propagation all unwind arena entries).
+    fn pop_regions_to(&mut self, base: usize) -> Result<(), String> {
+        let pop = self.ensure_function(
+            "aegis_region_pop",
+            vec![],
+            Some(self.ctx.i64_type().into()),
+        )?;
+        while self.region_depth > base {
+            self.builder
+                .build_call(pop, &[], "")
+                .map_err(|e| e.to_string())?;
+            self.region_depth -= 1;
+        }
+        Ok(())
+    }
+
     /// Release owned container locals from index `base` upward, optionally
     /// keeping one slot alive (e.g. the slot being returned by value).
     fn release_range(&mut self, base: usize, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
@@ -2901,6 +2944,7 @@ block_terminated: false,
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
         let owned_base = self.owned_containers.len();
+        let region_base = self.region_depth;
         let nested = self.stmt_depth > 0;
         self.stmt_depth += 1;
         if nested {
@@ -3091,6 +3135,7 @@ block_terminated: false,
                         self.to_slot64(v.0, &v.1)?
                     };
                     self.arc_release_all(None)?;
+                    self.pop_regions_to(0)?;
                     let bv: BasicValueEnum<'ctx> = slot.into();
                     self.builder
                         .build_return(Some(&bv))
@@ -3123,6 +3168,7 @@ block_terminated: false,
                 }
                 Stmt::Return(None, ..) => {
                     if self.closure_mode {
+                        self.pop_regions_to(0)?;
                         let bv: BasicValueEnum<'ctx> = self.ctx.i64_type().const_zero().into();
                         self.builder
                             .build_return(Some(&bv))
@@ -3153,6 +3199,15 @@ block_terminated: false,
                 Stmt::Transition(e) => {
                     let _ = self.lower_expr(e)?;
                 }
+                Stmt::Region(rg) => {
+                    self.region_push()?;
+                    let depth = self.region_depth;
+                    self.compile_stmts(&rg.body)?;
+                    if !self.block_terminated {
+                        self.pop_regions_to(depth - 1)?;
+                    }
+                    self.region_depth = depth - 1;
+                }
                 Stmt::Break => {
                     let lc = *self
                         .loop_stack
@@ -3160,6 +3215,7 @@ block_terminated: false,
                         .ok_or("codegen: 'break' outside loop")?;
                     if !self.block_terminated {
                         self.release_range(lc.owned_base, None)?;
+                        self.pop_regions_to(lc.region_base)?;
                     }
                     self.builder
                         .build_unconditional_branch(lc.break_block)
@@ -3173,6 +3229,7 @@ block_terminated: false,
                         .ok_or("codegen: 'continue' outside loop")?;
                     if !self.block_terminated {
                         self.release_range(lc.owned_base, None)?;
+                        self.pop_regions_to(lc.region_base)?;
                     }
                     self.builder
                         .build_unconditional_branch(lc.continue_block)
@@ -3186,6 +3243,10 @@ block_terminated: false,
             self.release_owned_scope(owned_base)?;
             self.scopes.pop();
         }
+        // A terminated path (return/break/continue) unwinds arena regions on
+        // its own; the counter is compile-time state shared by sibling arms,
+        // so it returns to the block's base here.
+        self.region_depth = region_base;
         Ok(())
     }
 
@@ -3277,6 +3338,7 @@ block_terminated: false,
             continue_block: header,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
         self.move_to(body_b);
         self.compile_stmts(&ls.body)?;
@@ -3373,6 +3435,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         // cond: i < len(runtime)
@@ -3495,6 +3558,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         // cond: opt = _it.next(); some? -> body, none -> exit
@@ -3607,6 +3671,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         self.move_to(cond_b);
@@ -3762,6 +3827,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         // cond: i < len(a) && i < len(b)
@@ -3946,6 +4012,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         // cond: i < len(keys)
@@ -4080,6 +4147,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         self.move_to(cond_b);
@@ -4172,6 +4240,7 @@ block_terminated: false,
             continue_block: inc_b,
             break_block: exit,
             owned_base: self.owned_containers.len(),
+            region_base: self.region_depth,
         });
 
         self.move_to(cond_b);
@@ -6655,6 +6724,7 @@ block_terminated: false,
                 // abort: forward the SAME slot-encoded error/none and return
                 self.move_to(abort);
                 self.arc_release_all(None)?;
+                self.pop_regions_to(0)?;
                 let wty = self.ctx.struct_type(
                     &[self.ctx.bool_type().into(), self.ctx.i64_type().into()],
                     false,
@@ -10966,6 +11036,11 @@ fn collect_olds_stmt<'a>(s: &'a Stmt, out: &mut Vec<(usize, &'a Expr)>) {
             }
         }
         Stmt::Break | Stmt::Continue => {}
+        Stmt::Region(r) => {
+            for b in &r.body {
+                collect_olds_stmt(b, out);
+            }
+        }
     }
 }
 

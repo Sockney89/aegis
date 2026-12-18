@@ -400,6 +400,13 @@ impl Formatter {
             Stmt::Transition(e) => {
                 self.writeln_indent(&format!("transition {}", fmt_expr(e, 0)));
             }
+            Stmt::Region(r) => {
+                self.writeln_indent("region {");
+                self.indent += 1;
+                self.fmt_stmts(&r.body);
+                self.indent -= 1;
+                self.writeln_indent("}");
+            }
         }
     }
 }

@@ -24,7 +24,8 @@ none destructuring, trailing catch-all binding); **block scope** (every branch, 
 body and match arm is its own lexical scope: a block-local `let` does not escape and an
 inner `let` may shadow an outer one, whose binding is restored after the block);
 short-circuit `&&`/`||`, compound
-assignment, `?` propagation; `const` globals; arithmetic/comparison/logical/bitwise
+assignment, `?` propagation; `region { ... }` arena scopes (statement-only,
+conservative escape checking); `const` globals; arithmetic/comparison/logical/bitwise
 operators;
 method/field/index access; list/map/struct literals; refcounted containers +
 string comparison in the C runtime; host-native objects (`x86_64-pc-windows-msvc`
@@ -43,7 +44,8 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 - `Match as an expression` `[ ]` (statement-only today); `Deque` `[~]`; map keys
   beyond Int/Bool/String `[~]`; `H5` `[ ]`; `H7` `[ ]`; `MT6` `[ ]`.
 - **S8** retain/release loop optimization + **S9** SIMD `[ ]`; **R7** `[ ]`;
-  expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`).
+  expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`);
+  region value promotion out of a region (R-5.3) `[ ]`.
 - **Shipped `[x]`** (was mislisted stale; see L3/L4/L6/L7/L8/L9 + L-track +
   MT-track): closures; traits (static + dynamic dispatch + bounds; `[~]` on
   residual items); generics + monomorphization; module visibility + multi-file +

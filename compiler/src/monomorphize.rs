@@ -215,6 +215,11 @@ impl Monomorphizer {
             }
             Stmt::Transition(e) => self.walk_expr(e),
             Stmt::Break | Stmt::Continue => {}
+            Stmt::Region(r) => {
+                for s in &r.body {
+                    self.walk_stmt(s);
+                }
+            }
         }
     }
 
@@ -668,6 +673,11 @@ fn substitute_stmt_types(stmt: &mut Stmt, subst: &HashMap<String, String>) {
         }
         Stmt::Transition(e) => substitute_expr_types(e, subst),
         Stmt::Break | Stmt::Continue => {}
+        Stmt::Region(r) => {
+            for s in &mut r.body {
+                substitute_stmt_types(s, subst);
+            }
+        }
     }
 }
 

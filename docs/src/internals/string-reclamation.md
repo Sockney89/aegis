@@ -1,8 +1,10 @@
 # String reclamation
 
-Status: **prototype measured (R-5.1); the region language feature is not
-implemented.** Containers and boxes are owned (R-2/R-3); strings and views
-remain never-freed by policy unless a region is active.
+Status: **R-5.2 landed - the `region { ... }` statement is implemented** with
+a conservative compile-time escape checker; promotion of values out of a
+region (R-5.3) and per-string ownership are not. Containers and boxes are
+owned (R-2/R-3); strings and views remain never-freed by policy unless a
+region is active.
 
 ## Prototype results (R-5.1)
 
@@ -24,6 +26,29 @@ An earlier variant used `m.get_or(key, [])`, which raised the region peak to
 29.7 MB: the unused default list is not released when the key exists (an
 ownership gap recorded in `ownership.md`). ASan covers the prototype via the
 `regionbench` entry in the leak manifests.
+
+## R-5.2: the region statement
+
+`region { ... }` is a statement (there is no expression form yet). The block
+runs with a thread-local arena active; every string/view/box/buffer allocated
+inside comes from it, and leaving the block - normally, by `break`/`continue`,
+`return` or `?` - pops the arena and frees the whole scope in one shot.
+`aegis_region_bytes()` reports the arena's live bytes (the suite asserts it
+returns to 0 after the regions close).
+
+Escape checking is conservative in v1: values created inside the region are
+tainted, and a tainted value may not flow into an outer binding, field or
+container, nor leave through `return`, `emit`, `?`, `spawn`, an event handler
+or a closure. Tainted values may still be passed to scalar/read-only builtins
+(`length`, `contains`, `print`, `str`, ...). Nested regions are flattened: the
+outer arena outlives the inner one. A rejected program gets a
+`semantic error [region]` diagnostic at the escaping statement;
+`tests/e2e/regionbad.aegis` is the negative fixture.
+
+Deferred to R-5.3: promotion - deep-copying a value out of the region into the
+global heap using per-type copy glue (the sibling of the R-3 drop glue) - the
+expression form, and wiring regions into the server loop and CLI entry. Until
+then the rule is pointer safety by rejection, not by copying.
 
 ## Why strings are different
 
@@ -50,6 +75,7 @@ reference to one allocation. A string view owns a *header* while borrowing
   produced inside the region; a tainted value stored into an outer binding,
   field, global or container is **promoted** - deep-copied to the global heap
   by generated per-type copy glue (the sibling of the drop glue from R-3).
+  v1 (R-5.2) rejects those escapes instead; the promotion step is R-5.3.
 - Pros: no per-string refcount, no atomic traffic, no per-slot retain; it is
   the "region runtime" half of the language identity; request-scoped memory
   becomes bounded and O(1) to release.
@@ -86,7 +112,8 @@ Adopt **A** after R-2/R-3, in this order:
    the analysis.
 3. Implement taint analysis in the frontend, then copy glue in codegen
    (reusing the drop-glue field walk), then wire `region` into the server
-   loop and CLI entry.
+   loop and CLI entry. **Done for the statement + escape rejection (R-5.2);
+   copy glue and wiring remain (R-5.3).**
 
 Until then, `tools/lsan.supp` keeps the string/view suppressions and services
 rely on worker recycling.
