@@ -63,13 +63,14 @@ copies it with the arena suspended, so the copy lands on the global heap:
 Call arguments are promoted as well: `out.append(s)` copies `s` first when it
 is an Ident with a promotable type. A promoted container argument is adopted
 by the enclosing block, so the callee's retain (if it stores it) and the
-block's release balance out.
+block's release balance out. `emit` arguments follow the same rule, and a `?`
+error payload is promoted by the declared error type (`?` on `Option`
+propagates `none`, which carries no payload).
 
 Still rejected: `Any`, tainted arguments that are not Idents or whose type is
-not promotable, `emit`, `?`, `spawn`, handlers and closures; `Option`/`Result`
-inside container slots (their slots are stack wrappers). Also deferred: the
-`region` expression form and wiring regions into the server loop and CLI
-entry.
+not promotable, `spawn`, handlers and closures; `Option`/`Result` inside
+container slots (their slots are stack wrappers). Also deferred: the `region`
+expression form and wiring regions into the server loop and CLI entry.
 
 ## Why strings are different
 

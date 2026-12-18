@@ -48,7 +48,8 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
   expression-temporary ARC + callee-freshness + reclamation policy (see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
-  direct stores, Ident call arguments; pending: `Any`).
+  direct stores, Ident call arguments, `emit` arguments, `?` error payloads;
+  pending: `Any`).
 - **Shipped `[x]`** (was mislisted stale; see L3/L4/L6/L7/L8/L9 + L-track +
   MT-track): closures; traits (static + dynamic dispatch + bounds; `[~]` on
   residual items); generics + monomorphization; module visibility + multi-file +

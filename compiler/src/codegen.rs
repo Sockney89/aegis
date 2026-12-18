@@ -7123,6 +7123,20 @@ block_terminated: false,
 
                 // abort: forward the SAME slot-encoded error/none and return
                 self.move_to(abort);
+                // The abort path pops the arena and returns; the ok path keeps
+                // it open, so restore the compile-time depth afterwards.
+                let depth_before_abort = self.region_depth;
+                // R-5.3: the error payload outlives the region - promote it
+                // by the declared error type (`none` carries no payload).
+                // The ok path below keeps the original slot.
+                let mut err_slot = slot;
+                if self.region_depth > 0 {
+                    if let Some(RType::Result(_, e_ty)) = self.cur_ret_rt.clone() {
+                        if self.analyzer.region_arg_promotable_ty(&e_ty) {
+                            err_slot = self.promote_slot_value(slot, &e_ty)?;
+                        }
+                    }
+                }
                 self.arc_release_all(None)?;
                 self.pop_regions_to(0)?;
                 let wty = self.ctx.struct_type(
@@ -7133,13 +7147,14 @@ block_terminated: false,
                 agg = self
                     .insert_struct(agg, self.ctx.bool_type().const_zero().into(), 0)?
                     .into_struct_value();
-                agg = self.insert_struct(agg, slot.into(), 1)?.into_struct_value();
+                agg = self.insert_struct(agg, err_slot.into(), 1)?.into_struct_value();
                 self.builder.build_store(rp, agg).map_err(|e| e.to_string())?;
                 self.builder.build_return(None).map_err(|e| e.to_string())?;
                 self.block_terminated = true;
 
                 // continue: un-slot the success payload
                 self.move_to(cont);
+                self.region_depth = depth_before_abort;
                 let out = self.from_slot64(slot.into(), &ok_ty)?;
                 Ok((out, ok_ty))
             }

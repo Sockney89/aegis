@@ -81,6 +81,34 @@ impl Suite {
         return ""
     }
 
+    fn fallible(self, okv: Bool) -> Result[Str, Str] {
+        if okv {
+            return ok("do".repeat(2))
+        }
+        return err("bo".repeat(2))
+    }
+
+    fn try_escape(self, okv: Bool) -> Result[Str, Str] {
+        region {
+            let v = self.fallible(okv)?
+            if okv {
+                return ok(v)
+            }
+        }
+        return err("outer")
+    }
+
+    fn emit_escape(self) -> Int {
+        region {
+            let s = "e".repeat(2)
+            emit Ping(s)
+        }
+        on Ping(msg: Str) {
+            let n = msg.length()
+        }
+        return 0
+    }
+
     fn run(self) -> Int {
         let mut acc = 0
         region {
@@ -223,6 +251,33 @@ impl Suite {
         }
         if nested[0].join("-") != "a-b" {
             return 26
+        }
+
+        // `?` propagates a promoted error payload
+        match self.try_escape(false) {
+            ok(s) => {
+                return 28
+            }
+            err(m) => {
+                if m != "bobo" {
+                    return 29
+                }
+            }
+        }
+        match self.try_escape(true) {
+            ok(s) => {
+                if s != "dodo" {
+                    return 30
+                }
+            }
+            err(m) => {
+                return 31
+            }
+        }
+
+        // emit payloads are promoted like call arguments
+        if self.emit_escape() != 0 {
+            return 32
         }
 
         // no region is left open

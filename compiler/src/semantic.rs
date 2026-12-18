@@ -424,6 +424,9 @@ pub struct Analyzer {
     /// R-5.3: addresses of call arguments that must be promoted before the
     /// callee stores them (e.g. `out.append(s)`).
     pub region_arg_promotions: HashSet<usize>,
+    /// The return type of the method whose region tree is being checked, for
+    /// `?` payload policy. Saved/restored around nested regions.
+    region_ret: Option<RType>,
     /// Region statements currently being type-checked: the taint walk runs
     /// once per outermost region tree, so nested regions skip their own.
     region_stmt_depth: usize,
@@ -530,6 +533,7 @@ impl Analyzer {
             threads: 1,
             region_promotions: HashSet::new(),
             region_arg_promotions: HashSet::new(),
+            region_ret: None,
             region_stmt_depth: 0,
         }
     }
@@ -2238,8 +2242,10 @@ impl Analyzer {
     // ----- R-5.2: region escape checking ---------------------------------
 
     fn check_region(&mut self, body: &[Stmt], scope: &Scope, ret_ty: Option<&RType>) {
+        let prev = std::mem::replace(&mut self.region_ret, ret_ty.cloned());
         let mut st = RegionState::default();
         self.region_stmts(body, scope, ret_ty, &mut st);
+        self.region_ret = prev;
     }
 
     fn region_stmts(
@@ -2367,12 +2373,30 @@ impl Analyzer {
                 }
             }
             Stmt::Emit(em) => {
-                let mut esc = self.region_may_taint(&em.event, scope, st);
-                if let Some(d) = &em.delay {
-                    esc = self.region_may_taint(d, scope, st) || esc;
+                // Event arguments follow the call-argument policy: promoted
+                // when codegen can copy them, rejected otherwise.
+                match &em.event {
+                    Expr::Call(callee, args) => match callee.as_ref() {
+                        Expr::Ident(n) => {
+                            self.region_call_args(n, args, scope, st, (line, col))
+                        }
+                        _ => self.region_expr(&em.event, scope, st, (line, col)),
+                    },
+                    _ => self.region_expr(&em.event, scope, st, (line, col)),
                 }
-                if esc {
-                    self.err("region", "region value escapes through 'emit'", line, col);
+                if let Some(d) = &em.delay {
+                    if self.region_may_taint(d, scope, st) {
+                        if matches!(d, Expr::Ident(_)) {
+                            self.region_arg_promotions.insert(d.addr());
+                        } else {
+                            self.err(
+                                "region",
+                                "region value escapes through 'emit' delay",
+                                line,
+                                col,
+                            );
+                        }
+                    }
                 }
             }
             Stmt::On(_) => {
@@ -2459,7 +2483,17 @@ impl Analyzer {
             }
             Expr::Try(x) => {
                 if self.region_may_taint(x, scope, st) {
-                    self.err("region", "region value escapes through '?'", pos.0, pos.1);
+                    // The error payload leaves the function: allowed when
+                    // codegen can promote it by the declared error type.
+                    // `?` on Option propagates `none`, which has no payload.
+                    let ok = match &self.region_ret {
+                        Some(RType::Option(_)) => true,
+                        Some(RType::Result(_, e)) => self.region_arg_promotable_ty(e),
+                        _ => false,
+                    };
+                    if !ok {
+                        self.err("region", "region value escapes through '?'", pos.0, pos.1);
+                    }
                 }
                 self.region_expr(x, scope, st, pos);
             }
@@ -2572,7 +2606,7 @@ impl Analyzer {
     /// R-5.3: argument types codegen can promote and hand to a callee.
     /// Named/Option/Result values are excluded: passing a promoted aggregate
     /// by value has no ownership rule yet.
-    fn region_arg_promotable_ty(&self, rt: &RType) -> bool {
+    pub fn region_arg_promotable_ty(&self, rt: &RType) -> bool {
         match rt {
             RType::Named(_) | RType::Option(_) | RType::Result(_, _) => false,
             _ => self.region_promotable_ty(rt),
