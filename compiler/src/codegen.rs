@@ -7719,25 +7719,13 @@ block_terminated: false,
         }
     }
 
-    /// Methods whose result is a new store or a scalar, so a fresh temporary
-    /// receiver can be released after the call. Excludes accessors that hand
-    /// back a stored element or the accumulator (`get_or`, `pop`, `fold`).
-    fn receiver_can_be_released(name: &str) -> bool {
-        matches!(
-            name,
-            "length"
-                | "join"
-                | "contains"
-                | "index_of"
-                | "reverse"
-                | "slice"
-                | "dedupe"
-                | "keys"
-                | "values"
-                | "map"
-                | "filter"
-                | "sort"
-        )
+    /// Whether a fresh temporary receiver can be released after this call.
+    /// Scalar results never alias the receiver; for container results the R9
+    /// freshness fixpoint answers it - a fresh return is a new allocation, so
+    /// it cannot alias the receiver. A borrowed return (a stored element, the
+    /// accumulator, the receiver itself) keeps the receiver alive.
+    fn receiver_can_be_released(&self, name: &str) -> bool {
+        matches!(name, "length" | "join" | "contains" | "index_of") || self.name_is_fresh(name)
     }
 
     fn lower_method_call(
@@ -7839,7 +7827,7 @@ block_terminated: false,
                 // enclosing block's release set reclaims it. Methods whose
                 // result may alias the receiver are excluded.
                 if Self::container_ty(&t)
-                    && Self::receiver_can_be_released(name)
+                    && self.receiver_can_be_released(name)
                     && self.expr_fresh_container(base)
                 {
                     self.owned_containers.push((slot, t.clone()));

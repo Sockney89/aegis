@@ -1,0 +1,70 @@
+// ARC temporary suite: fresh container temporaries that are never stored must
+// still be released. Under tools\leak.ps1 (-Only arc_temp_suite) LSan proves
+// each one is reclaimed. Self-checked: "arc temp suite OK".
+
+struct Suite {}
+
+impl Suite {
+    fn make(self, n: Int) -> List[Int] {
+        return [n, n + 1]
+    }
+
+    fn sum(self, v: List[Int]) -> Int {
+        return v[0] + v[1]
+    }
+
+    fn rec(self, n: Int) -> List[Int] {
+        if n == 0 {
+            return [1]
+        }
+        return self.rec(n - 1)
+    }
+
+    fn run(self) -> Int {
+        let mut xs: List[Int] = [3, 1, 2]
+        let m: Map[Str, Int] = {"a": 1}
+
+        // discarded HOF results
+        xs.map(|x| x + 1);
+        xs.filter(|x| x > 1);
+        xs.sort(|a, b| a - b);
+
+        // inline closure returning a fresh container inside a HOF
+        let ys = xs.map(|x| -> List[Int] { return [x, x] });
+        if ys.length() != 3 {
+            return 1
+        }
+
+        // interprocedural callee freshness
+        let z = self.make(2)
+        if z.length() != 2 {
+            return 2
+        }
+
+        // recursive expression temporary: slice of a slice
+        if xs.slice(0, 3).slice(1, 2).length() != 1 {
+            return 3
+        }
+
+        // receiver temporary through a chained accessor
+        if m.keys().length() != 1 {
+            return 4
+        }
+
+        // temporary indexed directly
+        if xs.slice(0, 2)[0] != 3 {
+            return 5
+        }
+
+        // fresh temporary passed to a borrowing callee
+        if self.sum(xs.slice(0, 2)) != 4 {
+            return 6
+        }
+
+        // recursive method whose freshness fixpoint stays conservative
+        self.rec(3);
+
+        println("arc temp suite OK")
+        return 0
+    }
+}
