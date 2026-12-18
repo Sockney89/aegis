@@ -35,6 +35,8 @@ extern "C" fn aegis_fault_context(ctx: Str)
 /* S2 supervisor runtime (process workers, restart on fault). */
 extern "C" fn aegis_service_start(port: Int, workers: Int) -> Int
 extern "C" fn aegis_service_wait() -> Int
+extern "C" fn aegis_service_note_request()
+extern "C" fn aegis_service_should_recycle() -> Int
 extern "C" fn aegis_service_listener() -> Handle[TcpListener]
 extern "C" fn aegis_service_port() -> Int
 extern "C" fn aegis_service_is_child() -> Int
@@ -1527,6 +1529,11 @@ impl Http {
                 return 3
             }
             let rc = self.handle_conn(net, conn, handler, 65536)
+            aegis_service_note_request()
+            if aegis_service_should_recycle() == 1 {
+                net.close_listener(l)
+                return 0
+            }
         }
     }
 

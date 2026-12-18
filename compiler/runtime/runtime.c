@@ -8424,6 +8424,24 @@ int64_t aegis_service_is_child(void) { return g_service_role == 1 ? 1 : 0; }
 int64_t aegis_service_listener(void) { return (int64_t)(intptr_t)g_service_listener; }
 int64_t aegis_service_port(void) { return g_service_port; }
 
+/* Worker recycling: a supervised worker may retire after a number of
+   requests (env AEGIS_WORKER_RECYCLE_REQUESTS) so a long-running service
+   bounds its memory even while some allocation classes are never freed.
+   The supervisor restarts the worker, exactly as after a fault. */
+static int64_t g_service_served = 0;
+
+void aegis_service_note_request(void) {
+    g_service_served++;
+}
+
+int64_t aegis_service_should_recycle(void) {
+    const char *v = getenv("AEGIS_WORKER_RECYCLE_REQUESTS");
+    if (v == NULL || v[0] == '\0') return 0;
+    int64_t n = atoll(v);
+    if (n <= 0) return 0;
+    return g_service_served >= n ? 1 : 0;
+}
+
 #ifdef _WIN32
 static HANDLE g_service_procs[AEGIS_SERVICE_MAX];
 static int g_service_nprocs = 0;

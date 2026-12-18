@@ -131,6 +131,27 @@ impl Suite {
             return 1
         }
         let os = Os { }
+        // worker recycling policy: off by default, counted when configured
+        if self.expect(aegis_service_should_recycle() == 0, "recycle default") != 0 {
+            return 18
+        }
+        match os.set_env("AEGIS_WORKER_RECYCLE_REQUESTS", "2") {
+            ok(x) => { }
+            err(e) => { return 18 }
+        }
+        aegis_service_note_request()
+        if self.expect(aegis_service_should_recycle() == 0, "recycle below limit") != 0 {
+            return 19
+        }
+        aegis_service_note_request()
+        let rr = self.expect(aegis_service_should_recycle() == 1, "recycle at limit")
+        match os.unset_env("AEGIS_WORKER_RECYCLE_REQUESTS") {
+            ok(x) => { }
+            err(e) => { return 19 }
+        }
+        if rr != 0 {
+            return 19
+        }
         match write_file("tests/http_server_fixture.txt", "fixture body") {
             ok(n) => { }
             err(e) => { return 2 }

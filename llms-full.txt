@@ -3267,6 +3267,12 @@ application init before `serve` runs again in each worker (`Service.isChild()`
 lets code skip parent-only init). Supervision requires a single-threaded build
 (`--threads 1`); threaded builds fall back to the inline loop.
 
+A supervised worker can retire itself to bound long-running memory: set
+`AEGIS_WORKER_RECYCLE_REQUESTS` to a positive count and a worker exits after
+that many connections, after which the supervisor restarts it exactly like a
+faulted worker. This is opt-in because in-worker actor state is lost on
+retirement; keep supervised handlers stateless or persist state externally.
+
 ## Client helpers
 
 In addition to `client_request`/`client_get`/`client_post` and their `_tls`
