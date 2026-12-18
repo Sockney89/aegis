@@ -2217,6 +2217,12 @@ block_terminated: false,
         matches!(rt, RType::List(_) | RType::Map(_, _) | RType::Func(_, _))
     }
 
+    /// R-5.3: a promoted value is a brand-new global allocation, so it owns
+    /// its reference exactly like a fresh container expression.
+    fn expr_fresh_or_promoted(&self, e: &Expr) -> bool {
+        self.expr_fresh_container(e) || self.analyzer.region_promotions.contains(&e.addr())
+    }
+
     /// Runtime slot kind for an element type: the tag a container stores so
     /// it can release its elements when it dies. Unknown/never-freed classes
     /// map to 0 (conservative: leak, never double free).
@@ -2799,9 +2805,9 @@ block_terminated: false,
         v: BasicValueEnum<'ctx>,
         rt: &RType,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
         match rt {
             RType::Str => {
-                let ptr = self.ctx.ptr_type(AddressSpace::default());
                 let f = self.ensure_function(
                     "aegis_str_promote",
                     vec![ptr.into()],
@@ -2809,11 +2815,64 @@ block_terminated: false,
                 )?;
                 Ok(self
                     .builder
-                    .build_call(f, &[v.into()], "promote")
+                    .build_call(f, &[v.into()], "promote.s")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .unwrap_basic())
             }
+            RType::List(elem) => {
+                let handle = self.container_handle(v, rt)?;
+                let f = self.ensure_function(
+                    "aegis_list_promote",
+                    vec![ptr.into()],
+                    Some(ptr.into()),
+                )?;
+                let new_h = self
+                    .builder
+                    .build_call(f, &[handle.into()], "promote.l")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let len = match v {
+                    BasicValueEnum::StructValue(sv) => self
+                        .builder
+                        .build_extract_value(sv, 0, "promote.len")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value(),
+                    _ => {
+                        let lenf = self.ensure_function(
+                            "aegis_list_len",
+                            vec![ptr.into()],
+                            Some(self.ctx.i64_type().into()),
+                        )?;
+                        self.builder
+                            .build_call(lenf, &[new_h.into()], "promote.len")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .unwrap_basic()
+                            .into_int_value()
+                    }
+                };
+                self.make_list_value(new_h, len, elem.as_ref())
+            }
+            RType::Map(_, _) => {
+                let f = self.ensure_function(
+                    "aegis_map_promote",
+                    vec![ptr.into()],
+                    Some(ptr.into()),
+                )?;
+                Ok(self
+                    .builder
+                    .build_call(f, &[v.into()], "promote.m")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic())
+            }
+            // Scalars carry no region pointer.
+            RType::Int | RType::Float | RType::Bool | RType::I8 | RType::I16 | RType::I32
+            | RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::F32 | RType::Empty
+            | RType::Error | RType::Handle(_) | RType::Actor(_) => Ok(v),
             other => Err(format!(
                 "codegen: region promotion of {} is not implemented yet",
                 describe_rt(other)
@@ -3090,7 +3149,7 @@ block_terminated: false,
                         v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
                         // A fresh handle is handed to the element slot; a
                         // borrowed one is retained by to_slot64.
-                        let slot = if Self::container_ty(&v.1) && self.expr_fresh_container(&a.value) {
+                        let slot = if Self::container_ty(&v.1) && self.expr_fresh_or_promoted(&a.value) {
                             self.container_to_slot64_noretain(v.0, &v.1)?
                         } else {
                             self.to_slot64(v.0, &v.1)?
@@ -3142,9 +3201,12 @@ block_terminated: false,
                         v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
                         // retain first: if src == dst the old handle must not
                         // drop below 1 before the new value is stored. A fresh
-                        // RHS already owns its reference and is handed over.
-                        if Self::container_ty(&v.1) && !self.expr_fresh_container(&a.value) {
-                            self.arc_retain_value(v.0, &v.1)?;
+                        // (or promoted) RHS already owns its reference and is
+                        // handed over; either way the old value loses its owner.
+                        if Self::container_ty(&v.1) {
+                            if !self.expr_fresh_or_promoted(&a.value) {
+                                self.arc_retain_value(v.0, &v.1)?;
+                            }
                             let old = self.builder
                                 .build_load(
                                     match &owned_rt {
@@ -3183,7 +3245,7 @@ block_terminated: false,
                     // return. Hand a fresh handle to the slot instead of
                     // retaining it, then release the closure's owned locals -
                     // the slot is what the caller reads back.
-                    let slot = if Self::container_ty(&v.1) && self.expr_fresh_container(e) {
+                    let slot = if Self::container_ty(&v.1) && self.expr_fresh_or_promoted(e) {
                         self.container_to_slot64_noretain(v.0, &v.1)?
                     } else {
                         self.to_slot64(v.0, &v.1)?

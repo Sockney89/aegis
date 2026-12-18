@@ -3228,16 +3228,41 @@ impl Suite {
 }
 
 #[test]
-fn region_list_escape_is_rejected() {
+fn region_list_string_escape_is_promoted() {
     let diags = analyze(
         r#"
 struct Suite {}
 impl Suite {
     fn run(self) -> Int {
-        let mut leaked: List[Str] = []
+        let mut kept: List[Str] = []
         region {
             let parts = "a,b".split(",")
-            leaked = parts
+            kept = parts
+        }
+        return kept.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags.iter().all(|(c, _)| c != "region"),
+        "a List[Str] escape must be promoted element-wise: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn region_boxed_list_escape_is_rejected() {
+    let diags = analyze(
+        r#"
+struct Item { text: Str }
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut leaked: List[Item] = []
+        region {
+            let items = [Item { text: "a" }]
+            leaked = items
         }
         return leaked.length()
     }
@@ -3248,7 +3273,7 @@ impl Suite {
         diags
             .iter()
             .any(|(c, m)| c == "region" && m.contains("escapes into 'leaked'")),
-        "a List escape has no copy glue yet and must be rejected: {:?}",
+        "a List of boxed structs has no copy glue yet and must be rejected: {:?}",
         diags
     );
 }

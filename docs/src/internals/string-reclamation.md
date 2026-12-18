@@ -53,11 +53,16 @@ copy their bytes, never the parent header). Assignment into an outer `Str`
 binding and `return` of a `Str` are promoted; promoted values are ordinary
 global strings and follow the never-free policy.
 
-Still rejected (each needs its copy glue): lists, maps, structs, enum
-payloads, `Any`, tainted call arguments (e.g. storing into an outer
-container), `emit`, `?`, `spawn`, handlers and closures. Also deferred: the
-`region` expression form and wiring regions into the server loop and CLI
-entry.
+Lists and maps are promoted too when their element types are promotable:
+`aegis_list_promote`/`aegis_map_promote` build a fresh global container and
+copy each slot by its runtime kind (nested containers recurse, string keys
+are copied, closure envs are retained because they are global by
+construction).
+
+Still rejected (each needs its copy glue): structs, enum payloads, boxes,
+`Any`, tainted call arguments (e.g. storing into an outer container),
+`emit`, `?`, `spawn`, handlers and closures. Also deferred: the `region`
+expression form and wiring regions into the server loop and CLI entry.
 
 ## Why strings are different
 

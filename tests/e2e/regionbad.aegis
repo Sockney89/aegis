@@ -11,15 +11,19 @@ impl Counter {
     }
 }
 
+struct Item {
+    text: Str,
+}
+
 struct Suite {}
 
 impl Suite {
-    // a list still cannot be promoted out of a region
+    // a list of boxed structs still cannot be promoted out of a region
     fn list_escape(self) -> Int {
-        let mut leaked: List[Str] = []
+        let mut leaked: List[Item] = []
         region {
-            let parts = "a,b".split(",")
-            leaked = parts
+            let items = [Item { text: "a" }]
+            leaked = items
         }
         return leaked.length()
     }
@@ -36,9 +40,9 @@ impl Suite {
     // a value from the outer region may not leak out through an inner one
     // (reported once: the taint walk covers the whole region tree)
     fn nested_escape(self) -> Int {
-        let mut leaked: List[Str] = []
+        let mut leaked: List[Item] = []
         region {
-            let a = "a,b".split(",")
+            let a = [Item { text: "x" }]
             region {
                 leaked = a
             }

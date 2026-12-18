@@ -87,9 +87,34 @@ impl Suite {
             return 9
         }
 
+        // containers of strings are promoted element-wise
+        let mut kept_list: List[Str] = []
+        region {
+            let parts = "a,b,c".split(",")
+            kept_list = parts
+        }
+        if kept_list.length() != 3 {
+            return 11
+        }
+        if kept_list.join("-") != "a-b-c" {
+            return 12
+        }
+
+        let mut kept_map: Map[Str, Int] = {}
+        region {
+            let m = {"x": 1, "y": 2}
+            kept_map = m
+        }
+        if kept_map.length() != 2 {
+            return 13
+        }
+        if kept_map["x"] != 1 {
+            return 14
+        }
+
         // no region is left open
         if aegis_region_bytes() != 0 {
-            return 10
+            return 15
         }
 
         println("region suite OK")

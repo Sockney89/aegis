@@ -186,6 +186,8 @@ A thread-local arena stack (`g_region`) backs the `region { ... }` statement:
 | `aegis_region_suspend()` | -> void* | clear the active arena, returning it (promotion copies) |
 | `aegis_region_resume(prev)` | void | restore the arena suspended above |
 | `aegis_str_promote(s)` | aegis_str* -> aegis_str* | deep-copy a string/view out of the region |
+| `aegis_list_promote(l)` | int64_t* -> int64_t* | deep-copy a list, slots by `elem_kind` |
+| `aegis_map_promote(m)` | int64_t* -> int64_t* | deep-copy a map, keys + value slots |
 
 While a frame is active, `aegis_str_alloc` (inline bytes and view headers),
 box headers and `aegis_buf_new` allocate from it through the internal

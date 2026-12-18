@@ -2277,7 +2277,11 @@ impl Analyzer {
                             .map(Self::region_heap_ty)
                             .unwrap_or(true);
                         if t && dest_heap {
-                            if matches!(dest_ty, Some(RType::Str)) {
+                            if dest_ty
+                                .as_ref()
+                                .map(Self::region_promotable_ty)
+                                .unwrap_or(false)
+                            {
                                 self.region_promotions.insert(a.value.addr());
                             } else {
                                 self.err(
@@ -2344,7 +2348,7 @@ impl Analyzer {
                     if self.region_may_taint(e, scope, st) {
                         let ret_heap = ret_ty.map(Self::region_heap_ty).unwrap_or(true);
                         if ret_heap {
-                            if matches!(ret_ty, Some(RType::Str)) {
+                            if ret_ty.map(Self::region_promotable_ty).unwrap_or(false) {
                                 self.region_promotions.insert(e.addr());
                             } else {
                                 self.err(
@@ -2617,6 +2621,23 @@ impl Analyzer {
             Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
                 p.as_ref().map(|x| self.region_heapish(x, scope)).unwrap_or(false)
             }
+            _ => false,
+        }
+    }
+
+    /// R-5.3: types whose values codegen can deep-copy out of a region.
+    /// Kept in lockstep with `promote_value`'s copy glue: anything not listed
+    /// here stays a compile error instead of reaching an unimplemented copy.
+    fn region_promotable_ty(rt: &RType) -> bool {
+        match rt {
+            RType::Str => true,
+            RType::List(e) => Self::region_promotable_ty(e),
+            RType::Map(k, v) => {
+                Self::region_promotable_ty(k) && Self::region_promotable_ty(v)
+            }
+            RType::Int | RType::Float | RType::Bool | RType::I8 | RType::I16 | RType::I32
+            | RType::U8 | RType::U16 | RType::U32 | RType::U64 | RType::F32 | RType::Empty
+            | RType::Error | RType::Handle(_) | RType::Actor(_) => true,
             _ => false,
         }
     }

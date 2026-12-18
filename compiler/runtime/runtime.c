@@ -1910,6 +1910,67 @@ int64_t *aegis_list_slice(int64_t *list, int64_t start, int64_t end) {
     return out;
 }
 
+/* R-5.3 promotion: deep-copy containers out of the active region into the
+   global heap. The copy runs with the arena suspended, so every allocation
+   below lands outside it. Element kinds drive the copy, matching the slot
+   encoding release already uses. */
+int64_t *aegis_list_promote(int64_t *list);
+int64_t *aegis_map_promote(int64_t *map);
+
+static int64_t region_slot_copy(int64_t kind, int64_t v) {
+    if (v == 0) return 0;
+    switch (kind) {
+    case AEGIS_SLOT_STR:
+        return (int64_t)aegis_str_promote((aegis_str *)(intptr_t)v);
+    case AEGIS_SLOT_LIST:
+        return (int64_t)aegis_list_promote((int64_t *)(intptr_t)v);
+    case AEGIS_SLOT_MAP:
+        return (int64_t)aegis_map_promote((int64_t *)(intptr_t)v);
+    case AEGIS_SLOT_ENV:
+        /* Closures cannot be created inside a region, so the env is global:
+           the copy shares it and takes its own reference. */
+        aegis_env_retain((int64_t *)(intptr_t)v);
+        return v;
+    case AEGIS_SLOT_BOX:
+        /* Boxes need per-type copy glue; the frontend rejects them. */
+        fault_report("contract", "region promotion of a boxed slot");
+        abort();
+    default:
+        return v; /* scalar */
+    }
+}
+
+int64_t *aegis_list_promote(int64_t *list) {
+    aegis_list *l = (aegis_list *)list;
+    if (l == NULL) return NULL;
+    void *prev = aegis_region_suspend();
+    int64_t *out = aegis_list_alloc_typed((int64_t)l->len, l->elem_kind);
+    aegis_list *o = (aegis_list *)out;
+    for (size_t i = 0; i < l->len; i++) {
+        o->data[i] = region_slot_copy(l->elem_kind, l->data[i]);
+    }
+    aegis_region_resume(prev);
+    return out;
+}
+
+int64_t *aegis_map_promote(int64_t *mp) {
+    aegis_map *m = (aegis_map *)mp;
+    if (m == NULL) return NULL;
+    void *prev = aegis_region_suspend();
+    int64_t *out = aegis_map_alloc_typed((int64_t)m->len, m->key_kind, m->val_kind);
+    for (size_t i = 0; i < m->cap; i++) {
+        if (!m->used[i]) continue;
+        aegis_map_key k = m->keys[i];
+        if (k.kind == AEGIS_SLOT_STR && k.a != 0) {
+            k.a = (int64_t)aegis_str_promote((aegis_str *)(intptr_t)k.a);
+        }
+        int64_t v = region_slot_copy(m->val_kind, m->vals[i]);
+        aegis_map_set(out, k.kind, k.a, k.b, v);
+    }
+    aegis_region_resume(prev);
+    return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* Event queue                                                         */
 /*                                                                     */
