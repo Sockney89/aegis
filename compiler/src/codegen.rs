@@ -3139,6 +3139,52 @@ block_terminated: false,
         }
     }
 
+    /// An empty container literal carries no element type: take the slot
+    /// kinds from the annotation so the runtime can release stored elements.
+    /// A non-empty literal already sets them from its first entry.
+    fn set_literal_kinds(
+        &mut self,
+        val: BasicValueEnum<'ctx>,
+        rt: &RType,
+        expr: &Expr,
+    ) -> Result<(), String> {
+        let i64t = self.ctx.i64_type();
+        match (expr, rt) {
+            (Expr::List(items), RType::List(e)) if items.is_empty() => {
+                let h = self.container_handle(val, rt)?;
+                let f = self.ensure_function(
+                    "aegis_list_set_kind",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into()],
+                    None,
+                )?;
+                self.builder
+                    .build_call(f, &[h.into(), i64t.const_int(Self::slot_kind(e) as u64, false).into()], "list.kind")
+                    .map_err(|e| e.to_string())?;
+            }
+            (Expr::Map(kvs), RType::Map(k, v)) if kvs.is_empty() => {
+                let h = self.container_handle(val, rt)?;
+                let f = self.ensure_function(
+                    "aegis_map_set_kind",
+                    vec![self.ctx.ptr_type(AddressSpace::default()).into(), i64t.into(), i64t.into()],
+                    None,
+                )?;
+                self.builder
+                    .build_call(
+                        f,
+                        &[
+                            h.into(),
+                            i64t.const_int(Self::slot_kind(k) as u64, false).into(),
+                            i64t.const_int(Self::slot_kind(v) as u64, false).into(),
+                        ],
+                        "map.kind",
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Promote the value expression when the region checker recorded it.
     /// `addr` is `Expr::addr` of the expression being stored.
     fn promote_stmt_value(
@@ -3363,6 +3409,7 @@ block_terminated: false,
                     if let Some(ann) = &ls.ty {
                         rt = self.rtype_of(ann, None);
                     }
+                    self.set_literal_kinds(val, &rt, &ls.value)?;
                     let slot = self.entry_alloca(val.get_type(), &ls.name)?;
                     self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
                     if Self::container_ty(&rt) {
@@ -8563,7 +8610,11 @@ block_terminated: false,
                         art, elem
                     ));
                 }
-                let sv = self.to_slot64(av, &art)?;
+                let sv = if Self::container_ty(&art) && self.expr_fresh_or_promoted(arg) {
+                    self.container_to_slot64_noretain(av, &art)?
+                } else {
+                    self.to_slot64(av, &art)?
+                };
                 let f = self.ensure_function(
                     "aegis_list_append",
                     vec![
@@ -8984,7 +9035,11 @@ block_terminated: false,
                         vrt, vty
                     ));
                 }
-                let sv = self.to_slot64(vv, &vrt)?;
+                let sv = if Self::container_ty(&vrt) && self.expr_fresh_or_promoted(varg) {
+                    self.container_to_slot64_noretain(vv, &vrt)?
+                } else {
+                    self.to_slot64(vv, &vrt)?
+                };
                 let f = self.ensure_function(
                     "aegis_map_set",
                     vec![

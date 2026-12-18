@@ -695,6 +695,22 @@ fn escaping_container_local_keeps_arc() {
     assert!(body.contains("aegis_list_retain"), "escaping alias must retain:\n{}", body);
 }
 
+/// An empty container literal takes its slot kinds from the annotation, so
+/// the runtime can release stored elements (LSan can only see this on Linux).
+#[test]
+fn annotated_empty_map_sets_slot_kinds() {
+    let ir = ir_for(
+        "empty_map_kinds",
+        "struct B { }\nimpl B {\n  fn f(self) -> Int {\n    let mut m: Map[Str, List[Int]] = {}\n    m.insert(\"k\", [1])\n    return m.length()\n  }\n}",
+    );
+    let body = fn_ir(&ir, "aegis_B_f");
+    assert!(
+        body.contains("aegis_map_set_kind") && body.contains("i64 3, i64 1"),
+        "empty map literal must take kinds from its annotation:\n{}",
+        body
+    );
+}
+
 /// S8 probe: inside a loop body, the only ARC ops are the ones the
 /// per-iteration ownership truly needs - a read-only alias takes none, a
 /// fresh per-iteration list is released exactly once.
