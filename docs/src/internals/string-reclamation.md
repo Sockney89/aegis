@@ -60,8 +60,13 @@ copies it with the arena suspended, so the copy lands on the global heap:
   through the copy callback the box header now carries.
 - `Option`/`Result` at direct stores: only the active payload slot is copied.
 
-Still rejected: `Any`, tainted call arguments (e.g. storing into an outer
-container), `emit`, `?`, `spawn`, handlers and closures; `Option`/`Result`
+Call arguments are promoted as well: `out.append(s)` copies `s` first when it
+is an Ident with a promotable type. A promoted container argument is adopted
+by the enclosing block, so the callee's retain (if it stores it) and the
+block's release balance out.
+
+Still rejected: `Any`, tainted arguments that are not Idents or whose type is
+not promotable, `emit`, `?`, `spawn`, handlers and closures; `Option`/`Result`
 inside container slots (their slots are stack wrappers). Also deferred: the
 `region` expression form and wiring regions into the server loop and CLI
 entry.

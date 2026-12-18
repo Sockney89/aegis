@@ -288,6 +288,9 @@ struct Backend<'ctx, 'p> {
     drop_fns: HashMap<String, FunctionValue<'ctx>>,
     // R-5.3: generated per-type copy functions for boxed payloads.
     copy_fns: HashMap<String, FunctionValue<'ctx>>,
+    // R-5.3: arg addresses whose recorded promotion was applied (the
+    // analyzer's table must be fully consumed - see compile_items).
+    promoted_args: HashSet<usize>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -407,6 +410,7 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             enum_tys: HashMap::new(),
             drop_fns: HashMap::new(),
             copy_fns: HashMap::new(),
+            promoted_args: HashSet::new(),
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -1052,6 +1056,16 @@ block_terminated: false,
             self.compile_event_body(*fnv, on)?;
         }
         self.compile_global_init(program)?;
+        // Fail closed: every recorded argument promotion must have been
+        // applied at a lowering site, or a region value would dangle.
+        for a in &self.analyzer.region_arg_promotions {
+            if !self.promoted_args.contains(a) {
+                return Err(format!(
+                    "codegen: region argument promotion recorded but never applied (address {:#x})",
+                    a
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -6634,7 +6648,24 @@ block_terminated: false,
         }
     }
 
+    /// R-5.3: lower an expression, promoting it first when the region checker
+    /// recorded an escaping call argument. The promoted copy is fresh, so a
+    /// container is adopted by the enclosing block (the callee retains its
+    /// own reference if it stores it).
     fn lower_expr(&mut self, expr: &Expr) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let (v, rt) = self.lower_expr_inner(expr)?;
+        if self.analyzer.region_arg_promotions.contains(&expr.addr()) {
+            let promoted = self.promote_value(v, &rt)?;
+            self.promoted_args.insert(expr.addr());
+            if Self::container_ty(&rt) {
+                self.adopt_temp(promoted, &rt)?;
+            }
+            return Ok((promoted, rt));
+        }
+        Ok((v, rt))
+    }
+
+    fn lower_expr_inner(&mut self, expr: &Expr) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         match expr {
             Expr::Int(i) => Ok((self.ctx.i64_type().const_int(*i as u64, false).into(), RType::Int)),
             Expr::Float(f) => Ok((self.ctx.f64_type().const_float(*f).into(), RType::Float)),

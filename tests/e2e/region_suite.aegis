@@ -189,9 +189,45 @@ impl Suite {
             return 20
         }
 
+        // tainted call arguments are promoted before the callee stores them
+        let mut collected: List[Str] = []
+        region {
+            let s = "p".repeat(2)
+            collected.append(s)
+        }
+        if collected.length() != 1 {
+            return 22
+        }
+        if collected[0] != "pp" {
+            return 23
+        }
+
+        let mut m2: Map[Str, Str] = {}
+        region {
+            let k = "k".repeat(1)
+            let val = "v".repeat(2)
+            m2.insert(k, val)
+        }
+        if m2["k"] != "vv" {
+            return 24
+        }
+
+        // a container argument is promoted and adopted by the block
+        let mut nested: List[List[Str]] = []
+        region {
+            let inner = "a,b".split(",")
+            nested.append(inner)
+        }
+        if nested.length() != 1 {
+            return 25
+        }
+        if nested[0].join("-") != "a-b" {
+            return 26
+        }
+
         // no region is left open
         if aegis_region_bytes() != 0 {
-            return 21
+            return 27
         }
 
         println("region suite OK")

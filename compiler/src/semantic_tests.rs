@@ -3302,3 +3302,54 @@ impl Suite {
         diags
     );
 }
+
+#[test]
+fn region_call_argument_is_promoted() {
+    let diags = analyze(
+        r#"
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut out: List[Str] = []
+        region {
+            let s = "ab".repeat(2)
+            out.append(s)
+        }
+        return out.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags.iter().all(|(c, _)| c != "region"),
+        "a promotable Ident argument must be promoted, not rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn region_non_promotable_argument_is_rejected() {
+    let diags = analyze(
+        r#"
+struct Suite {}
+impl Suite {
+    fn run(self) -> Int {
+        let mut opts: List[Option[Str]] = []
+        region {
+            let s = "ab".repeat(2)
+            let items: List[Option[Str]] = [some(s)]
+            opts.append(items)
+        }
+        return opts.length()
+    }
+}
+"#,
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "region" && m.contains("escapes through call to 'append'")),
+        "a non-promotable Ident argument must be rejected: {:?}",
+        diags
+    );
+}

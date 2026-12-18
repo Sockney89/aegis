@@ -421,6 +421,9 @@ pub struct Analyzer {
     /// (deep-copied out of the active region) before the store. Keyed by
     /// `Expr::addr` because NodeIds repeat across separately parsed files.
     pub region_promotions: HashSet<usize>,
+    /// R-5.3: addresses of call arguments that must be promoted before the
+    /// callee stores them (e.g. `out.append(s)`).
+    pub region_arg_promotions: HashSet<usize>,
     /// Region statements currently being type-checked: the taint walk runs
     /// once per outermost region tree, so nested regions skip their own.
     region_stmt_depth: usize,
@@ -526,6 +529,7 @@ impl Analyzer {
             out_bindings: Vec::new(),
             threads: 1,
             region_promotions: HashSet::new(),
+            region_arg_promotions: HashSet::new(),
             region_stmt_depth: 0,
         }
     }
@@ -2474,32 +2478,14 @@ impl Analyzer {
                     Expr::Ident(n) => n.rsplit("::").next().unwrap_or(n).to_string(),
                     _ => String::new(),
                 };
-                if !Self::region_consume_name(&name)
-                    && args.iter().any(|a| self.region_may_taint(a, scope, st))
-                {
-                    self.err(
-                        "region",
-                        format!("region value escapes through call to '{}'", name),
-                        pos.0,
-                        pos.1,
-                    );
-                }
+                self.region_call_args(&name, args, scope, st, pos);
                 self.region_expr(c, scope, st, pos);
                 for a in args {
                     self.region_expr(a, scope, st, pos);
                 }
             }
             Expr::MethodCall(base, name, args) => {
-                if !Self::region_consume_name(name)
-                    && args.iter().any(|a| self.region_may_taint(a, scope, st))
-                {
-                    self.err(
-                        "region",
-                        format!("region value escapes through call to '{}'", name),
-                        pos.0,
-                        pos.1,
-                    );
-                }
+                self.region_call_args(name, args, scope, st, pos);
                 self.region_expr(base, scope, st, pos);
                 for a in args {
                     self.region_expr(a, scope, st, pos);
@@ -2538,6 +2524,58 @@ impl Analyzer {
                     l.col,
                 );
             }
+        }
+    }
+
+    /// Check a call's arguments: a tainted value is either promoted (an
+    /// Ident with a promotable type) or rejected.
+    fn region_call_args(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+        st: &RegionState,
+        pos: (usize, usize),
+    ) {
+        if Self::region_consume_name(name) {
+            return;
+        }
+        // Constructors hand their result to the enclosing store, which
+        // promotes the whole value; promoting the payload here would copy it
+        // twice.
+        let ctor = name.contains("::") || matches!(name, "some" | "ok" | "err");
+        for a in args {
+            if !self.region_may_taint(a, scope, st) {
+                continue;
+            }
+            let promotable = !ctor
+                && match a {
+                    Expr::Ident(n) => scope
+                        .lookup(n)
+                        .map(|v| self.region_arg_promotable_ty(&v.ty))
+                        .unwrap_or(false),
+                    _ => false,
+                };
+            if promotable {
+                self.region_arg_promotions.insert(a.addr());
+            } else {
+                self.err(
+                    "region",
+                    format!("region value escapes through call to '{}'", name),
+                    pos.0,
+                    pos.1,
+                );
+            }
+        }
+    }
+
+    /// R-5.3: argument types codegen can promote and hand to a callee.
+    /// Named/Option/Result values are excluded: passing a promoted aggregate
+    /// by value has no ownership rule yet.
+    fn region_arg_promotable_ty(&self, rt: &RType) -> bool {
+        match rt {
+            RType::Named(_) | RType::Option(_) | RType::Result(_, _) => false,
+            _ => self.region_promotable_ty(rt),
         }
     }
 

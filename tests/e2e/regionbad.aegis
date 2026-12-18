@@ -27,12 +27,16 @@ impl Suite {
         return leaked.length()
     }
 
-    // tainted call arguments are still rejected
+    // tainted call arguments are promoted only for Ident arguments with a
+    // promotable type; these two are still rejected
     fn into_container(self) -> Empty {
         let mut out: List[Str] = []
+        let mut opts: List[Option[Str]] = []
         region {
             let s = "abc".repeat(2)
-            out.append(s)
+            out.append(some(s))
+            let items: List[Option[Str]] = [some(s)]
+            opts.append(items)
         }
     }
 
