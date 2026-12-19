@@ -288,9 +288,13 @@ struct Backend<'ctx, 'p> {
     drop_fns: HashMap<String, FunctionValue<'ctx>>,
     // R-5.3: generated per-type copy functions for boxed payloads.
     copy_fns: HashMap<String, FunctionValue<'ctx>>,
+    // R7b: generated per-type retain functions for boxed payloads.
+    retain_fns: HashMap<String, FunctionValue<'ctx>>,
     // R-5.3: arg addresses whose recorded promotion was applied (the
     // analyzer's table must be fully consumed - see compile_items).
     promoted_args: HashSet<usize>,
+    // R7b: struct locals whose heap fields this block owns and releases.
+    owned_structs: Vec<(PointerValue<'ctx>, RType)>,
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -410,7 +414,9 @@ impl<'ctx, 'p> Backend<'ctx, 'p> {
             enum_tys: HashMap::new(),
             drop_fns: HashMap::new(),
             copy_fns: HashMap::new(),
+            retain_fns: HashMap::new(),
             promoted_args: HashSet::new(),
+            owned_structs: Vec::new(),
             cur_fn: None,
             entry_block: None,
             cur_block: None,
@@ -1008,6 +1014,7 @@ block_terminated: false,
 
         if !self.block_terminated {
             self.arc_release_all(None)?;
+            self.release_struct_scope(0)?;
             self.emit_ret_implied(&ret_rt)?;
         }
         Ok(())
@@ -1721,6 +1728,7 @@ block_terminated: false,
         if !self.block_terminated {
             self.emit_ensures()?;
             self.arc_release_all(None)?;
+            self.release_struct_scope(0)?;
             self.emit_ret_implied(&ret_rt)?;
         }
         Ok(())
@@ -1767,6 +1775,7 @@ block_terminated: false,
         self.loop_stack.clear();
         self.alloca_seq = 0;
         self.owned_containers.clear();
+        self.owned_structs.clear();
         self.stmt_depth = 0;
         self.region_depth = 0;
         self.block_terminated = false;
@@ -2845,6 +2854,162 @@ block_terminated: false,
         Ok(())
     }
 
+    /// R7b: the generated retain function for a payload type. It takes one
+    /// reference per heap field the payload owns, mirroring the drop glue.
+    fn retain_fn_for(&mut self, rt: &RType) -> Result<Option<FunctionValue<'ctx>>, String> {
+        let RType::Named(n) = rt else {
+            return Ok(None);
+        };
+        let name = mangle_name(n);
+        if let Some(f) = self.retain_fns.get(&name) {
+            return Ok(Some(*f));
+        }
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let f = self.module.add_function(
+            &format!("aegis.retain.{}", name),
+            self.ctx.void_type().fn_type(&[ptr.into()], false),
+            Some(Linkage::Internal),
+        );
+        // Insert before filling: recursive payload types resolve to the
+        // declared function instead of looping.
+        self.retain_fns.insert(name, f);
+        self.fill_retain_fn(n, f)?;
+        Ok(Some(f))
+    }
+
+    /// The box now owns one reference per heap field of its payload.
+    fn retain_box_payload(
+        &mut self,
+        rt: &RType,
+        payload: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        if let Some(rf) = self.retain_fn_for(rt)? {
+            self.builder
+                .build_call(rf, &[payload.into()], "")
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Take one reference held by a slot value of type `rt`.
+    fn emit_slot_retain(&mut self, slot: IntValue<'ctx>, rt: &RType) -> Result<(), String> {
+        let name = match Self::slot_kind(rt) {
+            1 => "aegis_list_retain",
+            2 => "aegis_map_retain",
+            4 => "aegis_env_retain",
+            5 => "aegis_box_retain",
+            _ => return Ok(()),
+        };
+        let ptr = self.ctx.ptr_type(AddressSpace::default());
+        let f = self.ensure_function(name, vec![ptr.into()], None)?;
+        let p = self
+            .builder
+            .build_int_to_ptr(slot, ptr, "ret.p")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_call(f, &[p.into()], "")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Take one reference held by a struct field.
+    fn emit_field_retain(&mut self, fp: PointerValue<'ctx>, rt: &RType) -> Result<(), String> {
+        match rt {
+            RType::List(_) | RType::Map(_, _) | RType::Func(_, _) => {
+                let v = self
+                    .builder
+                    .build_load(self.basic_ty(rt)?, fp, "fld")
+                    .map_err(|e| e.to_string())?;
+                self.arc_retain_value(v, rt)?;
+            }
+            RType::Named(_) => {
+                if let Some(rf) = self.retain_fn_for(rt)? {
+                    self.builder
+                        .build_call(rf, &[fp.into()], "")
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Emit the body of `aegis.retain.<Type>`: take one reference per heap
+    /// field the payload owns (struct fields, or the active enum variant).
+    fn fill_retain_fn(&mut self, name: &str, f: FunctionValue<'ctx>) -> Result<(), String> {
+        let state = self.save_fn_state();
+        self.begin_function(f);
+        let i64t = self.ctx.i64_type();
+        let p = f
+            .get_nth_param(0)
+            .ok_or("codegen: retain function has no parameter")?
+            .into_pointer_value();
+        if self.enums.contains_key(name) {
+            let enum_ty = *self.enum_tys.get(name).unwrap();
+            let variants = self.enums.get(name).unwrap().clone();
+            let merge = self.ctx.append_basic_block(f, "retain.merge");
+            let default = self.ctx.append_basic_block(f, "retain.default");
+            let disc_p = self
+                .builder
+                .build_struct_gep(enum_ty, p, 0, "disc.p")
+                .map_err(|e| e.to_string())?;
+            let disc = self
+                .builder
+                .build_load(i64t, disc_p, "disc")
+                .map_err(|e| e.to_string())?
+                .into_int_value();
+            let mut cases: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
+            for i in 0..variants.len() {
+                cases.push((i64t.const_int(i as u64, false), self.ctx.append_basic_block(f, &format!("retain.c{}", i))));
+            }
+            self.builder
+                .build_switch(disc, default, &cases)
+                .map_err(|e| e.to_string())?;
+            for (i, vname) in variants.iter().enumerate() {
+                self.builder.position_at_end(cases[i].1);
+                let fields = self.enum_fields(name, vname)?;
+                for (fi, fty) in fields.iter().enumerate() {
+                    let sp = self
+                        .builder
+                        .build_struct_gep(enum_ty, p, (fi + 1) as u32, "pl.p")
+                        .map_err(|e| e.to_string())?;
+                    let sv = self
+                        .builder
+                        .build_load(i64t, sp, "pl")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    self.emit_slot_retain(sv, fty)?;
+                }
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|e| e.to_string())?;
+            }
+            self.builder.position_at_end(default);
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|e| e.to_string())?;
+            self.builder.position_at_end(merge);
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        } else {
+            let (sty, fields) = self
+                .layouts
+                .get(name)
+                .map(|l| (l.ty, l.fields.clone()))
+                .ok_or_else(|| format!("codegen: unknown retain type '{}'", name))?;
+            for (i, field) in fields.iter().enumerate() {
+                let fp = self
+                    .builder
+                    .build_struct_gep(sty, p, i as u32, "fld.p")
+                    .map_err(|e| e.to_string())?;
+                let fty = field.ty.clone();
+                self.emit_field_retain(fp, &fty)?;
+            }
+            self.builder.build_return(None).map_err(|e| e.to_string())?;
+        }
+        self.restore_fn_state(state);
+        Ok(())
+    }
+
     fn arc_list_ty(&self) -> Result<BasicTypeEnum<'ctx>, String> {
         self.basic_ty(&RType::List(Box::new(RType::Any)))
     }
@@ -3256,6 +3421,144 @@ block_terminated: false,
         !escaped
     }
 
+    /// R7b: whether a constructed struct local owns its heap fields for the
+    /// rest of the block. The value itself must never be copied, stored or
+    /// returned; method receivers, field/index bases and field stores are OK.
+    fn can_release_struct(&self, name: &str, rest: &[Stmt]) -> bool {
+        let mut escaped = false;
+        Self::scan_struct_escape(rest, name, &mut escaped);
+        !escaped
+    }
+
+    fn scan_struct_escape(stmts: &[Stmt], name: &str, escaped: &mut bool) {
+        if *escaped {
+            return;
+        }
+        for st in stmts {
+            match st {
+                Stmt::Let(l) => *escaped |= Self::uses_struct_value(&l.value, name),
+                Stmt::Assign(a) => {
+                    match &a.target {
+                        Expr::Ident(n) if n == name => *escaped = true,
+                        Expr::Field(b, _) | Expr::Index(b, _)
+                            if matches!(b.as_ref(), Expr::Ident(n) if n == name) => {}
+                        t => *escaped |= Self::expr_mentions(t, name),
+                    }
+                    *escaped |= Self::uses_struct_value(&a.value, name);
+                }
+                Stmt::Return(Some(e), ..) => *escaped |= Self::expr_mentions(e, name),
+                Stmt::Return(None, ..) => {}
+                Stmt::Emit(em) => {
+                    *escaped |= Self::expr_mentions(&em.event, name)
+                        || em.delay.as_ref().map(|d| Self::expr_mentions(d, name)).unwrap_or(false)
+                }
+                Stmt::On(on) => *escaped |= Self::expr_mentions(&on.event, name),
+                Stmt::Loop(l) => {
+                    if let Some(it) = &l.iterable {
+                        *escaped |= Self::uses_struct_value(it, name);
+                    }
+                    Self::scan_struct_escape(&l.body, name, escaped);
+                }
+                Stmt::If(i) => {
+                    *escaped |= Self::uses_struct_value(&i.condition, name);
+                    Self::scan_struct_escape(&i.then_body, name, escaped);
+                    if let Some(b) = &i.else_body {
+                        Self::scan_struct_escape(b, name, escaped);
+                    }
+                }
+                Stmt::Match(m) => {
+                    *escaped |= Self::uses_struct_value(&m.value, name);
+                    for arm in &m.arms {
+                        Self::scan_struct_escape(&arm.body, name, escaped);
+                    }
+                }
+                Stmt::Expr(e, ..) | Stmt::Transition(e) => {
+                    *escaped |= Self::uses_struct_value(e, name)
+                }
+                Stmt::Break | Stmt::Continue => {}
+                Stmt::Region(r) => Self::scan_struct_escape(&r.body, name, escaped),
+            }
+        }
+    }
+
+    /// Like `expr_mentions`, but a method receiver or the base of a field /
+    /// index access does not count as a value use (it transfers no ownership).
+    fn uses_struct_value(e: &Expr, name: &str) -> bool {
+        match e {
+            Expr::Ident(n) => n == name,
+            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null
+            | Expr::None | Expr::Out(_) => false,
+            Expr::Interp(parts) => parts.iter().any(|p| match p {
+                InterpPart::Expr(h, _) => Self::uses_struct_value(h, name),
+                InterpPart::Lit(_) => false,
+            }),
+            Expr::Old(x) | Expr::Unary(_, x) | Expr::Try(x) | Expr::Spawn(x)
+            | Expr::TraitRef(x, _) => Self::uses_struct_value(x, name),
+            Expr::Ok(x) | Expr::Err(x) | Expr::Some(x) => {
+                x.as_ref().map(|x| Self::uses_struct_value(x, name)).unwrap_or(false)
+            }
+            Expr::Binary(_, l, r) | Expr::Range(l, r) => {
+                Self::uses_struct_value(l, name) || Self::uses_struct_value(r, name)
+            }
+            Expr::Index(b, i) => {
+                if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
+                    Self::uses_struct_value(i, name)
+                } else {
+                    Self::uses_struct_value(b, name) || Self::uses_struct_value(i, name)
+                }
+            }
+            Expr::Call(c, args) => {
+                let callee = match c.as_ref() {
+                    Expr::Ident(n) => n == name,
+                    other => Self::uses_struct_value(other, name),
+                };
+                callee || args.iter().any(|a| Self::uses_struct_value(a, name))
+            }
+            Expr::MethodCall(b, _, args) => {
+                let base = if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
+                    false
+                } else {
+                    Self::uses_struct_value(b, name)
+                };
+                base || args.iter().any(|a| Self::uses_struct_value(a, name))
+            }
+            Expr::Field(b, _) => {
+                if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
+                    false
+                } else {
+                    Self::uses_struct_value(b, name)
+                }
+            }
+            Expr::StructInit(_, fields) => {
+                fields.iter().any(|(_, v)| Self::uses_struct_value(v, name))
+            }
+            Expr::List(xs) => xs.iter().any(|x| Self::uses_struct_value(x, name)),
+            Expr::Map(entries) => entries
+                .iter()
+                .any(|(k, v)| Self::uses_struct_value(k, name) || Self::uses_struct_value(v, name)),
+            // Captures copy the handle into the env, so a lambda body never
+            // reassigns the enclosing binding.
+            Expr::Lambda(_) => false,
+        }
+    }
+
+    /// Release the heap fields of tracked struct locals from `base` upward.
+    fn release_struct_scope(&mut self, base: usize) -> Result<(), String> {
+        let start = base.min(self.owned_structs.len());
+        let items: Vec<(PointerValue<'ctx>, RType)> = self.owned_structs[start..].to_vec();
+        if !self.block_terminated {
+            for (slot, rt) in items {
+                if let Some(df) = self.drop_fn_for(&rt)? {
+                    self.builder
+                        .build_call(df, &[slot.into()], "")
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        self.owned_structs.truncate(base);
+        Ok(())
+    }
+
     fn scan_escape(stmts: &[Stmt], name: &str, init: &Expr, escaped: &mut bool) {
         if *escaped {
             return;
@@ -3358,6 +3661,7 @@ block_terminated: false,
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
         let owned_base = self.owned_containers.len();
+        let struct_base = self.owned_structs.len();
         let region_base = self.region_depth;
         let nested = self.stmt_depth > 0;
         self.stmt_depth += 1;
@@ -3429,6 +3733,17 @@ block_terminated: false,
                         if !borrow {
                             self.owned_containers.push((slot, rt.clone()));
                         }
+                    }
+                    // R7b: a struct constructed here owns its heap fields
+                    // unless the value itself can escape the rest of the block.
+                    let constructed = matches!(&ls.value, Expr::StructInit(_, _))
+                        || matches!(&ls.value, Expr::Call(c, _)
+                            if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")));
+                    if constructed
+                        && matches!(rt, RType::Named(_))
+                        && self.can_release_struct(&ls.name, &stmts[si + 1..])
+                    {
+                        self.owned_structs.push((slot, rt.clone()));
                     }
                     self.define_var(&ls.name, slot, rt, false);
                 }
@@ -3557,6 +3872,7 @@ block_terminated: false,
                         self.to_slot64(v.0, &v.1)?
                     };
                     self.arc_release_all(None)?;
+                    self.release_struct_scope(0)?;
                     self.pop_regions_to(0)?;
                     let bv: BasicValueEnum<'ctx> = slot.into();
                     self.builder
@@ -3587,6 +3903,7 @@ block_terminated: false,
                         None
                     };
                     self.arc_release_all(skip)?;
+                    self.release_struct_scope(0)?;
                     self.emit_ret(Some(v.0))?;
                 }
                 Stmt::Return(None, ..) => {
@@ -3601,6 +3918,7 @@ block_terminated: false,
                     }
                     self.emit_ensures()?;
                     self.arc_release_all(None)?;
+                    self.release_struct_scope(0)?;
                     self.emit_ret(None)?;
                 }
                 Stmt::Emit(em) => {
@@ -3673,6 +3991,7 @@ block_terminated: false,
             self.release_owned_scope(owned_base)?;
             self.scopes.pop();
         }
+        self.release_struct_scope(struct_base)?;
         // A terminated path (return/break/continue) unwinds arena regions on
         // its own; the counter is compile-time state shared by sibling arms,
         // so it returns to the block's base here.
@@ -10003,6 +10322,7 @@ block_terminated: false,
                     .unwrap_basic()
                     .into_pointer_value();
                 self.builder.build_store(box_p, src).map_err(|e| e.to_string())?;
+                self.retain_box_payload(&RType::Named(n.clone()), box_p)?;
                 self.builder
                     .build_ptr_to_int(box_p, i64t, "slot")
                     .map_err(|e| e.to_string())?
@@ -10047,6 +10367,7 @@ block_terminated: false,
                     .build_pointer_cast(raw, self.ctx.ptr_type(AddressSpace::default()), "sbox")
                     .map_err(|e| e.to_string())?;
                 self.builder.build_store(box_ptr, sv).map_err(|e| e.to_string())?;
+                self.retain_box_payload(&RType::Named(n.clone()), box_ptr)?;
                 self.builder
                     .build_ptr_to_int(box_ptr, i64t, "slot")
                     .map_err(|e| e.to_string())?

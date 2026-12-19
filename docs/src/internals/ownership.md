@@ -49,7 +49,12 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 
 ## Known open gaps
 
-- Boxes (kind 5) and their contents: refcounted with generated drop glue (R-3).
+- Boxes (kind 5) and their contents: refcounted with generated drop glue (R-3);
+  a box retains its payload's heap fields at creation (R7b), so the box and a
+  stack struct that was boxed from each own one reference.
+- Stack struct locals: fields are released at scope exit when the value never
+  escapes (R7b1); struct values copied between stack locations still share
+  handles without retaining, so unconditional release awaits copy-site retains.
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable
