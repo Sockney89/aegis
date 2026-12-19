@@ -26,8 +26,16 @@ try {
             $level = "minor"; $reasons += "runtime changed ($f)"
         }
     }
-    # breaking: removed files or renamed public symbols -> major, but never auto
-    $deleted = git diff --name-status "$Base..HEAD" 2>$null | Where-Object { $_ -match '^D\s+stdlib/' }
+    # breaking: removed files or renamed public symbols -> major, but never auto.
+    # A deleted module whose file name still exists elsewhere under stdlib/ is a
+    # move (e.g. stdlib/db.aegis -> stdlib/db/db.aegis), not a removal.
+    $deleted = git diff --name-status "$Base..HEAD" 2>$null |
+        Where-Object { $_ -match '^D\s+stdlib/' } |
+        Where-Object {
+            $rel = ($_ -replace '^D\s+', '')
+            $leaf = Split-Path $rel -Leaf
+            -not (Get-ChildItem (Join-Path $root 'stdlib') -Recurse -Filter $leaf -File -ErrorAction SilentlyContinue)
+        }
     if ($deleted) {
         Write-Output "SUGGESTED LEVEL: major (deleted stdlib module) - REQUIRES USER APPROVAL"
         $deleted | ForEach-Object { Write-Output "  $_" }
