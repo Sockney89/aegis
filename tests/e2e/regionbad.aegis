@@ -71,4 +71,15 @@ impl Suite {
         }
         return 0
     }
+
+    // `Any` carries no runtime kind, so a copy out of the region cannot know
+    // what it holds: rejected by design (see string-reclamation.md)
+    fn any_escape(self) -> Int {
+        let mut leaked: Any = 0
+        region {
+            let s = "q".repeat(2)
+            leaked = s
+        }
+        return 1
+    }
 }

@@ -69,8 +69,24 @@ propagates `none`, which carries no payload).
 
 Still rejected: `Any`, tainted arguments that are not Idents or whose type is
 not promotable, `spawn`, handlers and closures; `Option`/`Result` inside
-container slots (their slots are stack wrappers). Also deferred: the `region`
-expression form and wiring regions into the server loop and CLI entry.
+container slots (their slots are stack wrappers). `Any` is rejected by design,
+not as pending work: it is an untagged i64 slot, so a copy out of the arena can
+be neither shallow (it would alias arena pointers and dangle when the arena
+pops) nor deep (the runtime kind needed to copy the payload is erased). It
+would become promotable only if `Any` gained runtime kind information.
+Also deferred: the `region` expression form (needs block expressions, which
+the language deliberately lacks) and wiring regions into the server loop and
+CLI entry.
+
+### Deferred by decision: `region` as an expression
+
+`let x = region { ... }` requires the block itself to produce a value, i.e.
+block expressions. Aegis is statement-oriented by design (`if`/`else` are
+statements; no block yields a value), so this is not a region feature but a
+language-identity decision. M3 decision: keep the region expression form
+deferred; if it is ever pursued, design block expressions first as their own
+milestone, and the region form follows once blocks have value semantics. The
+statement form covers today's reclamation use cases.
 
 ## Why strings are different
 

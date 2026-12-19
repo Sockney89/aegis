@@ -41,18 +41,19 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 **Not yet (current `[ ]` / `[~]`):**
 - C interop: C unions; `char**` callback payloads; passing C-layout structs *into*
   `export fn`. Open interop work on the I-track.
-- `Deque` `[~]`; map keys
-  beyond Int/Bool/String `[~]`; `H7` `[ ]`; `MT6` `[ ]`.
+- `H7` `[ ]` (optional, hardware-dependent); `MT6` `[ ]` (excluded by
+  decision from the post-0.4 program).
 - **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
-  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7** `[ ]`
-  reclamation policy (see `ROADMAP`);
+  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7**
+  `[~]` reclamation policy (Linux leak gate 12/14; see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
   direct stores, Ident call arguments, `emit` arguments, `?` error payloads;
-  pending: `Any`).
+  `Any` is not promotable by design: it carries no runtime kind, so an escape
+  cannot be copied soundly - see `docs/src/internals/string-reclamation.md`).
 - **Shipped `[x]`** (was mislisted stale; see L3/L4/L6/L7/L8/L9 + L-track +
-  MT-track): closures; traits (static + dynamic dispatch + bounds; `[~]` on
-  residual items); generics + monomorphization; module visibility + multi-file +
+  MT-track): closures; traits (static + dynamic dispatch + bounds);
+  generics + monomorphization; module visibility + multi-file +
   archive + `pub`; multi-line literals; format specifiers; `**`;
   `Result`-returning `main`; user enums + exhaustive `match` + pattern depth
   (guards, ranges, `|`, nested payloads); sized numeric widths `i8..u64` + `f32`;
@@ -69,7 +70,8 @@ The **SQLite FFI** milestone in `ROADMAP` and the W5.1 database facade landed:
 (`spawn` / `send` / `emit` / `on`, timers, event loop). Opt-in parallelism
 (`--threads`, `thread_spawn`, `SharedList` / `SharedMap` / `SharedQueue`,
 `Channel`, condvars, `serve_threaded`, atomic ARC). MT1-MT5 + MT7-MT9 `[x]`;
-MT6 `[ ]`. Runtime uses mutexes internally; no mutex spellings in source for
+MT6 `[ ]` (excluded by decision from the post-0.4 program - multi-threaded
+hot-swap is not scheduled). Runtime uses mutexes internally; no mutex spellings in source for
 shared-state `Shared*`. **No shared memory by default**; shared mutation opt-in.
 MT5 rejects mutable globals + mutable captures; plain containers are not
 automatically thread-safe. The old L-track concurrency non-goal is superseded by
@@ -491,7 +493,7 @@ The small-language features users hit within minutes of real use.
       nested `else { if }` and the formatter prints the canonical chain) and
       single-line struct literals.
       Still open: more builtin/collection methods
-- [~] Traits: named method sets implementable by structs; state machines as implementors;
+- [x] Traits: named method sets implementable by structs; state machines as implementors;
       contracts as the behavioral spec of the trait
       — PARTIAL (L3e): `trait Name { fn ... }` declarations (method signatures +
       requires/ensures as spec, no bodies — one is a parse error) and
@@ -519,6 +521,10 @@ The small-language features users hit within minutes of real use.
       and inequality comparisons (`>=`, `<=`, `>`, `<`) with integer constants
       (including negative numbers). Demo in `tests/e2e/contract_subsumption_suite.aegis`
       and negative in `contract_subsumptionbad.aegis`.
+      — AUDIT (M4): no residual capability remains. Structs are the item's stated
+      target, state machines implement through state-gated impls, and the suites
+      (`trait_suite`, `trait_objects_suite`, `contract_subsumption_suite`) cover
+      static dispatch, dynamic dispatch and contract conformance.
 - Gate: stdlib passes its own test suite; a map/filter/reduce pipeline runs end-to-end
       - **met**: every stdlib module is exercised by a self-checked suite running in
       CI; `tests/e2e/pipeline_suite.aegis` chains filter -> map (scalar capture) ->
@@ -919,7 +925,7 @@ Make data code idiomatic instead of loop-and-index.
       ("json stdlib suite OK") + `jsonbad.aegis` (a bare struct in a container slot
       must NOT compile), wired into both e2e gates, 2 semantic unit tests, a formatter
       sample, and `docs/src/stdlib/json.md`.
-- [~] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
+- [x] `Deque`; `Map` keys beyond Int/Bool/String (struct keys via hashing); map
       iteration sugar (pairs with L8).
       — PARTIAL (M7): `stdlib/deque.aegis` is a two-stack double-ended queue
       (`struct Deque[T] { mut front: List[T], mut back: List[T] }`) with
@@ -937,7 +943,9 @@ Make data code idiomatic instead of loop-and-index.
       (e.g. `str(p.x) + ":" + str(p.y)`), which the Int/Bool/String key support
       already handles. `hash(x)` (M7) is the building block if a future
       immutable value type ever warrants it.
-- [~] String/format module (pairs with L6), CSV/table, and file/dir listing.
+      — AUDIT (M4): every sub-item is DONE or DROPPED by decision;
+      `deque_suite.aegis` and `pair_loop_suite.aegis` are the evidence.
+- [x] String/format module (pairs with L6), CSV/table, and file/dir listing.
       — PARTIAL (M7): `stdlib/csv.aegis` (RFC 4180-subset `Csv.parse`/`Csv.encode`
       over `List[List[Str]]`) and `stdlib/table.aegis` (`Table.render` fixed-width
       tables) are self-contained Aegis modules, verified by
@@ -951,6 +959,10 @@ Make data code idiomatic instead of loop-and-index.
       passed as a call argument now recovers its length through `aegis_list_len`
       instead of assuming the `{len, handle}` struct. The richer L6 string
       formatter remains on the L-track.
+      — AUDIT (M4): closed. The formatter's specifiers are L6's own done item,
+      and the string surface is documented in `stdlib/string.md` and exercised
+      by `strutils_suite.aegis`; `csv_suite`/`table_suite`/`listdir_suite`
+      cover the rest of this entry.
 - [x] Hashing (e.g. FNV / SHA-256) as a runtime helper exposed to the stdlib.
       — DONE (M7): `hash(x)` is a value-level builtin (runtime `aegis_hash_str`
       / `aegis_hash_int`) computing FNV-1a (64-bit), masked to a non-negative
@@ -1039,7 +1051,8 @@ normal language releases.
 - [x] H4 - State versioning / migration (migrate on version mismatch).
 - [x] H5 - Security. Module authenticity (HMAC-SHA256 + ECDSA P-256 via host key ring; legacy checksum is integrity-only), explicit unsigned opt-out, canonical path checks, verified+init+migrate transactional swap with rollback and structured result codes, sanitized atomic audit log. Tests `compiler/tests/hot_swap.rs` (Windows CNG + Linux OpenSSL). Limits: no sandbox/trusted-dir, TOCTOU between verify and load, old instance not freed. H7 remains.
 - [x] H6 - Threading model as a build-time design choice (--threads N).
-- [ ] H7 - TPM / on-device encryption (optional).
+- [ ] H7 - TPM / on-device encryption (optional). Not scheduled: it needs TPM
+      hardware and is optional, so it stays planned rather than in progress.
 
 ## Non-goals (identity guardrails)
 
