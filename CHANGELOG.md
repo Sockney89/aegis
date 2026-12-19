@@ -1,3 +1,7 @@
+## v0.9.0
+
+Region scopes with value promotion, match expressions, lower memory use, and runtime hardening. region { ... } arena scopes reclaim allocations at block exit and deep-copy values that escape; match works as an expression; some(_)/ok(_)/err(_) pattern wildcards; typed container release and box reclamation reduce memory; HTTP middleware/multipart/static serving, streaming child processes, and a Db/Stmt/Rows facade over SQLite; modern coloured CLI output.
+
 ## v0.8.0
 
 Runtime robustness and supervised services: clear fault reports with request context and crash diagnostics, defined division-by-zero errors, safe collection accessors (.get/peek_opt), HTTP timeouts and response-header sanitization, and a supervised S2 worker pool for Http.serve with restart-on-fault. Shared collections, blocking channels, and signed rollback-safe actor hot-swap. String runtime rework (O(1) length, cached hashes, zero-copy views, UTF-8 helpers).
