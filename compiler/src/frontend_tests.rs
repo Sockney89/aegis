@@ -533,6 +533,48 @@ fn lambda_of(stmt: &crate::ast::Stmt) -> &crate::ast::LambdaDef {
 }
 
 #[test]
+fn parses_match_expression_in_value_position() {
+    let program = parse_source(
+        "impl S {\n\
+             fn f(self) -> Int {\n\
+                 let x = match 1 {\n\
+                     0 => 10\n\
+                     1 | 2 => 20\n\
+                     k if k > 2 => 30\n\
+                     _ => 40\n\
+                 }\n\
+                 return match x { _ => 0 }\n\
+             }\n\
+         }\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    let body = &im.methods[0].body;
+    let crate::ast::Stmt::Let(l) = &body[0] else { panic!("let") };
+    let crate::ast::Expr::Match(me) = &l.value else { panic!("match expr") };
+    assert_eq!(me.arms.len(), 4);
+    assert_eq!(me.arms[1].or_patterns.len(), 1);
+    assert!(me.arms[2].guard.is_some());
+    let crate::ast::Stmt::Return(Some(e), ..) = &body[1] else { panic!("return") };
+    assert!(matches!(e, crate::ast::Expr::Match(_)), "match parses after return");
+}
+
+#[test]
+fn match_in_statement_position_stays_a_statement() {
+    let program = parse_source(
+        "impl S { fn f(self) {\n\
+             match 1 {\n\
+                 _ => { }\n\
+             }\n\
+         } }\n",
+    );
+    let crate::ast::Item::Impl(im) = &program.items[0] else { panic!("impl") };
+    assert!(
+        matches!(&im.methods[0].body[0], crate::ast::Stmt::Match(_)),
+        "statement-position match keeps the statement form"
+    );
+}
+
+#[test]
 fn lambda_free_vars_finds_captures() {
     use crate::ast::{LambdaBody, LambdaDef, Param, Type};
     let lam = LambdaDef {

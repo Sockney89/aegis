@@ -1942,270 +1942,19 @@ impl Analyzer {
             }
             Stmt::Match(ms) => {
                 let vt = self.check_expr(&ms.value, scope, ret_ty, target, gated);
+                let mut patterns: Vec<&Expr> = Vec::new();
                 for arm in &ms.arms {
                     let mut inner = Scope::new(Some(Box::new(scope.clone())));
                     for pat in arm.all_patterns() {
-                        match pat {
-                            // L7: enum patterns. `Shape::Empty` (unit) and
-                            // `Shape::Circle(r, ...)` (payload) dispatch on the
-                            // enum's discriminant; payload names bind.
-                            Expr::Call(call_callee, binds) => {
-                                if let Expr::Ident(cname) = call_callee.as_ref() {
-                                    if let Some((enum_name, variant)) = cname.split_once("::") {
-                                        if let Some(info) = self.enums.get(enum_name).cloned() {
-                                            self.check_enum_pat_match(
-                                                &vt, enum_name, &info, variant, binds,
-                                                &mut inner, ret_ty, target, gated,
-                                            );
-                                            continue;
-                                        }
-                                    }
-                                }
-                                self.check_expr(pat, &mut inner, ret_ty, target, gated);
-                            }
-                            Expr::Ident(name) if name.contains("::") => {
-                                if let Some((enum_name, variant)) = name.split_once("::") {
-                                    if let Some(info) = self.enums.get(enum_name).cloned() {
-                                        self.check_enum_pat_match(
-                                            &vt, enum_name, &info, variant, &[], &mut inner,
-                                            ret_ty, target, gated,
-                                        );
-                                        continue;
-                                    }
-                                }
-                                // A state path (value pattern, no binding).
-                                let _ = self.check_expr(pat, &mut inner, ret_ty, target, gated);
-                            }
-                            Expr::Ident(name) => {
-                                inner.push(name.clone(), RType::Any, false);
-                            }
-                            tag @ (Expr::Ok(b) | Expr::Err(b)) => {
-                                match b.as_deref() {
-                                    Some(Expr::Ident(name)) if name != "_" => {
-                                        let is_ok = matches!(tag, Expr::Ok(_));
-                                        let pt = match &vt {
-                                            Some(RType::Result(t, e)) if is_ok => (**t).clone(),
-                                            Some(RType::Result(_, e)) => (**e).clone(),
-                                            Some(RType::Option(t)) if is_ok => (**t).clone(),
-                                            _ => RType::Any,
-                                        };
-                                        inner.push(name.clone(), pt, false);
-                                    }
-                                    Some(other) => {
-                                        self.check_expr(other, &mut inner, ret_ty, target, gated);
-                                    }
-                                    None => {}
-                                }
-                            }
-                            Expr::Some(b) => {
-                                if let Some(vt) = &vt {
-                                    if !matches!(vt, RType::Option(_) | RType::Any) {
-                                        self.err_at(
-                                            "type",
-                                            "pattern `some(v)` requires an Option scrutinee",
-                                        );
-                                    }
-                                }
-                                match b.as_deref() {
-                                    Some(Expr::Ident(name)) if name != "_" => {
-                                        let pt = match &vt {
-                                            Some(RType::Option(t)) => (**t).clone(),
-                                            _ => RType::Any,
-                                        };
-                                        inner.push(name.clone(), pt, false);
-                                    }
-                                    Some(other) => {
-                                        self.check_expr(other, &mut inner, ret_ty, target, gated);
-                                    }
-                                    None => {}
-                                }
-                            }
-                            Expr::None => {
-                                if let Some(vt) = &vt {
-                                    if !matches!(vt, RType::Option(_) | RType::Any) {
-                                        self.err_at(
-                                            "type",
-                                            "pattern `none` requires an Option scrutinee",
-                                        );
-                                    }
-                                }
-                            }
-                            // L7: `lo..hi` range pattern — the scrutinee must be
-                            // Int and both bounds Int.
-                            Expr::Range(lo, hi) => {
-                                if let Some(vt) = &vt {
-                                    if !matches!(vt, RType::Int | RType::Any) {
-                                        self.err_at(
-                                            "type",
-                                            format!("range pattern requires an Int scrutinee, got {:?}", vt),
-                                        );
-                                    }
-                                }
-                                for b in [lo.as_ref(), hi.as_ref()] {
-                                    match self.check_expr(b, &mut inner, ret_ty, target, gated) {
-                                        None | Some(RType::Any) | Some(RType::Int) => {}
-                                        Some(other) => self.err_at(
-                                            "type",
-                                            format!("range pattern bounds must be Int, got {:?}", other),
-                                        ),
-                                    }
-                                }
-                            }
-                            _ => {
-                                self.check_expr(pat, &mut inner, ret_ty, target, gated);
-                            }
-                        }
+                        patterns.push(pat);
+                        self.check_match_pattern(&vt, pat, &mut inner, ret_ty, target, gated);
                     }
-                    // L7: `pat if <expr>` guard — checked in the arm's scope
-                    // (bindings are visible) and must be Bool.
-                    if let Some(g) = &arm.guard {
-                        match self.check_expr(g, &mut inner, ret_ty, target, gated) {
-                            None | Some(RType::Bool) | Some(RType::Any) => {}
-                            Some(other) => self.err_at(
-                                "type",
-                                format!("match guard must be Bool, got {:?}", other),
-                            ),
-                        }
-                    }
+                    self.check_match_guard(arm.guard.as_ref(), &mut inner, ret_ty, target, gated);
                     for s in &arm.body {
                         self.check_stmt(s, &mut inner, ret_ty, target, gated);
                     }
                 }
-                // L7: exhaustive-match diagnostic — every enum variant must be
-                // covered, or a catch-all (`_` / binding) arm must exist.
-                if let Some(RType::Named(en)) = &vt {
-                    if let Some(info) = self.enums.get(en).cloned() {
-                        let covered: Vec<&str> = ms
-                            .arms
-                            .iter()
-                            .flat_map(|arm| {
-                                let mut out = Vec::new();
-                                for pat in arm.all_patterns() {
-                                    let variant = match pat {
-                                        Expr::Call(c, _) => match c.as_ref() {
-                                            Expr::Ident(n) => n.split_once("::").map(|(_, v)| v),
-                                            _ => None,
-                                        },
-                                        Expr::Ident(n) if n.contains("::") => {
-                                            n.split_once("::").map(|(_, v)| v)
-                                        }
-                                        Expr::Ident(_) => Some("_"), // catch-all binding
-                                        Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => {
-                                            Some("_")
-                                        }
-                                        Expr::Range(_, _) => Some("_"),
-                                        _ => None,
-                                    };
-                                    if let Some(v) = variant {
-                                        out.push(v);
-                                    }
-                                }
-                                out
-                            })
-                            .collect();
-                        let has_catchall = covered.contains(&"_");
-                        let missing: Vec<String> = info
-                            .variants
-                            .iter()
-                            .map(|v| v.name.clone())
-                            .filter(|v| !covered.contains(&v.as_str()))
-                            .collect();
-                        if !has_catchall && !missing.is_empty() {
-                            self.err_at(
-                                "type",
-                                format!(
-                                    "non-exhaustive match on '{}': missing {}",
-                                    en,
-                                    missing.join(", ")
-                                ),
-                            );
-                        }
-                        // L7 nested: when an outer variant is covered only by
-                        // patterns that break its enum-typed payloads out into
-                        // nested variants, those inner variants must also be
-                        // covered (a plain-name / `_` payload bind anywhere
-                        // counts as an inner catch-all).
-                        if !has_catchall {
-                            let mut inner_plain: HashSet<(String, usize)> = HashSet::new();
-                            let mut inner_cov: HashMap<(String, usize), (String, Vec<String>)> =
-                                HashMap::new();
-                            for arm in &ms.arms {
-                                for pat in arm.all_patterns() {
-                                    let (variant, binds) = match pat {
-                                        Expr::Call(c, binds) => match c.as_ref() {
-                                            Expr::Ident(n) => {
-                                                match n.split_once("::") {
-                                                    Some((e, v)) if e == en => (v, binds.as_slice()),
-                                                    _ => continue,
-                                                }
-                                            }
-                                            _ => continue,
-                                        },
-                                        Expr::Ident(n) => match n.split_once("::") {
-                                            Some((e, v)) if e == en => (v, &[][..]),
-                                            _ => continue,
-                                        },
-                                        _ => continue,
-                                    };
-                                    let Some(vv) = info.variants.iter().find(|v| v.name == variant)
-                                    else {
-                                        continue;
-                                    };
-                                    for (i, b) in binds.iter().enumerate() {
-                                        let Some(ft) = vv.fields.get(i) else { continue };
-                                        if !matches!(ft, RType::Named(_)) {
-                                            continue;
-                                        }
-                                        let RType::Named(inn) = ft else { unreachable!() };
-                                        if !self.enums.contains_key(inn) {
-                                            continue;
-                                        }
-                                        let key = (variant.to_string(), i);
-                                        if let Some((ien, iv, _)) = Self::nested_enum_pat(b) {
-                                            if ien == *inn {
-                                                let icov = inner_cov.entry(key.clone()).or_insert_with(|| {
-                                                    (inn.clone(), Vec::new())
-                                                });
-                                                if !icov.1.contains(&iv) {
-                                                    icov.1.push(iv);
-                                                }
-                                            } else {
-                                                inner_plain.insert(key);
-                                            }
-                                        } else {
-                                            inner_plain.insert(key);
-                                        }
-                                    }
-                                }
-                            }
-                            for ((variant, i), (inn, covering)) in &inner_cov {
-                                if inner_plain.contains(&(variant.clone(), *i)) {
-                                    continue;
-                                }
-                                let all_inner: Vec<String> = match self.enums.get(inn) {
-                                    Some(e) => e.variants.iter().map(|v| v.name.clone()).collect(),
-                                    None => continue,
-                                };
-                                let imissing: Vec<String> = all_inner
-                                    .into_iter()
-                                    .filter(|v| !covering.contains(v))
-                                    .collect();
-                                if !imissing.is_empty() {
-                                    self.err_at(
-                                        "type",
-                                        format!(
-                                            "non-exhaustive match on '{}': missing {} inside {}::{}",
-                                            en,
-                                            imissing.join(", "),
-                                            variant,
-                                            inn
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
+                self.check_match_exhaustive(&vt, &patterns);
             }
             Stmt::Expr(e, _id, _line, _col) => {
                 let t = self.check_expr(e, scope, ret_ty, target, gated);
@@ -2558,6 +2307,24 @@ impl Analyzer {
                     l.col,
                 );
             }
+            Expr::Match(me) => {
+                self.region_expr(&me.value, scope, st, pos);
+                let scrut = self.region_may_taint(&me.value, scope, st);
+                for arm in &me.arms {
+                    let mut inner = st.clone();
+                    for pat in arm.all_patterns() {
+                        let mut binds = Vec::new();
+                        Self::region_pattern_binds(pat, &mut binds);
+                        for b in binds {
+                            inner.declare(&b, scrut);
+                        }
+                    }
+                    if let Some(g) = &arm.guard {
+                        self.region_expr(g, scope, &inner, pos);
+                    }
+                    self.region_expr(&arm.body, scope, &inner, pos);
+                }
+            }
         }
     }
 
@@ -2655,6 +2422,16 @@ impl Analyzer {
             Expr::MethodCall(_, name, _) => !Self::region_scalar_name(name),
             Expr::Field(base, _) | Expr::Index(base, _) => self.region_may_taint(base, scope, st),
             Expr::StructInit(_, _) | Expr::Lambda(_) | Expr::Spawn(_) => true,
+            Expr::Match(me) => {
+                self.region_may_taint(&me.value, scope, st)
+                    || me.arms.iter().any(|a| {
+                        a.guard
+                            .as_ref()
+                            .map(|g| self.region_may_taint(g, scope, st))
+                            .unwrap_or(false)
+                            || self.region_may_taint(&a.body, scope, st)
+                    })
+            }
             Expr::List(items) => items.iter().any(|x| self.region_may_taint(x, scope, st)),
             Expr::Map(kvs) => kvs.iter().any(|(k, v)| {
                 self.region_may_taint(k, scope, st) || self.region_may_taint(v, scope, st)
@@ -2692,6 +2469,15 @@ impl Analyzer {
             }
             Expr::Ok(p) | Expr::Err(p) | Expr::Some(p) => {
                 p.as_ref().map(|x| self.region_heapish(x, scope)).unwrap_or(false)
+            }
+            // Conservative: the match may yield the scrutinee or any arm's
+            // value; a guard only reads.
+            Expr::Match(me) => {
+                self.region_heapish(&me.value, scope)
+                    || me.arms.iter().any(|a| {
+                        a.guard.as_ref().map(|g| self.region_heapish(g, scope)).unwrap_or(false)
+                            || self.region_heapish(&a.body, scope)
+                    })
             }
             _ => false,
         }
@@ -2865,6 +2651,273 @@ impl Analyzer {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Check one arm pattern of a `match` (statement or expression form)
+    /// against the scrutinee type, binding names into `inner`.
+    fn check_match_pattern(
+        &mut self,
+        vt: &Option<RType>,
+        pat: &Expr,
+        inner: &mut Scope,
+        ret_ty: Option<&RType>,
+        target: &RType,
+        gated: &Option<String>,
+    ) {
+        match pat {
+            // L7: enum patterns. `Shape::Empty` (unit) and
+            // `Shape::Circle(r, ...)` (payload) dispatch on the
+            // enum's discriminant; payload names bind.
+            Expr::Call(call_callee, binds) => {
+                if let Expr::Ident(cname) = call_callee.as_ref() {
+                    if let Some((enum_name, variant)) = cname.split_once("::") {
+                        if let Some(info) = self.enums.get(enum_name).cloned() {
+                            self.check_enum_pat_match(
+                                vt, enum_name, &info, variant, binds, inner, ret_ty, target,
+                                gated,
+                            );
+                            return;
+                        }
+                    }
+                }
+                self.check_expr(pat, inner, ret_ty, target, gated);
+            }
+            Expr::Ident(name) if name.contains("::") => {
+                if let Some((enum_name, variant)) = name.split_once("::") {
+                    if let Some(info) = self.enums.get(enum_name).cloned() {
+                        self.check_enum_pat_match(
+                            vt, enum_name, &info, variant, &[], inner, ret_ty, target, gated,
+                        );
+                        return;
+                    }
+                }
+                // A state path (value pattern, no binding).
+                let _ = self.check_expr(pat, inner, ret_ty, target, gated);
+            }
+            Expr::Ident(name) => {
+                if name != "_" {
+                    inner.push(name.clone(), RType::Any, false);
+                }
+            }
+            tag @ (Expr::Ok(b) | Expr::Err(b)) => {
+                match b.as_deref() {
+                    Some(Expr::Ident(name)) if name != "_" => {
+                        let is_ok = matches!(tag, Expr::Ok(_));
+                        let pt = match vt {
+                            Some(RType::Result(t, _)) if is_ok => (**t).clone(),
+                            Some(RType::Result(_, e)) => (**e).clone(),
+                            Some(RType::Option(t)) if is_ok => (**t).clone(),
+                            _ => RType::Any,
+                        };
+                        inner.push(name.clone(), pt, false);
+                    }
+                    Some(Expr::Ident(_)) => {}
+                    Some(other) => {
+                        self.check_expr(other, inner, ret_ty, target, gated);
+                    }
+                    None => {}
+                }
+            }
+            Expr::Some(b) => {
+                if let Some(vt) = vt {
+                    if !matches!(vt, RType::Option(_) | RType::Any) {
+                        self.err_at(
+                            "type",
+                            "pattern `some(v)` requires an Option scrutinee",
+                        );
+                    }
+                }
+                match b.as_deref() {
+                    Some(Expr::Ident(name)) if name != "_" => {
+                        let pt = match vt {
+                            Some(RType::Option(t)) => (**t).clone(),
+                            _ => RType::Any,
+                        };
+                        inner.push(name.clone(), pt, false);
+                    }
+                    Some(Expr::Ident(_)) => {}
+                    Some(other) => {
+                        self.check_expr(other, inner, ret_ty, target, gated);
+                    }
+                    None => {}
+                }
+            }
+            Expr::None => {
+                if let Some(vt) = vt {
+                    if !matches!(vt, RType::Option(_) | RType::Any) {
+                        self.err_at(
+                            "type",
+                            "pattern `none` requires an Option scrutinee",
+                        );
+                    }
+                }
+            }
+            // L7: `lo..hi` range pattern - the scrutinee must be
+            // Int and both bounds Int.
+            Expr::Range(lo, hi) => {
+                if let Some(vt) = vt {
+                    if !matches!(vt, RType::Int | RType::Any) {
+                        self.err_at(
+                            "type",
+                            format!("range pattern requires an Int scrutinee, got {:?}", vt),
+                        );
+                    }
+                }
+                for b in [lo.as_ref(), hi.as_ref()] {
+                    match self.check_expr(b, inner, ret_ty, target, gated) {
+                        None | Some(RType::Any) | Some(RType::Int) => {}
+                        Some(other) => self.err_at(
+                            "type",
+                            format!("range pattern bounds must be Int, got {:?}", other),
+                        ),
+                    }
+                }
+            }
+            _ => {
+                self.check_expr(pat, inner, ret_ty, target, gated);
+            }
+        }
+    }
+
+    /// Check a `match` arm guard in the arm's scope (pattern bindings are
+    /// visible); it must be Bool.
+    fn check_match_guard(
+        &mut self,
+        guard: Option<&Expr>,
+        inner: &mut Scope,
+        ret_ty: Option<&RType>,
+        target: &RType,
+        gated: &Option<String>,
+    ) {
+        let Some(g) = guard else { return };
+        match self.check_expr(g, inner, ret_ty, target, gated) {
+            None | Some(RType::Bool) | Some(RType::Any) => {}
+            Some(other) => self.err_at(
+                "type",
+                format!("match guard must be Bool, got {:?}", other),
+            ),
+        }
+    }
+
+    /// L7: exhaustive-match diagnostic - every enum variant must be covered,
+    /// or a catch-all (`_` / binding) arm must exist. Shared by the statement
+    /// and expression forms; `patterns` is every pattern of every arm.
+    fn check_match_exhaustive(&mut self, vt: &Option<RType>, patterns: &[&Expr]) {
+        let Some(RType::Named(en)) = vt else { return };
+        let Some(info) = self.enums.get(en).cloned() else { return };
+        let covered: Vec<&str> = patterns
+            .iter()
+            .filter_map(|pat| {
+                match pat {
+                    Expr::Call(c, _) => match c.as_ref() {
+                        Expr::Ident(n) => n.split_once("::").map(|(_, v)| v),
+                        _ => None,
+                    },
+                    Expr::Ident(n) if n.contains("::") => n.split_once("::").map(|(_, v)| v),
+                    Expr::Ident(_) => Some("_"), // catch-all binding
+                    Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => Some("_"),
+                    Expr::Range(_, _) => Some("_"),
+                    _ => None,
+                }
+            })
+            .collect();
+        let has_catchall = covered.contains(&"_");
+        let missing: Vec<String> = info
+            .variants
+            .iter()
+            .map(|v| v.name.clone())
+            .filter(|v| !covered.contains(&v.as_str()))
+            .collect();
+        if !has_catchall && !missing.is_empty() {
+            self.err_at(
+                "type",
+                format!(
+                    "non-exhaustive match on '{}': missing {}",
+                    en,
+                    missing.join(", ")
+                ),
+            );
+        }
+        // L7 nested: when an outer variant is covered only by
+        // patterns that break its enum-typed payloads out into
+        // nested variants, those inner variants must also be
+        // covered (a plain-name / `_` payload bind anywhere
+        // counts as an inner catch-all).
+        if !has_catchall {
+            let mut inner_plain: HashSet<(String, usize)> = HashSet::new();
+            let mut inner_cov: HashMap<(String, usize), (String, Vec<String>)> = HashMap::new();
+            for pat in patterns {
+                let (variant, binds) = match pat {
+                    Expr::Call(c, binds) => match c.as_ref() {
+                        Expr::Ident(n) => {
+                            match n.split_once("::") {
+                                Some((e, v)) if e == en => (v, binds.as_slice()),
+                                _ => continue,
+                            }
+                        }
+                        _ => continue,
+                    },
+                    Expr::Ident(n) => match n.split_once("::") {
+                        Some((e, v)) if e == en => (v, &[][..]),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                let Some(vv) = info.variants.iter().find(|v| v.name == variant) else {
+                    continue;
+                };
+                for (i, b) in binds.iter().enumerate() {
+                    let Some(ft) = vv.fields.get(i) else { continue };
+                    if !matches!(ft, RType::Named(_)) {
+                        continue;
+                    }
+                    let RType::Named(inn) = ft else { unreachable!() };
+                    if !self.enums.contains_key(inn) {
+                        continue;
+                    }
+                    let key = (variant.to_string(), i);
+                    if let Some((ien, iv, _)) = Self::nested_enum_pat(b) {
+                        if ien == *inn {
+                            let icov = inner_cov.entry(key.clone()).or_insert_with(|| {
+                                (inn.clone(), Vec::new())
+                            });
+                            if !icov.1.contains(&iv) {
+                                icov.1.push(iv);
+                            }
+                        } else {
+                            inner_plain.insert(key);
+                        }
+                    } else {
+                        inner_plain.insert(key);
+                    }
+                }
+            }
+            for ((variant, i), (inn, covering)) in &inner_cov {
+                if inner_plain.contains(&(variant.clone(), *i)) {
+                    continue;
+                }
+                let all_inner: Vec<String> = match self.enums.get(inn) {
+                    Some(e) => e.variants.iter().map(|v| v.name.clone()).collect(),
+                    None => continue,
+                };
+                let imissing: Vec<String> = all_inner
+                    .into_iter()
+                    .filter(|v| !covering.contains(v))
+                    .collect();
+                if !imissing.is_empty() {
+                    self.err_at(
+                        "type",
+                        format!(
+                            "non-exhaustive match on '{}': missing {} inside {}::{}",
+                            en,
+                            imissing.join(", "),
+                            variant,
+                            inn
+                        ),
+                    );
+                }
+            }
         }
     }
 
@@ -3332,6 +3385,44 @@ impl Analyzer {
                     (lt, rt)
                 };
                 self.check_binary(op, &lt, &rt)
+            }
+            Expr::Match(me) => {
+                let vt = self.check_expr_inner(&me.value, scope);
+                let target_any = RType::Any;
+                let mut patterns: Vec<&Expr> = Vec::new();
+                let mut arm_ty: Option<RType> = None;
+                for arm in &me.arms {
+                    let mut inner = Scope::new(Some(Box::new(scope.clone())));
+                    for pat in arm.all_patterns() {
+                        patterns.push(pat);
+                        self.check_match_pattern(&vt, pat, &mut inner, None, &target_any, &None);
+                    }
+                    self.check_match_guard(arm.guard.as_ref(), &mut inner, None, &target_any, &None);
+                    let t = self.check_expr_inner(&arm.body, &inner).unwrap_or(RType::Any);
+                    // All arms must agree on one type: a value-producing
+                    // match has a single result type.
+                    arm_ty = Some(match arm_ty {
+                        None => t,
+                        Some(prev) => {
+                            if types_compatible(&prev, &t) {
+                                prev
+                            } else if types_compatible(&t, &prev) {
+                                t
+                            } else {
+                                self.err_at(
+                                    "type",
+                                    format!(
+                                        "match arms have incompatible types: {:?} and {:?}",
+                                        prev, t
+                                    ),
+                                );
+                                RType::Any
+                            }
+                        }
+                    });
+                }
+                self.check_match_exhaustive(&vt, &patterns);
+                arm_ty.unwrap_or(RType::Any)
             }
             Expr::Lambda(lam) => self
                 .check_lambda(lam, scope, None)

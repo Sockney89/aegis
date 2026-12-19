@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 /// v2 added the I8 `ExportFn` item variant.
 /// v3 added the I2 `Type::Handle` and `Expr::Null` variants.
 /// v5 added the R-5.2 `Stmt::Region` variant.
-pub const SCHEMA_VERSION: u32 = 5;
+/// v6 added the M1 `Expr::Match` variant.
+pub const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireChunk {
@@ -89,7 +90,7 @@ mod tests {
     #[test]
     fn chunk_carries_schema_and_external_item_shape() {
         let text = encode(&item()).expect("encode");
-        assert!(text.starts_with("{\"schema\":5,\"item\":{\"Struct\":"), "{}", text);
+        assert!(text.starts_with("{\"schema\":6,\"item\":{\"Struct\":"), "{}", text);
     }
 
     #[test]
@@ -117,7 +118,7 @@ mod tests {
     #[test]
     fn eos_marker_roundtrips_as_null_item() {
         let text = encode_eos().expect("encode eos");
-        assert_eq!(text, "{\"schema\":5,\"item\":null}");
+        assert_eq!(text, "{\"schema\":6,\"item\":null}");
         let (ver, item) = decode(&text).expect("decode eos");
         assert_eq!(ver, SCHEMA_VERSION);
         assert!(item.is_none(), "EoS chunk must carry no item");
@@ -128,8 +129,28 @@ mod tests {
         assert!(decode("not json").is_err());
         assert!(decode("{\"schema\":5,\"item\":{\"NoSuchKind\":null}}").is_err());
         // `item` missing decodes leniently to the EoS marker (serde Option)
-        let (ver, item) = decode("{\"schema\":5}").expect("lenient eos");
+        let (ver, item) = decode(&format!("{{\"schema\":{}}}", SCHEMA_VERSION))
+            .expect("lenient eos");
         assert_eq!(ver, SCHEMA_VERSION);
         assert!(item.is_none());
+    }
+
+    #[test]
+    fn match_expression_survives_the_wire() {
+        let e = Expr::Match(Box::new(MatchExpr {
+            id: NodeId(0),
+            value: Expr::Int(1),
+            arms: vec![MatchExprArm {
+                pattern: Expr::Ident("_".to_string()),
+                or_patterns: vec![],
+                guard: None,
+                body: Expr::Int(2),
+            }],
+            line: 1,
+            col: 1,
+        }));
+        let text = serde_json::to_string(&e).expect("encode");
+        let back: Expr = serde_json::from_str(&text).expect("decode");
+        assert_eq!(e, back);
     }
 }

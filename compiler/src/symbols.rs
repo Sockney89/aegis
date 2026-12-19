@@ -693,5 +693,19 @@ fn walk_expr(
         Expr::TraitRef(inner, _) => {
             walk_expr(inner, receivers, pos, node, out);
         }
+        Expr::Match(me) => {
+            let pos = (me.line, me.col);
+            let node = Some(me.id);
+            walk_expr(&me.value, receivers, pos, node, out);
+            for arm in &me.arms {
+                for pat in arm.all_patterns() {
+                    walk_expr(pat, receivers, pos, node, out);
+                }
+                if let Some(g) = &arm.guard {
+                    walk_expr(g, receivers, pos, node, out);
+                }
+                walk_expr(&arm.body, receivers, pos, node, out);
+            }
+        }
     }
 }

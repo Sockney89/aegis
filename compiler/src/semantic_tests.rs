@@ -3353,3 +3353,68 @@ impl Suite {
         diags
     );
 }
+
+#[test]
+fn match_expression_arms_must_agree() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Int {
+        let x = match 1 {
+            1 => "one"
+            _ => 0
+        }
+        return 0
+    }
+}
+"#,
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("incompatible")),
+        "mismatched arm types must be rejected: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn match_expression_over_enum_must_be_exhaustive() {
+    let diags = analyze(
+        r#"
+enum E { A, B }
+struct S {}
+impl S {
+    fn f(self, e: E) -> Int {
+        return match e { E::A => 1 }
+    }
+}
+"#,
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("non-exhaustive")),
+        "a missing enum variant must be reported: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn match_expression_accepts_payload_bindings() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self, o: Option[Int]) -> Int {
+        return match o {
+            some(v) => v
+            none => 0
+        }
+    }
+}
+"#,
+    );
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}

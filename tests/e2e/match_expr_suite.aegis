@@ -1,0 +1,156 @@
+// match expressions (M1): `match` in value position - let bindings, call
+// arguments, returns, arm bodies - with guards, `|` alternatives, enum
+// payloads and Option/Result destructuring. Self-checked: "match expr suite OK".
+
+enum Shape {
+    Dot,
+    Ring(Int),
+    Pair(Int, Int),
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn expect_id(self, v: Int) -> Int {
+        return v
+    }
+
+    fn classify(self, n: Int) -> Str {
+        return match n {
+            0 => "zero"
+            1 | 2 => "small"
+            k if k < 0 => "negative"
+            _ => "big"
+        }
+    }
+
+    fn area(self, s: Shape) -> Int {
+        return match s {
+            Shape::Dot => 0
+            Shape::Ring(r) => r * r
+            Shape::Pair(w, h) => w * h
+        }
+    }
+
+    fn first_positive(self, xs: List[Int]) -> Int {
+        let mut i = 0
+        loop {
+            if i >= xs.length() {
+                break
+            }
+            let hit = match xs[i] {
+                0 => 0
+                v => v
+            }
+            if hit > 0 {
+                return hit
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fn may_fail(self, n: Int) -> Result[Int, Str] {
+        if n > 0 {
+            return ok(n)
+        }
+        return err("negative")
+    }
+
+    fn run(self) -> Int {
+        let a = match 7 {
+            0 => "zero"
+            _ => "many"
+        }
+        if a != "many" {
+            return 1
+        }
+
+        if self.classify(0) != "zero" {
+            return 2
+        }
+        if self.classify(2) != "small" {
+            return 3
+        }
+        if self.classify(-5) != "negative" {
+            return 4
+        }
+        if self.classify(9) != "big" {
+            return 5
+        }
+
+        if self.area(Shape::Dot) != 0 {
+            return 6
+        }
+        if self.area(Shape::Ring(3)) != 9 {
+            return 7
+        }
+        if self.area(Shape::Pair(2, 5)) != 10 {
+            return 8
+        }
+
+        let o: Option[Int] = some(41)
+        let v = match o {
+            some(x) => x + 1
+            none => 0
+        }
+        if v != 42 {
+            return 9
+        }
+        let e: Option[Int] = none
+        if match e { some(_) => 1, none => 0 } != 0 {
+            return 10
+        }
+
+        let r = self.may_fail(5)
+        let z = match r {
+            ok(x) => x * 2
+            err(_) => -1
+        }
+        if z != 10 {
+            return 11
+        }
+
+        // a match expression nested as another arm's body
+        let n = match 3 {
+            3 => match 4 { 4 => 34, _ => 0 }
+            _ => 0
+        }
+        if n != 34 {
+            return 12
+        }
+
+        // match as a call argument
+        if self.expect_id(match 5 { 5 => 55, _ => 0 }) != 55 {
+            return 13
+        }
+
+        let s = match "beta" {
+            "alpha" => 1
+            "beta" => 2
+            _ => 3
+        }
+        if s != 2 {
+            return 14
+        }
+
+        let b = match true {
+            true => 10
+            false => 20
+        }
+        if b != 10 {
+            return 15
+        }
+
+        if self.first_positive([0, -1, 3, 4]) != 3 {
+            return 16
+        }
+
+        println("match expr suite OK")
+        return 0
+    }
+}

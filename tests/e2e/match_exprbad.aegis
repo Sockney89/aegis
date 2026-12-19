@@ -1,0 +1,13 @@
+// match arms must agree on one result type: Str vs Int is an error.
+
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let x = match 1 {
+            1 => "one"
+            _ => 0
+        }
+        return 0
+    }
+}

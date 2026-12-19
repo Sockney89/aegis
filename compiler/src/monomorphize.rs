@@ -311,6 +311,15 @@ impl Monomorphizer {
                     }
                 }
             }
+            Expr::Match(me) => {
+                self.walk_expr(&me.value);
+                for arm in &me.arms {
+                    if let Some(g) = &arm.guard {
+                        self.walk_expr(g);
+                    }
+                    self.walk_expr(&arm.body);
+                }
+            }
             Expr::Int(_)
             | Expr::Float(_)
             | Expr::Str(_)
@@ -719,6 +728,16 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
                 vec![]
             }
         },
+        Expr::Match(me) => {
+            let mut v = vec![&mut me.value];
+            for arm in &mut me.arms {
+                if let Some(g) = &mut arm.guard {
+                    v.push(g);
+                }
+                v.push(&mut arm.body);
+            }
+            v
+        }
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
         | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) | Expr::Null
         | Expr::Out(_) => vec![],

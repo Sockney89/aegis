@@ -207,6 +207,33 @@ struct ExternParam {
     is_out: bool,
 }
 
+/// One match arm seen through either form: pattern/guard shape is shared,
+/// only the body differs (statement block vs value expression).
+struct MatchArmView<'a> {
+    pattern: &'a Expr,
+    or_patterns: &'a [Expr],
+    guard: Option<&'a Expr>,
+    body: MatchBody<'a>,
+}
+
+enum MatchBody<'a> {
+    Stmts(&'a [Stmt]),
+    Expr(&'a Expr),
+}
+
+impl MatchArmView<'_> {
+    fn all_patterns(&self) -> impl Iterator<Item = &Expr> {
+        std::iter::once(self.pattern).chain(self.or_patterns.iter())
+    }
+}
+
+/// The result slot of a match expression: allocated from the first arm's
+/// value type, then every arm stores into it and the join loads it.
+struct MatchResult<'ctx> {
+    slot: Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)>,
+    rt: Option<RType>,
+}
+
 /// Snapshot of the per-function `Backend` state. Closure function bodies are
 /// generated in the middle of lowering the enclosing function, so the outer
 /// state is saved here and restored afterwards.
@@ -3539,6 +3566,16 @@ block_terminated: false,
             // Captures copy the handle into the env, so a lambda body never
             // reassigns the enclosing binding.
             Expr::Lambda(_) => false,
+            Expr::Match(me) => {
+                Self::uses_struct_value(&me.value, name)
+                    || me.arms.iter().any(|a| {
+                        a.guard
+                            .as_ref()
+                            .map(|g| Self::uses_struct_value(g, name))
+                            .unwrap_or(false)
+                            || Self::uses_struct_value(&a.body, name)
+                    })
+            }
         }
     }
 
@@ -3654,6 +3691,16 @@ block_terminated: false,
             // Captures copy the handle into the env, so a lambda body never
             // reassigns the enclosing binding.
             Expr::Lambda(_) => false,
+            Expr::Match(me) => {
+                Self::expr_mentions(&me.value, name)
+                    || me.arms.iter().any(|a| {
+                        a.guard
+                            .as_ref()
+                            .map(|g| Self::expr_mentions(g, name))
+                            .unwrap_or(false)
+                            || Self::expr_mentions(&a.body, name)
+                    })
+            }
         }
     }
 
@@ -5074,7 +5121,29 @@ block_terminated: false,
     }
 
     fn compile_match(&mut self, ms: &crate::ast::MatchStmt) -> Result<(), String> {
-        let (val, val_rt) = self.lower_expr(&ms.value)?;
+        let views: Vec<MatchArmView<'_>> = ms
+            .arms
+            .iter()
+            .map(|a| MatchArmView {
+                pattern: &a.pattern,
+                or_patterns: &a.or_patterns,
+                guard: a.guard.as_ref(),
+                body: MatchBody::Stmts(&a.body),
+            })
+            .collect();
+        self.compile_match_arms(&ms.value, &views, None)
+    }
+
+    /// Lower a match in either form. With `result`, arm bodies are value
+    /// expressions stored into a result slot; without it, bodies are
+    /// statement blocks.
+    fn compile_match_arms(
+        &mut self,
+        value: &Expr,
+        arms: &[MatchArmView<'_>],
+        mut result: Option<&mut MatchResult<'ctx>>,
+    ) -> Result<(), String> {
+        let (val, val_rt) = self.lower_expr(value)?;
         let join = self.append_block("match.join");
         // arm bindings (catch-all and ok/err payloads) scope to the match
         self.scopes.push(HashMap::new());
@@ -5084,7 +5153,7 @@ block_terminated: false,
         let mut cur = self.cur_block.unwrap().clone();
         let mut cur_terminated = self.block_terminated;
 
-        for (i, arm) in ms.arms.iter().enumerate() {
+        for (i, arm) in arms.iter().enumerate() {
             let pats: Vec<&Expr> = arm.all_patterns().collect();
             // `ok(v)`/`err(e)`/`some(v)`/`none` destructuring: flag test +
             // optional payload binding. (bool, bool, bind): (option-only tag,
@@ -5175,7 +5244,7 @@ block_terminated: false,
                         self.bind_pattern_value(&name, raw, &pay_ty)?;
                     }
                 }
-                self.compile_stmts(&arm.body)?;
+                self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
                 if !self.block_terminated {
                     self.builder
                         .build_unconditional_branch(join)
@@ -5195,7 +5264,7 @@ block_terminated: false,
                         "codegen: a wildcard/binding arm cannot use `|` alternatives",
                     ));
                 }
-                if i != ms.arms.len() - 1 && arm.guard.is_none() {
+                if i != arms.len() - 1 && arm.guard.is_none() {
                     return Err(String::from(
                         "codegen: a binding match arm must be the last arm",
                     ));
@@ -5220,12 +5289,12 @@ block_terminated: false,
                             .build_unconditional_branch(gb)
                             .map_err(|e| e.to_string())?;
                         self.move_to(gb);
-                        let g = self.arm_guard_eq(arm)?.unwrap();
+                        let g = self.arm_guard_eq(arm.guard)?.unwrap();
                         self.builder
                             .build_conditional_branch(g, body, next)
                             .map_err(|e| e.to_string())?;
                         self.move_to(body);
-                        self.compile_stmts(&arm.body)?;
+                        self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
                         if !self.block_terminated {
                             self.builder
                                 .build_unconditional_branch(join)
@@ -5236,7 +5305,7 @@ block_terminated: false,
                         cur_terminated = false;
                     } else {
                         self.move_to(cur);
-                        self.compile_stmts(&arm.body)?;
+                        self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
                     }
                     continue;
                 }
@@ -5253,7 +5322,7 @@ block_terminated: false,
                 let slot = self.entry_alloca(val.get_type(), &name)?;
                 self.builder.build_store(slot, val).map_err(|e| e.to_string())?;
                 self.define_var(&name, slot, val_rt.clone(), false);
-                self.compile_stmts(&arm.body)?;
+                self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
                 if !self.block_terminated {
                     self.builder
                         .build_unconditional_branch(join)
@@ -5296,7 +5365,7 @@ block_terminated: false,
                             self.move_to(gb);
                             self.bind_enum_alt_binds(val_sv, enum_name, variant, binds, gtest)?;
                             self.move_to(gtest);
-                            let g = self.arm_guard_eq(arm)?.unwrap();
+                            let g = self.arm_guard_eq(arm.guard)?.unwrap();
                             self.builder
                                 .build_conditional_branch(g, body, cont)
                                 .map_err(|e| e.to_string())?;
@@ -5315,7 +5384,7 @@ block_terminated: false,
                 let bind_cont = self.append_block("match.bind");
                 self.bind_enum_alt_binds(val_sv, fname, _fv, fbinds, bind_cont)?;
                 self.move_to(bind_cont);
-                self.compile_stmts(&arm.body)?;
+                self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
                 if !self.block_terminated {
                     self.builder
                         .build_unconditional_branch(join)
@@ -5341,7 +5410,7 @@ block_terminated: false,
                             .build_conditional_branch(eq, gb, next)
                             .map_err(|e| e.to_string())?;
                         self.move_to(gb);
-                        let g = self.arm_guard_eq(arm)?.unwrap();
+                        let g = self.arm_guard_eq(arm.guard)?.unwrap();
                         let next2 = self.append_block("match.test");
                         self.builder
                             .build_conditional_branch(g, body, next2)
@@ -5359,7 +5428,7 @@ block_terminated: false,
                 }
             }
             self.move_to(body);
-            self.compile_stmts(&arm.body)?;
+            self.compile_match_body(&arm.body, result.as_mut().map(|r| &mut **r))?;
             if !self.block_terminated {
                 self.builder
                     .build_unconditional_branch(join)
@@ -5382,6 +5451,122 @@ block_terminated: false,
             self.scopes.pop();
         }
         Ok(())
+    }
+
+    /// Lower a match-expression arm body into the shared result slot.
+    fn compile_match_body(
+        &mut self,
+        body: &MatchBody<'_>,
+        result: Option<&mut MatchResult<'ctx>>,
+    ) -> Result<(), String> {
+        match body {
+            MatchBody::Stmts(stmts) => self.compile_stmts(stmts),
+            MatchBody::Expr(e) => {
+                let (v, rt) = self.lower_expr(e)?;
+                let result = result.ok_or_else(|| {
+                    String::from("codegen: match arm expression without a result slot")
+                })?;
+                let (slot, slot_ty) = match result.slot {
+                    Some((s, t)) => (s, t),
+                    None => {
+                        let s = self.entry_alloca(v.get_type(), "match.res")?;
+                        result.slot = Some((s, v.get_type()));
+                        (s, v.get_type())
+                    }
+                };
+                if result.rt.is_none() {
+                    result.rt = Some(rt);
+                }
+                let v = self.coerce_match_value(v, slot_ty)?;
+                self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Fit an arm value into the result slot's LLVM type (arms can agree
+    /// semantically yet differ in representation, e.g. `Any` vs a pointer).
+    fn coerce_match_value(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        target: BasicTypeEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if v.get_type() == target {
+            return Ok(v);
+        }
+        let r = match (v, target) {
+            (BasicValueEnum::IntValue(i), BasicTypeEnum::IntType(t)) => self
+                .builder
+                .build_int_cast(i, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::IntValue(i), BasicTypeEnum::PointerType(t)) => self
+                .builder
+                .build_int_to_ptr(i, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::PointerValue(p), BasicTypeEnum::IntType(t)) => self
+                .builder
+                .build_ptr_to_int(p, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::PointerValue(p), BasicTypeEnum::PointerType(t)) => self
+                .builder
+                .build_pointer_cast(p, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::FloatValue(f), BasicTypeEnum::FloatType(t)) => self
+                .builder
+                .build_float_cast(f, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::IntValue(i), BasicTypeEnum::FloatType(t)) => self
+                .builder
+                .build_signed_int_to_float(i, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (BasicValueEnum::FloatValue(f), BasicTypeEnum::IntType(t)) => self
+                .builder
+                .build_float_to_signed_int(f, t, "mres")
+                .map_err(|e| e.to_string())?
+                .into(),
+            (v, t) => {
+                return Err(format!(
+                    "codegen: match arm value {:?} does not fit result type {:?}",
+                    v.get_type(),
+                    t
+                ))
+            }
+        };
+        Ok(r)
+    }
+
+    /// `match value { ... }` in expression position: arms store into a result
+    /// slot and the join loads it.
+    fn compile_match_expr(
+        &mut self,
+        me: &crate::ast::MatchExpr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let views: Vec<MatchArmView<'_>> = me
+            .arms
+            .iter()
+            .map(|a| MatchArmView {
+                pattern: &a.pattern,
+                or_patterns: &a.or_patterns,
+                guard: a.guard.as_ref(),
+                body: MatchBody::Expr(&a.body),
+            })
+            .collect();
+        let mut res = MatchResult { slot: None, rt: None };
+        self.compile_match_arms(&me.value, &views, Some(&mut res))?;
+        let (slot, slot_ty) = res.slot.ok_or_else(|| {
+            String::from("codegen: match expression has no arms to yield a value")
+        })?;
+        let v = self
+            .builder
+            .build_load(slot_ty, slot, "match.val")
+            .map_err(|e| e.to_string())?;
+        Ok((v, res.rt.unwrap_or(RType::Any)))
     }
 
     /// Bind a pattern payload slot (raw i64) of type `ty` into a fresh local.
@@ -5650,8 +5835,8 @@ block_terminated: false,
 
 /// L7: evaluate an arm's `if <guard>` to an i1 (after its pattern has
     /// matched). Guard bindings were bound when the pattern test succeeded.
-    fn arm_guard_eq(&mut self, arm: &crate::ast::MatchArm) -> Result<Option<IntValue<'ctx>>, String> {
-        let Some(g) = &arm.guard else {
+    fn arm_guard_eq(&mut self, guard: Option<&Expr>) -> Result<Option<IntValue<'ctx>>, String> {
+        let Some(g) = guard else {
             return Ok(None);
         };
         let (v, rt) = self.lower_expr(g)?;
@@ -7201,6 +7386,7 @@ block_terminated: false,
             Expr::StructInit(name, fields) => self.lower_struct_init(name, fields),
             Expr::Spawn(inner) => self.lower_spawn(inner),
             Expr::Lambda(lam) => self.lower_lambda(lam, None),
+            Expr::Match(me) => self.compile_match_expr(me),
             Expr::Field(base, field) => {
                 // Field access on a container element: m[k].field or xs[i].field.
                 // The element is stored (boxed for structs) in a slot; convert

@@ -41,7 +41,7 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 **Not yet (current `[ ]` / `[~]`):**
 - C interop: C unions; `char**` callback payloads; passing C-layout structs *into*
   `export fn`. Open interop work on the I-track.
-- `Match as an expression` `[ ]` (statement-only today); `Deque` `[~]`; map keys
+- `Deque` `[~]`; map keys
   beyond Int/Bool/String `[~]`; `H7` `[ ]`; `MT6` `[ ]`.
 - **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
   proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7** `[ ]`
@@ -1008,7 +1008,10 @@ surface implications.
 
 - [x] MCP create_session gained a `reset` flag to discard stale `.aegis/wal.log`/snapshot
 - [x] MCP stream_file accepts a `path` to read source from disk
-- [ ] Match as an expression (currently statement-only) for ergonomic extraction
+- [x] Match as an expression (M1): arm bodies are single expressions (blocks
+      are not expressions), sharing patterns, guards and exhaustiveness with
+      the statement form; `tests/e2e/match_expr_suite.aegis` +
+      `match_exprbad.aegis`.
 
 ## Post-0.4 Cross-Track Plan
 

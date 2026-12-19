@@ -672,6 +672,28 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
                 }
             }
         }
+        Expr::Match(me) => {
+            let arms: Vec<String> = me
+                .arms
+                .iter()
+                .map(|arm| {
+                    let pats: Vec<String> =
+                        arm.all_patterns().map(|p| fmt_expr(p, 0)).collect();
+                    let guard = arm
+                        .guard
+                        .as_ref()
+                        .map(|g| format!(" if {}", fmt_expr(g, 0)))
+                        .unwrap_or_default();
+                    format!("{}{} => {}", pats.join(" | "), guard, fmt_expr(&arm.body, 0))
+                })
+                .collect();
+            let body = if arms.is_empty() {
+                String::from(" }")
+            } else {
+                format!(" {} }}", arms.join(", "))
+            };
+            wrap_if(prec > 11, &format!("match {} {{{}", fmt_expr(&me.value, 0), body))
+        }
         Expr::TraitRef(inner, trait_name) => {
             let inner_str = fmt_expr(inner, 0);
             wrap_if(prec > 11, &format!("&{}({})", trait_name, inner_str))

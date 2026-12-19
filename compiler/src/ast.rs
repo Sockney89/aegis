@@ -401,6 +401,35 @@ impl MatchArm {
     }
 }
 
+/// `match value { pattern => expr, ... }` in expression position. Arm bodies
+/// are single expressions: blocks are not expressions in Aegis, so
+/// multi-statement arms remain a privilege of the statement form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchExpr {
+    pub id: NodeId,
+    pub value: Expr,
+    pub arms: Vec<MatchExprArm>,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchExprArm {
+    pub pattern: Expr,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub or_patterns: Vec<Expr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+impl MatchExprArm {
+    /// All patterns this arm matches, primary first.
+    pub fn all_patterns(&self) -> impl Iterator<Item = &Expr> {
+        std::iter::once(&self.pattern).chain(self.or_patterns.iter())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InterpPart {
     /// Literal text between interpolations.
@@ -493,6 +522,8 @@ pub enum Expr {
     /// that can be called with `f(args)` or passed to `map`/`filter`/`fold`/
     /// `sort`. Captures enclosing scalar locals by value.
     Lambda(Box<LambdaDef>),
+    /// `match value { pattern => expr, ... }` in expression position.
+    Match(Box<MatchExpr>),
     /// L3: `&expr as &TraitName` — create a trait reference for dynamic dispatch.
     /// The String is the trait name, the Expr is the value being referenced.
     TraitRef(Box<Expr>, String),
@@ -573,6 +604,16 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             Expr::Some(e) | Expr::Ok(e) | Expr::Err(e) => {
                 if let Some(inner) = e {
                     bind_pattern(inner, bound);
+                }
+            }
+            // Arm bindings are added flat, like the statement form: an
+            // over-approximation that never drops a real capture.
+            Expr::Match(me) => {
+                for arm in &me.arms {
+                    bind_pattern(&arm.pattern, bound);
+                    for p in &arm.or_patterns {
+                        bind_pattern(p, bound);
+                    }
                 }
             }
             _ => {}
@@ -711,6 +752,15 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
             }
             Expr::TraitRef(inner, _) => {
                 ref_expr(inner, referenced, bound);
+            }
+            Expr::Match(me) => {
+                ref_expr(&me.value, referenced, bound);
+                for arm in &me.arms {
+                    if let Some(g) = &arm.guard {
+                        ref_expr(g, referenced, bound);
+                    }
+                    ref_expr(&arm.body, referenced, bound);
+                }
             }
         }
     }

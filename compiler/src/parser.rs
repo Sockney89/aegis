@@ -1178,6 +1178,46 @@ impl Parser {
         Ok(Stmt::Match(MatchStmt { id, value, arms, line: t.line, col: t.col }))
     }
 
+    /// `match value { pat => expr, ... }` in expression position. Arm bodies
+    /// are single expressions (blocks are not expressions); optional commas
+    /// separate arms, and newlines are skipped between them.
+    fn parse_match_expr(&mut self) -> Result<Expr, ParseError> {
+        let t = self.peek().clone();
+        let id = self.nodes.fresh();
+        self.expect(&TokenKind::Match)?;
+        let value = self.parse_head_expr()?;
+        self.expect(&TokenKind::LBrace)?;
+        let mut arms = Vec::new();
+        self.skip_newlines();
+        while !self.check(&TokenKind::RBrace) {
+            let pattern = self.parse_pattern()?;
+            let mut or_patterns = Vec::new();
+            while self.advance_if(&TokenKind::Pipe) {
+                self.skip_newlines();
+                or_patterns.push(self.parse_pattern()?);
+            }
+            let guard = if self.check(&TokenKind::If) {
+                self.advance();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            self.expect(&TokenKind::Arrow)?;
+            let body = self.parse_expr()?;
+            arms.push(MatchExprArm { pattern, or_patterns, guard, body });
+            self.advance_if(&TokenKind::Comma);
+            self.skip_newlines();
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Ok(Expr::Match(Box::new(MatchExpr {
+            id,
+            value,
+            arms,
+            line: t.line,
+            col: t.col,
+        })))
+    }
+
     /// A single match pattern. `_` (Underscore) is the wildcard catch-all,
     /// represented as the binding-ident "_" (never referenced by name).
     /// L7: `lo..hi` range patterns are allowed, as is any literal path.
@@ -1411,6 +1451,36 @@ impl Parser {
         Ok(left)
     }
 
+    /// Payload of `some`/`ok`/`err` in prefix position: a pattern when inside
+    /// a match pattern (`some(_)`, `ok(Inner::A(x))`), an expression otherwise.
+    fn parse_wrapper_payload(&mut self) -> Result<Option<Box<Expr>>, ParseError> {
+        if self.in_pattern {
+            let prev = self.in_pattern;
+            let p = (|| {
+                if self.advance_if(&TokenKind::LParen) {
+                    if self.check(&TokenKind::RParen) {
+                        self.advance();
+                        return Ok(None);
+                    }
+                    let p = self.parse_pattern()?;
+                    self.expect(&TokenKind::RParen)?;
+                    return Ok(Some(Box::new(p)));
+                }
+                if self.starts_expr() || self.check(&TokenKind::Underscore) {
+                    return Ok(Some(Box::new(self.parse_pattern()?)));
+                }
+                Ok(None)
+            })();
+            self.in_pattern = prev;
+            return p;
+        }
+        if self.starts_expr() {
+            Ok(Some(Box::new(self.parse_unary()?)))
+        } else {
+            Ok(None)
+        }
+    }
+
     fn starts_expr(&self) -> bool {
         matches!(
             self.peek_kind(),
@@ -1503,29 +1573,17 @@ impl Parser {
             }
             TokenKind::Ok => {
                 self.advance();
-                let e = if self.starts_expr() {
-                    Some(Box::new(self.parse_unary()?))
-                } else {
-                    None
-                };
+                let e = self.parse_wrapper_payload()?;
                 Ok(Expr::Ok(e))
             }
             TokenKind::Err => {
                 self.advance();
-                let e = if self.starts_expr() {
-                    Some(Box::new(self.parse_unary()?))
-                } else {
-                    None
-                };
+                let e = self.parse_wrapper_payload()?;
                 Ok(Expr::Err(e))
             }
             TokenKind::Some => {
                 self.advance();
-                let e = if self.starts_expr() {
-                    Some(Box::new(self.parse_unary()?))
-                } else {
-                    None
-                };
+                let e = self.parse_wrapper_payload()?;
                 Ok(Expr::Some(e))
             }
             TokenKind::None => {
@@ -1818,6 +1876,7 @@ impl Parser {
                 self.expect(&TokenKind::RBracket)?;
                 Ok(Expr::List(items))
             }
+            TokenKind::Match => self.parse_match_expr(),
             TokenKind::LBrace => {
                 // Map literal: { key: value, ... } (empty {} is a valid map).
                 // Struct inits are parsed in the Ident branch above, so a
