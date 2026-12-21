@@ -2277,13 +2277,9 @@ block_terminated: false,
     }
 
     /// R-5.3: a promoted value is a brand-new global allocation, so it owns
-    /// its reference exactly like a fresh container expression. The value
-    /// forms of `if`, `match` arms and `region` hand their tail out as an
-    /// owned reference too (see `hand_out_tail_value`).
+    /// its reference exactly like a fresh container expression.
     fn expr_fresh_or_promoted(&self, e: &Expr) -> bool {
-        self.expr_fresh_container(e)
-            || self.analyzer.region_promotions.contains(&e.addr())
-            || matches!(e, Expr::Region(_) | Expr::If(_) | Expr::Block(_))
+        self.expr_fresh_container(e) || self.analyzer.region_promotions.contains(&e.addr())
     }
 
     /// Runtime slot kind for an element type: the tag a container stores so
@@ -2339,6 +2335,9 @@ block_terminated: false,
                 }
                 _ => false,
             },
+            // Value blocks hand out an owned reference (transferred,
+            // retained, promoted or freshly produced).
+            Expr::Match(_) | Expr::If(_) | Expr::Block(_) | Expr::Region(_) => true,
             _ => false,
         }
     }
@@ -3744,11 +3743,7 @@ block_terminated: false,
                         // known-fresh constructor/builtin result) needs no
                         // retain; anything borrowed retains so both sides
                         // hold a reference.
-                        let fresh = self.expr_fresh_container(&ls.value)
-                            || matches!(
-                                &ls.value,
-                                Expr::Region(_) | Expr::If(_) | Expr::Block(_)
-                            );
+                        let fresh = self.expr_fresh_container(&ls.value);
                         // S8: a read-only alias that cannot outlive its
                         // source needs neither the retain nor the release.
                         let borrow = !fresh
@@ -3770,7 +3765,7 @@ block_terminated: false,
                             if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")))
                         || matches!(
                             &ls.value,
-                            Expr::Region(_) | Expr::If(_) | Expr::Block(_)
+                            Expr::Region(_) | Expr::If(_) | Expr::Block(_) | Expr::Match(_)
                         );
                     if matches!(rt, RType::Named(_)) {
                         if constructed {
@@ -5482,6 +5477,16 @@ block_terminated: false,
                 } else {
                     self.lower_expr(e)?
                 };
+                // A terminating arm never reaches the join: no value to store.
+                if self.block_terminated {
+                    return Ok(());
+                }
+                // Every arm hands an owned reference to the result slot.
+                let v = if promote {
+                    v
+                } else {
+                    self.own_value_copy(e, v, &rt)?
+                };
                 let result = result.ok_or_else(|| {
                     String::from("codegen: match arm expression without a result slot")
                 })?;
@@ -5579,9 +5584,11 @@ block_terminated: false,
             .collect();
         let mut res = MatchResult { slot: None, rt: None, promote };
         self.compile_match_arms(&me.value, &views, Some(&mut res))?;
-        let (slot, slot_ty) = res.slot.ok_or_else(|| {
-            String::from("codegen: match expression has no arms to yield a value")
-        })?;
+        let (slot, slot_ty) = match res.slot {
+            Some(x) => x,
+            // Every arm terminated (return/break): no value is ever used.
+            None => return Ok((self.empty_value(), RType::Empty)),
+        };
         let v = self
             .builder
             .build_load(slot_ty, slot, "match.val")
@@ -5745,16 +5752,9 @@ block_terminated: false,
                             return Ok(v);
                         }
                     }
-                    self.retain_struct_value(v, rt)?;
-                    return Ok(v);
                 }
-                return Ok(v);
             }
-            // A copy out of another owner keeps both sides alive.
-            if matches!(e, Expr::Field(_, _) | Expr::Index(_, _)) {
-                self.retain_struct_value(v, rt)?;
-            }
-            return Ok(v);
+            return self.own_value_copy(e, v, rt);
         }
         if !Self::container_ty(rt) {
             return Ok(v);
@@ -5771,11 +5771,31 @@ block_terminated: false,
                         return Ok(v);
                     }
                 }
-                self.arc_retain_value(v, rt)?;
-                return Ok(v);
             }
         }
-        if !self.expr_fresh_or_promoted(e) {
+        self.own_value_copy(e, v, rt)
+    }
+
+    /// Take a reference on a value this scope does not own, so the result owns
+    /// exactly one. Fresh, promoted and value-block expressions already own.
+    fn own_value_copy(
+        &mut self,
+        e: &Expr,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(rt, RType::Named(_)) {
+            let owns = matches!(e, Expr::StructInit(_, _))
+                || matches!(e, Expr::Call(c, _)
+                    if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")))
+                || matches!(
+                    e,
+                    Expr::If(_) | Expr::Block(_) | Expr::Region(_) | Expr::Match(_)
+                );
+            if !owns {
+                self.retain_struct_value(v, rt)?;
+            }
+        } else if Self::container_ty(rt) && !self.expr_fresh_or_promoted(e) {
             self.arc_retain_value(v, rt)?;
         }
         Ok(v)

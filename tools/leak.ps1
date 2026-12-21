@@ -75,6 +75,7 @@ $manifest = @(
     @{ Name = "regionbench";    Sources = @("tests\e2e\regionbench.aegis");                         Main = "Bench::run" },
     @{ Name = "region_suite";    Sources = @("tests\e2e\region_suite.aegis");                       Main = "Suite::run" },
     @{ Name = "block_expr_suite"; Sources = @("tests\e2e\block_expr_suite.aegis");                     Main = "Suite::run" },
+    @{ Name = "match_expr_suite"; Sources = @("tests\e2e\match_expr_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "arc_temp_suite";  Sources = @("tests\e2e\arc_temp_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "scope_suite";     Sources = @("tests\e2e\scope_suite.aegis");                          Main = "Suite::run" },
     @{ Name = "enum_suite";      Sources = @("tests\e2e\enum_suite.aegis");                           Main = "Suite::run" },

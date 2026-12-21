@@ -8,6 +8,10 @@ enum Shape {
     Pair(Int, Int),
 }
 
+struct Bag {
+    xs: List[Int],
+}
+
 struct Suite {}
 
 impl Suite {
@@ -59,6 +63,22 @@ impl Suite {
             return ok(n)
         }
         return err("negative")
+    }
+
+    fn early(self, n: Int) -> Int {
+        let v = match n {
+            0 => { if true { return 100 } 5 }
+            _ => 5
+        }
+        return v
+    }
+
+    fn always_returns(self, n: Int) -> Int {
+        let v = match n {
+            0 => { return 1 }
+            _ => { return 2 }
+        }
+        return 0
     }
 
     fn run(self) -> Int {
@@ -149,6 +169,40 @@ impl Suite {
         if self.first_positive([0, -1, 3, 4]) != 3 {
             return 16
         }
+
+        // block arm handing out an owned container
+        let made = match true {
+            true => {
+                let inner = [1, 2, 3]
+                inner
+            }
+            false => { [] }
+        }
+        if made.length() != 3 { return 17 }
+
+        // plain-Ident arm: the result retains its own reference
+        let seed = [4, 5]
+        let copy = match true {
+            true => seed
+            false => []
+        }
+        if copy.length() != 2 { return 18 }
+        if seed.length() != 2 { return 19 }
+
+        // Named struct result with a heap field
+        let bag = match true {
+            true => {
+                let xs = [10]
+                Bag { xs: xs }
+            }
+            false => Bag { xs: [] }
+        }
+        if bag.xs.length() != 1 { return 20 }
+
+        // terminating arms: the slot comes from the other arm, or nowhere
+        if self.early(0) != 100 { return 21 }
+        if self.early(1) != 5 { return 22 }
+        if self.always_returns(1) != 2 { return 23 }
 
         println("match expr suite OK")
         return 0

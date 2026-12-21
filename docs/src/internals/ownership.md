@@ -63,11 +63,11 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
   and a region tail is promoted at its own site before the block releases.
   Remaining gaps: assignment overwrite releases the final value only (the
   replaced payload leaks), struct values returned by calls are treated as
-  borrowed (leak, never a double free), match-expression results are still not
-  treated as owning (a block arm that hands a container out is retained once
-  more by the receiving binding), and `expr_fresh_container` still uses name
-  matching for free-standing functions (receiver-type-aware freshness is the
-  follow-up).
+  borrowed (leak, never a double free), and `expr_fresh_container` still uses
+  name matching for free-standing functions (receiver-type-aware freshness is
+  the follow-up). Match-expression arms hand out owned references too (a
+  borrowed arm value is retained, a block arm transfers), so a match result is
+  tracked by its binding like any other value block.
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable
