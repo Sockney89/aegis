@@ -3790,6 +3790,186 @@ int64_t aegis_file_write(const aegis_str *path, const aegis_str *data) {
     return (int64_t)w;
 }
 
+/* ------------------------------------------------------------------ */
+/* W6.2: buffered file handles. The handle is a FILE* as an i64 (the   */
+/* same convention as StrBuf's handle); reads and writes are length-  */
+/* aware and binary-safe. 0 is the invalid/closed handle.             */
+/* ------------------------------------------------------------------ */
+
+static _Thread_local char g_file_error[256];
+
+static void file_set_error(const char *what) {
+    int e = errno;
+    snprintf(g_file_error, sizeof(g_file_error), "%s: %s", what,
+             e ? strerror(e) : "unknown error");
+}
+
+static FILE *file_of(int64_t h) {
+    return (FILE *)(intptr_t)h;
+}
+
+/* Open path: 0=read, 1=write (create/truncate), 2=append, 3=read+write.
+   Returns the handle, or 0 on failure (see aegis_file_error). */
+int64_t aegis_file_open(const char *path, int64_t mode) {
+    if (path == NULL) return 0;
+    const char *m = "rb";
+    if (mode == 1) m = "wb";
+    else if (mode == 2) m = "ab";
+    else if (mode == 3) m = "r+b";
+    FILE *f = fopen(path, m);
+    if (f == NULL) {
+        file_set_error(path);
+        return 0;
+    }
+    setvbuf(f, NULL, _IOFBF, 65536);
+    return (int64_t)(intptr_t)f;
+}
+
+/* Up to max bytes as a fresh string; empty at EOF or on error (check
+   aegis_file_eof / aegis_file_error to tell them apart). */
+aegis_str *aegis_file_read_chunk(int64_t h, int64_t max) {
+    FILE *f = file_of(h);
+    if (f == NULL || max <= 0) return &g_aegis_str_empty;
+    char *buf = (char *)malloc((size_t)max);
+    if (buf == NULL) return &g_aegis_str_empty;
+    size_t n = fread(buf, 1, (size_t)max, f);
+    if (n == 0) {
+        free(buf);
+        if (ferror(f)) file_set_error("read");
+        return &g_aegis_str_empty;
+    }
+    aegis_str *s = aegis_str_from_bytes(buf, n);
+    free(buf);
+    return s;
+}
+
+/* One line without its newline (\r\n stripped); empty at EOF or on error. */
+aegis_str *aegis_file_read_line(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return &g_aegis_str_empty;
+    size_t cap = 128, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (buf == NULL) return &g_aegis_str_empty;
+    int c = EOF;
+    while ((c = fgetc(f)) != EOF && c != '\n') {
+        if (len + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (nb == NULL) {
+                free(buf);
+                return &g_aegis_str_empty;
+            }
+            buf = nb;
+        }
+        buf[len++] = (char)c;
+    }
+    if (c == EOF && len == 0) {
+        free(buf);
+        if (ferror(f)) file_set_error("read");
+        return &g_aegis_str_empty;
+    }
+    if (len > 0 && buf[len - 1] == '\r') len--;
+    aegis_str *s = aegis_str_from_bytes(buf, len);
+    free(buf);
+    return s;
+}
+
+/* Write len bytes of data; returns len, or -1 on failure. */
+int64_t aegis_file_write_handle(int64_t h, const char *data, int64_t len) {
+    FILE *f = file_of(h);
+    if (f == NULL || len < 0 || data == NULL) return -1;
+    size_t w = fwrite(data, 1, (size_t)len, f);
+    if (w != (size_t)len) {
+        file_set_error("write");
+        return -1;
+    }
+    return (int64_t)w;
+}
+
+int64_t aegis_file_flush(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+    if (fflush(f) != 0) {
+        file_set_error("flush");
+        return -1;
+    }
+    return 0;
+}
+
+/* Flush and push to the OS (fsync/_commit) - the durability step before a
+   rename in an atomic update. */
+int64_t aegis_file_sync(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+    if (fflush(f) != 0) {
+        file_set_error("flush");
+        return -1;
+    }
+#ifdef _WIN32
+    if (_commit(_fileno(f)) != 0) {
+        file_set_error("sync");
+        return -1;
+    }
+#else
+    if (fsync(fileno(f)) != 0) {
+        file_set_error("sync");
+        return -1;
+    }
+#endif
+    return 0;
+}
+
+int64_t aegis_file_seek(int64_t h, int64_t off) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+    if (fseek(f, (long)off, SEEK_SET) != 0) return -1;
+    return (int64_t)ftell(f);
+}
+
+int64_t aegis_file_tell(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+    return (int64_t)ftell(f);
+}
+
+int64_t aegis_file_eof(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return 1;
+    return feof(f) ? 1 : 0;
+}
+
+int64_t aegis_file_close_handle(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+    if (fclose(f) != 0) {
+        file_set_error("close");
+        return -1;
+    }
+    return 0;
+}
+
+const char *aegis_file_error(void) {
+    return g_file_error[0] ? g_file_error : "";
+}
+
+/* Sync one path to disk by opening, fsyncing and closing it (used by the
+   atomic-write sequence). 0 on success, -1 on failure. */
+int64_t aegis_os_sync_file(const char *path) {
+    if (path == NULL) return -1;
+    // Read/write: FlushFileBuffers/_commit needs a writable handle.
+    FILE *f = fopen(path, "r+b");
+    if (f == NULL) return -1;
+    int rc = 0;
+#ifdef _WIN32
+    if (_commit(_fileno(f)) != 0) rc = -1;
+#else
+    if (fsync(fileno(f)) != 0) rc = -1;
+#endif
+    fclose(f);
+    return rc;
+}
+
+
 /* Reads one line from stdin (newline stripped). Returns 1 when a line was
  * read (written to *out), 0 at EOF before any character. */
 int64_t aegis_read_line(aegis_str **out) {
@@ -7144,8 +7324,15 @@ int64_t aegis_os_remove(const char *path) {
 
 int64_t aegis_os_rename(const char *oldp, const char *newp) {
     if (oldp == NULL || newp == NULL) return -1;
+#ifdef _WIN32
+    /* C rename fails when the destination exists on Windows; atomic updates
+       rename over the target. */
+    if (MoveFileExA(oldp, newp, MOVEFILE_REPLACE_EXISTING) != 0) return 0;
+    return -1;
+#else
     if (rename(oldp, newp) == 0) return 0;
     return -1;
+#endif
 }
 
 int64_t aegis_os_copy_file(const char *src, const char *dst) {

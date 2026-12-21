@@ -1,0 +1,180 @@
+// io: buffered file handles for streaming reads and writes. The whole-file
+// read_file/write_file builtins stay the simple path; a File keeps a handle
+// open across calls so a large file can be processed in chunks (feed them to
+// JsonStream or CsvStream, for example).
+//
+// The handle is an opaque Int owned by the File; close() clears it, so a
+// second close is a no-op. Errors come back as Result values with the
+// runtime's message.
+
+extern "C" fn aegis_file_open(path: Str, mode: Int) -> Int
+extern "C" fn aegis_file_read_chunk(handle: Int, max: Int) -> Str
+extern "C" fn aegis_file_read_line(handle: Int) -> Str
+extern "C" fn aegis_file_write_handle(handle: Int, data: Str, len: Int) -> Int
+extern "C" fn aegis_file_flush(handle: Int) -> Int
+extern "C" fn aegis_file_sync(handle: Int) -> Int
+extern "C" fn aegis_file_seek(handle: Int, off: Int) -> Int
+extern "C" fn aegis_file_tell(handle: Int) -> Int
+extern "C" fn aegis_file_eof(handle: Int) -> Int
+extern "C" fn aegis_file_close_handle(handle: Int) -> Int
+extern "C" fn aegis_file_error() -> Str
+
+struct File {
+    mut handle: Int
+}
+
+impl File {
+// Open `path` for reading.
+    fn open(mut self, path: Str) -> Result[Empty, Str] {
+        return self.open_mode(path, 0)
+    }
+
+// Create or truncate `path` for writing.
+    fn create(mut self, path: Str) -> Result[Empty, Str] {
+        return self.open_mode(path, 1)
+    }
+
+// Open `path` for appending.
+    fn append(mut self, path: Str) -> Result[Empty, Str] {
+        return self.open_mode(path, 2)
+    }
+
+// Open `path` for reading and writing (the file must exist).
+    fn open_rw(mut self, path: Str) -> Result[Empty, Str] {
+        return self.open_mode(path, 3)
+    }
+
+// Store a freshly opened handle, or the runtime error.
+    fn open_mode(mut self, path: Str, mode: Int) -> Result[Empty, Str] {
+        let h = aegis_file_open(path, mode)
+        if h == 0 {
+            return err(aegis_file_error())
+        }
+        self.handle = h
+        return ok
+    }
+
+// Up to `max` bytes (binary-safe); "" at end of file.
+    fn read(self, max: Int) -> Result[Str, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let s = aegis_file_read_chunk(self.handle, max)
+        if s == "" && aegis_file_eof(self.handle) == 0 {
+            return err(aegis_file_error())
+        }
+        return ok(s)
+    }
+
+// One line without its newline (CRLF stripped); "" at end of file.
+    // (Named next_line: ead_line is the stdin builtin.)
+    fn next_line(self) -> Result[Str, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let s = aegis_file_read_line(self.handle)
+        if s == "" && aegis_file_eof(self.handle) == 0 {
+            return err(aegis_file_error())
+        }
+        return ok(s)
+    }
+
+// The rest of the file, read in 64 KB chunks.
+    fn read_all(self) -> Result[Str, Str] {
+        let mut buf = StrBuf {}
+        loop {
+            match self.read(65536) {
+                ok(chunk) => {
+                    if chunk == "" {
+                        break
+                    }
+                    buf.append(chunk)
+                }
+                err(m) => {
+                    buf.free()
+                    return err(m)
+                }
+            }
+        }
+        let s = buf.to_string()
+        buf.free()
+        return ok(s)
+    }
+
+// Write all of `s`; returns the byte count.
+    fn write(self, s: Str) -> Result[Int, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let n = aegis_file_write_handle(self.handle, s, s.length())
+        if n < 0 {
+            return err(aegis_file_error())
+        }
+        return ok(n)
+    }
+
+// Push buffered bytes to the OS.
+    fn flush(self) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        if aegis_file_flush(self.handle) != 0 {
+            return err(aegis_file_error())
+        }
+        return ok
+    }
+
+// Flush and fsync: the durability step before a rename.
+    fn sync(self) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        if aegis_file_sync(self.handle) != 0 {
+            return err(aegis_file_error())
+        }
+        return ok
+    }
+
+// Move the read/write position to `off`; returns the new position.
+    fn seek(self, off: Int) -> Result[Int, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let at = aegis_file_seek(self.handle, off)
+        if at < 0 {
+            return err(aegis_file_error())
+        }
+        return ok(at)
+    }
+
+// Current position, or -1 when closed.
+    fn tell(self) -> Int {
+        if self.handle == 0 {
+            return -1
+        }
+        return aegis_file_tell(self.handle)
+    }
+
+// Whether the last read hit end of file.
+    fn eof(self) -> Bool {
+        return aegis_file_eof(self.handle) != 0
+    }
+
+// Whether this File holds an open handle.
+    fn is_open(self) -> Bool {
+        return self.handle != 0
+    }
+
+// Close the handle (idempotent).
+    fn close(mut self) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return ok
+        }
+        let rc = aegis_file_close_handle(self.handle)
+        self.handle = 0
+        if rc != 0 {
+            return err(aegis_file_error())
+        }
+        return ok
+    }
+}

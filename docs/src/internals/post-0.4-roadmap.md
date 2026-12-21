@@ -195,7 +195,7 @@ changes have stronger regression coverage.
 ### Milestones
 
 - W6.1 streaming child-process API
-- W6.2 byte-oriented buffered file API
+- W6.2 byte-oriented buffered file API **`[x]`**; see `ROADMAP.md` (stdlib/io.aegis File handles).
 - W6.3 metadata, locks, watchers, and recursive filesystem semantics
 - W6.4 platform capability matrix and examples
 

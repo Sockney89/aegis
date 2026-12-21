@@ -38,3 +38,4 @@ yaml.aegis=yaml.md
 module.aegis=INTERNAL
 ws.aegis=ws.md
 jsonschema.aegis=json.md
+io.aegis=io.md

@@ -21,6 +21,7 @@ extern "C" fn aegis_os_mkdir(path: Str) -> Int
 extern "C" fn aegis_os_rmdir(path: Str) -> Int
 extern "C" fn aegis_os_remove(path: Str) -> Int
 extern "C" fn aegis_os_rename(old_path: Str, new_path: Str) -> Int
+extern "C" fn aegis_os_sync_file(path: Str) -> Int
 extern "C" fn aegis_os_copy_file(src: Str, dst: Str) -> Int
 extern "C" fn aegis_os_is_dir(path: Str) -> Int
 extern "C" fn aegis_os_is_file(path: Str) -> Int
@@ -187,10 +188,15 @@ impl Os {
             ok(x) => { }
             err(e) => { return err(e) }
         }
+        // Durability: the data must reach the disk before the rename.
+        if aegis_os_sync_file(tmp) != 0 {
+            aegis_os_remove(tmp)
+            return err("could not sync " + tmp)
+        }
         if aegis_os_rename(tmp, path) == 0 {
             return ok
         }
-        let rmr = aegis_os_remove(tmp)
+        aegis_os_remove(tmp)
         return err("could not finalize write to " + path)
     }
 // Recursively collects all file paths under a directory.

@@ -133,3 +133,4 @@ json.aegis: is_number
 jsonschema.aegis: type_ok
 jsonschema.aegis: check
 jsonschema.aegis: type_name
+io.aegis: open_mode

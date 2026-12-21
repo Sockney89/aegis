@@ -2505,6 +2505,59 @@ async pattern and exit semantics.
 Compiler builtins (layer 1) need no file. Seed-module methods (for example
 `String.replace`) are available automatically because the compiler preloads
 
+## Buffered file handles (`stdlib/io.aegis`)
+
+`read_file`/`write_file` load or store a whole file. For large files, a `File`
+keeps a buffered handle open across calls:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `open(path)` | `Result[Empty, Str]` | read mode |
+| `create(path)` | `Result[Empty, Str]` | write mode, truncates |
+| `append(path)` | `Result[Empty, Str]` | append mode |
+| `open_rw(path)` | `Result[Empty, Str]` | read+write, file must exist |
+| `read(max)` | `Result[Str, Str]` | up to `max` bytes, binary-safe; `""` at EOF |
+| `next_line()` | `Result[Str, Str]` | one line, `\n`/`\r\n` stripped |
+| `read_all()` | `Result[Str, Str]` | the rest, in 64 KB chunks |
+| `write(s)` | `Result[Int, Str]` | byte count |
+| `flush()` | `Result[Empty, Str]` | push to the OS |
+| `sync()` | `Result[Empty, Str]` | flush + fsync (durability) |
+| `seek(off)` | `Result[Int, Str]` | absolute position |
+| `tell()` | `Int` | current position, `-1` when closed |
+| `eof()` | `Bool` | last read hit end of file |
+| `is_open()` | `Bool` | |
+| `close()` | `Result[Empty, Str]` | idempotent |
+
+Handles are not shared or copied: create one `File` per open file and `close`
+it (a second close is a no-op). Errors carry the runtime's message
+(`File.open("missing")` -> `err("missing: No such file or directory")`).
+
+```aegis
+let mut f = File {}
+match f.open("big.jsonl") {
+    ok(_) => { }
+    err(why) => { println(why); return 1 }
+}
+let mut js = JsonStream { buf: "", done: false }
+loop {
+    let chunk = match f.read(4096) {
+        ok(c) => { c }
+        err(why) => { println(why); break }
+    }
+    if chunk == "" { break }
+    js.push(chunk)
+    match js.next() {
+        some(r) => { /* r is Result[Json, Str] */ }
+        none => { }
+    }
+}
+match js.finish() {
+    some(r) => { /* final value */ }
+    none => { }
+}
+match f.close() { ok(_) => { }, err(_) => { } }
+```
+
 
 # stdlib/os
 

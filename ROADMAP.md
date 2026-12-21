@@ -11,7 +11,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Cargo project scaffolded at `compiler/` (binary "compiler")
 - [x] Project layout: `compiler/src/{main,token,lexer,ast,parser,frontend_tests}.rs`, `examples/demo.aegis`
 - [x] Example program `examples/demo.aegis` covering module tags, state machines, contracts, emit, loops, if/else
-- [x] LLVM dev toolchain resolved: official Windows installer lacks `llvm-config.exe` + dev import libs, so MSVC prebuilt tarball used at `C:\LLVM`; `LLVM_SYS_221_PREFIX` set; inkwell `llvm22-1` + `crt-static` workaround chain complete (see DEPENDENCIES.md Â§2)
+- [x] LLVM dev toolchain resolved: official Windows installer lacks `llvm-config.exe` + dev import libs, so MSVC prebuilt tarball used at `C:\LLVM`; `LLVM_SYS_221_PREFIX` set; inkwell `llvm22-1` + `crt-static` workaround chain complete (see DEPENDENCIES.md Ã‚Â§2)
 
 ## Phase 1 - Frontend (Lexer & Parser)
 
@@ -63,7 +63,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] Type checker: strict structural typing, no implicit casting (Option/Result/List/Map) (`check_expr`, `check_binary`, `types_compatible`)
 - [x] Variable/scope analysis, mutable-vs-immutable enforcement (local vars AND struct fields: `FieldInfo.mutable` + `mut self` receiver checked on field assignment)
 - [x] Contract Resolver: requires/ensures parsed and checked for type validity; assertion codegen implemented (requires/ensures asserts call `@aegis_assert_fail`, `old()` snapshot slots; violates abort with non-zero exit)
-- [x] State Machine Enforcer: `transition()` validated at compile time â€” must live in a state-gated impl, target a `State::Variant` of the GATED state (cannot leave the machine), variant must exist (`check_transition` + `current_gate`)
+- [x] State Machine Enforcer: `transition()` validated at compile time Ã¢â‚¬â€ must live in a state-gated impl, target a `State::Variant` of the GATED state (cannot leave the machine), variant must exist (`check_transition` + `current_gate`)
 - [x] Result handling enforcement: unhandled Result value in statement position halts with `[result]` diagnostic (matched/returned/bound values are exempt)
 - [x] Symbol Table foundation via Analyzer registries (structs/states/methods per impl gate); Unresolved placeholder entries deferred to S5
 - [x] Diagnostics carry line/col: statements carry their own position; position threads into expr-level errors via `cur_pos`; `Stmt::Expr` gained line/col in the AST; full expr spans deferred to S5 NodeID work
@@ -73,12 +73,12 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Phase 3 - LLVM IR Generation (The Backend)
 
-- [x] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md Â§2)
+- [x] Toolchain: LLVM 22.1.8 MSVC prebuilt at `C:\LLVM` (no spaces) + `LLVM_SYS_221_PREFIX`; inkwell 0.10.0 pinned `llvm22-1`; `crt-static` mandatory build flag (LLVM release is /MT; dual-CRT caused verify()/dispose crashes); xml2s.lib stub + missing-target init stubs merged into LLVMSupport.lib + SDK import-lib copies in `C:\LLVM\lib` (see DEPENDENCIES.md Ã‚Â§2)
 - [x] `codegen.rs` + `--backend-check`: Context/Module -> `fn add(i32,i32)` -> `verify()` -> object emission smoke test verified end-to-end (356-byte COFF object; EXIT=0; 40 tests still green)
 - [x] map Aegis AST -> LLVM IR (inkwell 0.10 opaque-pointer API; type lowering, method mangling `aegis_<Struct>_<method>`, state-gated structs gain trailing `__state: i64` field, contracts -> `requires`/`ensures` asserts calling `@aegis_assert_fail`, `old()` snapshot slots, events -> `@aegis_event_<Name>` no-op, `transition()` writes the state discriminant)
-- [x] Maps: `{k: v, ...}` literals (incl. `{}`), slot64 open-addressing runtime (`aegis_map_alloc/set/get/contains/len`, String keys hashed + compared by bytes), `m[k]` index read (aborts on missing key), builtins `.length()/.contains(k)/.insert(k,v)` with mutable-check, ARC retain/release on map handles â€” Key types: Int/Bool/String (String by content equality)
-- [x] ARC injection: retain on List-value assignment, release owned List locals (literal-init) at every method/event exit; runtime refcount in `aegis_list` (`aegis_list_rc`) â€” String literals are static (skipped); Map refs and struct-field ownership pending
-- [x] Built-in Event/Message loop runtime generation: `--main Struct::method` entry point â€” generated `aegis_main` zeroes the struct instance, calls the seed method (must take only `self`, return nothing or Int as exit code), then drains a runtime event queue via shims; payloads travel as i64 slots (`aegis_event_enqueue(id,n,a0..a7)` / `shift` / `id` / `arg`); Int/Bool/Float/Str queueable (Named/List/Map/Empty rejected with a diagnostic â€” references would dangle); unknown/handler-less events dropped; e2e chain Startâ†’Stepâ†’Done validates payload flow at runtime through a `requires` contract (`loop.aegis`/`loopbad.aegis` in `tests/e2e.ps1`)
+- [x] Maps: `{k: v, ...}` literals (incl. `{}`), slot64 open-addressing runtime (`aegis_map_alloc/set/get/contains/len`, String keys hashed + compared by bytes), `m[k]` index read (aborts on missing key), builtins `.length()/.contains(k)/.insert(k,v)` with mutable-check, ARC retain/release on map handles Ã¢â‚¬â€ Key types: Int/Bool/String (String by content equality)
+- [x] ARC injection: retain on List-value assignment, release owned List locals (literal-init) at every method/event exit; runtime refcount in `aegis_list` (`aegis_list_rc`) Ã¢â‚¬â€ String literals are static (skipped); Map refs and struct-field ownership pending
+- [x] Built-in Event/Message loop runtime generation: `--main Struct::method` entry point Ã¢â‚¬â€ generated `aegis_main` zeroes the struct instance, calls the seed method (must take only `self`, return nothing or Int as exit code), then drains a runtime event queue via shims; payloads travel as i64 slots (`aegis_event_enqueue(id,n,a0..a7)` / `shift` / `id` / `arg`); Int/Bool/Float/Str queueable (Named/List/Map/Empty rejected with a diagnostic Ã¢â‚¬â€ references would dangle); unknown/handler-less events dropped; e2e chain StartÃ¢â€ â€™StepÃ¢â€ â€™Done validates payload flow at runtime through a `requires` contract (`loop.aegis`/`loopbad.aegis` in `tests/e2e.ps1`)
 - [x] `--json` structured error emitter: single JSON doc `{ok, phase, input, diagnostics[{code,severity,message,line,col,node,suggestedFix}], stats{items,checks}, artifact{path,bytes}, ir?}` on stdout, exit 1 on failure; 9 `suggestedFix` categories; `--json --ir` embeds escaped IR; hand-rolled writer (no serde) + 4 integration tests in `tests/json.rs`
 - [x] `on Event(...)` with event payloads: `on Name(typed: params)` parsed; semantic registry enforces first-declared handler payload (+ arity/type checks on `emit`); codegen emits real `aegis_event_<Name>` handlers with scalar/aggregate/List payload params (previously an explicit codegen error)
 - [x] match with non-Int patterns: `match self.state` over `State::Variant` arms (const discriminant equality; binding catch-all rebound with real type; dangling match blocks terminated)
@@ -98,7 +98,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] `self.state` pseudo-field: GEP to trailing `__state` field, typed `RType::Named(<State>)` (immutable); `State::Variant` idents lower to `(i64 disc, RType::Named)` so comparisons/`match` typecheck
 - [x] `state` de-keyworded: lexer yields `Ident("state")`; parser dispatches to `parse_state()` on `Ident("state")`; `TokenKind::State` removed
 - [x] `match` lowering: const `State::Variant` arms -> chained `icmp eq` discriminant tests; no-catch-all matches have a terminated fall-through block returning the impl-implied value (was: LLVM verification error "block does not have terminator")
-- [x] List ABI fix: `List[T]` crosses C as TWO scalar params `(i64 len, ptr handle)` â€” win64 passes >8-byte aggregates by hidden reference, so a single by-value `{i64, ptr}` param read garbage (-4) from clang callers (found via register-dumped access violation; fixed and regression-tested)
+- [x] List ABI fix: `List[T]` crosses C as TWO scalar params `(i64 len, ptr handle)` Ã¢â‚¬â€ win64 passes >8-byte aggregates by hidden reference, so a single by-value `{i64, ptr}` param read garbage (-4) from clang callers (found via register-dumped access violation; fixed and regression-tested)
 - [x] Runtime hooks: `aegis_list_alloc/free/set/get/len/append`, `aegis_str_eq/lt/gt/len` (list value = `{i64 len, ptr runtime}`; all reads via hooks, `list_resync` mirrors IR-written state)
 - [x] `tests/e2e/test.aegis` + `testmain.c` scenario (state machine + `kind` match + sum/avg loops + append/length + string equality + event-payload handler) wired into `tests/e2e.ps1`
 - [x] ARC: `aegis_list_retain/release/rc` runtime hooks; literal-init list locals are owned and released at method/event exit; assignment retains before overwriting and releases the replaced owned slot (retain-before-release ordering makes `x = x` self-consistent)
@@ -107,14 +107,14 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ## Phase 4 - Agentic Loop Interface
 
-- [x] Agentic fix loop: `aegis-fix` (compiler/src/repair.rs + src/bin/fixloop.rs) runs `compiler --json`, applies one deterministic line-oriented repair per round, recompiles until clean or no rule applies (iteration-capped, in-memory scratch only â€” the input file is never touched unless `--write`); rule catalog: R1 wrap a mismatched `return` value in `ok(...)`, R2 bind an unhandled Result via `match ... { res => { } }`, R3 add `mut` to the innermost `let x` for an immutable-assignment
-- [x] Test suite of intentionally-broken programs with expected JSON diagnostics: `compiler/testdata/broken/*.aegis` (5 fixtures: unhandled_result, return_result_mismatch, immutable_assign, unknown_method, emit_arity) pinned in `tests/agentic_loop.rs` â€” reparable fixtures converge, unreparable ones halt cleanly with their diagnostics intact
+- [x] Agentic fix loop: `aegis-fix` (compiler/src/repair.rs + src/bin/fixloop.rs) runs `compiler --json`, applies one deterministic line-oriented repair per round, recompiles until clean or no rule applies (iteration-capped, in-memory scratch only Ã¢â‚¬â€ the input file is never touched unless `--write`); rule catalog: R1 wrap a mismatched `return` value in `ok(...)`, R2 bind an unhandled Result via `match ... { res => { } }`, R3 add `mut` to the innermost `let x` for an immutable-assignment
+- [x] Test suite of intentionally-broken programs with expected JSON diagnostics: `compiler/testdata/broken/*.aegis` (5 fixtures: unhandled_result, return_result_mismatch, immutable_assign, unknown_method, emit_arity) pinned in `tests/agentic_loop.rs` Ã¢â‚¬â€ reparable fixtures converge, unreparable ones halt cleanly with their diagnostics intact
 - [x] Loop surfaced and fixed a real codegen bug: internal calls to aggregate-returning methods (Result/Option/Named) now honor the win64 sret out-pointer ABI (hidden first arg + load), and void-returning calls in expression statements are still emitted
 
 ## Streaming Compiler Extension
 
 ### S1 - Deterministic Formatter (prerequisite for S4, S5)
-- [x] AST-to-source formatter, canonical "one way to format" output: `compiler --fmt` (src/fmt.rs) covers every item, statement, and expression with precedence-aware parenthesization; canonicals â€” newline statement terminators (no `;` in the grammar), maps as `{ k: v }` (never `[k: v]`), re-escaped string literals, two-space indent
+- [x] AST-to-source formatter, canonical "one way to format" output: `compiler --fmt` (src/fmt.rs) covers every item, statement, and expression with precedence-aware parenthesization; canonicals Ã¢â‚¬â€ newline statement terminators (no `;` in the grammar), maps as `{ k: v }` (never `[k: v]`), re-escaped string literals, two-space indent
 - [x] Round-trip property test: `tests/formatter.rs` pins idempotence `format(format(x)) == format(x)` across all 9 samples (demo, e2e feature/loop files, all broken fixtures), byte-stable repeated runs, and "formatted clean source still compiles" via `--json` (no semantic drift)
 
 ### S2 - C-WAL
@@ -133,23 +133,23 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 
 ### S5 - Live Symbol Table & EoS
 - [x] Live Symbol Table with Unresolved placeholders; non-fatal resolution warnings: `src/symbols.rs` `SymbolTable` (structs/states/methods/modules) + `collect_refs` AST walker (typed params, `self`/Named-param receivers, `State::Variant`/gate refs, `import @m`); every mid-stream report carries `code: unresolved` + `severity: warning`, cleared the moment the defining chunk arrives (retro-satisfaction scan on ingest)
-- [x] SUSPENDED state freeze with missing-implementation list: `src/stream.rs` `StreamCompiler` freeze/resume â€” `StreamSnapshot` (schema 1, `phase: SUSPENDED|EOS`, items, symbol table, dedup missing list with ref-counts `{items, checks}`), serde round-trip pinned by test
+- [x] SUSPENDED state freeze with missing-implementation list: `src/stream.rs` `StreamCompiler` freeze/resume Ã¢â‚¬â€ `StreamSnapshot` (schema 1, `phase: SUSPENDED|EOS`, items, symbol table, dedup missing list with ref-counts `{items, checks}`), serde round-trip pinned by test
 - [x] EoS validation: unresolved symbols + cross-module requires/ensures: `eos()` promotes remaining missing to hard `error` (exit 1, `phase: eos`), then runs the full semantic pass over the accumulated cross-module program (imports, on-handler receivers, state variants) before codegen
 - [x] `compiler --stream [file]` harness: reads `{"schema":1,"item":?}` JSON-lines (explicit `"item":null` = EoS, EOF fallback), per-item live reports, then batch pipeline at EoS (`finish_analysis`); `--json` diagnostics gained `severity` (batch emitters unchanged, `repair.rs` ignores unknown keys)
 - [x] Codegen fix unlocked by multi-impl streaming: methods are now declared before any body is filled (`declare_method` + `fill_method` in `src/codegen.rs`), so a method may call one from a later impl block (previously "unknown method 'G::pow'"); existing declare-then-fill event/entry pattern preserved
-- [x] `cargo test` now 99 tests (52 unit incl. wire EoS-marker + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter + 5 wal + 6 wire_cli + 5 materialize + 12 stream) â€” S5 adds the 12-test stream suite plus the EoS-gating tests (unit counts includes 1 wire EoS-marker round-trip)
+- [x] `cargo test` now 99 tests (52 unit incl. wire EoS-marker + 9 codegen_obj + 4 json + 3 agentic_loop + 3 formatter + 5 wal + 6 wire_cli + 5 materialize + 12 stream) Ã¢â‚¬â€ S5 adds the 12-test stream suite plus the EoS-gating tests (unit counts includes 1 wire EoS-marker round-trip)
 
 ### S6 - Daemon
-- [x] `aegis-daemon` RFC 6455 WS server (`src/bin/daemon.rs`, hand-rolled `ws.rs` â€” sha1/base64/accept/frame codec, no deps); one connection = one isolated compile `Session`; thread-per-conn single-writer
+- [x] `aegis-daemon` RFC 6455 WS server (`src/bin/daemon.rs`, hand-rolled `ws.rs` Ã¢â‚¬â€ sha1/base64/accept/frame codec, no deps); one connection = one isolated compile `Session`; thread-per-conn single-writer
 - [x] Stream ingestion + immediate non-fatal diagnostics (per-chunk `phase: stream` report; live `unresolved` warnings that clear on definition)
-- [x] EoS / SYNC / ROLLBACK verbs â€” EoS gate promotes remaining refs to fatal but keeps the session Live for streaming a fix and re-EoS (repair loop); SYNC freezes `StreamSnapshot` to `.aegis/snapshot.json`; ROLLBACK resumes (SUSPENDED round-trip); successful EoS ends the session with a graceful WS close
+- [x] EoS / SYNC / ROLLBACK verbs Ã¢â‚¬â€ EoS gate promotes remaining refs to fatal but keeps the session Live for streaming a fix and re-EoS (repair loop); SYNC freezes `StreamSnapshot` to `.aegis/snapshot.json`; ROLLBACK resumes (SUSPENDED round-trip); successful EoS ends the session with a graceful WS close
 - [x] Tests: 4 ws codec units + 4 client-driven integration tests (`tests/daemon.rs`); full suite 115 green, zero warnings
 
-### S7 - Compiler as a Service (OPTIONAL â€” not committed)
+### S7 - Compiler as a Service (OPTIONAL Ã¢â‚¬â€ not committed)
 > **Status: undecided.** Business model (pay-per-use, margins, market) unproven. Recorded here only so the decision tree survives; S7 must NOT force changes into S1-S6. Everything below stays compatible with the local-first design.
 
 - [ ] **Delivery model (design decision)**: local CLI/bridge is the primary surface; REST API is the remote substrate, not the agent-facing API; plugins/extensions are thin adapters that shell out to the local CLI (one auth, one meter, one command). Layers: agents -> local daemon (existing S6 WS protocol) -> CLI decides local vs remote per task -> REST/JSON edge -> ephemeral per-tenant compiler instances.
-- [ ] **Sandboxing is two-tier, not unconditional**: analysis/compile never executes user code -> hardening (fuzz lexer/parser/semantic, cap input/CPU/memory) + per-tenant process isolation only (ephemeral container per workspace; daemon is single-writer per workspace). Real execution sandboxing (gVisor/Firecracker/WASM) is required ONLY if a future "compile + run/test" tier is added â€” keep the compile kernel pure/deterministic (no env reads, no subprocess, no extra file I/O) so it stays containerable.
+- [ ] **Sandboxing is two-tier, not unconditional**: analysis/compile never executes user code -> hardening (fuzz lexer/parser/semantic, cap input/CPU/memory) + per-tenant process isolation only (ephemeral container per workspace; daemon is single-writer per workspace). Real execution sandboxing (gVisor/Firecracker/WASM) is required ONLY if a future "compile + run/test" tier is added Ã¢â‚¬â€ keep the compile kernel pure/deterministic (no env reads, no subprocess, no extra file I/O) so it stays containerable.
 - [ ] **Metering units** (mapped to existing/canonical protocol surface): per EoS compile unit (uses `stats{items,checks}` + `artifact{bytes}` from --json), per diagnostic/repair round (Phase 4 agentic loop), per minute of streaming session, per GB of C-WAL retention, premium = S5 live-symbol streaming + repair rounds.
 - [ ] **Privacy/trust**: source leaves the machine only at the premium boundary (repair snapshot, not per-keystroke deltas); offline degrades to fully-local compile.
 - Gate: only start when Phase 4 (repair loop) proves the differentiated value beyond raw codegen.
@@ -171,7 +171,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
 - [x] `create_session` on a workspace now replays the project C-WAL
       (`<workspace>/.aegis/wal.log`, S2 format) into the fresh session, so an
       existing program is live immediately (`items` + symbol table) and only new
-      changes need streaming â€” the "quick load" path. Note reports
+      changes need streaming Ã¢â‚¬â€ the "quick load" path. Note reports
       `reopened from wal (N items)`.
 - [x] Every `stream_source`/`stream_item` chunks logs a `chunk` record (S3 wire
       encoding) via the S2 append+fsync path, so a closed session is durable
@@ -194,7 +194,7 @@ Status legend: `[x]` implemented, `[ ]` planned, `[~]` partial / in progress.
       so the extern/FFI path is one command (mixing without `--emit-exe` is still a
       usage error).
 - [x] Expose `--emit-lib`/`--emit-dylib` so a compiled Aegis unit is linkable from C,
-      Rust, or other hosts (`export fn` entry points) â€” shipped as I8
+      Rust, or other hosts (`export fn` entry points) Ã¢â‚¬â€ shipped as I8
       (`tests/emit_lib.rs` + the `export_lib` e2e gates).
 - Gate: a program with an `extern "C"` binding builds and links in a single compiler
       invocation against a real external library (`tests/e2e` extern single-command +
@@ -285,7 +285,7 @@ value vs. size of the Aegis runtime surface.
 - [x] Logging: structured logger with levels, timestamps, file/stdout (`stdlib/log.aegis`).
 - [x] Auth helpers: basic auth encode/decode, cookie parsing (`stdlib/auth.aegis`).
 - [x] `sleep(ms)` builtin and `time` module wrapping it.
-- [ ] Auth helpers: JWT sign/verify (needs HMAC-SHA256 runtime helper) â€” deferred to P2.
+- [ ] Auth helpers: JWT sign/verify (needs HMAC-SHA256 runtime helper) Ã¢â‚¬â€ deferred to P2.
 
 ### P2 (medium)
 - [x] Database interface: Go-style traits (`DbDriver`, `DbConn`, `DbRows`) in
@@ -322,7 +322,7 @@ message queues.
 - `cargo test` (unit + integration suites; currently 396 tests)
 - `cargo run -- --backend-check` (LLVM backend smoke)
 - `cargo run -- ..\examples\demo.aegis --emit-obj ..\examples\demo.o --ir` (compile to COFF + print IR)
-- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario Startâ†’Stepâ†’Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
+- `tests\e2e.ps1` (full native link + run: requires/ensures/`old()`, event, transition, state machine + match, lists/strings, maps; `--main` event-loop scenario StartÃ¢â€ â€™StepÃ¢â€ â€™Done validated via contract + `aegis_event_count()==0`, abort on violation; requires-violation abort)
 
 See `DEPENDENCIES.md` for full environment reproduction.
 ## Docs & Agent UX (Feedback-Driven)
@@ -393,7 +393,7 @@ Planned (runtime / larger work), grouped by assessment area:
 
 ### Process/runtime
 - [~] Process API: streaming stdin/stdout/stderr, kill/wait/timeout and per-child working dir landed (`stdlib/process.aegis`: `Process.spawn/spawn_in/shell/output`, `Child.read_out/read_err/write_in/close_in/try_wait/wait/wait_timeout/wait_output/kill/close`, gated by `tests/e2e/process_suite.aegis`). Still open: PTY, signals beyond kill, per-child env, detach/daemonize, async stream watching on Windows, recursive fs ops, file watching.
-- [ ] Better file IO: buffered read/write, byte arrays, atomic writes, file locks, metadata, directory walk.
+- [x] Better file IO: buffered read/write (File handles in stdlib/io.aegis), atomic writes (synced temp + replace-rename), metadata and directory walk in Os. File locks remain open.
 - [ ] CLI framework: argument/flag/subcommand parsing with help and validation.
 - [ ] Platform detection and well-known dirs.
 
@@ -493,7 +493,7 @@ File-based imports (`mod foo;`) are deferred (see "Deferred" below).
 - [x] LSP reads `aegis.toml` sources when present; falls back to sibling `.aegis` files.
 
 ### Deferred (revisit later)
-- [ ] File-based imports (`mod foo;` resolving `foo.aegis`) ï¿½ larger language change; revisit if manifest workflow proves insufficient. (Currently: multi-file via CLI positional args + `@module`/`import @`.)
+- [ ] File-based imports (`mod foo;` resolving `foo.aegis`) Ã¯Â¿Â½ larger language change; revisit if manifest workflow proves insufficient. (Currently: multi-file via CLI positional args + `@module`/`import @`.)
 - [ ] Per-module incremental compilation and dependency tracking.
 
 ### PE6 - Toolchain self-update
@@ -554,10 +554,10 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] Cache strlen in `aegis_list_join`.
 
 ### R6 - Thread safety (P2)
-- [x] Thread-local error buffers (g_tls_err, g_exec_*) â€” implemented as C11 `_Thread_local` (both platforms); contract documented in docs/src/internals/abi.md (Thread safety).
-- [x] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) â€” init-once contract documented in abi.md (Thread safety).
+- [x] Thread-local error buffers (g_tls_err, g_exec_*) Ã¢â‚¬â€ implemented as C11 `_Thread_local` (both platforms); contract documented in docs/src/internals/abi.md (Thread safety).
+- [x] Mutex-protected globals (g_wsa_init, g_ssl_state, g_crypto) Ã¢â‚¬â€ init-once contract documented in abi.md (Thread safety).
 - [x] Document non-reentrant mutex contract (aegis_mutex helpers are non-recursive).
-- [x] List/map locking strategy â€” thread-unsafe-for-shared-mutation contract documented in abi.md (Thread safety); ARC atomics only protect refcount.
+- [x] List/map locking strategy Ã¢â‚¬â€ thread-unsafe-for-shared-mutation contract documented in abi.md (Thread safety); ARC atomics only protect refcount.
 
 ### R7 - Leak-gate policy (follow-up from W3.4 verification)
 - [x] `tools/leak.sh` (Linux ASan+LSan) reaches `LEAK PASSED` - **CLOSED: 14/14 on WSL (gcc ASan+LSan, Windows compiler emitting ELF)**. Final fixes: fresh container values stored by list/map literals hand their reference to the slot (`slot_for_store`, no double ownership); closure env slots tag captured Named structs as boxes (kind 5) so env release drops them; the struct-escape scan uses value-use semantics for `return`; and `owned_structs` is saved/restored across generated closure functions. Historical record: **Verified on WSL:** 9/14 programs pass. Fixed since: empty container literals take slot kinds from their annotation (`Map[Str, List[Int]] = {}` values are now released; `coll_suite` and `regionbench` pass), and fresh container arguments to `append`/`insert` hand their reference to the slot instead of retaining twice. **R7b1:** generated per-type retain glue (`aegis.retain.<Type>`), box payloads retain their heap fields at creation, and constructed struct locals that never escape as values release their fields at scope exit (`release_struct_scope` + an escape scan allowing receivers/field and index bases). Linux gate now **12/14**: `stack_suite`, `set_suite`, `queue_suite` pass; remaining `arc_leak_suite` and `thread_stress` (leaks only - ASan reports no corruption). Struct values still copied between stack locations share handles without retaining, so unconditional release awaits retains at every copy site. With `tools/lsan.supp` suppressions for documented never-free allocations (strings `aegis_str_alloc`, `str_view`, boxes `aegis_box_alloc`), every current entry passes except `stack_suite`, `set_suite`, `queue_suite`. Those three fail on *inner containers inside intentionally never-freed boxed structs* (`Stack[T]`, `Set[T]`, `Queue[T]`; see abi.md "Leak policy": boxes intentionally never freed; no deep free). Reaching green requires either (a) amend abi.md leak policy + implement boxed reclamation / deep-free for boxed fields (removing policy suppressions), or (b) scope those entries' leak checks. Pre-existing at HEAD; not blocking W3.4. **ARC shipped:** every container `let` `[x]`; `lower_thread_spawn` `[x]`; `Stmt::Expr` discards `[x]`; `lower_closure_call` + `method_fns` fresh args `[x]`; `emit_release_temp`; **W3.4.** Remaining verified repros: **receiver temporaries** (`xs.slice(1,3).length()`, `m.keys().length()`); **`lower_method_call` / `lower_hof_*` inner temps** (inline closure + receiver + returned-fresh inside HOFs; `xs.map(|x|...);`); **interprocedural callee-freshness** (`let x = user_fn_returning_container()`, `let x = user_fn_returning_closure()`); expression `Stmt::Expr` covers only `expr_fresh_container`, which uses builtin name matching. **Next:** uniform caller-owned return + callee return analysis replacing `expr_fresh_container`; recursive expression temps; reclamation policy per above. **R9 slices 1-2 landed:** a fresh-return fixpoint over every container-returning method replaces the builtin name table for callee freshness (shared names stay conservative); closure returns hand the env slot one reference and release the closure's owned locals; struct fields initialized from containers take their own reference (the S2 supervisor test caught this hole); fresh temporaries with no local (container receivers of non-aliasing builtin methods, HOF closure operands) are adopted by the enclosing block's release set. `tests/e2e/arc_leak_suite.aegis` covers user-fn, closure-return, struct-field, receiver and HOF cases. **R9 follow-up:** the receiver whitelist is gone - whether a fresh temporary receiver is released now comes from the same freshness fixpoint (a fresh return cannot alias the receiver), and `tests/e2e/arc_temp_suite.aegis` replays the old W3.4 repros (discarded HOF results, inline closures, recursive methods, temp indexing, temp arguments) under LSan. S8 loop ARC sinking closed: the IR probe (`loop_body_arc_is_minimal`) shows a read-only loop alias takes no retain and a fresh per-iteration list is released exactly once - there are no redundant per-iteration ARC pairs left to sink. The never-freed strings/boxes policy item is served by the region runtime (R-5). **Runtime audit pass:** `StrBuf` backing buffers gained an explicit free path (`aegis_buf_free` + `StrBuf.free`, stdlib call sites freed); timer/actor/registry structures are no longer fixed-size; the callback registry is mutex-guarded; the PRNG and WS close code are thread-local. **Reclamation R-2/R-3:** containers carry slot kinds and deep-release their elements; boxes are refcounted with generated per-type drop glue and the LSan box suppression is gone (membench peak RSS 16.7 -> 8.7 MB). The remaining policy item is strings/views (arena or region design). **R-5.2:** the `region { ... }` statement landed (contextual keyword; a `region { ... }` expression form landed with block expressions, promoting its tail value at the boundary): the arena is popped on every exit path (block end, break, continue, return, `?`) and a conservative escape checker rejects values leaving the region into outer bindings/fields/containers, `return`, `emit`, `?`, `spawn`, handlers or closures (`regionbad.aegis`); scalar/read-only builtins still consume region values. Promotion is R-5.3: **first increment landed** - an escaping `Str` is copied to the global heap with the arena suspended (`aegis_str_promote`), keyed by value-expression identity (`NodeId`s repeat across separately parsed files); nested region trees are checked once, seeded from the outer taint state. Lists and maps of promotable element types promote too (kind-driven deep copy); named types, boxes and `Option`/`Result` at direct stores promote through per-type `aegis.copy.<Type>` glue (box header size + copy callback, runtime ABI 3); Ident call arguments promote too (adopted by the block when container), with a fail-closed check that every recorded promotion was applied; `Any` is still rejected. **A4:** `emit` arguments follow the same promotion rule, and a `?` error payload is promoted by the declared error type in its abort block (the compile-time region depth is restored on the ok path - a pre-existing bug where the region was popped on only one branch of `?`).
@@ -576,7 +576,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 - [x] S4 - Byte-level hot paths: JSON/CSV/encoding parsers modernized to byte_at + StrBuf; StrBuf.append_byte; benchmark wordfreq updated (1671ms -> 609ms).
 - [x] S5 - String representation rework: `Str` is an `aegis_str*` (24-byte `{len, hash, data}` header + tail bytes, one allocation, no SSO since the header itself is heap-allocated); O(1) `.length()`, cached 64-bit FNV-1a hash for Map keys, content-interned constant literal headers, `aegis_str_data`/`aegis_str_from_cstr` boundary conversion (C still sees `char*`), all runtime string fns updated, prebuilt runtime ABI bumped to 2.
 - [x] S6 - Zero-copy string views: substring/trim/split return borrowed 24-byte view headers over the parent's bytes (no byte copy; safe under the never-free policy). Length-based scanners (`memmem` search, `fwrite` print, bounds-parsed `to_int`) plus the termination-guaranteed `aegis_str_data` accessor make non-terminated interior views safe at every NUL-walking boundary; whole-string substring and no-op trim return the receiver. Debug bench: split_parse 65ms -> 42ms.
-- [x] S7 - UTF-8 awareness: char_count, char_at, byte_index_of_char, to_lower_utf8/to_upper_utf8 â€” code-point APIs over byte-based length/s[i] (additive); Unicode 16.0.0 simple case tables generated by tools/gen-unicode-case.ps1 into compiler/runtime/unicode_case.inc; invalid bytes pass through leniently.
+- [x] S7 - UTF-8 awareness: char_count, char_at, byte_index_of_char, to_lower_utf8/to_upper_utf8 Ã¢â‚¬â€ code-point APIs over byte-based length/s[i] (additive); Unicode 16.0.0 simple case tables generated by tools/gen-unicode-case.ps1 into compiler/runtime/unicode_case.inc; invalid bytes pass through leniently.
 - [x] S8 - ARC loop optimization: avoid retain/release per iteration in tight loops.
     A borrowed container local that cannot outlive its source is a pure alias:
     no retain at the binding and no release at block exit (`can_borrow_local`
@@ -671,7 +671,7 @@ bindings; it is not being removed by default.
 
 The detailed reliability plan is maintained in
 `docs/src/internals/agent-executable-reliability-roadmap.md`. It addresses the
-gap between â€œcompiled/linkedâ€ and â€œfresh executable launched and validatedâ€:
+gap between Ã¢â‚¬Å“compiled/linkedÃ¢â‚¬Â and Ã¢â‚¬Å“fresh executable launched and validatedÃ¢â‚¬Â:
 
 - AR1: fresh artifact and execution semantics
 - AR2: runtime provenance and ABI validation

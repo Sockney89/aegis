@@ -1,0 +1,208 @@
+// W6.2: buffered file handles - line/chunk/binary reads, append, seek,
+// durability helpers and error paths. Self-checked: "file io suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let path = "file_io_fixture.txt"
+        let bpath = "file_io_fixture.bin"
+        let lpath = "file_io_fixture.big"
+        let os = Os {}
+
+        // --- write lines, mixing LF and CRLF ---
+        let mut w = File {}
+        match w.create(path) {
+            ok(_) => { }
+            err(e) => { return 1 }
+        }
+        match w.write("line one\nline two\r\nlast") {
+            ok(n) => { self.expect(n == 23) }
+            err(e) => { return 2 }
+        }
+        match w.flush() {
+            ok(_) => { }
+            err(e) => { return 3 }
+        }
+        match w.close() {
+            ok(_) => { }
+            err(e) => { return 4 }
+        }
+        self.expect(!w.is_open())
+
+        // --- read lines back: CRLF stripped, last line has no newline ---
+        let mut rf = File {}
+        match rf.open(path) {
+            ok(_) => { }
+            err(e) => { return 5 }
+        }
+        match rf.next_line() {
+            ok(l) => { self.expect(l == "line one") }
+            err(e) => { return 6 }
+        }
+        match rf.next_line() {
+            ok(l) => { self.expect(l == "line two") }
+            err(e) => { return 7 }
+        }
+        match rf.next_line() {
+            ok(l) => { self.expect(l == "last") }
+            err(e) => { return 8 }
+        }
+        match rf.next_line() {
+            ok(l) => { self.expect(l == "") }
+            err(e) => { return 9 }
+        }
+        match rf.close() {
+            ok(_) => { }
+            err(e) => { return 30 }
+        }
+
+        // --- chunked read, tell and seek ---
+        let mut cf = File {}
+        match cf.open(path) {
+            ok(_) => { }
+            err(e) => { return 10 }
+        }
+        match cf.read(5) {
+            ok(s) => { self.expect(s == "line ") }
+            err(e) => { return 11 }
+        }
+        match cf.read(3) {
+            ok(s) => { self.expect(s == "one") }
+            err(e) => { return 12 }
+        }
+        self.expect(cf.tell() == 8)
+        match cf.seek(0) {
+            ok(at) => { self.expect(at == 0) }
+            err(e) => { return 13 }
+        }
+        match cf.read_all() {
+            ok(s) => { self.expect(s.length() == 23) }
+            err(e) => { return 14 }
+        }
+        match cf.close() {
+            ok(_) => { }
+            err(e) => { return 31 }
+        }
+
+        // --- binary round trip: NUL, high byte, newline ---
+        let bin = chr(0) + "x" + chr(255) + chr(10)
+        let mut bw = File {}
+        match bw.create(bpath) {
+            ok(_) => { }
+            err(e) => { return 15 }
+        }
+        match bw.write(bin) {
+            ok(n) => { self.expect(n == 4) }
+            err(e) => { return 16 }
+        }
+        match bw.close() {
+            ok(_) => { }
+            err(e) => { return 32 }
+        }
+        let mut br = File {}
+        match br.open(bpath) {
+            ok(_) => { }
+            err(e) => { return 17 }
+        }
+        match br.read(100) {
+            ok(s) => { self.expect(s == bin) }
+            err(e) => { return 18 }
+        }
+        match br.close() {
+            ok(_) => { }
+            err(e) => { return 33 }
+        }
+
+        // --- append ---
+        let mut ap = File {}
+        match ap.append(path) {
+            ok(_) => { }
+            err(e) => { return 19 }
+        }
+        match ap.write("!") {
+            ok(n) => { self.expect(n == 1) }
+            err(e) => { return 20 }
+        }
+        match ap.close() {
+            ok(_) => { }
+            err(e) => { return 34 }
+        }
+        match read_file(path) {
+            ok(s) => { self.expect(s.length() == 24) }
+            err(e) => { return 21 }
+        }
+
+        // --- 1 MB written, read back in chunks ---
+        let big = "abcdefghij".repeat(100000)
+        let mut lw = File {}
+        match lw.create(lpath) {
+            ok(_) => { }
+            err(e) => { return 22 }
+        }
+        match lw.write(big) {
+            ok(n) => { self.expect(n == 1000000) }
+            err(e) => { return 23 }
+        }
+        match lw.close() {
+            ok(_) => { }
+            err(e) => { return 35 }
+        }
+        let mut lr = File {}
+        match lr.open(lpath) {
+            ok(_) => { }
+            err(e) => { return 24 }
+        }
+        match lr.read_all() {
+            ok(s) => { self.expect(s == big) }
+            err(e) => { return 25 }
+        }
+        match lr.close() {
+            ok(_) => { }
+            err(e) => { return 36 }
+        }
+
+        // --- error paths ---
+        let mut missing = File {}
+        match missing.open("no_such_file_xyz.txt") {
+            ok(_) => { return 26 }
+            err(e) => { self.expect(e.length() > 0) }
+        }
+        let mut closed = File {}
+        match closed.write("x") {
+            ok(n) => { return 27 }
+            err(e) => { self.expect(e == "file is not open") }
+        }
+
+        // --- atomic write over an existing file (rename replaces) ---
+        match os.atomic_write(path, "replaced") {
+            ok(_) => { }
+            err(e) => { return 28 }
+        }
+        match read_file(path) {
+            ok(s) => { self.expect(s == "replaced") }
+            err(e) => { return 29 }
+        }
+
+        // --- cleanup ---
+        match os.remove(path) {
+            ok(_) => { }
+            err(e) => { }
+        }
+        match os.remove(bpath) {
+            ok(_) => { }
+            err(e) => { }
+        }
+        match os.remove(lpath) {
+            ok(_) => { }
+            err(e) => { }
+        }
+
+        println("file io suite OK")
+        return 0
+    }
+}

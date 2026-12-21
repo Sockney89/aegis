@@ -12140,11 +12140,13 @@ fn event_name(e: &Expr) -> Option<String> {
 /// automatic `-> Str` boundary copy must not re-wrap them (it would treat
 /// the struct pointer as a `char*`).
 fn is_str_marshal_intrinsic(name: &str) -> bool {
-    // The process stream readers return an already-owned `aegis_str*` (the
-    // bytes may contain NULs, so a C-string snapshot would truncate them).
+    // The process stream readers and the file handle readers return an
+    // already-owned `aegis_str*` (the bytes may contain NULs, so a C-string
+    // snapshot would truncate them).
     matches!(
         name,
         "aegis_str_cstr" | "aegis_str_from_cstr" | "aegis_proc_read_out" | "aegis_proc_read_err"
+            | "aegis_file_read_chunk" | "aegis_file_read_line"
     )
 }
 
