@@ -1,0 +1,1 @@
+gold=100 hp=26 rooms=5 steps=9

@@ -2910,6 +2910,33 @@ block_terminated: false,
         Ok(Some(f))
     }
 
+    /// Take one reference to the heap fields of a struct value, so the
+    /// destination owner and the source each release exactly once.
+    fn retain_struct_value(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+    ) -> Result<(), String> {
+        if !matches!(rt, RType::Named(_)) {
+            return Ok(());
+        }
+        let arg = match v {
+            BasicValueEnum::PointerValue(p) => p,
+            BasicValueEnum::StructValue(sv) => {
+                let slot = self.entry_alloca(sv.get_type().into(), "retain.tmp")?;
+                self.builder.build_store(slot, sv).map_err(|e| e.to_string())?;
+                slot
+            }
+            _ => return Ok(()),
+        };
+        if let Some(rf) = self.retain_fn_for(rt)? {
+            self.builder
+                .build_call(rf, &[arg.into()], "")
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// The box now owns one reference per heap field of its payload.
     fn retain_box_payload(
         &mut self,
@@ -3471,137 +3498,6 @@ block_terminated: false,
         !escaped
     }
 
-    /// R7b: whether a constructed struct local owns its heap fields for the
-    /// rest of the block. The value itself must never be copied, stored or
-    /// returned; method receivers, field/index bases and field stores are OK.
-    fn can_release_struct(&self, name: &str, rest: &[Stmt]) -> bool {
-        let mut escaped = false;
-        Self::scan_struct_escape(rest, name, &mut escaped);
-        !escaped
-    }
-
-    fn scan_struct_escape(stmts: &[Stmt], name: &str, escaped: &mut bool) {
-        if *escaped {
-            return;
-        }
-        for st in stmts {
-            match st {
-                Stmt::Let(l) => *escaped |= Self::uses_struct_value(&l.value, name),
-                Stmt::Assign(a) => {
-                    match &a.target {
-                        Expr::Ident(n) if n == name => *escaped = true,
-                        Expr::Field(b, _) | Expr::Index(b, _)
-                            if matches!(b.as_ref(), Expr::Ident(n) if n == name) => {}
-                        t => *escaped |= Self::expr_mentions(t, name),
-                    }
-                    *escaped |= Self::uses_struct_value(&a.value, name);
-                }
-                Stmt::Return(Some(e), ..) => *escaped |= Self::uses_struct_value(e, name),
-                Stmt::Return(None, ..) => {}
-                Stmt::Emit(em) => {
-                    *escaped |= Self::expr_mentions(&em.event, name)
-                        || em.delay.as_ref().map(|d| Self::expr_mentions(d, name)).unwrap_or(false)
-                }
-                Stmt::On(on) => *escaped |= Self::expr_mentions(&on.event, name),
-                Stmt::Loop(l) => {
-                    if let Some(it) = &l.iterable {
-                        *escaped |= Self::uses_struct_value(it, name);
-                    }
-                    Self::scan_struct_escape(&l.body, name, escaped);
-                }
-                Stmt::If(i) => {
-                    *escaped |= Self::uses_struct_value(&i.condition, name);
-                    Self::scan_struct_escape(&i.then_body, name, escaped);
-                    if let Some(b) = &i.else_body {
-                        Self::scan_struct_escape(b, name, escaped);
-                    }
-                }
-                Stmt::Match(m) => {
-                    *escaped |= Self::uses_struct_value(&m.value, name);
-                    for arm in &m.arms {
-                        Self::scan_struct_escape(&arm.body, name, escaped);
-                    }
-                }
-                Stmt::Expr(e, ..) | Stmt::Transition(e) => {
-                    *escaped |= Self::uses_struct_value(e, name)
-                }
-                Stmt::Break | Stmt::Continue => {}
-                Stmt::Region(r) => Self::scan_struct_escape(&r.body, name, escaped),
-            }
-        }
-    }
-
-    /// Like `expr_mentions`, but a method receiver or the base of a field /
-    /// index access does not count as a value use (it transfers no ownership).
-    fn uses_struct_value(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Ident(n) => n == name,
-            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null
-            | Expr::None | Expr::Out(_) => false,
-            Expr::Interp(parts) => parts.iter().any(|p| match p {
-                InterpPart::Expr(h, _) => Self::uses_struct_value(h, name),
-                InterpPart::Lit(_) => false,
-            }),
-            Expr::Old(x) | Expr::Unary(_, x) | Expr::Try(x) | Expr::Spawn(x)
-            | Expr::TraitRef(x, _) => Self::uses_struct_value(x, name),
-            Expr::Ok(x) | Expr::Err(x) | Expr::Some(x) => {
-                x.as_ref().map(|x| Self::uses_struct_value(x, name)).unwrap_or(false)
-            }
-            Expr::Binary(_, l, r) | Expr::Range(l, r) => {
-                Self::uses_struct_value(l, name) || Self::uses_struct_value(r, name)
-            }
-            Expr::Index(b, i) => {
-                if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
-                    Self::uses_struct_value(i, name)
-                } else {
-                    Self::uses_struct_value(b, name) || Self::uses_struct_value(i, name)
-                }
-            }
-            Expr::Call(c, args) => {
-                let callee = match c.as_ref() {
-                    Expr::Ident(n) => n == name,
-                    other => Self::uses_struct_value(other, name),
-                };
-                callee || args.iter().any(|a| Self::uses_struct_value(a, name))
-            }
-            Expr::MethodCall(b, _, args) => {
-                let base = if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
-                    false
-                } else {
-                    Self::uses_struct_value(b, name)
-                };
-                base || args.iter().any(|a| Self::uses_struct_value(a, name))
-            }
-            Expr::Field(b, _) => {
-                if matches!(b.as_ref(), Expr::Ident(n) if n == name) {
-                    false
-                } else {
-                    Self::uses_struct_value(b, name)
-                }
-            }
-            Expr::StructInit(_, fields) => {
-                fields.iter().any(|(_, v)| Self::uses_struct_value(v, name))
-            }
-            Expr::List(xs) => xs.iter().any(|x| Self::uses_struct_value(x, name)),
-            Expr::Map(entries) => entries
-                .iter()
-                .any(|(k, v)| Self::uses_struct_value(k, name) || Self::uses_struct_value(v, name)),
-            // Captures copy the handle into the env, so a lambda body never
-            // reassigns the enclosing binding.
-            Expr::Lambda(_) => false,
-            Expr::Match(me) => {
-                Self::uses_struct_value(&me.value, name)
-                    || me.arms.iter().any(|a| {
-                        a.guard
-                            .as_ref()
-                            .map(|g| Self::uses_struct_value(g, name))
-                            .unwrap_or(false)
-                            || Self::uses_struct_value(&a.body, name)
-                    })
-            }
-        }
-    }
-
     /// Release the heap fields of tracked struct locals from `base` upward.
     fn release_struct_scope(&mut self, base: usize) -> Result<(), String> {
         let start = base.min(self.owned_structs.len());
@@ -3804,16 +3700,28 @@ block_terminated: false,
                             self.owned_containers.push((slot, rt.clone()));
                         }
                     }
-                    // R7b: a struct constructed here owns its heap fields
-                    // unless the value itself can escape the rest of the block.
+                    // R7b2: a struct constructed here owns its heap fields;
+                    // every copy into another owner retains, so release is
+                    // unconditional.
                     let constructed = matches!(&ls.value, Expr::StructInit(_, _))
                         || matches!(&ls.value, Expr::Call(c, _)
                             if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")));
-                    if constructed
-                        && matches!(rt, RType::Named(_))
-                        && self.can_release_struct(&ls.name, &stmts[si + 1..])
-                    {
-                        self.owned_structs.push((slot, rt.clone()));
+                    if matches!(rt, RType::Named(_)) {
+                        if constructed {
+                            self.owned_structs.push((slot, rt.clone()));
+                        } else if matches!(
+                            &ls.value,
+                            Expr::Ident(_) | Expr::Field(_, _) | Expr::Index(_, _)
+                        ) {
+                            // A copy of a value another owner keeps: take a
+                            // reference so both release exactly once.
+                            if let Some(rf) = self.retain_fn_for(&rt)? {
+                                self.builder
+                                    .build_call(rf, &[slot.into()], "")
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            self.owned_structs.push((slot, rt.clone()));
+                        }
                     }
                     self.define_var(&ls.name, slot, rt, false);
                 }
@@ -9984,6 +9892,14 @@ block_terminated: false,
                 // its reference to the field instead.
                 if Self::container_ty(&f.ty) && !self.expr_fresh_container(e) {
                     self.arc_retain_value(v.0, &f.ty)?;
+                }
+                // A Named field is an owner too: a copied struct value takes
+                // its own reference, a freshly constructed one hands over.
+                let fresh_struct = matches!(e, Expr::StructInit(_, _))
+                    || matches!(e, Expr::Call(c, _)
+                        if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")));
+                if matches!(f.ty, RType::Named(_)) && !fresh_struct {
+                    self.retain_struct_value(v.0, &f.ty)?;
                 }
                 agg = self.insert_struct(agg, v.0, i as u32)?.into_struct_value();
             }

@@ -53,12 +53,14 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
   a box retains its payload's heap fields at creation (R7b), so the box and a
   stack struct that was boxed from each own one reference. Closure env slots
   holding a boxed struct are tagged kind 5 and released with the env.
-- Stack struct locals: fields are released at scope exit when the value-use
-  scan proves the value never escapes (R7b1); the scan treats `return` by
-  value-use semantics (a returned field or method result does not count as
-  escaping the struct). Struct values copied between stack locations still
-  share handles without retaining, so unconditional release awaits copy-site
-  retains (R7b2).
+- Stack struct locals: a constructed struct local releases its fields at
+  scope exit unconditionally (R7b2), and a local initialized from another
+  owner (`Ident`/field/index copy) retains first so both release exactly once.
+  Remaining gaps: assignment overwrite releases the final value only (the
+  replaced payload leaks), struct values returned by calls are treated as
+  borrowed (leak, never a double free), and `expr_fresh_container` still uses
+  name matching for free-standing functions (receiver-type-aware freshness is
+  the follow-up).
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable
