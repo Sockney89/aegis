@@ -707,5 +707,23 @@ fn walk_expr(
                 walk_expr(&arm.body, receivers, pos, node, out);
             }
         }
+        Expr::Block(b) => {
+            for s in &b.stmts {
+                walk_stmt(s, receivers, pos, node, out);
+            }
+        }
+        Expr::If(i) => {
+            walk_expr(&i.condition, receivers, pos, node, out);
+            for branch in [&i.then_body, &i.else_body] {
+                for s in branch {
+                    walk_stmt(s, receivers, pos, node, out);
+                }
+            }
+        }
+        Expr::Region(r) => {
+            for s in &r.body {
+                walk_stmt(s, receivers, pos, node, out);
+            }
+        }
     }
 }

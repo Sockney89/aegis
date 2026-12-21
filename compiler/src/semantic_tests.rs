@@ -3418,3 +3418,111 @@ impl S {
     );
     assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
 }
+
+#[test]
+fn if_expression_yields_branch_type() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Int {
+        let x = if true { 1 } else { 2 }
+        return x
+    }
+}
+"#,
+    );
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn if_expression_requires_matching_branch_types() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Int {
+        let x = if true { 1 } else { "no" }
+        return 0
+    }
+}
+"#,
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|(c, m)| c == "type" && m.contains("if branches have incompatible types")),
+        "mismatched if branches must be reported: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn if_value_without_else_is_a_parse_error() {
+    let src = "struct S { }\nimpl S { fn f(self) -> Int { let x = if true { 1 }\nreturn x } }\n";
+    let mut lexer = Lexer::new(src);
+    let tokens = lexer.tokenize().expect("lexing failed");
+    let mut parser = Parser::new(tokens);
+    let err = parser.parse_program().expect_err("missing else must not parse");
+    assert!(err.message.contains("needs an 'else'"), "got: {}", err.message);
+}
+
+#[test]
+fn block_arm_yields_its_tail_expression() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Int {
+        let x = match 1 {
+            0 => 10
+            _ => {
+                let base = 20
+                base + 2
+            }
+        }
+        return x
+    }
+}
+"#,
+    );
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn region_expression_promotes_str_tail() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Str {
+        let s = region {
+            let part = "he" + "llo"
+            part
+        }
+        return s
+    }
+}
+"#,
+    );
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}
+
+#[test]
+fn region_expression_tail_type_flows_out() {
+    let diags = analyze(
+        r#"
+struct S {}
+impl S {
+    fn f(self) -> Int {
+        let n: Int = region {
+            let base = 7
+            base * 2
+        }
+        return n
+    }
+}
+"#,
+    );
+    assert_eq!(diags.len(), 0, "unexpected diagnostics: {:?}", diags);
+}

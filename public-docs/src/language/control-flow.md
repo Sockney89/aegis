@@ -245,7 +245,7 @@ plain-name payload bind counts as a catch-all for the inner enum.
 ### match as an expression
 
 In value position `match` produces the matched arm's value, so each arm body is
-a single expression instead of a block (blocks are not expressions in Aegis):
+a single expression (or a `{ ... }` block, see below):
 
 ```aegis
 let label = match n {
@@ -259,10 +259,48 @@ let label = match n {
 The expression form has the same patterns, guards, `|` alternatives and
 exhaustiveness rules as the statement form. Arm types must agree: the first arm
 fixes the result type, and a later arm of an incompatible type is an error
-(`match arms have incompatible types`). Because arm bodies are expressions,
-multi-statement arms need the statement form. A `match` in statement position
-is always the statement form, so bind or pass an expression match where you
-want its value.
+(`match arms have incompatible types`). A `match` in statement position is
+always the statement form, so bind or pass an expression match where you want
+its value.
+
+### Block expressions
+
+`if`, `match` and `region` accept statement blocks in value position. A block
+yields its tail expression (the last statement, when it is an expression), or
+`Empty` when it has none:
+
+```aegis
+let x = if ready { 1 } else { 2 }
+
+let label = match n {
+    0 => "zero"
+    k => {
+        let doubled = k * 2
+        "many:" + str(doubled)
+    }
+}
+
+let greeting = region {
+    let part = "he" + "llo"
+    part
+}
+```
+
+Rules:
+
+- An `if` in value position requires an `else` branch, and both branches must
+  yield one type.
+- A `=> { ... }` arm of a match expression is a block. To use a map literal as
+  an arm body, parenthesize it: `_ => ({ "k": 1 })`.
+- `region { ... }` as an expression pops its arena at the boundary. A tail
+  value that points into the region is copied out (promoted) when its type is
+  promotable; otherwise it is reported as a `region` error.
+- `return` inside a block expression returns from the enclosing function.
+- There is no bare `{ ... }` block expression: braces in value position are
+  still map literals.
+
+As with `match`, an `if` or `region` in statement position is always the
+statement form.
 
 ## Errors as values
 

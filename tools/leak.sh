@@ -66,6 +66,7 @@ EOF
 manifest=(
     "arc_leak_suite|Suite::run|tests/e2e/arc_leak_suite.aegis"
     "regionbench|Bench::run|tests/e2e/regionbench.aegis"
+    "block_expr_suite|Suite::run|tests/e2e/block_expr_suite.aegis"
     "scope_suite|Suite::run|tests/e2e/scope_suite.aegis"
     "enum_suite|Suite::run|tests/e2e/enum_suite.aegis"
     "coll_suite|Suite::run|tests/e2e/coll_suite.aegis"

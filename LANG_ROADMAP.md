@@ -48,7 +48,8 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
   `[x]` reclamation policy (Linux leak gate **LEAK PASSED, 14/14**; see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
-  direct stores, Ident call arguments, `emit` arguments, `?` error payloads;
+  direct stores, Ident call arguments, `emit` arguments, `?` error payloads,
+  region-expression tails;
   `Any` is not promotable by design: it carries no runtime kind, so an escape
   cannot be copied soundly - see `docs/src/internals/string-reclamation.md`).
 - **Shipped `[x]`** (was mislisted stale; see L3/L4/L6/L7/L8/L9 + L-track +
@@ -1020,10 +1021,15 @@ surface implications.
 
 - [x] MCP create_session gained a `reset` flag to discard stale `.aegis/wal.log`/snapshot
 - [x] MCP stream_file accepts a `path` to read source from disk
-- [x] Match as an expression (M1): arm bodies are single expressions (blocks
-      are not expressions), sharing patterns, guards and exhaustiveness with
+- [x] Match as an expression (M1): arm bodies are single expressions or
+      `{ ... }` value blocks, sharing patterns, guards and exhaustiveness with
       the statement form; `tests/e2e/match_expr_suite.aegis` +
       `match_exprbad.aegis`.
+- [x] Block expressions (option C): value-yielding `if` (mandatory `else` in
+      value position), `{ ... }` block arms in match expressions, and
+      `region { ... }` as an expression whose tainted tail is promoted at the
+      boundary. No bare `{ ... }` block primary, so map literals are untouched;
+      `tests/e2e/block_expr_suite.aegis` + `blockexprbad.aegis`.
 
 ## Post-0.4 Cross-Track Plan
 

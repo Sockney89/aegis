@@ -2275,9 +2275,13 @@ block_terminated: false,
     }
 
     /// R-5.3: a promoted value is a brand-new global allocation, so it owns
-    /// its reference exactly like a fresh container expression.
+    /// its reference exactly like a fresh container expression. The value
+    /// forms of `if`, `match` arms and `region` hand their tail out as an
+    /// owned reference too (see `hand_out_tail_value`).
     fn expr_fresh_or_promoted(&self, e: &Expr) -> bool {
-        self.expr_fresh_container(e) || self.analyzer.region_promotions.contains(&e.addr())
+        self.expr_fresh_container(e)
+            || self.analyzer.region_promotions.contains(&e.addr())
+            || matches!(e, Expr::Region(_) | Expr::If(_) | Expr::Block(_))
     }
 
     /// Runtime slot kind for an element type: the tag a container stores so
@@ -3620,12 +3624,26 @@ block_terminated: false,
                             || Self::expr_mentions(&a.body, name)
                     })
             }
+            // Conservative: shapes this walk does not know are assumed to
+            // read `name`, so an escape is never missed.
+            Expr::Block(_) | Expr::If(_) | Expr::Region(_) => true,
         }
     }
 
     // ----- statements -------------------------------------------------------
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
+        self.compile_stmts_value(stmts, None)
+    }
+
+    /// Compile a statement list. With `tail_out`, the final expression is the
+    /// block's value: it is not released, and an owning local used as the tail
+    /// is handed to the caller instead of released at scope exit.
+    fn compile_stmts_value(
+        &mut self,
+        stmts: &[Stmt],
+        mut tail_out: Option<&mut Option<(BasicValueEnum<'ctx>, RType)>>,
+    ) -> Result<(), String> {
         let owned_base = self.owned_containers.len();
         let struct_base = self.owned_structs.len();
         let region_base = self.region_depth;
@@ -3688,7 +3706,11 @@ block_terminated: false,
                         // known-fresh constructor/builtin result) needs no
                         // retain; anything borrowed retains so both sides
                         // hold a reference.
-                        let fresh = self.expr_fresh_container(&ls.value);
+                        let fresh = self.expr_fresh_container(&ls.value)
+                            || matches!(
+                                &ls.value,
+                                Expr::Region(_) | Expr::If(_) | Expr::Block(_)
+                            );
                         // S8: a read-only alias that cannot outlive its
                         // source needs neither the retain nor the release.
                         let borrow = !fresh
@@ -3908,10 +3930,21 @@ block_terminated: false,
                 Stmt::Match(ms) => self.compile_match(ms)?,
                 Stmt::Expr(e, _, _, _) => {
                     let (v, rt) = self.lower_expr(e)?;
-                    // Discarded expression result: a freshly created container
-                    // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
-                    // otherwise leak; release it. Borrowed values untouched.
-                    if self.expr_fresh_container(e) {
+                    if tail_out.is_some() && si + 1 == stmts.len() {
+                        // Promote before this block releases its locals: the
+                        // tail may still point into the active region.
+                        let v = if self.analyzer.region_promotions.contains(&e.addr()) {
+                            self.promote_stmt_value(e.addr(), v, &rt)?
+                        } else {
+                            self.hand_out_tail_value(e, v, &rt, owned_base)?
+                        };
+                        if let Some(out) = tail_out.as_deref_mut() {
+                            *out = Some((v, rt));
+                        }
+                    } else if self.expr_fresh_container(e) {
+                        // Discarded expression result: a freshly created container
+                        // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
+                        // otherwise leak; release it. Borrowed values untouched.
                         self.emit_release_temp(v, &rt)?;
                     }
                 }
@@ -5498,6 +5531,136 @@ block_terminated: false,
             .build_load(slot_ty, slot, "match.val")
             .map_err(|e| e.to_string())?;
         Ok((v, res.rt.unwrap_or(RType::Any)))
+    }
+
+    /// Empty value: the i64 zero every no-payload form uses.
+    fn empty_value(&self) -> BasicValueEnum<'ctx> {
+        self.ctx.i64_type().const_zero().into()
+    }
+
+    /// `{ ... }` in value position: the tail expression is the value.
+    fn compile_block_expr(
+        &mut self,
+        b: &crate::ast::BlockExpr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
+        self.compile_stmts_value(&b.stmts, Some(&mut tail))?;
+        Ok(tail.unwrap_or_else(|| (self.empty_value(), RType::Empty)))
+    }
+
+    /// `if c { ... } else { ... }` in value position: both branches store into
+    /// a result slot and the join loads it (the match-expression pattern).
+    fn compile_if_expr(
+        &mut self,
+        i: &crate::ast::IfExpr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        let (cond, _) = self.lower_expr(&i.condition)?;
+        let i1 = self.to_i1(cond)?;
+        let then_b = self.append_block("ifx.then");
+        let else_b = self.append_block("ifx.else");
+        let join = self.append_block("ifx.join");
+        self.builder
+            .build_conditional_branch(i1, then_b, else_b)
+            .map_err(|e| e.to_string())?;
+        self.block_terminated = true;
+
+        let mut res = MatchResult { slot: None, rt: None };
+        for (bb, body) in [(then_b, &i.then_body), (else_b, &i.else_body)] {
+            self.move_to(bb);
+            let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
+            self.compile_stmts_value(body, Some(&mut tail))?;
+            if self.block_terminated {
+                continue;
+            }
+            let (v, rt) = tail.unwrap_or_else(|| (self.empty_value(), RType::Empty));
+            let (slot, slot_ty) = match res.slot {
+                Some((s, t)) => (s, t),
+                None => {
+                    let s = self.entry_alloca(v.get_type(), "ifx.res")?;
+                    res.slot = Some((s, v.get_type()));
+                    (s, v.get_type())
+                }
+            };
+            if res.rt.is_none() {
+                res.rt = Some(rt);
+            }
+            let v = self.coerce_match_value(v, slot_ty)?;
+            self.builder.build_store(slot, v).map_err(|e| e.to_string())?;
+            self.builder
+                .build_unconditional_branch(join)
+                .map_err(|e| e.to_string())?;
+            self.block_terminated = true;
+        }
+        self.move_to(join);
+        match res.slot {
+            Some((slot, slot_ty)) => {
+                let v = self
+                    .builder
+                    .build_load(slot_ty, slot, "ifx.val")
+                    .map_err(|e| e.to_string())?;
+                Ok((v, res.rt.unwrap_or(RType::Any)))
+            }
+            // Both branches terminated (return/break): no value is ever used.
+            None => Ok((self.empty_value(), RType::Empty)),
+        }
+    }
+
+    /// `region { ... }` in value position: the arena pops at the boundary. A
+    /// tainted tail is promoted by the value-block tail path before the pop.
+    fn compile_region_expr(
+        &mut self,
+        r: &crate::ast::RegionExpr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        self.region_push()?;
+        let depth = self.region_depth;
+        let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
+        self.compile_stmts_value(&r.body, Some(&mut tail))?;
+        let mut value = None;
+        if !self.block_terminated {
+            self.pop_regions_to(depth - 1)?;
+            value = Some(tail.unwrap_or_else(|| (self.empty_value(), RType::Empty)));
+        }
+        self.region_depth = depth - 1;
+        if self.block_terminated {
+            let join = self.append_block("regionx.join");
+            self.move_to(join);
+            value = Some((self.empty_value(), RType::Empty));
+        }
+        Ok(value.unwrap_or_else(|| (self.empty_value(), RType::Empty)))
+    }
+
+    /// A value block hands its tail out as an owned reference: a block-local
+    /// owner transfers its reference, a borrowed value is retained first.
+    fn hand_out_tail_value(
+        &mut self,
+        e: &Expr,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+        owned_base: usize,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if !Self::container_ty(rt) {
+            return Ok(v);
+        }
+        if let Expr::Ident(name) = e {
+            if let Some(ptr) = self.lookup_var(name).map(|cv| cv.ptr) {
+                if let Some(idx) = self
+                    .owned_containers
+                    .iter()
+                    .position(|(p, _)| *p == ptr)
+                {
+                    if idx >= owned_base {
+                        self.owned_containers.remove(idx);
+                        return Ok(v);
+                    }
+                }
+                self.arc_retain_value(v, rt)?;
+                return Ok(v);
+            }
+        }
+        if !self.expr_fresh_or_promoted(e) {
+            self.arc_retain_value(v, rt)?;
+        }
+        Ok(v)
     }
 
     /// Bind a pattern payload slot (raw i64) of type `ty` into a fresh local.
@@ -7326,6 +7489,9 @@ block_terminated: false,
             Expr::Spawn(inner) => self.lower_spawn(inner),
             Expr::Lambda(lam) => self.lower_lambda(lam, None),
             Expr::Match(me) => self.compile_match_expr(me),
+            Expr::Block(b) => self.compile_block_expr(b),
+            Expr::If(i) => self.compile_if_expr(i),
+            Expr::Region(r) => self.compile_region_expr(r),
             Expr::Field(base, field) => {
                 // Field access on a container element: m[k].field or xs[i].field.
                 // The element is stored (boxed for structs) in a slot; convert

@@ -402,8 +402,7 @@ impl MatchArm {
 }
 
 /// `match value { pattern => expr, ... }` in expression position. Arm bodies
-/// are single expressions: blocks are not expressions in Aegis, so
-/// multi-statement arms remain a privilege of the statement form.
+/// are single expressions, or `Expr::Block` for a `=> { ... }` value block.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchExpr {
     pub id: NodeId,
@@ -420,7 +419,40 @@ pub struct MatchExprArm {
     pub or_patterns: Vec<Expr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<Expr>,
+    /// Single expression, or `Expr::Block` for a `=> { ... }` arm.
     pub body: Expr,
+}
+
+/// A statement block in value position: the value is the tail expression
+/// (the last statement when it is an `Expr`), else `Empty`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockExpr {
+    pub id: NodeId,
+    pub stmts: Vec<Stmt>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// `if cond { ... } else { ... }` in value position. Both branches are
+/// required and must yield one type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IfExpr {
+    pub id: NodeId,
+    pub condition: Expr,
+    pub then_body: Vec<Stmt>,
+    pub else_body: Vec<Stmt>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// `region { ... }` in value position: the arena pops at the boundary and a
+/// tainted value is promoted out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RegionExpr {
+    pub id: NodeId,
+    pub body: Vec<Stmt>,
+    pub line: usize,
+    pub col: usize,
 }
 
 impl MatchExprArm {
@@ -524,6 +556,13 @@ pub enum Expr {
     Lambda(Box<LambdaDef>),
     /// `match value { pattern => expr, ... }` in expression position.
     Match(Box<MatchExpr>),
+    /// `{ ... }` in value position - only produced by the if/match/region
+    /// head parsers (there is no bare block primary).
+    Block(Box<BlockExpr>),
+    /// `if c { a } else { b }` in value position.
+    If(Box<IfExpr>),
+    /// `region { ... }` in value position: the arena pops at the boundary.
+    Region(Box<RegionExpr>),
     /// L3: `&expr as &TraitName` — create a trait reference for dynamic dispatch.
     /// The String is the trait name, the Expr is the value being referenced.
     TraitRef(Box<Expr>, String),
@@ -536,6 +575,15 @@ impl Expr {
     /// must survive from the analyzer to codegen key on this.
     pub fn addr(&self) -> usize {
         self as *const Expr as usize
+    }
+}
+
+/// Value of a statement block in expression position: its tail expression
+/// (the last statement, when it is an `Expr`), else nothing (`Empty`).
+pub fn block_tail(stmts: &[Stmt]) -> Option<&Expr> {
+    match stmts.last() {
+        Some(Stmt::Expr(e, ..)) => Some(e),
+        _ => None,
     }
 }
 
@@ -761,6 +809,24 @@ pub fn lambda_free_vars(params: &[Param], body: &LambdaBody) -> Vec<String> {
                     }
                     ref_expr(&arm.body, referenced, bound);
                 }
+            }
+            Expr::Block(b) => {
+                let mut inner = bound.clone();
+                bind_stmts(&b.stmts, &mut inner);
+                ref_stmts(&b.stmts, referenced, &inner);
+            }
+            Expr::If(i) => {
+                ref_expr(&i.condition, referenced, bound);
+                for branch in [&i.then_body, &i.else_body] {
+                    let mut inner = bound.clone();
+                    bind_stmts(branch, &mut inner);
+                    ref_stmts(branch, referenced, &inner);
+                }
+            }
+            Expr::Region(r) => {
+                let mut inner = bound.clone();
+                bind_stmts(&r.body, &mut inner);
+                ref_stmts(&r.body, referenced, &inner);
             }
         }
     }

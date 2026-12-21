@@ -430,6 +430,9 @@ pub struct Analyzer {
     /// Region statements currently being type-checked: the taint walk runs
     /// once per outermost region tree, so nested regions skip their own.
     region_stmt_depth: usize,
+    /// Return type of the function whose expression is being checked, so
+    /// `return` inside a block expression targets the enclosing function.
+    expr_ret_ty: Option<RType>,
 }
 
 #[derive(Debug, Clone)]
@@ -535,6 +538,7 @@ impl Analyzer {
             region_arg_promotions: HashSet::new(),
             region_ret: None,
             region_stmt_depth: 0,
+            expr_ret_ty: None,
         }
     }
 
@@ -2325,6 +2329,23 @@ impl Analyzer {
                     self.region_expr(&arm.body, scope, &inner, pos);
                 }
             }
+            Expr::Block(b) => {
+                let mut inner = st.clone();
+                let ret = self.region_ret.clone();
+                self.region_stmts(&b.stmts, scope, ret.as_ref(), &mut inner);
+            }
+            Expr::If(i) => {
+                self.region_expr(&i.condition, scope, st, pos);
+                for branch in [&i.then_body, &i.else_body] {
+                    let mut inner = st.clone();
+                    let ret = self.region_ret.clone();
+                    self.region_stmts(branch, scope, ret.as_ref(), &mut inner);
+                }
+            }
+            Expr::Region(_) => {
+                // Checked by its own `Expr::Region` arm in check_expr_inner,
+                // which walks the body once and promotes the tail value.
+            }
         }
     }
 
@@ -2436,7 +2457,42 @@ impl Analyzer {
             Expr::Map(kvs) => kvs.iter().any(|(k, v)| {
                 self.region_may_taint(k, scope, st) || self.region_may_taint(v, scope, st)
             }),
+            Expr::Block(b) => self.block_may_taint(&b.stmts, scope, st),
+            Expr::If(i) => {
+                self.region_may_taint(&i.condition, scope, st)
+                    || self.block_may_taint(&i.then_body, scope, st)
+                    || self.block_may_taint(&i.else_body, scope, st)
+            }
+            // A nested region promotes its own value out at its boundary, but
+            // that copy is still an allocation of the enclosing arena.
+            Expr::Region(_) => true,
         }
+    }
+
+    /// Taint of a block's value: walk its binders into a local state copy,
+    /// then ask whether the tail expression is tainted.
+    fn block_may_taint(&self, stmts: &[Stmt], scope: &Scope, st: &RegionState) -> bool {
+        let mut local = st.clone();
+        for s in stmts {
+            match s {
+                Stmt::Let(l) => {
+                    let t = self.region_may_taint(&l.value, scope, &local);
+                    local.declare(&l.name, t);
+                }
+                Stmt::Assign(a) => {
+                    let t = self.region_may_taint(&a.value, scope, &local);
+                    if let Expr::Ident(n) = &a.target {
+                        if local.is_local(n) {
+                            local.set_tainted(n, t);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        block_tail(stmts)
+            .map(|e| self.region_may_taint(e, scope, &local))
+            .unwrap_or(false)
     }
 
     /// Syntactically heap-typed: a tainted value here would really be a pointer.
@@ -2479,6 +2535,20 @@ impl Analyzer {
                             || self.region_heapish(&a.body, scope)
                     })
             }
+            Expr::Block(b) => block_tail(&b.stmts)
+                .map(|t| self.region_heapish(t, scope))
+                .unwrap_or(false),
+            Expr::If(i) => {
+                block_tail(&i.then_body)
+                    .map(|t| self.region_heapish(t, scope))
+                    .unwrap_or(false)
+                    || block_tail(&i.else_body)
+                        .map(|t| self.region_heapish(t, scope))
+                        .unwrap_or(false)
+            }
+            Expr::Region(r) => block_tail(&r.body)
+                .map(|t| self.region_heapish(t, scope))
+                .unwrap_or(false),
             _ => false,
         }
     }
@@ -3262,8 +3332,46 @@ impl Analyzer {
         target: &RType,
         gated: &Option<String>,
     ) -> Option<RType> {
-        let _ = (ret_ty, target, gated);
-        self.check_expr_inner(expr, scope)
+        let _ = (target, gated);
+        let prev = std::mem::replace(&mut self.expr_ret_ty, ret_ty.cloned());
+        let r = self.check_expr_inner(expr, scope);
+        self.expr_ret_ty = prev;
+        r
+    }
+
+    /// Type of a statement block in value position: its statements are
+    /// checked in a child scope and its tail expression is the value.
+    fn check_block_value(&mut self, stmts: &[Stmt], scope: &Scope) -> RType {
+        let mut inner = Scope::new(Some(Box::new(scope.clone())));
+        let ret = self.expr_ret_ty.clone();
+        let target = RType::Any;
+        let last = stmts.len().saturating_sub(1);
+        let mut tail = None;
+        for (i, s) in stmts.iter().enumerate() {
+            if i == last {
+                if let Stmt::Expr(e, ..) = s {
+                    tail = Some(self.check_expr_inner(e, &inner).unwrap_or(RType::Any));
+                    continue;
+                }
+            }
+            self.check_stmt(s, &mut inner, ret.as_ref(), &target, &None);
+        }
+        tail.unwrap_or(RType::Empty)
+    }
+
+    /// Value branches must agree on one type, like match arms.
+    fn unify_value_types(&mut self, a: RType, b: RType, what: &str) -> RType {
+        if types_compatible(&a, &b) {
+            a
+        } else if types_compatible(&b, &a) {
+            b
+        } else {
+            self.err_at(
+                "type",
+                format!("{} branches have incompatible types: {:?} and {:?}", what, a, b),
+            );
+            RType::Any
+        }
     }
 
     // inner checker that only needs scope; used by check_expr and lvalue paths
@@ -3423,6 +3531,48 @@ impl Analyzer {
                 }
                 self.check_match_exhaustive(&vt, &patterns);
                 arm_ty.unwrap_or(RType::Any)
+            }
+            Expr::Block(b) => self.check_block_value(&b.stmts, scope),
+            Expr::If(i) => {
+                let cond = self.check_expr_inner(&i.condition, scope).unwrap_or(RType::Any);
+                if cond != RType::Bool && cond != RType::Any {
+                    self.err_at(
+                        "type",
+                        format!("if condition must be a Bool, got {:?}", cond),
+                    );
+                }
+                let then_ty = self.check_block_value(&i.then_body, scope);
+                let else_ty = self.check_block_value(&i.else_body, scope);
+                self.unify_value_types(then_ty, else_ty, "if")
+            }
+            Expr::Region(r) => {
+                let inner = Scope::new(Some(Box::new(scope.clone())));
+                let ty = self.check_block_value(&r.body, &inner);
+                let ret = self.expr_ret_ty.clone();
+                let prev = std::mem::replace(&mut self.region_ret, ret.clone());
+                let mut st = RegionState::default();
+                self.region_stmts(&r.body, &inner, ret.as_ref(), &mut st);
+                self.region_ret = prev;
+                // The tail value escapes the region by design: it is this
+                // expression's value. Promote it at the boundary.
+                if let Some(tail) = block_tail(&r.body) {
+                    if self.region_may_taint(tail, &inner, &st) {
+                        if self.region_promotable_ty(&ty) {
+                            self.region_promotions.insert(tail.addr());
+                        } else {
+                            self.err(
+                                "region",
+                                format!(
+                                    "region expression value of type {:?} cannot be promoted out of the region",
+                                    ty
+                                ),
+                                r.line,
+                                r.col,
+                            );
+                        }
+                    }
+                }
+                ty
             }
             Expr::Lambda(lam) => self
                 .check_lambda(lam, scope, None)

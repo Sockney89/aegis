@@ -392,7 +392,15 @@ impl Formatter {
             }
             Stmt::Expr(e, _, _, _) => {
                 self.write_indent();
-                self.out.push_str(&fmt_expr(e, 0));
+                // At statement position these would re-parse as the statement
+                // form (or fail), so the canonical form keeps the parens.
+                let text = match e {
+                    Expr::Match(_) | Expr::If(_) | Expr::Region(_) => {
+                        format!("({})", fmt_expr(e, 0))
+                    }
+                    _ => fmt_expr(e, 0),
+                };
+                self.out.push_str(&text);
                 self.out.push('\n');
             }
             Stmt::Break => self.writeln_indent("break"),
@@ -659,9 +667,16 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
                 }
                 params.push(s);
             }
+            // A zero-param lambda must print as `| |`: `||` lexes as the
+            // logical-or operator and would never re-parse.
+            let inner = if params.is_empty() {
+                String::from(" ")
+            } else {
+                params.join(", ")
+            };
             let head = match &lam.ret_ty {
-                Some(rt) => format!("|{}| -> {}", params.join(", "), fmt_type(rt)),
-                None => format!("|{}|", params.join(", ")),
+                Some(rt) => format!("|{}| -> {}", inner, fmt_type(rt)),
+                None => format!("|{}|", inner),
             };
             match &lam.body {
                 LambdaBody::Expr(e) => format!("{} {}", head, fmt_expr(e, 1)),
@@ -698,7 +713,32 @@ fn fmt_expr(e: &Expr, prec: u8) -> String {
             let inner_str = fmt_expr(inner, 0);
             wrap_if(prec > 11, &format!("&{}({})", trait_name, inner_str))
         }
+        Expr::Block(b) => fmt_block_stmts(&b.stmts),
+        Expr::If(i) => {
+            let mut w = Formatter { out: String::new(), indent: 1 };
+            w.fmt_stmts(&i.then_body);
+            let mut e = Formatter { out: String::new(), indent: 1 };
+            e.fmt_stmts(&i.else_body);
+            format!(
+                "if {} {{\n{}}} else {{\n{}}}",
+                fmt_expr(&i.condition, 0),
+                w.out,
+                e.out
+            )
+        }
+        Expr::Region(r) => {
+            let mut w = Formatter { out: String::new(), indent: 1 };
+            w.fmt_stmts(&r.body);
+            format!("region {{\n{}}}", w.out)
+        }
     }
+}
+
+/// A statement block in value position, formatted at column 0.
+fn fmt_block_stmts(stmts: &[Stmt]) -> String {
+    let mut w = Formatter { out: String::new(), indent: 1 };
+    w.fmt_stmts(stmts);
+    format!("{{\n{}}}", w.out)
 }
 
 fn escape_string(s: &str) -> String {

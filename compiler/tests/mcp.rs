@@ -320,7 +320,7 @@ fn mcp_repair_loop_sync_and_link() {
     let (r, err) = m.tool(11, "chunk_source", json!({"path": split.to_str().unwrap()}));
     assert!(!err && !r.is_empty(), "{}", r);
     assert_eq!(r.lines().count(), 2, "one chunk per top-level item: {}", r);
-    assert!(r.starts_with("{\"schema\":6,\"item\":"), "{}", r);
+    assert!(r.starts_with("{\"schema\":") && r.contains("\"item\":"), "{}", r);
 
     if std::env::var("AEGIS_CC").is_ok() && std::env::var("AEGIS_RUNTIME").is_ok() {
         let (r, err) = m.tool(12, "link_object", json!({
@@ -849,7 +849,7 @@ fn mcp_chunk_source_confines_reads() {
     std::fs::write(&inside, "struct Ok { }\n").unwrap();
     let (r, err) = m.tool(2, "chunk_source", json!({"path": inside.to_str().unwrap()}));
     assert!(!err, "workspace file must be readable: {}", r);
-    assert!(r.starts_with("{\"schema\":6,\"item\":"), "{}", r);
+    assert!(r.starts_with("{\"schema\":") && r.contains("\"item\":"), "{}", r);
 
     let secret = std::env::temp_dir().join(format!("aegis-secret-{}.aegis", std::process::id()));
     std::fs::write(&secret, "struct Secret { }\n").unwrap();

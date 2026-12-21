@@ -1,0 +1,9 @@
+// negative: the two branches of an if expression must agree on one type.
+struct Bad {}
+
+impl Bad {
+    fn run(self) -> Int {
+        let x = if true { 1 } else { "no" }
+        return x
+    }
+}

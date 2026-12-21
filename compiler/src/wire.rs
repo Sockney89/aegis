@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 /// v3 added the I2 `Type::Handle` and `Expr::Null` variants.
 /// v5 added the R-5.2 `Stmt::Region` variant.
 /// v6 added the M1 `Expr::Match` variant.
-pub const SCHEMA_VERSION: u32 = 6;
+/// v7 added the `Expr::Block`, `Expr::If` and `Expr::Region` variants.
+pub const SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireChunk {
@@ -90,7 +91,8 @@ mod tests {
     #[test]
     fn chunk_carries_schema_and_external_item_shape() {
         let text = encode(&item()).expect("encode");
-        assert!(text.starts_with("{\"schema\":6,\"item\":{\"Struct\":"), "{}", text);
+        let prefix = format!("{{\"schema\":{},\"item\":{{\"Struct\":", SCHEMA_VERSION);
+        assert!(text.starts_with(&prefix), "{}", text);
     }
 
     #[test]
@@ -118,7 +120,7 @@ mod tests {
     #[test]
     fn eos_marker_roundtrips_as_null_item() {
         let text = encode_eos().expect("encode eos");
-        assert_eq!(text, "{\"schema\":6,\"item\":null}");
+        assert_eq!(text, format!("{{\"schema\":{},\"item\":null}}", SCHEMA_VERSION));
         let (ver, item) = decode(&text).expect("decode eos");
         assert_eq!(ver, SCHEMA_VERSION);
         assert!(item.is_none(), "EoS chunk must carry no item");

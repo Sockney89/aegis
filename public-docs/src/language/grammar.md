@@ -188,8 +188,9 @@ let m = {
 
 The block-vs-literal disambiguation is unaffected: `if flag { ... }` still opens
 a block (never a struct initializer), because control-flow heads are parsed with
-struct-init suppressed. The canonical formatter still prints literals on a
-single line.
+struct-init suppressed. In a match expression, `pat => { ... }` is a value
+block, so a map literal arm body must be parenthesized (`_ => ({ "a": 1 })`).
+The canonical formatter still prints literals on a single line.
 
 ## Visibility
 

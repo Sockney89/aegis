@@ -320,6 +320,24 @@ impl Monomorphizer {
                     self.walk_expr(&arm.body);
                 }
             }
+            Expr::Block(b) => {
+                for stmt in &b.stmts {
+                    self.walk_stmt(stmt);
+                }
+            }
+            Expr::If(i) => {
+                self.walk_expr(&i.condition);
+                for branch in [&i.then_body, &i.else_body] {
+                    for stmt in branch {
+                        self.walk_stmt(stmt);
+                    }
+                }
+            }
+            Expr::Region(r) => {
+                for stmt in &r.body {
+                    self.walk_stmt(stmt);
+                }
+            }
             Expr::Int(_)
             | Expr::Float(_)
             | Expr::Str(_)
@@ -737,6 +755,27 @@ fn substitute_expr_types(expr: &mut Expr, subst: &HashMap<String, String>) {
                 v.push(&mut arm.body);
             }
             v
+        }
+        Expr::Block(b) => {
+            for s in &mut b.stmts {
+                substitute_stmt_types(s, subst);
+            }
+            vec![]
+        }
+        Expr::If(i) => {
+            substitute_expr_types(&mut i.condition, subst);
+            for branch in [&mut i.then_body, &mut i.else_body] {
+                for s in branch {
+                    substitute_stmt_types(s, subst);
+                }
+            }
+            vec![]
+        }
+        Expr::Region(r) => {
+            for s in &mut r.body {
+                substitute_stmt_types(s, subst);
+            }
+            vec![]
         }
         Expr::Ok(None) | Expr::Err(None) | Expr::Some(None) | Expr::None | Expr::Int(_)
         | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Ident(_) | Expr::Null

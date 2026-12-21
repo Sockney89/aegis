@@ -1144,6 +1144,46 @@ impl Parser {
         Ok(b)
     }
 
+    /// `if cond { ... } else { ... }` in value position. The else branch is
+    /// mandatory: a value-producing if must be total.
+    fn parse_if_expr(&mut self) -> Result<Expr, ParseError> {
+        let t = self.peek().clone();
+        let id = self.nodes.fresh();
+        self.expect(&TokenKind::If)?;
+        let condition = self.parse_head_expr()?;
+        self.expect(&TokenKind::LBrace)?;
+        let then_body = self.parse_stmt_block_until_rbrace()?;
+        self.expect(&TokenKind::RBrace)?;
+        self.skip_newlines();
+        if !self.check(&TokenKind::Else) {
+            let at = self.peek().clone();
+            return Err(ParseError {
+                message: String::from("an 'if' used as a value needs an 'else' branch"),
+                line: at.line,
+                col: at.col,
+            });
+        }
+        self.advance();
+        self.skip_newlines();
+        let else_body = if self.check(&TokenKind::If) {
+            let nested = self.parse_if_expr()?;
+            vec![Stmt::Expr(nested, self.nodes.fresh(), t.line, t.col)]
+        } else {
+            self.expect(&TokenKind::LBrace)?;
+            let b = self.parse_stmt_block_until_rbrace()?;
+            self.expect(&TokenKind::RBrace)?;
+            b
+        };
+        Ok(Expr::If(Box::new(IfExpr {
+            id,
+            condition,
+            then_body,
+            else_body,
+            line: t.line,
+            col: t.col,
+        })))
+    }
+
     fn parse_match(&mut self) -> Result<Stmt, ParseError> {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
@@ -1178,8 +1218,8 @@ impl Parser {
         Ok(Stmt::Match(MatchStmt { id, value, arms, line: t.line, col: t.col }))
     }
 
-    /// `match value { pat => expr, ... }` in expression position. Arm bodies
-    /// are single expressions (blocks are not expressions); optional commas
+    /// `match value { pat => expr, ... }` in expression position. An arm body
+    /// is a single expression, or a `{ ... }` value block; optional commas
     /// separate arms, and newlines are skipped between them.
     fn parse_match_expr(&mut self) -> Result<Expr, ParseError> {
         let t = self.peek().clone();
@@ -1203,7 +1243,22 @@ impl Parser {
                 None
             };
             self.expect(&TokenKind::Arrow)?;
-            let body = self.parse_expr()?;
+            let body = if self.check(&TokenKind::LBrace) {
+                // `=> { ... }` is a value block: a bare brace after an arrow
+                // is never a map literal (parenthesize one to use it here).
+                let bt = self.peek().clone();
+                self.advance();
+                let stmts = self.parse_stmt_block_until_rbrace()?;
+                self.expect(&TokenKind::RBrace)?;
+                Expr::Block(Box::new(BlockExpr {
+                    id: self.nodes.fresh(),
+                    stmts,
+                    line: bt.line,
+                    col: bt.col,
+                }))
+            } else {
+                self.parse_expr()?
+            };
             arms.push(MatchExprArm { pattern, or_patterns, guard, body });
             self.advance_if(&TokenKind::Comma);
             self.skip_newlines();
@@ -1770,6 +1825,25 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                // Contextual keyword: `region { ... }` in value position. The
+                // statement form is dispatched earlier in parse_stmt, so this
+                // only fires where a value is expected.
+                if name == "region"
+                    && matches!(
+                        self.tokens[(self.pos).min(self.tokens.len() - 1)].kind,
+                        TokenKind::LBrace
+                    )
+                {
+                    self.expect(&TokenKind::LBrace)?;
+                    let body = self.parse_stmt_block_until_rbrace()?;
+                    self.expect(&TokenKind::RBrace)?;
+                    return Ok(Expr::Region(Box::new(RegionExpr {
+                        id: self.nodes.fresh(),
+                        body,
+                        line: t.line,
+                        col: t.col,
+                    })));
+                }
                 // Contextual keyword: `old(expr)` is the design-by-contract
                 // previous-value form, valid inside `ensures`. Everywhere else
                 // `old` is an ordinary identifier.
@@ -1877,6 +1951,7 @@ impl Parser {
                 Ok(Expr::List(items))
             }
             TokenKind::Match => self.parse_match_expr(),
+            TokenKind::If => self.parse_if_expr(),
             TokenKind::LBrace => {
                 // Map literal: { key: value, ... } (empty {} is a valid map).
                 // Struct inits are parsed in the Ident branch above, so a
