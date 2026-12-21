@@ -10,41 +10,52 @@ extern "C" fn aegis_module_version(m: Handle[Module]) -> Int
 struct Module { }
 
 impl Module {
+// Load the shared library at `path`; `null` on failure.
     fn load(self, path: Str) -> Handle[Module] {
         return aegis_module_load(path)
     }
 
+// Release a loaded module handle.
     fn unload(self, m: Handle[Module]) -> Int {
         return aegis_module_unload(m)
     }
 
+// Call the module's init entry point with `ctx`.
     fn call_init(self, m: Handle[Module], ctx: Int) -> Int {
         return aegis_module_call_init(m, ctx)
     }
 
+// Call the module's state-migration entry point.
     fn call_migrate(self, m: Handle[Module], old_state: Int) -> Int {
         return aegis_module_call_migrate(m, old_state)
     }
 
+// The module's ABI version.
     fn version(self, m: Handle[Module]) -> Int {
         return aegis_module_version(m)
     }
 
+// Read an actor's current state value.
     fn actor_get_state(self, id: Int) -> Int {
         return aegis_actor_get_state(id)
     }
 
+// Overwrite an actor's state value.
     fn actor_set_state(self, id: Int, state: Int) -> Int {
         return aegis_actor_set_state(id, state)
     }
 
+// Hot-swap the actor's code from the module at `path`.
     fn actor_hot_swap(self, id: Int, path: Str) -> Int {
         return aegis_actor_hot_swap(id, path)
     }
+
+// Verify the module at `path` (signature/checksum); 0 on success.
     fn verify(self, path: Str) -> Int {
         return aegis_module_verify(path)
     }
 
+// SHA-256 of a file as lowercase hex, or `""` on error.
     fn sha256(self, path: Str) -> Str {
         let rc = aegis_sha256_file(path, out hexout)
         if rc != 0 {
@@ -53,6 +64,7 @@ impl Module {
         return hexout
     }
 
+// Append a swap result to the workspace audit log.
     fn audit(self, workspace: Str, path: Str, result: Int) {
         aegis_swap_audit(workspace, path, result)
     }

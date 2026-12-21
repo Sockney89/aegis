@@ -28,6 +28,15 @@ let conn = net.accept(l)   // blocking accept
 | `send(conn, data)` | `Int` | bytes written; short count or `-1` means the peer went away |
 | `close_conn(conn)` | | release a connection handle |
 | `close_listener(listener)` | | release a listener handle |
+| `set_nonblocking(conn, mode)` | `Int` | toggle non-blocking mode; 0 on success |
+| `set_timeout(conn, recv_ms, send_ms)` | `Int` | set receive/send timeouts in milliseconds |
+| `poll(conn, events, timeout_ms)` | `Int` | wait for readiness (`1` readable, `2` writable, `4` error/hup) |
+| `listener_set_nonblocking(l, mode)` | `Int` | toggle non-blocking accept |
+| `listener_set_timeout(l, recv_ms, send_ms)` | `Int` | set accept timeouts in milliseconds |
+| `listener_poll(l, events, timeout_ms)` | `Int` | wait for listener readiness |
+| `peer_host(conn)` | `Str` | peer address, `""` on error |
+| `peer_port(conn)` | `Int` | peer port, `-1` on error |
+| `shutdown(conn, how)` | `Int` | half-close: 0 = receive, 1 = send, 2 = both |
 
 ## Hostnames and DNS
 
@@ -49,12 +58,14 @@ dial.
 Everything is synchronous - one connection at a time, no threads. Handles are
 opaque: they must not be stored in containers crossing the FFI boundary, and are
 closed explicitly. `recv` returning `""` is the caller's stop signal (EOF and
-error share the channel). ## TLS / HTTPS
+error share the channel).
+
+## TLS / HTTPS
 
 A TLS connection is still a socket underneath, so `recv`, `send`,
-`close_conn`, `poll` and `peer_name` route through the session unchanged:
-every helper written against plain TCP (including `http.aegis`) works over TLS
-without modification.
+`close_conn`, `poll`, `peer_host` and `peer_port` route through the session
+unchanged: every helper written against plain TCP (including `http.aegis`)
+works over TLS without modification.
 
 ```aegis
 let net = Net {}

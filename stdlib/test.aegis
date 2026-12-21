@@ -3,6 +3,7 @@
 struct Test { }
 
 impl Test {
+// Whether `cond` holds; prints `FAIL: msg` and returns false otherwise.
     fn assert_true(self, cond: Bool, msg: Str) -> Bool {
         if cond {
             return true
@@ -11,6 +12,7 @@ impl Test {
         return false
     }
 
+// Assert `a == b`, printing both values on failure.
     fn assert_eq_int(self, a: Int, b: Int, msg: Str) -> Bool {
         if a == b {
             return true
@@ -19,6 +21,7 @@ impl Test {
         return false
     }
 
+// Assert `a == b` for strings, printing both values on failure.
     fn assert_eq_str(self, a: Str, b: Str, msg: Str) -> Bool {
         if a == b {
             return true
@@ -27,6 +30,7 @@ impl Test {
         return false
     }
 
+// Print `PASS: name` or `FAIL: name`.
     fn run(self, name: Str, passed: Bool) {
         if passed {
             println("PASS: " + name)
@@ -35,6 +39,7 @@ impl Test {
         }
     }
 
+// Print the final `tests: N passed, M failed` line.
     fn summary(self, passed: Int, failed: Int) {
         println("tests: " + str(passed) + " passed, " + str(failed) + " failed")
     }

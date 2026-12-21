@@ -1,19 +1,43 @@
 {
   "name": "aegis",
   "displayName": "Aegis",
-  "description": "Aegis language support (TextMate grammar, snippets, build commands). LSP via aegis-lsp on PATH.",
-  "version": "0.4.0",
+  "description": "Aegis language support: LSP client (diagnostics, hover, completion, signature help, semantic tokens, go-to-definition), TextMate grammar, snippets, and build commands.",
+  "version": "0.5.0",
   "publisher": "sockney89",
-  "engines": { "vscode": "^1.80.0" },
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages"],
+  "keywords": ["aegis", "language server", "lsp", "aegis-lsp"],
   "activationEvents": ["onLanguage:aegis"],
   "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "scripts": {
+    "package": "npm run test:grammar && vsce package",
+    "test:grammar": "node tests/run-grammar-tests.js",
+    "test:lsp": "node tests/lsp-smoke.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.82.0",
+    "@vscode/vsce": "^3.0.0",
+    "vscode-tmgrammar-test": "^0.1.3"
+  },
   "contributes": {
     "configuration": {
       "title": "Aegis",
       "properties": {
-        "aegis.lspPath": { "type": "string", "default": "aegis-lsp", "description": "Path to aegis-lsp executable" },
-        "aegis.compilerPath": { "type": "string", "default": "compiler", "description": "Path to compiler executable" }
+        "aegis.lspPath": {
+          "type": "string",
+          "default": "aegis-lsp",
+          "description": "Path to the aegis-lsp executable (file, directory, or command name on PATH)."
+        },
+        "aegis.compilerPath": {
+          "type": "string",
+          "default": "compiler",
+          "description": "Path to the Aegis compiler executable (file, directory, or command name on PATH)."
+        }
       }
     },
     "languages": [
@@ -37,6 +61,7 @@
     "commands": [
       { "command": "aegis.build", "title": "Aegis: Build (emit exe)" },
       { "command": "aegis.check", "title": "Aegis: Check" },
+      { "command": "aegis.restartServer", "title": "Aegis: Restart Language Server" },
       { "command": "aegis.showOutput", "title": "Aegis: Show Output" }
     ]
   }

@@ -117,6 +117,7 @@ is the primitive for argv parsing with `argc()` / `arg(i)`.
 | `substring(start, end)` | `Str` | half-open `[start, end)`; `requires 0 <= start <= end <= length` |
 | `replace(from, to)` | `Str` | every non-overlapping `from`; empty `from` returns self |
 | `is_digit()` | `Bool` | one-char `"0"`..`"9"` |
+| `digit_of(c)` | `Int` | numeric value of a one-char digit string, `-1` when `c` is not a digit |
 | `is_alpha()` | `Bool` | one-char ASCII letter |
 | `is_space()` | `Bool` | space, `\t`, `\n`, or `\r` |
 | `pad_left(width, fill)` | `Str` | left-pad with `fill` toward `width` (no-op once wide enough) |

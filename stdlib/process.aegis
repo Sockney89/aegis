@@ -38,6 +38,8 @@ extern "C" fn aegis_proc_kill(p: Handle[Proc]) -> Int
 extern "C" fn aegis_proc_free(p: Handle[Proc]) -> Int
 
 impl Process {
+// Start `program` with `args`, inheriting the working directory and
+// without a stdin pipe.
     fn spawn(self, program: Str, args: List[Str]) -> Result[Child, Str] {
         return self.spawn_in(program, args, "", false)
     }
@@ -78,6 +80,7 @@ impl Process {
 }
 
 impl Child {
+// The child's process id.
     fn pid(self) -> Int {
         return aegis_proc_pid(self.handle)
     }
@@ -87,14 +90,17 @@ impl Child {
         return aegis_proc_read_out(self.handle, max)
     }
 
+// Blocking read: up to `max` bytes from stderr, `""` at EOF.
     fn read_err(self, max: Int) -> Str {
         return aegis_proc_read_err(self.handle, max)
     }
 
+// Write to the child's stdin (only when spawned with `stdin: true`).
     fn write_in(self, s: Str) -> Int {
         return aegis_proc_write_in(self.handle, s)
     }
 
+// Close the stdin pipe so the child sees EOF.
     fn close_in(self) -> Int {
         return aegis_proc_close_in(self.handle)
     }
@@ -104,6 +110,8 @@ impl Child {
         return aegis_proc_try_wait(self.handle)
     }
 
+// Block until the child exits and return its exit code. Can deadlock when
+// the child still writes to unread pipes - prefer `wait_output`.
     fn wait(self) -> Int {
         return aegis_proc_wait(self.handle)
     }
@@ -123,6 +131,7 @@ impl Child {
         }
     }
 
+// Drain stdout/stderr to EOF, wait, and return the captured Output.
     fn wait_output(self) -> Output {
         let status = aegis_proc_wait_output(self.handle)
         return Output {
@@ -132,6 +141,7 @@ impl Child {
         }
     }
 
+// Terminate the child.
     fn kill(self) -> Int {
         return aegis_proc_kill(self.handle)
     }

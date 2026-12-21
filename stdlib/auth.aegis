@@ -3,6 +3,7 @@
 struct Auth { }
 
 impl Auth {
+// Encode `user:pass` as base64 for an `Authorization: Basic ...` header.
     fn basic_encode(self, user: Str, pass: Str) -> Str {
         let enc = Encoding {}
         return enc.base64_encode(user + ":" + pass)
@@ -37,6 +38,7 @@ impl Auth {
         return ""
     }
 
+// Sign `payload` as an HS256 JWT (`header.payload.signature`, base64url).
     fn jwt_sign(self, payload: Str, secret: Str) -> Str {
         let enc = Encoding {}
         let header = `{"alg":"HS256","typ":"JWT"}`
@@ -66,6 +68,8 @@ impl Auth {
         return diff == 0
     }
 
+// Verify an HS256 JWT and return its decoded payload, or `""` when the
+// signature does not match.
     fn jwt_verify(self, token: Str, secret: Str) -> Str {
         let parts = token.split(".")
         if parts.length() != 3 {

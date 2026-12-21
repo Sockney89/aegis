@@ -8,27 +8,29 @@
 // Aegis that type-checks, formats and codegens like any other program.
 
 impl Int {
+// Absolute value: the magnitude of `self`, e.g. `(-3).abs() == 3`.
     fn abs(self) -> Int {
         if self < 0 {
             return -self
         }
         return self
     }
-
+// The smaller of `self` and `o`.
     fn min(self, o: Int) -> Int {
         if self < o {
             return self
         }
         return o
     }
-
+// The larger of `self` and `o`.
     fn max(self, o: Int) -> Int {
         if self > o {
             return self
         }
         return o
     }
-
+// `self` raised to the non-negative integer power `e` (exponentiation by
+// squaring). `e == 0` yields 1; a negative `e` is rejected by the contract.
     requires e >= 0
     fn pow(self, e: Int) -> Int {
         let mut r = 1
@@ -46,20 +48,21 @@ impl Int {
 }
 
 impl Float {
+// Absolute value of `self`.
     fn abs(self) -> Float {
         if self < 0.0 {
             return -self
         }
         return self
     }
-
+// The smaller of `self` and `o`.
     fn min(self, o: Float) -> Float {
         if self < o {
             return self
         }
         return o
     }
-
+// The larger of `self` and `o`.
     fn max(self, o: Float) -> Float {
         if self > o {
             return self
@@ -69,6 +72,7 @@ impl Float {
 }
 
 impl String {
+// Whether `self` begins with the prefix `p`.
     fn starts_with(self, p: String) -> Bool {
         let m = p.length()
         if m > self.length() {
@@ -76,7 +80,7 @@ impl String {
         }
         return self.substring(0, m) == p
     }
-
+// Whether `self` ends with the suffix `p`.
     fn ends_with(self, p: String) -> Bool {
         let n = self.length()
         let m = p.length()
@@ -85,11 +89,12 @@ impl String {
         }
         return self.substring(n - m, n) == p
     }
-
+// Whether `p` occurs anywhere in `self`.
     fn contains(self, p: String) -> Bool {
         return self.index_of(p) >= 0
     }
-
+// Numeric value of a one-character digit string, or -1 when `c` is not
+// `"0"`..=`"9"`.
     fn digit_of(self, c: String) -> Int {
         match c {
             "0" => { return 0 }
@@ -105,7 +110,8 @@ impl String {
             _ => { return -1 }
         }
     }
-
+// Parse the whole string as a signed decimal `Int`. Returns `ok(value)`,
+// or `err` for empty input or a non-digit character.
     fn to_int(self) -> Result[Int, String] {
         let mut v = 0
         let mut neg = false
@@ -133,28 +139,29 @@ impl String {
 
     // index_of/substring/replace live in the compiler now (runtime memmem +
     // zero-copy views), so they are not reimplemented here.
-
+// Whether the string is a single character in `"0"`..=`"9"`.
     fn is_digit(self) -> Bool {
         if self >= "0" && self <= "9" {
             return true
         }
         return false
     }
-
+// Whether the string is a single ASCII letter (`a-z` or `A-Z`).
     fn is_alpha(self) -> Bool {
         if (self >= "a" && self <= "z") || (self >= "A" && self <= "Z") {
             return true
         }
         return false
     }
-
+// Whether the string is a single whitespace character: space, tab, LF or CR.
     fn is_space(self) -> Bool {
         if self == " " || self == "\t" || self == "\n" || self == "\r" {
             return true
         }
         return false
     }
-
+// Left-pad with repeated `fill` until the result is at least `width` long.
+// Nothing is truncated when the string is already wider.
     fn pad_left(self, width: Int, fill: String) -> String {
         let mut parts: List[Str] = []
         let mut need = width - self.length()
@@ -165,7 +172,8 @@ impl String {
         parts.append(self)
         return parts.join("")
     }
-
+// Right-pad with repeated `fill` until the result is at least `width` long.
+// Nothing is truncated when the string is already wider.
     fn pad_right(self, width: Int, fill: String) -> String {
         let mut parts: List[Str] = []
         parts.append(self)

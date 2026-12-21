@@ -3,6 +3,9 @@
 struct Dotenv {}
 
 impl Dotenv {
+// Read `path` and set each `KEY=VALUE` line in the process environment.
+// Blank lines and `#` comments are skipped, a leading `export ` is
+// stripped, and one pair of surrounding double quotes is removed.
     fn load(self, path: Str) -> Result[Empty, Str] {
         let os = Os {}
         let r = read_file(path)

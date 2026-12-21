@@ -133,6 +133,7 @@ impl Table {
         return parts.join("")
     }
 
+// Right-align `s` into a field of `width` (no-op once wide enough).
     fn pad_cell_right(self, s: Str, width: Int) -> Str {
         if s.length() >= width {
             return s
@@ -140,6 +141,7 @@ impl Table {
         return " ".repeat(width - s.length()) + s
     }
 
+// Center `s` in a field of `width`; the extra cell goes right.
     fn pad_cell_center(self, s: Str, width: Int) -> Str {
         if s.length() >= width {
             return s
@@ -150,6 +152,7 @@ impl Table {
         return " ".repeat(left) + s + " ".repeat(right)
     }
 
+// Pad `s` with alignment `"left"` (default), `"right"`, or `"center"`.
     fn pad_aligned(self, s: Str, width: Int, align: Str) -> Str {
         if align == "right" { return self.pad_cell_right(s, width) }
         if align == "center" { return self.pad_cell_center(s, width) }

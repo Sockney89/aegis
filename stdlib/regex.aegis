@@ -5,6 +5,8 @@
 struct Regex { }
 
 impl Regex {
+// Whether `pattern` matches anywhere in `text`; anchor with `^`/`$` for a
+// whole-string match.
     fn is_match(self, pattern: Str, text: Str) -> Bool {
         return regex_match(pattern, text)
     }

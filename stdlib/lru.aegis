@@ -3,12 +3,14 @@
 struct Lru { mut cap: Int, mut keys: List[Int], mut vals: Map[Int, Int] }
 
 impl Lru {
+// Create an empty cache holding at most `cap` entries. `cap == 0` disables
+// eviction (the cache then grows without bound).
     fn new(cap: Int) -> Lru {
         return Lru { cap: cap, keys: [], vals: {} }
     }
-
+// Number of cached entries.
     fn len(self) -> Int { return self.keys.length() }
-
+// Look up `key`, marking it most recently used. Returns `none` when absent.
     fn get(mut self, key: Int) -> Option[Int] {
         let mut v = 0
         match self.vals.get(key) {
@@ -34,7 +36,8 @@ impl Lru {
         self.keys.append(key)
         return some(v)
     }
-
+// Insert or update `key`, marking it most recently used. Evicts the
+// least-recently-used entry first when the cache is full.
     fn put(mut self, key: Int, value: Int) -> Empty {
         if self.vals.contains(key) {
             self.vals[key] = value

@@ -34,7 +34,6 @@ extern "C" fn aegis_os_shell(command: Str, capture: Int) -> Int
 extern "C" fn aegis_os_exec_stdout() -> Str
 extern "C" fn aegis_os_exec_stderr() -> Str
 extern "C" fn aegis_os_exec_error() -> Str
-
 // The result of running a child process.
 struct Output { status: Int, stdout: Str, stderr: Str }
 
@@ -42,26 +41,22 @@ struct Os {}
 
 impl Os {
     /* --- environment ------------------------------------------------ */
-
-    // The value of an environment variable; "" when the variable is unset.
+// The value of an environment variable; "" when the variable is unset.
     fn env(self, name: Str) -> Str {
         return aegis_os_env_get(name)
     }
-
-    // True when the environment variable exists and is non-empty.
+// True when the environment variable exists and is non-empty.
     fn has_env(self, name: Str) -> Bool {
         return aegis_os_env_get(name) != ""
     }
-
-    // Sets an environment variable for this process (and its children).
+// Sets an environment variable for this process (and its children).
     fn set_env(self, name: Str, value: Str) -> Result[Empty, Str] {
         if aegis_os_env_set(name, value) == 0 {
             return ok
         }
         return err("could not set environment variable " + name)
     }
-
-    // Removes an environment variable from this process.
+// Removes an environment variable from this process.
     fn unset_env(self, name: Str) -> Result[Empty, Str] {
         if aegis_os_env_unset(name) == 0 {
             return ok
@@ -70,8 +65,7 @@ impl Os {
     }
 
     /* --- working directory ------------------------------------------ */
-
-    // The process's current working directory.
+// The process's current working directory.
     fn cwd(self) -> Result[Str, Str] {
         let rc = aegis_os_getcwd(out here)
         if rc == 1 {
@@ -79,8 +73,7 @@ impl Os {
         }
         return err("could not read the current working directory")
     }
-
-    // Changes the process's current working directory.
+// Changes the process's current working directory.
     fn chdir(self, path: Str) -> Result[Empty, Str] {
         if aegis_os_chdir(path) == 0 {
             return ok
@@ -89,58 +82,50 @@ impl Os {
     }
 
     /* --- filesystem ------------------------------------------------- */
-
-    // Creates one directory. Not recursive: the parent must exist.
+// Creates one directory. Not recursive: the parent must exist.
     fn mkdir(self, path: Str) -> Result[Empty, Str] {
         if aegis_os_mkdir(path) == 0 {
             return ok
         }
         return err("could not create directory " + path)
     }
-
-    // Removes an empty directory.
+// Removes an empty directory.
     fn rmdir(self, path: Str) -> Result[Empty, Str] {
         if aegis_os_rmdir(path) == 0 {
             return ok
         }
         return err("could not remove directory " + path)
     }
-
-    // Deletes a file.
+// Deletes a file.
     fn remove(self, path: Str) -> Result[Empty, Str] {
         if aegis_os_remove(path) == 0 {
             return ok
         }
         return err("could not delete " + path)
     }
-
-    // Renames or moves a path.
+// Renames or moves a path.
     fn rename(self, old_path: Str, new_path: Str) -> Result[Empty, Str] {
         if aegis_os_rename(old_path, new_path) == 0 {
             return ok
         }
         return err("could not rename " + old_path + " to " + new_path)
     }
-
-    // Copies a file byte-for-byte.
+// Copies a file byte-for-byte.
     fn copy(self, src: Str, dst: Str) -> Result[Empty, Str] {
         if aegis_os_copy_file(src, dst) == 0 {
             return ok
         }
         return err("could not copy " + src + " to " + dst)
     }
-
-    // True when the path is an existing directory.
+// True when the path is an existing directory.
     fn is_dir(self, path: Str) -> Bool {
         return aegis_os_is_dir(path) == 1
     }
-
-    // True when the path is an existing regular file.
+// True when the path is an existing regular file.
     fn is_file(self, path: Str) -> Bool {
         return aegis_os_is_file(path) == 1
     }
-
-    // Size of a file in bytes.
+// Size of a file in bytes.
     fn file_size(self, path: Str) -> Result[Int, Str] {
         let n = aegis_os_file_size(path)
         if n < 0 {
@@ -148,8 +133,7 @@ impl Os {
         }
         return ok(n)
     }
-
-    // Last modification time of a path, in Unix epoch seconds.
+// Last modification time of a path, in Unix epoch seconds.
     fn modified_at(self, path: Str) -> Result[Int, Str] {
         let n = aegis_os_file_mtime(path)
         if n < 0 {
@@ -159,27 +143,23 @@ impl Os {
     }
 
     /* --- process / time --------------------------------------------- */
-
-    // The process id of the running program.
+// The process id of the running program.
     fn pid(self) -> Int {
         return aegis_os_getpid()
     }
-
-    // Wall-clock seconds since the Unix epoch (1970-01-01T00:00:00Z).
+// Wall-clock seconds since the Unix epoch (1970-01-01T00:00:00Z).
     fn unix_time(self) -> Int {
         return aegis_os_unix_time()
     }
-
-    // The host path separator: "\" on Windows, "/" on POSIX.
+// The host path separator: "\" on Windows, "/" on POSIX.
     fn separator(self) -> Str {
         return aegis_os_path_separator()
     }
 
     /* --- process execution ----------------------------------------- */
-
-    // Runs a program with the given arguments and captures its output.
-    // `args` is a list of arguments (an argument cannot contain a newline).
-    // The returned Output carries the exit status and the captured streams.
+// Runs a program with the given arguments and captures its output.
+// `args` is a list of arguments (an argument cannot contain a newline).
+// The returned Output carries the exit status and the captured streams.
     fn exec(self, program: Str, args: List[Str]) -> Result[Output, Str] {
         let blob = args.join("\n")
         let status = aegis_os_exec(program, blob, 1)
@@ -188,9 +168,8 @@ impl Os {
         }
         return ok(Output { status: status, stdout: aegis_os_exec_stdout(), stderr: aegis_os_exec_stderr() })
     }
-
-    // Runs a command through the platform shell (cmd.exe on Windows, /bin/sh
-    // on POSIX) and captures its output.
+// Runs a command through the platform shell (cmd.exe on Windows, /bin/sh
+// on POSIX) and captures its output.
     fn shell(self, command: Str) -> Result[Output, Str] {
         let status = aegis_os_shell(command, 1)
         if status < 0 {
@@ -200,8 +179,7 @@ impl Os {
     }
 
     /* --- atomic write / walk --------------------------------------- */
-
-    // Writes content to path atomically (temp file + rename).
+// Writes content to path atomically (temp file + rename).
     fn atomic_write(self, path: Str, content: Str) -> Result[Empty, Str] {
         let tmp = path + "." + str(self.pid()) + "." + str(secure_rand()) + ".tmp"
         let r = write_file(tmp, content)
@@ -215,8 +193,7 @@ impl Os {
         let rmr = aegis_os_remove(tmp)
         return err("could not finalize write to " + path)
     }
-
-    // Recursively collects all file paths under a directory.
+// Recursively collects all file paths under a directory.
     fn walk(self, dir: Str) -> Result[List[Str], Str] {
         let mut out: List[Str] = []
         let ls = list_dir(dir)
@@ -248,7 +225,7 @@ impl Os {
         }
         return ok(out)
     }
-
+// Join two path fragments with the host separator, avoiding a doubled one.
     fn join_path(self, a: Str, b: Str) -> Str {
         let sep = self.separator()
         if a == "" { return b }

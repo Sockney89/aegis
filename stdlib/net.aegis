@@ -48,38 +48,48 @@ struct UdpPacket { data: Str, host: Str, port: Int }
 struct Net {}
 
 impl Net {
+    // Initialize the socket layer once (WSAStartup on Windows); 0 on success.
+    // Call before any other method.
     fn init(self) -> Int {
         return aegis_tcp_init()
     }
 
+    // Bind and listen on `host:port` (empty host = INADDR_ANY); `null` on failure.
     fn listen(self, host: Str, port: Int) -> Handle[TcpListener] {
         return aegis_tcp_listen(host, port)
     }
 
+    // The actual bound port (useful after binding port 0).
     fn port(self, listener: Handle[TcpListener]) -> Int {
         return aegis_tcp_port(listener)
     }
 
+    // Dial `host:port`; `null` on failure.
     fn connect(self, host: Str, port: Int) -> Handle[TcpConn] {
         return aegis_tcp_connect(host, port)
     }
 
+    // Block until a connection arrives; `null` when the listener died.
     fn accept(self, listener: Handle[TcpListener]) -> Handle[TcpConn] {
         return aegis_tcp_accept(listener)
     }
 
+    // Read up to `max` bytes; `""` means EOF or error.
     fn recv(self, conn: Handle[TcpConn], max: Int) -> Str {
         return aegis_tcp_recv(conn, max)
     }
 
+    // Write `data`; returns bytes written, a short count, or -1 on error.
     fn send(self, conn: Handle[TcpConn], data: Str) -> Int {
         return aegis_tcp_send(conn, data)
     }
 
+    // Release a connection handle.
     fn close_conn(self, conn: Handle[TcpConn]) {
         aegis_tcp_close_conn(conn)
     }
 
+    // Release a listener handle.
     fn close_listener(self, listener: Handle[TcpListener]) {
         aegis_tcp_close_listener(listener)
     }
@@ -91,28 +101,34 @@ impl Net {
         return aegis_tcp_set_nonblocking(conn, m)
     }
 
+    // Toggle non-blocking accept.
     fn listener_set_nonblocking(self, listener: Handle[TcpListener], mode: Bool) -> Int {
         let mut m = 0
         if mode { m = 1 }
         return aegis_tcp_listener_set_nonblocking(listener, m)
     }
 
+    // Set receive/send timeouts in milliseconds (0 = no timeout).
     fn set_timeout(self, conn: Handle[TcpConn], recv_ms: Int, send_ms: Int) -> Int {
         return aegis_tcp_set_timeout(conn, recv_ms, send_ms)
     }
 
+    // Set accept timeouts in milliseconds.
     fn listener_set_timeout(self, listener: Handle[TcpListener], recv_ms: Int, send_ms: Int) -> Int {
         return aegis_tcp_listener_set_timeout(listener, recv_ms, send_ms)
     }
 
+    // Wait for readiness: `1` readable, `2` writable, `4` error/hup.
     fn poll(self, conn: Handle[TcpConn], events: Int, timeout_ms: Int) -> Int {
         return aegis_tcp_poll(conn, events, timeout_ms)
     }
 
+    // Poll a listener for pending connections.
     fn listener_poll(self, listener: Handle[TcpListener], events: Int, timeout_ms: Int) -> Int {
         return aegis_tcp_listener_poll(listener, events, timeout_ms)
     }
 
+    // Peer address as text, `""` on error.
     fn peer_host(self, conn: Handle[TcpConn]) -> Str {
         let rc = aegis_tcp_peer_name(conn, out h, out p)
         if rc != 0 {
@@ -121,6 +137,7 @@ impl Net {
         return h
     }
 
+    // Peer port, `-1` on error.
     fn peer_port(self, conn: Handle[TcpConn]) -> Int {
         let rc = aegis_tcp_peer_name(conn, out h, out p)
         if rc != 0 {
@@ -129,6 +146,7 @@ impl Net {
         return p
     }
 
+    // Half-close the connection: 0 = receive, 1 = send, 2 = both.
     fn shutdown(self, conn: Handle[TcpConn], how: Int) -> Int {
         return aegis_tcp_shutdown(conn, how)
     }
@@ -138,33 +156,40 @@ impl Net {
         return aegis_udp_socket()
     }
 
+    // Bind the socket to `host:port`; 0 on success.
     fn udp_bind(self, sock: Handle[UdpSocket], host: Str, port: Int) -> Int {
         return aegis_udp_bind(sock, host, port)
     }
 
+    // Send `data` to `host:port`; returns bytes sent or -1.
     fn udp_sendto(self, sock: Handle[UdpSocket], data: Str, host: Str, port: Int) -> Int {
         return aegis_udp_sendto(sock, data, host, port)
     }
 
+    // Receive up to `max` bytes as `UdpPacket { data, host, port }`.
     fn udp_recvfrom(self, sock: Handle[UdpSocket], max: Int) -> UdpPacket {
         let data = aegis_udp_recvfrom(sock, max, out h, out p)
         return UdpPacket { data: data, host: h, port: p }
     }
 
+    // Toggle non-blocking mode on a UDP socket.
     fn udp_set_nonblocking(self, sock: Handle[UdpSocket], mode: Bool) -> Int {
         let mut m = 0
         if mode { m = 1 }
         return aegis_udp_set_nonblocking(sock, m)
     }
 
+    // Set UDP receive/send timeouts in milliseconds.
     fn udp_set_timeout(self, sock: Handle[UdpSocket], recv_ms: Int, send_ms: Int) -> Int {
         return aegis_udp_set_timeout(sock, recv_ms, send_ms)
     }
 
+    // Poll a UDP socket for readability/writability.
     fn udp_poll(self, sock: Handle[UdpSocket], events: Int, timeout_ms: Int) -> Int {
         return aegis_udp_poll(sock, events, timeout_ms)
     }
 
+    // Release a UDP socket handle.
     fn udp_close(self, sock: Handle[UdpSocket]) {
         aegis_udp_close(sock)
     }
@@ -174,10 +199,12 @@ impl Net {
         return aegis_tls_available() == 1
     }
 
+    // Last TLS error message, empty when nothing failed.
     fn tls_last_error(self) -> Str {
         return aegis_tls_last_error()
     }
 
+    // Negotiated protocol version for a live TLS connection.
     fn tls_version(self, conn: Handle[TcpConn]) -> Str {
         return aegis_tls_version(conn)
     }
@@ -206,6 +233,7 @@ impl Net {
         return aegis_tcp_connect_timeout(host, port, timeout_ms)
     }
 
+    // Resolve `host` to an address string (numeric input passes through).
     fn dns_resolve(self, host: Str) -> Str {
         return aegis_dns_resolve(host)
     }
@@ -215,22 +243,27 @@ impl Net {
         return io_watch(conn, events, handler)
     }
 
+    // Remove reactor interest in a connection.
     fn unwatch_conn(self, conn: Handle[TcpConn]) {
         io_unwatch(conn)
     }
 
+    // Register a listener with the reactor.
     fn watch_listener(self, l: Handle[TcpListener], events: Int, handler: fn() -> Empty) -> Int {
         return io_watch(l, events, handler)
     }
 
+    // Remove reactor interest in a listener.
     fn unwatch_listener(self, l: Handle[TcpListener]) {
         io_unwatch(l)
     }
 
+    // Register a UDP socket with the reactor.
     fn watch_udp(self, s: Handle[UdpSocket], events: Int, handler: fn() -> Empty) -> Int {
         return io_watch(s, events, handler)
     }
 
+    // Remove reactor interest in a UDP socket.
     fn unwatch_udp(self, s: Handle[UdpSocket]) {
         io_unwatch(s)
     }}
@@ -246,26 +279,32 @@ extern "C" fn aegis_pool_size(pool: Handle[Pool]) -> Int
 struct Pool { }
 
 impl Pool {
+    // Create a connection pool: `max_idle` idle slots, `idle_timeout_ms`.
     fn new(self, max_idle: Int, idle_timeout_ms: Int) -> Handle[Pool] {
         return aegis_pool_new(max_idle, idle_timeout_ms)
     }
 
+    // Take a pooled connection for `host:port`, dialing when none is idle.
     fn acquire(self, pool: Handle[Pool], host: Str, port: Int) -> Handle[TcpConn] {
         return aegis_pool_acquire(pool, host, port)
     }
 
+    // Return a connection without host metadata (prefer `release_host`).
     fn release(self, pool: Handle[Pool], conn: Handle[TcpConn]) {
         aegis_pool_release(pool, conn)
     }
 
+    // Return a connection tagged with its `host:port` for reuse.
     fn release_host(self, pool: Handle[Pool], conn: Handle[TcpConn], host: Str, port: Int) {
         aegis_pool_release_host(pool, conn, host, port)
     }
 
+    // Close the pool and every idle connection.
     fn close(self, pool: Handle[Pool]) {
         aegis_pool_close(pool)
     }
 
+    // Number of idle connections in the pool.
     fn size(self, pool: Handle[Pool]) -> Int {
         return aegis_pool_size(pool)
     }

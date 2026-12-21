@@ -3,6 +3,7 @@
 struct Encoding { }
 
 impl Encoding {
+// Standard base64 (RFC 4648) with `=` padding.
     fn base64_encode(self, s: Str) -> Str {
         let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         let mut b = StrBuf { handle: 0 }
@@ -45,6 +46,7 @@ impl Encoding {
         return done
     }
 
+// URL-safe base64: `-`/`_` alphabet without padding.
     fn base64url_decode(self, s: Str) -> Str {
         let mut t = s.replace("-", "+").replace("_", "/")
         let n = t.length()
@@ -69,6 +71,8 @@ impl Encoding {
         return -1
     }
 
+// Decode standard base64; invalid characters decode as 0 and padding
+// stops the output when reached.
     fn base64_decode(self, s: Str) -> Str {
         let n = s.length()
         let mut out = StrBuf { handle: 0 }
@@ -110,6 +114,7 @@ impl Encoding {
         return done
     }
 
+// Lowercase hex, two digits per byte.
     fn hex_encode(self, s: Str) -> Str {
         let hex = "0123456789abcdef"
         let mut b = StrBuf { handle: 0 }
@@ -126,6 +131,8 @@ impl Encoding {
         return done
     }
 
+// Decode hex pairs (upper or lowercase); a trailing odd digit is dropped
+// and invalid digits decode as 0.
     fn hex_decode(self, s: Str) -> Str {
         let mut out = StrBuf { handle: 0 }
         let n = s.length()
@@ -149,6 +156,7 @@ impl Encoding {
         return done
     }
 
+// Percent-encode everything except `A-Z a-z 0-9 - _ . ~`.
     fn url_encode(self, s: Str) -> Str {
         let mut b = StrBuf { handle: 0 }
         let n = s.length()
@@ -170,6 +178,7 @@ impl Encoding {
         return done
     }
 
+// URL-safe base64: `-`/`_` alphabet, padding stripped.
     fn base64url_encode(self, s: Str) -> Str {
         let b64 = self.base64_encode(s)
         let s1 = b64.replace("+", "-")
@@ -184,6 +193,8 @@ impl Encoding {
         return out.substring(0, i)
     }
 
+// Inverse of `url_encode`; also turns `+` into a space. A malformed `%`
+// sequence is kept literally.
     fn url_decode(self, s: Str) -> Str {
         let mut b = StrBuf { handle: 0 }
         let n = s.length()
@@ -226,4 +237,3 @@ impl Encoding {
         return done
     }
 }
-

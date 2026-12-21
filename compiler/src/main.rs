@@ -945,12 +945,49 @@ fn main() {
         let mut analyzer = Analyzer::new();
         analyzer.check_program(&program);
         if !analyzer.diagnostics.is_empty() {
-            for d in &analyzer.diagnostics {
-                eprintln!("semantic error [{}] at {}:{}: {}", d.category, d.line, d.col, d.message);
+            if json_mode {
+                let diags: Vec<JsonDiag> = analyzer
+                    .diagnostics
+                    .iter()
+                    .map(|d| {
+                        JsonDiag::error(
+                            d.category.into(),
+                            d.message.clone(),
+                            Some(d.line),
+                            Some(d.col),
+                            None,
+                        )
+                    })
+                    .collect();
+                print_report(Report {
+                    ok: false,
+                    phase: "check",
+                    input: &primary_file,
+                    diagnostics: diags,
+                    items: Some(program.items.len()),
+                    checks: Some(analyzer.checks),
+                    artifact: None,
+                    ir: None,
+                });
+            } else {
+                for d in &analyzer.diagnostics {
+                    eprintln!("semantic error [{}] at {}:{}: {}", d.category, d.line, d.col, d.message);
+                }
             }
             process::exit(1);
         }
-        if !json_mode {
+        if json_mode {
+            print_report(Report {
+                ok: true,
+                phase: "check",
+                input: &primary_file,
+                diagnostics: Vec::new(),
+                items: Some(program.items.len()),
+                checks: Some(analyzer.checks),
+                artifact: None,
+                ir: None,
+            });
+        } else {
             eprintln!("Semantic analysis passed ({} checks)", analyzer.checks);
         }
         process::exit(0);

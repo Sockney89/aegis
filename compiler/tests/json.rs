@@ -81,6 +81,40 @@ fn json_reports_semantic_diagnostics_with_node_ids_and_fixes() {
 }
 
 #[test]
+fn json_check_mode_reports_semantic_diagnostics() {
+    let src = write_source(
+        "json_check.aegis",
+        "struct Counter {\n  count: Int\n}\n\nimpl Counter {\n  fn bump(self) -> Int {\n    let n: Int = \"oops\"\n    return n\n  }\n}\n",
+    );
+
+    let (ok, text) = run_json(&src, &["--check"]);
+    assert!(!ok, "check mode must fail on semantic errors");
+    validate_json(&text).expect("valid JSON");
+    assert!(text.contains("\"ok\": false"));
+    assert!(text.contains("\"phase\": \"check\""));
+    assert!(text.contains("\"code\": \"type\""));
+    assert!(text.contains("\"line\": 7"));
+    assert!(!text.contains("\"artifact\": { \"path\""), "check mode must not build an artifact");
+}
+
+#[test]
+fn json_check_mode_reports_success_without_artifact() {
+    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("examples")
+        .join("demo.aegis");
+
+    let (ok, text) = run_json(&demo, &["--check"]);
+    assert!(ok, "demo must pass check mode: {}", text);
+    validate_json(&text).expect("valid JSON");
+    assert!(text.contains("\"ok\": true"));
+    assert!(text.contains("\"phase\": \"check\""));
+    assert!(text.contains("\"diagnostics\": []"));
+    assert!(text.contains("\"checks\":"));
+    assert!(!text.contains("\"artifact\": { \"path\""), "check mode must not build an artifact");
+}
+
+#[test]
 fn json_reports_parse_error_phase() {
     let src = write_source(
         "json_parse.aegis",

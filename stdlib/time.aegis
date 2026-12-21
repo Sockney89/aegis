@@ -3,6 +3,7 @@
 struct Time { }
 
 impl Time {
+// Wall-clock seconds since the Unix epoch (via `Os.unix_time`).
     fn now_unix(self) -> Int {
         let os = Os {}
         return os.unix_time()
@@ -87,6 +88,7 @@ impl Time {
         return ok(ts)
     }
 
+// Sleep for `ms` milliseconds (alias for the `sleep` builtin).
     fn sleep_ms(self, ms: Int) {
         sleep(ms)
     }

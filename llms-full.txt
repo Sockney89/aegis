@@ -1624,6 +1624,7 @@ is the primitive for argv parsing with `argc()` / `arg(i)`.
 | `substring(start, end)` | `Str` | half-open `[start, end)`; `requires 0 <= start <= end <= length` |
 | `replace(from, to)` | `Str` | every non-overlapping `from`; empty `from` returns self |
 | `is_digit()` | `Bool` | one-char `"0"`..`"9"` |
+| `digit_of(c)` | `Int` | numeric value of a one-char digit string, `-1` when `c` is not a digit |
 | `is_alpha()` | `Bool` | one-char ASCII letter |
 | `is_space()` | `Bool` | space, `\t`, `\n`, or `\r` |
 | `pad_left(width, fill)` | `Str` | left-pad with `fill` toward `width` (no-op once wide enough) |
@@ -1778,6 +1779,7 @@ impl Stack[T] {
     fn pop(mut self) -> T
     requires !self.is_empty()
     fn peek(self) -> T
+    fn peek_opt(self) -> Option[T]
 }
 ```
 
@@ -1837,6 +1839,7 @@ impl Queue[T] {
     fn pop(mut self) -> T
     requires !self.is_empty()
     fn peek(self) -> T
+    fn peek_opt(self) -> Option[T]
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
@@ -1870,8 +1873,10 @@ impl Deque[T] {
     fn pop_back(mut self) -> T
     requires !self.is_empty()
     fn peek_front(self) -> T
+    fn peek_front_opt(self) -> Option[T]
     requires !self.is_empty()
     fn peek_back(self) -> T
+    fn peek_back_opt(self) -> Option[T]
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
@@ -1980,6 +1985,7 @@ impl Heap {
     fn pop(mut self) -> Int
     requires !self.is_empty()
     fn peek(self) -> Int
+    fn peek_opt(self) -> Option[Int]
 }
 ```
 
@@ -2307,7 +2313,7 @@ trailing-newline rule, blank input, encode round-trips, and table alignment.
 - Csv.parse_delim(text, delim) / encode_delim(rows, delim) - configurable delimiter.
 - Csv.append_file(path, rows) - reads the existing file, appends the encoded
   rows in memory, and rewrites the file; it is not a streaming append.
-- Table.pad_cell_right/center/aligned - alignment helpers.
+- Table.pad_cell_right / pad_cell_center / pad_aligned - alignment helpers.
 
 
 # stdlib/io
@@ -2584,6 +2590,15 @@ The test suite verifies reproducibility, range invariants, and clock
 monotonicity.
 
 
+## Time helpers (`stdlib/time.aegis`)
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Time.now_unix()` | `Int` | wall-clock seconds since the Unix epoch |
+| `Time.format_utc(ts)` | `Str` | ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ` |
+| `Time.parse_utc(s)` | `Result[Int, Str]` | parse that format back into Unix seconds |
+| `Time.sleep_ms(ms)` | `Empty` | alias for the `sleep(ms)` builtin |
+
 ## New in 0.1.4
 
 - Time.parse_utc(s) - parse YYYY-MM-DDTHH:MM:SSZ to Unix seconds.
@@ -2813,8 +2828,10 @@ log.warn("low disk")
 
 | Method | Notes |
 | --- | --- |
+| `Log {}` / `new()` | fresh logger: level 1, stdout, no rotation |
 | `set_level(n)` | 0=debug,1=info,2=warn,3=error |
 | `set_file(path)` | write to file instead of stdout |
+| `write_line(level, msg)` | low-level emit behind the level check |
 | `debug/info/warn/error(msg)` | emit if level allows |
 
 ## New in 0.1.4
@@ -2883,6 +2900,15 @@ let conn = net.accept(l)   // blocking accept
 | `send(conn, data)` | `Int` | bytes written; short count or `-1` means the peer went away |
 | `close_conn(conn)` | | release a connection handle |
 | `close_listener(listener)` | | release a listener handle |
+| `set_nonblocking(conn, mode)` | `Int` | toggle non-blocking mode; 0 on success |
+| `set_timeout(conn, recv_ms, send_ms)` | `Int` | set receive/send timeouts in milliseconds |
+| `poll(conn, events, timeout_ms)` | `Int` | wait for readiness (`1` readable, `2` writable, `4` error/hup) |
+| `listener_set_nonblocking(l, mode)` | `Int` | toggle non-blocking accept |
+| `listener_set_timeout(l, recv_ms, send_ms)` | `Int` | set accept timeouts in milliseconds |
+| `listener_poll(l, events, timeout_ms)` | `Int` | wait for listener readiness |
+| `peer_host(conn)` | `Str` | peer address, `""` on error |
+| `peer_port(conn)` | `Int` | peer port, `-1` on error |
+| `shutdown(conn, how)` | `Int` | half-close: 0 = receive, 1 = send, 2 = both |
 
 ## Hostnames and DNS
 
@@ -2904,12 +2930,14 @@ dial.
 Everything is synchronous - one connection at a time, no threads. Handles are
 opaque: they must not be stored in containers crossing the FFI boundary, and are
 closed explicitly. `recv` returning `""` is the caller's stop signal (EOF and
-error share the channel). ## TLS / HTTPS
+error share the channel).
+
+## TLS / HTTPS
 
 A TLS connection is still a socket underneath, so `recv`, `send`,
-`close_conn`, `poll` and `peer_name` route through the session unchanged:
-every helper written against plain TCP (including `http.aegis`) works over TLS
-without modification.
+`close_conn`, `poll`, `peer_host` and `peer_port` route through the session
+unchanged: every helper written against plain TCP (including `http.aegis`)
+works over TLS without modification.
 
 ```aegis
 let net = Net {}
@@ -3185,6 +3213,19 @@ A malformed request line is reported as a `Request` whose `method` is `""`
 (check with `is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the
 empty sentinel is the error channel rather than `none`.
 
+Low-level helpers behind `parse_request`, for when you hold the pieces yourself:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `parse_headers(lines)` | `Map[Str, Str]` | header lines (`Name: value`); a duplicate keeps the last value |
+| `parse_query(raw_path)` | `Map[Str, Str]` | query parameters from the part after `?` |
+| `parse_cookies(req)` | `Map[Str, Str]` | the `Cookie:` header as name -> value |
+| `parse_form(body)` | `Map[Str, Str]` | `application/x-www-form-urlencoded` body |
+| `query_get(req, key)` | `Str` | query value, or `""` |
+| `cookie_get(req, name)` | `Str` | cookie value, or `""` |
+| `form_get(req, name)` | `Str` | form value, or `""` |
+| `status_phrase(code)` | `Str` | reason text for a status code |
+
 ## Forms, middleware, static files and streaming
 
 **Multipart forms.** `parse_multipart(req)` decodes a `multipart/form-data`
@@ -3224,7 +3265,9 @@ wraps it as a handler; `static_file(path)` serves one file.
 `handler(req, stream)` where `Stream` writes the response incrementally:
 `begin(code, headers)` sends the status line and headers with
 `Transfer-Encoding: chunked`, `write_chunk(text)` / `sse(event, data)` append
-chunks, and `end()` sends the terminator.
+chunks, and `end()` sends the terminator. The underlying helpers are
+`sse_headers()` (the `text/event-stream` header map) and `sse_format(event,
+data)` (one formatted event).
 
 ```aegis
 fn handler(self) -> fn(Request, Stream) -> Empty {
@@ -3319,6 +3362,10 @@ upgrade handshake; `ws_send`/`ws_recv` wrap the runtime's framed text helpers:
 | `ws_upgrade_response(req)` | `Response` | 101 Switching Protocols response |
 | `ws_send(conn, text)` | `Int` | send a text frame |
 | `ws_recv(conn, max)` | `Str` | receive a text frame (up to `max` bytes) |
+| `ws_send_binary(conn, data)` | `Int` | send a binary frame |
+| `ws_recv_binary(conn, max)` | `Str` | receive a binary frame (up to `max` bytes) |
+| `ws_connect(host, port, path)` | `Handle[TcpConn]` | client connection with the upgrade handshake |
+| `ws_connect_tls(host, port, path, server_name, ca_path)` | `Handle[TcpConn]` | TLS variant of `ws_connect` |
 | `ws_ping(conn, text)` | `Int` | send a ping frame |
 | `ws_pong(conn, text)` | `Int` | send a pong frame |
 | `ws_close(conn, code)` | `Int` | send a close frame |
@@ -3485,14 +3532,17 @@ the backing store; `len()` returns the byte length so far.
 struct StrBuf { mut handle: Int }
 
 impl StrBuf {
+    fn new() -> StrBuf
     fn append(mut self, s: String) -> Empty
     fn append_int(mut self, n: Int) -> Empty
     fn append_float(mut self, f: Float) -> Empty
     fn append_char(mut self, c: String) -> Empty
+    fn append_byte(mut self, byte: Int) -> Empty
     fn clear(mut self) -> Empty
     fn len(self) -> Int
     fn reserve(mut self, n: Int) -> Empty
     fn to_string(self) -> String
+    fn free(mut self) -> Empty
     fn write_file(self, path: String) -> Result[Int, String]
 }
 ```
@@ -3520,11 +3570,15 @@ impl Path {
     fn mkdir_all(self, p: Str) -> Result[Empty, Str]
     fn remove_all(self, p: Str) -> Result[Empty, Str]
     fn glob(self, dir: Str, pattern: Str) -> Result[List[Str], Str]
+    fn glob_match(self, pattern: Str, name: Str) -> Bool
     fn temp_dir(self) -> Str
     fn temp_file(self, prefix: Str) -> Str
 }
+```
 
 Notes:
+- `glob_match` supports a single leading/trailing `*` wildcard (`"*.aegis"`,
+  `"test_*"`, `"*"`); anything more elaborate is not a glob.
 - `mkdir_all` now returns `err` when a directory cannot be created
   (previously it always returned `ok`).
 - `temp_file` appends a cryptographically random suffix to avoid

@@ -63,6 +63,7 @@ struct Stream {
 }
 
 impl Stream {
+    // Write raw bytes to the connection; returns the byte count.
     fn write(self, s: Str) -> Int {
         let net = Net { }
         return net.send(self.conn, s)
@@ -134,6 +135,7 @@ impl Service {
         return aegis_service_start(port, workers)
     }
 
+    // Block the service loop until it exits; returns the exit code.
     fn wait(self) -> Int {
         return aegis_service_wait()
     }
@@ -559,6 +561,7 @@ impl Http {
         return parts[0]
     }
 
+    // Query parameters from a raw path (the part after `?`).
     fn parse_query(self, raw_path: Str) -> Map[Str, Str] {
         let mut m: Map[Str, Str] = {}
         let parts = raw_path.split("?")
@@ -584,6 +587,7 @@ impl Http {
         return m
     }
 
+    // The `Cookie:` header as name -> value.
     fn parse_cookies(self, req: Request) -> Map[Str, Str] {
         let mut m: Map[Str, Str] = {}
         if !req.headers.contains("Cookie") {
@@ -732,6 +736,7 @@ impl Http {
         return out
     }
 
+    // Parse an `application/x-www-form-urlencoded` body.
     fn parse_form(self, body: Str) -> Map[Str, Str] {
         // application/x-www-form-urlencoded
         let mut m: Map[Str, Str] = {}
@@ -757,6 +762,7 @@ impl Http {
         return req.method != ""
     }
 
+    // Reason text for an HTTP status code.
     fn status_phrase(self, status: Int) -> Str {
         if status == 100 { return "Continue" }
         if status == 101 { return "Switching Protocols" }
@@ -1295,6 +1301,7 @@ impl Http {
         return params
     }
 
+    // Query value for `key`, or `""`.
     fn query_get(self, req: Request, key: Str) -> Str {
         return req.query.get_or(key, "")
     }
@@ -1304,6 +1311,7 @@ impl Http {
         return cookies.get_or(name, "")
     }
 
+    // Form value for `name`, or `""`.
     fn form_get(self, req: Request, name: Str) -> Str {
         let form = self.parse_form(req.body)
         return form.get_or(name, "")
@@ -1387,6 +1395,7 @@ impl Http {
         }
     }
 
+    // Format one server-sent event (`event: ...` / `data: ...`).
     fn sse_event(self, event: Str, data: Str) -> Str {
         let mut out = ""
         if event != "" {
@@ -1451,6 +1460,7 @@ impl Http {
         return aegis_ws_recv_text(conn, max)
     }
 
+    // Receive a binary frame (up to `max` bytes).
     fn ws_recv_binary(self, conn: Handle[TcpConn], max: Int) -> Str {
         return aegis_ws_recv_binary(conn, max)
     }
@@ -1472,6 +1482,7 @@ impl Http {
         return aegis_ws_connect(host, port, path)
     }
 
+    // TLS variant of `ws_connect`.
     fn ws_connect_tls(self, host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn] {
         return aegis_ws_connect_tls(host, port, path, server_name, ca_path)
     }
@@ -1485,6 +1496,7 @@ impl Http {
         return m
     }
 
+    // Alias of `sse_event`.
     fn sse_format(self, event: Str, data: Str) -> Str {
         return self.sse_event(event, data)
     }
@@ -1737,16 +1749,19 @@ impl Http {
 struct HttpRouter { mut methods: List[Str], mut paths: List[Str], mut handlers: List[fn(Request) -> Response] }
 
 impl HttpRouter {
+    // Create an empty router.
     fn new(self) -> HttpRouter {
         return HttpRouter { methods: [], paths: [], handlers: [] }
     }
 
+    // Register `handler` for `method` + `path` (patterns may contain `:param`).
     fn add(mut self, method: Str, path: Str, handler: fn(Request) -> Response) {
         self.methods.append(method)
         self.paths.append(path)
         self.handlers.append(handler)
     }
 
+    // Dispatch a request; 404 when nothing matches.
     fn handle(self, req: Request) -> Response {
         let h = Http {}
         let mut i = 0

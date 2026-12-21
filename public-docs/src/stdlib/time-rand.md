@@ -31,6 +31,15 @@ The test suite verifies reproducibility, range invariants, and clock
 monotonicity.
 
 
+## Time helpers (`stdlib/time.aegis`)
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Time.now_unix()` | `Int` | wall-clock seconds since the Unix epoch |
+| `Time.format_utc(ts)` | `Str` | ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ` |
+| `Time.parse_utc(s)` | `Result[Int, Str]` | parse that format back into Unix seconds |
+| `Time.sleep_ms(ms)` | `Empty` | alias for the `sleep(ms)` builtin |
+
 ## New in 0.1.4
 
 - Time.parse_utc(s) - parse YYYY-MM-DDTHH:MM:SSZ to Unix seconds.

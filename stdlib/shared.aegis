@@ -37,12 +37,13 @@ struct SharedQueue[T] {
 }
 
 impl SharedList[T] {
+// Append `v` under the list's lock.
     fn push(mut self, v: T) {
         aegis_mutex_lock(self.lock)
         self.items.append(v)
         aegis_mutex_unlock(self.lock)
     }
-
+// Remove and return the next element, or `none` when drained. Locked.
     fn pop(mut self) -> Option[T] {
         aegis_mutex_lock(self.lock)
         let mut r = none
@@ -54,14 +55,14 @@ impl SharedList[T] {
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Number of elements not yet popped. Locked.
     fn len(self) -> Int {
         aegis_mutex_lock(self.lock)
         let n = self.items.length() - self.head
         aegis_mutex_unlock(self.lock)
         return n
     }
-
+// Element at logical index `i` (relative to the pop head), or `none`.
     fn get(self, i: Int) -> Option[T] {
         aegis_mutex_lock(self.lock)
         let mut r = none
@@ -71,27 +72,28 @@ impl SharedList[T] {
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Release the underlying mutex handle.
     fn free(self) {
         aegis_mutex_free(self.lock)
     }
 }
 
 impl SharedMap[K, V] {
+// Insert or update `k`; returns the previous value slot result. Locked.
     fn insert(mut self, k: K, v: V) -> Int {
         aegis_mutex_lock(self.lock)
         let r = self.items.insert(k, v)
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Value for `k`, or `d` when absent. Locked.
     fn get_or(self, k: K, d: V) -> V {
         aegis_mutex_lock(self.lock)
         let r = self.items.get_or(k, d)
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Value for `k`, or `none` when absent. Locked.
     fn get(self, k: K) -> Option[V] {
         aegis_mutex_lock(self.lock)
         let mut r = none
@@ -101,41 +103,42 @@ impl SharedMap[K, V] {
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Whether `k` is present. Locked.
     fn contains(self, k: K) -> Bool {
         aegis_mutex_lock(self.lock)
         let r = self.items.contains(k)
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Number of entries. Locked.
     fn len(self) -> Int {
         aegis_mutex_lock(self.lock)
         let r = self.items.length()
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Remove `k`; returns whether it was present. Locked.
     fn remove(mut self, k: K) -> Bool {
         aegis_mutex_lock(self.lock)
         let r = self.items.remove(k)
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Release the underlying mutex handle.
     fn free(self) {
         aegis_mutex_free(self.lock)
     }
 }
 
 impl SharedQueue[T] {
+// Append `v` and wake one blocked consumer. Locked.
     fn enqueue(mut self, v: T) {
         aegis_mutex_lock(self.lock)
         self.items.append(v)
         aegis_cond_signal(self.cond)
         aegis_mutex_unlock(self.lock)
     }
-
+// Remove the next element without blocking, or `none`. Locked.
     fn try_dequeue(mut self) -> Option[T] {
         aegis_mutex_lock(self.lock)
         let mut r = none
@@ -147,7 +150,8 @@ impl SharedQueue[T] {
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Block until an element is available or the queue is closed; returns
+// `none` once closed and drained.
     fn dequeue(mut self) -> Option[T] {
         aegis_mutex_lock(self.lock)
         while self.head >= self.items.length() && self.closed.length() == 0 {
@@ -162,7 +166,7 @@ impl SharedQueue[T] {
         aegis_mutex_unlock(self.lock)
         return r
     }
-
+// Mark the queue closed and wake all blocked consumers.
     fn close(mut self) {
         aegis_mutex_lock(self.lock)
         if self.closed.length() == 0 {
@@ -171,14 +175,14 @@ impl SharedQueue[T] {
         aegis_cond_broadcast(self.cond)
         aegis_mutex_unlock(self.lock)
     }
-
+// Number of queued elements. Locked.
     fn len(self) -> Int {
         aegis_mutex_lock(self.lock)
         let n = self.items.length() - self.head
         aegis_mutex_unlock(self.lock)
         return n
     }
-
+// Release the underlying mutex and condvar handles.
     fn free(self) {
         aegis_mutex_free(self.lock)
         aegis_cond_free(self.cond)

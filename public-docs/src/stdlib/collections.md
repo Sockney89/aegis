@@ -19,6 +19,7 @@ impl Stack[T] {
     fn pop(mut self) -> T
     requires !self.is_empty()
     fn peek(self) -> T
+    fn peek_opt(self) -> Option[T]
 }
 ```
 
@@ -78,6 +79,7 @@ impl Queue[T] {
     fn pop(mut self) -> T
     requires !self.is_empty()
     fn peek(self) -> T
+    fn peek_opt(self) -> Option[T]
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
@@ -111,8 +113,10 @@ impl Deque[T] {
     fn pop_back(mut self) -> T
     requires !self.is_empty()
     fn peek_front(self) -> T
+    fn peek_front_opt(self) -> Option[T]
     requires !self.is_empty()
     fn peek_back(self) -> T
+    fn peek_back_opt(self) -> Option[T]
     fn is_empty(self) -> Bool
     fn len(self) -> Int
 }
@@ -221,6 +225,7 @@ impl Heap {
     fn pop(mut self) -> Int
     requires !self.is_empty()
     fn peek(self) -> Int
+    fn peek_opt(self) -> Option[Int]
 }
 ```
 

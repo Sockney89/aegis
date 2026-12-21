@@ -16,11 +16,15 @@ impl Path {
     fn mkdir_all(self, p: Str) -> Result[Empty, Str]
     fn remove_all(self, p: Str) -> Result[Empty, Str]
     fn glob(self, dir: Str, pattern: Str) -> Result[List[Str], Str]
+    fn glob_match(self, pattern: Str, name: Str) -> Bool
     fn temp_dir(self) -> Str
     fn temp_file(self, prefix: Str) -> Str
 }
+```
 
 Notes:
+- `glob_match` supports a single leading/trailing `*` wildcard (`"*.aegis"`,
+  `"test_*"`, `"*"`); anything more elaborate is not a glob.
 - `mkdir_all` now returns `err` when a directory cannot be created
   (previously it always returned `ok`).
 - `temp_file` appends a cryptographically random suffix to avoid

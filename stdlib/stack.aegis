@@ -6,31 +6,32 @@
 struct Stack[T] { mut items: List[T] }
 
 impl Stack[T] {
+// Push `v` on top of the stack.
     fn push(mut self, v: T) -> Empty {
         self.items.append(v)
     }
-
+// Remove and return the top element. Requires a non-empty stack.
     requires !self.is_empty()
     fn pop(mut self) -> T {
         return self.items.pop()
     }
-
+// Read the top element without removing it. Requires a non-empty stack.
     requires !self.is_empty()
     fn peek(self) -> T {
         return self.items[self.items.length() - 1]
     }
-
+// Read the top element, or `none` when the stack is empty.
     fn peek_opt(self) -> Option[T] {
         if self.is_empty() {
             return none
         }
         return some(self.peek())
     }
-
+// Whether the stack holds no elements.
     fn is_empty(self) -> Bool {
         return self.items.length() == 0
     }
-
+// Number of elements on the stack.
     fn len(self) -> Int {
         return self.items.length()
     }

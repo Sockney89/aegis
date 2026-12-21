@@ -11,6 +11,9 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $root "tools\gen-llms-txt.ps1") -Check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+& (Join-Path $PSScriptRoot "audit-stdlib-docs.ps1") -Strict
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # ROADMAP coverage: every stdlib module's basename must appear in ROADMAP.md
 $roadmap = Join-Path $root "ROADMAP.md"
 $missing = @()

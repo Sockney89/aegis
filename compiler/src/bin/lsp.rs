@@ -5,7 +5,7 @@ use compiler::parser::Parser;
 use compiler::semantic::{Analyzer, Diag};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -142,17 +142,31 @@ fn load_stdlib_items() -> Vec<ast::Item> {
 }
 
 
+fn collect_aegis_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_aegis_files(&p, out);
+        } else if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
+            out.push(p);
+        }
+    }
+}
+
 fn load_stdlib_text() -> String {
     let mut out = String::new();
     if let Some(dir) = resolve_stdlib_dir() {
-        if let Ok(entries) = fs::read_dir(&dir) {
-            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("aegis")).collect();
-            files.sort();
-            for p in files {
-                if let Ok(src) = fs::read_to_string(&p) {
-                    out.push_str(&src);
-                    out.push('\n');
-                }
+        let mut files: Vec<PathBuf> = Vec::new();
+        collect_aegis_files(&dir, &mut files);
+        files.sort();
+        for p in files {
+            if let Ok(src) = fs::read_to_string(&p) {
+                out.push_str(&src);
+                out.push('\n');
             }
         }
     }
@@ -381,6 +395,262 @@ fn word_at(text: &str, line: usize, ch: usize) -> String {
     l[start..end].to_string()
 }
 
+fn word_span_at(text: &str, line: usize, ch: usize) -> Option<(String, usize, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() {
+        return None;
+    }
+    let l = lines[line];
+    let bytes = l.as_bytes();
+    let mut start = ch.min(bytes.len());
+    while start > 0 && is_ident_byte(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = ch.min(bytes.len());
+    while end < bytes.len() && is_ident_byte(bytes[end]) {
+        end += 1;
+    }
+    if start == end {
+        return None;
+    }
+    Some((l[start..end].to_string(), start, end))
+}
+
+fn parameter_at(text: &str, line: usize, ch: usize, word: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() {
+        return None;
+    }
+    let mut fn_line = None;
+    for i in (0..=line).rev() {
+        let t = lines[i].trim_start();
+        if t.starts_with("fn ") || t.starts_with("pub fn ") {
+            fn_line = Some(i);
+            break;
+        }
+        if ["struct ", "impl ", "enum ", "trait ", "actor "].iter().any(|p| t.starts_with(p)) {
+            break;
+        }
+    }
+    let start_line = fn_line?;
+    let open_col = lines[start_line].find('(')?;
+
+    let mut depth = 0i32;
+    let mut current = String::new();
+    let mut params: Vec<String> = Vec::new();
+    let mut close: Option<(usize, usize)> = None;
+    'outer: for i in start_line..lines.len() {
+        for (ci, c) in lines[i].char_indices() {
+            if i == start_line && ci <= open_col {
+                continue;
+            }
+            match c {
+                '(' => { depth += 1; current.push(c); }
+                ')' => {
+                    if depth == 0 {
+                        if !current.trim().is_empty() {
+                            params.push(current.trim().to_string());
+                        }
+                        close = Some((i, ci));
+                        break 'outer;
+                    }
+                    depth -= 1;
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    if !current.trim().is_empty() {
+                        params.push(current.trim().to_string());
+                    }
+                    current.clear();
+                }
+                _ => current.push(c),
+            }
+        }
+        current.push(' ');
+    }
+
+    let (close_line, close_col) = close?;
+    let after_open = line > start_line || (line == start_line && ch >= open_col);
+    let before_close = line < close_line || (line == close_line && ch <= close_col);
+    if !after_open || !before_close {
+        return None;
+    }
+    for param in params {
+        let name = param.split(':').next().unwrap_or("").trim();
+        let name = name.strip_prefix("mut ").unwrap_or(name).trim();
+        if name == word {
+            return Some(format!("**parameter** `{}`", param));
+        }
+    }
+    None
+}
+
+fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let stripped = uri.strip_prefix("file:///")?;
+    let decoded = percent_decode(stripped);
+    #[cfg(windows)]
+    {
+        Some(PathBuf::from(decoded.replace('/', "\\")))
+    }
+    #[cfg(not(windows))]
+    {
+        Some(PathBuf::from(decoded))
+    }
+}
+
+fn normalized_uri_path(uri: &str) -> Option<String> {
+    uri_to_path(uri).map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase())
+}
+
+fn workspace_files(documents: &HashMap<String, String>, primary_uri: &str) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Some(text) = documents.get(primary_uri) {
+        files.push((primary_uri.to_string(), text.clone()));
+    }
+    if let Some(n) = normalized_uri_path(primary_uri) {
+        seen.insert(n);
+    }
+    if let Some(dir) = uri_to_path(primary_uri).and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        for (uri, text) in load_workspace_files(&dir) {
+            if let Some(n) = normalized_uri_path(&uri) {
+                if !seen.insert(n) {
+                    continue;
+                }
+            }
+            files.push((uri, text));
+        }
+    }
+    for (uri, text) in documents {
+        if uri == primary_uri {
+            continue;
+        }
+        if let Some(n) = normalized_uri_path(uri) {
+            if !seen.insert(n) {
+                continue;
+            }
+        }
+        files.push((uri.clone(), text.clone()));
+    }
+    files
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn find_word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    if word.is_empty() {
+        return out;
+    }
+    for (start, _) in text.match_indices(word) {
+        let end = start + word.len();
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        if !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char) {
+            out.push((start, end));
+        }
+    }
+    out
+}
+
+fn offset_to_position(text: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(text.len());
+    let mut line = 0;
+    let mut line_start = 0;
+    for (i, b) in text.bytes().enumerate() {
+        if i >= offset {
+            break;
+        }
+        if b == b'\n' {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    let col = text[line_start..offset].encode_utf16().count();
+    (line, col)
+}
+
+fn document_symbols(text: &str) -> Vec<Value> {
+    let mut symbols = Vec::new();
+    for (line_no, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let entries = [
+            ("struct ", 23),
+            ("enum ", 10),
+            ("trait ", 11),
+            ("actor ", 5),
+            ("impl ", 5),
+            ("fn ", 12),
+            ("const ", 14),
+        ];
+        let hit = entries.iter().find(|(prefix, _)| trimmed.starts_with(prefix));
+        if let Some((prefix, kind)) = hit {
+            let name: String = trimmed[prefix.len()..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if name.is_empty() {
+                continue;
+            }
+            let start = indent + prefix.len();
+            symbols.push(json!({
+                "name": name,
+                "kind": kind,
+                "range": {"start": {"line": line_no, "character": 0}, "end": {"line": line_no, "character": line.encode_utf16().count()}},
+                "selectionRange": {"start": {"line": line_no, "character": start}, "end": {"line": line_no, "character": start + name.encode_utf16().count()}}
+            }));
+        }
+    }
+    symbols
+}
+
+fn folding_ranges(text: &str) -> Vec<Value> {
+    let mut ranges = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut in_block_comment = false;
+    for (line_no, line) in text.lines().enumerate() {
+        let bytes = line.as_bytes();
+        let mut in_string = false;
+        let mut i = 0;
+        while i < bytes.len() {
+            if in_block_comment {
+                if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+            if !in_string && bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                break;
+            }
+            if !in_string && bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            match bytes[i] {
+                b'"' => in_string = !in_string,
+                b'{' if !in_string => stack.push(line_no),
+                b'}' if !in_string => {
+                    if let Some(start) = stack.pop() {
+                        if line_no > start {
+                            ranges.push(json!({"startLine": start, "endLine": line_no}));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    ranges
+}
+
 fn collect_type_names(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -401,146 +671,294 @@ fn collect_type_names(text: &str) -> Vec<String> {
     out
 }
 
-fn hover_info(text: &str, word: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    // definitions
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        let is_def = t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("trait ")
-            || t.starts_with("fn ") || t.starts_with("const ") || t.starts_with("let ");
-        if is_def {
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() >= 2 && parts[1].trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_') == word {
-                let mut doc_lines: Vec<String> = Vec::new();
-                let mut j = i;
-                while j > 0 {
-                    j -= 1;
-                    let prev = lines[j].trim();
-                    if prev.starts_with("///") {
-                        doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
-                    } else {
-                        break;
-                    }
-                }
-                let kind = if t.starts_with("struct ") { "struct" }
-                    else if t.starts_with("enum ") { "enum" }
-                    else if t.starts_with("trait ") { "trait" }
-                    else if t.starts_with("fn ") { "fn" }
-                    else if t.starts_with("const ") { "const" }
-                    else if t.starts_with("let ") { "variable" }
-                    else { "item" };
-                let mut out = format!("**{}** `{}`", kind, word);
-                // type hint for variables
-                if t.starts_with("let ") {
-                    // let (mut)? name: Type = ...
-                    let after_let = t.strip_prefix("let ").unwrap_or("");
-                    let after_let = after_let.strip_prefix("mut ").unwrap_or(after_let);
-                    if let Some(colon) = after_let.find(':') {
-                        let name_part = after_let[..colon].trim();
-                        if name_part == word {
-                            let rest = &after_let[colon+1..];
-                            let ty: String = rest.trim().chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '[' || *c == ']').collect();
-                            let ty = ty.trim().trim_end_matches(|c: char| c == '=' || c.is_whitespace());
-                            if !ty.is_empty() {
-                                out = format!("**variable** `{}`: `{}`", word, ty);
-                            }
-                        }
-                    } else {
-                        // let name = StructName { ... }
-                        if let Some(eq) = after_let.find('=') {
-                            let name_part = after_let[..eq].trim();
-                            if name_part == word || name_part == format!("mut {}", word) {
-                                let rest = after_let[eq+1..].trim();
-                                let ty: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                                if !ty.is_empty() && ty.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-                                    out = format!("**variable** `{}`: `{}`", word, ty);
-                                }
-                            }
-                        }
-                    }
-                }
-                // type hint for functions: show signature
-                if t.starts_with("fn ") {
-                    out = format!("**fn** `{}`", t);
-                }
-                if !doc_lines.is_empty() {
-                    out = format!("{}\n\n{}", out, doc_lines.join("\n"));
-                }
-                out = format!("{}\n\n```\n{}\n```", out, t);
-                return out;
-            }
-            // method definition inside impl: "fn name(...)" on its own line
-            if t.starts_with("fn ") && parts.len() >= 2 {
-                let mname = parts[1].split('(').next().unwrap_or("").trim();
-                if mname == word {
-                    let mut doc_lines: Vec<String> = Vec::new();
-                    let mut j = i;
-                    while j > 0 {
-                        j -= 1;
-                        let prev = lines[j].trim();
-                        if prev.starts_with("///") {
-                            doc_lines.insert(0, prev.trim_start_matches("///").trim().to_string());
-                        } else {
-                            break;
-                        }
-                    }
-                    let mut out = format!("**method** `{}`", word);
-                    if !doc_lines.is_empty() {
-                        out = format!("{}\n\n{}", out, doc_lines.join("\n"));
-                    }
-                    out = format!("{}\n\n```\n{}\n```", out, t);
-                    return out;
-                }
-            }
-        }
-    }
-    // builtins
-    match word {
-        "print" | "println" | "str" | "argc" | "arg" => {
-            return format!("builtin `{}`", word);
-        }
-        _ => {}
-    }
-    String::new()
+fn take_ident(s: &str) -> String {
+    s.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
 }
 
+fn doc_block_above(lines: &[&str], def_idx: usize) -> Vec<String> {
+    let mut docs: Vec<String> = Vec::new();
+    let mut j = def_idx;
+    while j > 0 {
+        j -= 1;
+        let t = lines[j].trim();
+        if let Some(rest) = t.strip_prefix("///") {
+            docs.insert(0, rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("//") {
+            docs.insert(0, rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            continue;
+        }
+        if t.starts_with("requires ") || t.starts_with("ensures ") || t.starts_with('@') {
+            continue;
+        }
+        break;
+    }
+    docs
+}
 
+fn format_hover(kind: &str, label: &str, signature: &str, docs: &[String]) -> String {
+    let mut out = format!("**{}** `{}`", kind, label);
+    if !docs.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&docs.join("\n"));
+    }
+    out.push_str("\n\n```aegis\n");
+    out.push_str(signature.trim());
+    out.push_str("\n```");
+    out
+}
 
-fn find_signature(all_text: &str, name: &str) -> Option<String> {
-    for line in all_text.lines() {
-        let t = line.trim();
-        // match "fn name(...)" or "fn name(...)" in impl
-        if t.contains("fn ") {
-            let parts: Vec<&str> = t.split("fn ").collect();
-            if parts.len() >= 2 {
-                let rest = parts[1];
-                let fname: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                if fname == name {
-                    // extract from "fn" to the closing paren
-                    if let Some(paren_start) = t.find('(') {
-                        // find matching close paren
-                        let mut depth = 0;
-                        let mut end = paren_start;
-                        for (i, c) in t[paren_start..].char_indices() {
-                            if c == '(' { depth += 1; }
-                            else if c == ')' { depth -= 1; if depth == 0 { end = paren_start + i + 1; break; } }
-                        }
-                        let sig = &t[..end];
-                        // strip leading modifiers
-                        return Some(sig.to_string());
-                    }
-                }
+fn def_on_line(line: &str) -> Option<(&'static str, String)> {
+    let t = line.trim();
+    let t = t.strip_prefix("pub ").unwrap_or(t);
+    let t = t.strip_prefix("extern ").unwrap_or(t);
+    for (prefix, kind) in [
+        ("struct ", "struct"),
+        ("enum ", "enum"),
+        ("trait ", "trait"),
+        ("actor ", "actor"),
+        ("fn ", "fn"),
+        ("const ", "const"),
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let name = take_ident(rest.trim_start());
+            if !name.is_empty() {
+                return Some((kind, name));
             }
+        }
+    }
+    if let Some(rest) = t.strip_prefix("let ") {
+        let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+        let name = take_ident(rest.trim_start());
+        if !name.is_empty() {
+            return Some(("variable", name));
         }
     }
     None
 }
 
-fn current_call_name(text: &str, line: usize, ch: usize) -> String {
+fn impl_target(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("impl ")?;
+    let rest = if let Some(idx) = rest.find(" for ") { &rest[idx + 5..] } else { rest };
+    let name = take_ident(rest.trim_start());
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn declared_type(line: &str, prefix: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix(prefix)?;
+    let name = take_ident(rest.trim_start());
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn field_on_line(line: &str) -> Option<(String, String)> {
+    let t = line.trim();
+    if t.is_empty()
+        || t.starts_with("//")
+        || t.starts_with('}')
+        || ["fn ", "struct ", "enum ", "impl ", "trait ", "actor ", "requires", "ensures"]
+            .iter()
+            .any(|p| t.starts_with(p))
+    {
+        return None;
+    }
+    let colon = t.find(':')?;
+    let name = t[..colon].trim();
+    let name = name.strip_prefix("pub ").unwrap_or(name);
+    let name = name.strip_prefix("mut ").unwrap_or(name).trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let ty: String = t[colon + 1..]
+        .trim()
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != ',' && *c != '}')
+        .collect();
+    Some((name.to_string(), ty))
+}
+
+fn variant_on_line(line: &str) -> Option<String> {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with("//") || t.starts_with('}') {
+        return None;
+    }
+    let name = take_ident(t);
+    if name.is_empty() {
+        return None;
+    }
+    let rest = t[name.len()..].trim_start();
+    if rest.starts_with('(') || rest.starts_with(',') || rest.starts_with('}') || rest.is_empty() {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn brace_delta(line: &str) -> i32 {
+    let code = line.split("//").next().unwrap_or(line);
+    let mut delta = 0;
+    let mut in_string = false;
+    for c in code.chars() {
+        match c {
+            '"' => in_string = !in_string,
+            '{' if !in_string => delta += 1,
+            '}' if !in_string => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+fn hover_info(text: &str, word: &str, receiver: Option<&str>) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    if line >= lines.len() { return String::new(); }
+    let mut depth: i32 = 0;
+    let mut impl_ctx: Option<(String, i32)> = None;
+    let mut struct_ctx: Option<(String, i32)> = None;
+    let mut enum_ctx: Option<(String, i32)> = None;
+    let mut fallback: Option<String> = None;
+
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(ty) = impl_target(line) {
+            impl_ctx = Some((ty, depth));
+        } else if let Some(name) = declared_type(line, "struct ") {
+            struct_ctx = Some((name, depth));
+        } else if let Some(name) = declared_type(line, "enum ") {
+            enum_ctx = Some((name, depth));
+        }
+
+        if let Some((kind, name)) = def_on_line(line) {
+            if name == word {
+                let docs = doc_block_above(&lines, i);
+                let (kind_label, label) = if kind == "fn" {
+                    match &impl_ctx {
+                        Some((ty, _)) => ("method", format!("{}::{}", ty, name)),
+                        None => ("fn", name.clone()),
+                    }
+                } else {
+                    (kind, name.clone())
+                };
+                let info = format_hover(kind_label, &label, line, &docs);
+                let receiver_match = match (receiver, &impl_ctx) {
+                    (Some(r), Some((ty, _))) => ty == r,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                };
+                if receiver_match {
+                    return info;
+                }
+                if fallback.is_none() {
+                    fallback = Some(info);
+                }
+            }
+        }
+
+        if let Some((sname, _)) = &struct_ctx {
+            if let Some((fname, fty)) = field_on_line(line) {
+                if fname == word {
+                    let docs = doc_block_above(&lines, i);
+                    return format_hover("field", &format!("{}::{}: {}", sname, fname, fty), line, &docs);
+                }
+            }
+        }
+        if let Some((ename, _)) = &enum_ctx {
+            if let Some(vname) = variant_on_line(line) {
+                if vname == word {
+                    let docs = doc_block_above(&lines, i);
+                    return format_hover("enum variant", &format!("{}::{}", ename, vname), line, &docs);
+                }
+            }
+        }
+
+        depth += brace_delta(line);
+        for ctx in [&mut impl_ctx, &mut struct_ctx, &mut enum_ctx] {
+            if let Some((_, d)) = ctx {
+                if depth <= *d {
+                    *ctx = None;
+                }
+            }
+        }
+    }
+
+    if let Some(info) = fallback {
+        return info;
+    }
+    if compiler::symbols::BUILTIN_METHODS.contains(&word) {
+        return format!("builtin method `{}`", word);
+    }
+    if compiler::symbols::BUILTIN_CALLS.contains(&word) {
+        return format!("builtin function `{}`", word);
+    }
+    match word {
+        "Int" | "Float" | "Bool" | "Str" | "String" | "List" | "Map" | "Option" | "Result"
+        | "Empty" | "Handle" => format!("builtin type `{}`", word),
+        _ => String::new(),
+    }
+}
+
+
+
+fn signature_info(all_text: &str, name: &str) -> Option<(String, Vec<String>, Vec<String>)> {
+    let lines: Vec<&str> = all_text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let idx = match t.find("fn ") {
+            Some(idx) => idx,
+            None => continue,
+        };
+        let rest = &t[idx + 3..];
+        let fname = take_ident(rest.trim_start());
+        if fname != name {
+            continue;
+        }
+        let mut sig = t[idx..].to_string();
+        let mut depth = sig.chars().filter(|c| *c == '(').count() as i32
+            - sig.chars().filter(|c| *c == ')').count() as i32;
+        let mut j = i + 1;
+        while depth > 0 && j < lines.len() {
+            let next = lines[j].trim();
+            sig.push(' ');
+            sig.push_str(next);
+            depth += next.chars().filter(|c| *c == '(').count() as i32;
+            depth -= next.chars().filter(|c| *c == ')').count() as i32;
+            j += 1;
+        }
+        if let Some(open) = sig.find('(') {
+            let mut params: Vec<String> = Vec::new();
+            let mut current = String::new();
+            let mut pdepth = 0i32;
+            for c in sig[open + 1..].chars() {
+                match c {
+                    '(' | '[' | '{' => { pdepth += 1; current.push(c); }
+                    ')' | ']' | '}' => {
+                        if pdepth == 0 {
+                            break;
+                        }
+                        pdepth -= 1;
+                        current.push(c);
+                    }
+                    ',' if pdepth == 0 => {
+                        if !current.trim().is_empty() {
+                            params.push(current.trim().to_string());
+                        }
+                        current.clear();
+                    }
+                    _ => current.push(c),
+                }
+            }
+            if !current.trim().is_empty() {
+                params.push(current.trim().to_string());
+            }
+            let docs = doc_block_above(&lines, i);
+            return Some((sig.trim().to_string(), params, docs));
+        }
+    }
+    None
+}
+
+fn current_call(text: &str, line: usize, ch: usize) -> Option<(String, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() { return None; }
     let prefix = &lines[line][..ch.min(lines[line].len())];
-    // find last '('
     let mut depth = 0;
     let mut pos = None;
     for (i, c) in prefix.char_indices().rev() {
@@ -550,11 +968,10 @@ fn current_call_name(text: &str, line: usize, ch: usize) -> String {
             depth -= 1;
         }
     }
-    let pos = match pos { Some(p) => p, None => return String::new() };
-    // extract identifier before '('
+    let pos = pos?;
     let before = &prefix[..pos];
     let name: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>().chars().rev().collect();
-    name
+    if name.is_empty() { None } else { Some((name, pos)) }
 }
 
 fn receiver_type(text: &str, line: usize, ch: usize) -> Option<String> {
@@ -754,6 +1171,10 @@ fn main() {
                             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                             "definitionProvider": true,
                             "semanticTokensProvider": {"legend": {"tokenTypes": ["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator"], "tokenModifiers": []}, "full": true},
+                            "documentSymbolProvider": true,
+                            "referencesProvider": true,
+                            "renameProvider": true,
+                            "foldingRangeProvider": true,
                         },
                         "serverInfo": {"name": "aegis-lsp", "version": "0.2.0"}
                     })),
@@ -840,33 +1261,34 @@ fn main() {
                     let line = pos["line"].as_u64().unwrap_or(0) as usize;
                     let ch = pos["character"].as_u64().unwrap_or(0) as usize;
                     if let Some(text) = documents.get(&uri) {
-                        let word = word_at(text, line, ch);
-                        if !word.is_empty() {
+                        if let Some((word, start, end)) = word_span_at(text, line, ch) {
+                            let lines: Vec<&str> = text.lines().collect();
+                            let current = lines.get(line).copied().unwrap_or("");
+                            let start = start.min(current.len());
+                            let end = end.min(current.len());
+                            let receiver = if current[..start].trim_end().ends_with('.') {
+                                receiver_type(text, line, ch)
+                            } else {
+                                None
+                            };
                             let mut all_text = text.clone();
-                            all_text.push('\n');
+                            all_text.push_str("\n\n");
                             all_text.push_str(&load_stdlib_text());
-                            if let Some(first) = documents.keys().next() {
-                                let stripped = first.trim_start_matches("file:///");
-                                let decoded = percent_decode(stripped);
-                                let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
-                                if let Some(dir) = path.parent() {
-                                    if let Ok(entries) = fs::read_dir(dir) {
-                                        for e in entries.flatten() {
-                                            let p = e.path();
-                                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
-                                                if let Ok(src) = fs::read_to_string(&p) {
-                                                    all_text.push('\n');
-                                                    all_text.push_str(&src);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            for (_furi, ftext) in workspace_files(&documents, &uri).into_iter().skip(1) {
+                                all_text.push_str("\n\n");
+                                all_text.push_str(&ftext);
                             }
-                            let info = hover_info(&all_text, &word);
+                            let mut info = parameter_at(text, line, ch, &word).unwrap_or_default();
+                            if info.is_empty() {
+                                info = hover_info(&all_text, &word, receiver.as_deref());
+                            }
                             if !info.is_empty() {
                                 result = json!({
-                                    "contents": {"kind": "markdown", "value": info}
+                                    "contents": {"kind": "markdown", "value": info},
+                                    "range": {
+                                        "start": {"line": line, "character": current[..start].encode_utf16().count()},
+                                        "end": {"line": line, "character": current[..end].encode_utf16().count()}
+                                    }
                                 });
                             }
                         }
@@ -900,7 +1322,7 @@ fn main() {
 
                                 // text-based member extraction
                                 let mut all_text = text.clone();
-                                if let Some(first) = documents.keys().next() {
+                                if let Some(first) = documents.get(&uri).map(|_| &uri) {
                                     let stripped = first.trim_start_matches("file:///");
                                     let decoded = percent_decode(stripped);
                                     let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
@@ -1025,34 +1447,47 @@ fn main() {
                     let line = pos["line"].as_u64().unwrap_or(0) as usize;
                     let ch = pos["character"].as_u64().unwrap_or(0) as usize;
                     if let Some(text) = documents.get(&uri) {
-                        let name = current_call_name(text, line, ch);
-                        if !name.is_empty() {
-                            // search all workspace files
+                        if let Some((name, open)) = current_call(text, line, ch) {
                             let mut all_text = text.clone();
-                            all_text.push('\n');
+                            all_text.push_str("\n\n");
                             all_text.push_str(&load_stdlib_text());
-                            if let Some(first) = documents.keys().next() {
-                                let stripped = first.trim_start_matches("file:///");
-                                let path = std::path::PathBuf::from(stripped.replace('/', "\\"));
-                                if let Some(dir) = path.parent() {
-                                    if let Ok(entries) = fs::read_dir(dir) {
-                                        for e in entries.flatten() {
-                                            let p = e.path();
-                                            if p.extension().and_then(|x| x.to_str()) == Some("aegis") {
-                                                if let Ok(src) = fs::read_to_string(&p) {
-                                                    all_text.push('\n');
-                                                    all_text.push_str(&src);
-                                                }
-                                            }
-                                        }
+                            for (_furi, ftext) in workspace_files(&documents, &uri).into_iter().skip(1) {
+                                all_text.push_str("\n\n");
+                                all_text.push_str(&ftext);
+                            }
+                            if let Some((sig, params, docs)) = signature_info(&all_text, &name) {
+                                let lines: Vec<&str> = text.lines().collect();
+                                let current = lines.get(line).copied().unwrap_or("");
+                                let from = (open + 1).min(current.len());
+                                let to = ch.min(current.len()).max(from);
+                                let mut depth = 0;
+                                let mut active = 0;
+                                for c in current[from..to].chars() {
+                                    match c {
+                                        '(' | '[' | '{' => depth += 1,
+                                        ')' | ']' | '}' => depth -= 1,
+                                        ',' if depth == 0 => active += 1,
+                                        _ => {}
                                     }
                                 }
-                            }
-                            if let Some(sig) = find_signature(&all_text, &name) {
+                                let mut signature = serde_json::Map::new();
+                                signature.insert("label".to_string(), json!(sig));
+                                if !params.is_empty() {
+                                    signature.insert(
+                                        "parameters".to_string(),
+                                        json!(params.iter().map(|p| json!({"label": p})).collect::<Vec<_>>())
+                                    );
+                                }
+                                if !docs.is_empty() {
+                                    signature.insert(
+                                        "documentation".to_string(),
+                                        json!({"kind": "markdown", "value": docs.join("\n")})
+                                    );
+                                }
                                 result = json!({
-                                    "signatures": [{"label": sig}],
+                                    "signatures": [Value::Object(signature)],
                                     "activeSignature": 0,
-                                    "activeParameter": 0
+                                    "activeParameter": active
                                 });
                             }
                         }
@@ -1101,7 +1536,7 @@ fn main() {
                         if !word.is_empty() {
                             let mut all_files: Vec<(String, String)> = Vec::new();
                             all_files.push((uri.clone(), text.clone()));
-                            if let Some(first) = documents.keys().next() {
+                            if let Some(first) = documents.get(&uri).map(|_| &uri) {
                                 let stripped = first.trim_start_matches("file:///");
                                 let decoded = percent_decode(stripped);
                                 let path = std::path::PathBuf::from(decoded.replace('/', "\\"));
@@ -1148,6 +1583,109 @@ fn main() {
                 };
                 write_message(&serde_json::to_string(&resp).unwrap());
             }
+            "textDocument/documentSymbol" => {
+                let mut result = json!([]);
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    if let Some(text) = documents.get(&uri) {
+                        result = json!(document_symbols(text));
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/foldingRange" => {
+                let mut result = json!([]);
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    if let Some(text) = documents.get(&uri) {
+                        result = json!(folding_ranges(text));
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/references" => {
+                let mut result = json!([]);
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
+                    if let Some(text) = documents.get(&uri) {
+                        let word = word_at(text, line, ch);
+                        if !word.is_empty() {
+                            let mut locations = Vec::new();
+                            for (file_uri, file_text) in workspace_files(&documents, &uri) {
+                                for (start, end) in find_word_occurrences(&file_text, &word) {
+                                    let (sl, sc) = offset_to_position(&file_text, start);
+                                    let (el, ec) = offset_to_position(&file_text, end);
+                                    locations.push(json!({
+                                        "uri": file_uri,
+                                        "range": {"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}}
+                                    }));
+                                }
+                            }
+                            result = json!(locations);
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
+            "textDocument/rename" => {
+                let mut result = Value::Null;
+                if let Some(p) = req.params.clone() {
+                    let uri = p["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+                    let pos = &p["position"];
+                    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                    let ch = pos["character"].as_u64().unwrap_or(0) as usize;
+                    let new_name = p["newName"].as_str().unwrap_or("").to_string();
+                    if let Some(text) = documents.get(&uri) {
+                        let word = word_at(text, line, ch);
+                        if !word.is_empty() && !new_name.is_empty() {
+                            let mut changes = serde_json::Map::new();
+                            for (file_uri, file_text) in workspace_files(&documents, &uri) {
+                                let mut edits = Vec::new();
+                                for (start, end) in find_word_occurrences(&file_text, &word) {
+                                    let (sl, sc) = offset_to_position(&file_text, start);
+                                    let (el, ec) = offset_to_position(&file_text, end);
+                                    edits.push(json!({
+                                        "range": {"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}},
+                                        "newText": new_name
+                                    }));
+                                }
+                                if !edits.is_empty() {
+                                    changes.insert(file_uri, json!(edits));
+                                }
+                            }
+                            result = json!({"changes": changes});
+                        }
+                    }
+                }
+                let resp = RpcResponse {
+                    jsonrpc: "2.0",
+                    id: req.id.clone().unwrap_or(Value::Null),
+                    result: Some(result),
+                    error: None,
+                };
+                write_message(&serde_json::to_string(&resp).unwrap());
+            }
             "shutdown" => {
                 let resp = RpcResponse {
                     jsonrpc: "2.0",
@@ -1170,5 +1708,98 @@ fn main() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_occurrences_respect_boundaries() {
+        let occ = find_word_occurrences("let x = x + xx; x", "x");
+        assert_eq!(occ, vec![(4, 5), (8, 9), (16, 17)]);
+    }
+
+    #[test]
+    fn offset_to_position_counts_utf16_units() {
+        assert_eq!(offset_to_position("ab\ncd", 3), (1, 0));
+        assert_eq!(offset_to_position("é\nx", 3), (1, 0));
+        assert_eq!(offset_to_position("éx", 2), (0, 1));
+        assert_eq!(offset_to_position("𝄞x", 4), (0, 2));
+    }
+
+    #[test]
+    fn folding_ranges_match_braces() {
+        let text = "impl A {\n  fn f() {\n    if x {\n    }\n  }\n}\n";
+        let ranges = folding_ranges(text);
+        assert_eq!(ranges.len(), 3);
+        assert_eq!(ranges[2]["startLine"], json!(0));
+        assert_eq!(ranges[2]["endLine"], json!(5));
+    }
+
+    #[test]
+    fn document_symbols_list_items() {
+        let text = "struct Point {\n    x: Int\n}\n\nimpl Point {\n    fn move(self) -> Empty {\n    }\n}\n";
+        let symbols = document_symbols(text);
+        let names: Vec<&str> = symbols.iter().filter_map(|s| s["name"].as_str()).collect();
+        assert_eq!(names, vec!["Point", "Point", "move"]);
+    }
+
+    #[test]
+    fn doc_block_skips_contract_lines() {
+        let lines = vec![
+            "/// Adds two values.",
+            "/// @return the sum",
+            "requires a >= 0",
+            "ensures result >= a",
+            "fn add(self, a: Int) -> Int {",
+        ];
+        let docs = doc_block_above(&lines, 4);
+        assert_eq!(docs, vec!["Adds two values.", "@return the sum"]);
+    }
+
+    #[test]
+    fn doc_block_reads_plain_comments() {
+        let lines = vec!["// Adds two values.", "// Second line.", "fn add(self) -> Int {"];
+        let docs = doc_block_above(&lines, 2);
+        assert_eq!(docs, vec!["Adds two values.", "Second line."]);
+        let lines = vec!["// stale comment", "", "fn add(self) -> Int {"];
+        assert!(doc_block_above(&lines, 2).is_empty());
+    }
+
+    #[test]
+    fn hover_prefers_receiver_impl() {
+        let text = "impl String {\n    /// Length in bytes.\n    fn length(self) -> Int {\n        return 0\n    }\n}\n\nimpl List {\n    fn length(self) -> Int {\n        return 0\n    }\n}\n";
+        let list = hover_info(text, "length", Some("List"));
+        assert!(list.contains("List::length"), "{}", list);
+        let string = hover_info(text, "length", Some("String"));
+        assert!(string.contains("String::length"), "{}", string);
+        assert!(string.contains("Length in bytes."), "{}", string);
+    }
+
+    #[test]
+    fn hover_reports_struct_fields_and_variants() {
+        let text = "struct Point {\n    /// Horizontal position.\n    x: Int,\n    y: Float,\n}\n\nenum Shape {\n    Circle(Float),\n    Empty,\n}\n";
+        let field = hover_info(text, "y", None);
+        assert!(field.contains("Point::y: Float"), "{}", field);
+        let variant = hover_info(text, "Circle", None);
+        assert!(variant.contains("Shape::Circle"), "{}", variant);
+    }
+
+    #[test]
+    fn parameter_hover_only_inside_signature() {
+        let text = "impl A {\n    fn f(self, x: Int, y: Str) -> Empty {\n        let x = 1\n    }\n}\n";
+        assert!(parameter_at(text, 1, 15, "x").is_some());
+        assert!(parameter_at(text, 2, 12, "x").is_none());
+    }
+
+    #[test]
+    fn signature_info_carries_docs_and_params() {
+        let text = "impl A {\n    /// Adds values.\n    fn add(self, a: Int, b: Int) -> Int {\n        return a\n    }\n}\n";
+        let (sig, params, docs) = signature_info(text, "add").unwrap();
+        assert!(sig.starts_with("fn add("), "{}", sig);
+        assert_eq!(params, vec!["self", "a: Int", "b: Int"]);
+        assert_eq!(docs, vec!["Adds values."]);
     }
 }

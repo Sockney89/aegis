@@ -1,0 +1,68 @@
+// Aegis grammar sample: comments, strings, keywords, numbers, operators.
+
+// line comment
+/* block
+   comment */
+
+struct Point {
+    x: Int,
+    y: Float,
+}
+
+enum Shape {
+    Circle(Float),
+    Empty,
+}
+
+trait Drawable {
+    fn draw(self) -> Empty
+}
+
+actor Counter {
+    mut value: Int
+}
+
+impl Point {
+    fn move(mut self, dx: Int, dy: Int) -> Empty {
+        self.x = self.x + dx
+        self.y = self.y + dy
+    }
+
+    fn describe(self) -> String {
+        if self.x > 0 && self.y > 0 {
+            return "quadrant I"
+        } else {
+            return `raw "string" with `` backtick`
+        }
+    }
+}
+
+fn main() -> Int {
+    let greeting = "hello \" world"
+    let count = 1_000
+    let ratio = 3.14
+    let nothing = null
+    let flag = true
+    let maybe = some(greeting)
+
+    while flag {
+        break
+    }
+
+    for item in [1, 2, 3] {
+        println(str(item))
+    }
+
+    loop item in [1, 2] {
+        continue
+    }
+
+    match count {
+        0 => println("zero")
+        k if k < 0 => println("negative")
+        _ => println(greeting)
+    }
+
+    @module example
+    return count + 1
+}

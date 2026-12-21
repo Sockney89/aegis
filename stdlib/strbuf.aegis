@@ -17,63 +17,64 @@ extern "C" fn aegis_buf_write_file(buf: Int, path: Str) -> Int
 struct StrBuf { mut handle: Int }
 
 impl StrBuf {
+// Create an empty buffer.
     fn new() -> StrBuf {
         return StrBuf { handle: aegis_buf_new() }
     }
-
+// Append a string.
     fn append(mut self, s: Str) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_str(self.handle, s)
     }
-
+// Append the decimal text of `n`.
     fn append_int(mut self, n: Int) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_int(self.handle, n)
     }
-
+// Append the text of `f`.
     fn append_float(mut self, f: Float) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_float(self.handle, f)
     }
-
+// Append a single character (UTF-8 sequence).
     fn append_char(mut self, c: Str) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_char(self.handle, c)
     }
-
+// Append a single raw byte.
     fn append_byte(mut self, byte: Int) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_append_byte(self.handle, byte)
     }
-
+// Drop the contents but keep the allocated buffer.
     fn clear(mut self) -> Empty {
         if self.handle != 0 { aegis_buf_clear(self.handle) }
     }
-
+// Current length in bytes.
     fn len(self) -> Int {
         if self.handle == 0 { return 0 }
         return aegis_buf_len(self.handle)
     }
-
+// Ensure capacity for at least `n` bytes.
     fn reserve(mut self, n: Int) -> Empty {
         if self.handle == 0 { self.handle = aegis_buf_new() }
         aegis_buf_reserve(self.handle, n)
     }
-
+// Copy the contents into a `Str`.
     fn to_string(self) -> Str {
         if self.handle == 0 { return "" }
         return aegis_buf_to_str(self.handle)
     }
-
-    // Release the backing buffer. The handle is cleared, so a later append
-    // starts a fresh buffer and freeing twice is a no-op.
+// Release the backing buffer. The handle is cleared, so a later append
+// starts fresh and a second `free` is a no-op.
     fn free(mut self) -> Empty {
         if self.handle != 0 {
             aegis_buf_free(self.handle)
             self.handle = 0
         }
     }
-
+// Write the contents to `path`; returns the byte count or `err` on an I/O
+// failure. An empty buffer writes an empty file.
     fn write_file(self, path: Str) -> Result[Int, Str] {
         if self.handle == 0 {
             match write_file(path, "") {

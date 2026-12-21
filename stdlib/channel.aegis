@@ -30,6 +30,8 @@ struct Channel[T] {
 }
 
 impl Channel[T] {
+// Append `v` and wake waiters; blocks while a bounded channel (`cap > 0`)
+// is full.
     fn send(mut self, v: T) {
         aegis_mutex_lock(self.lock)
         // One condvar serves both directions (senders wait for room,
@@ -44,6 +46,7 @@ impl Channel[T] {
         aegis_mutex_unlock(self.lock)
     }
 
+// Non-blocking receive: `some(v)`, or `none` when the queue is empty.
     fn try_recv(mut self) -> Option[T] {
         aegis_mutex_lock(self.lock)
         let mut r = none
@@ -57,6 +60,8 @@ impl Channel[T] {
         return r
     }
 
+// Block until an item is available or the channel is closed; `none` once
+// closed and drained.
     fn recv(mut self) -> Option[T] {
         aegis_mutex_lock(self.lock)
         while self.head[0] >= self.items.length() && self.closed.length() == 0 {
@@ -73,6 +78,7 @@ impl Channel[T] {
         return r
     }
 
+// Mark the channel closed and wake every blocked sender and receiver.
     fn close(mut self) {
         aegis_mutex_lock(self.lock)
         if self.closed.length() == 0 {
@@ -82,6 +88,7 @@ impl Channel[T] {
         aegis_mutex_unlock(self.lock)
     }
 
+// Whether `close` has been called.
     fn is_closed(self) -> Bool {
         aegis_mutex_lock(self.lock)
         let r = self.closed.length() > 0
@@ -89,6 +96,7 @@ impl Channel[T] {
         return r
     }
 
+// Queued items not yet received.
     fn len(self) -> Int {
         aegis_mutex_lock(self.lock)
         let n = self.items.length() - self.head[0]
@@ -96,6 +104,7 @@ impl Channel[T] {
         return n
     }
 
+// Release the mutex and condvar handles.
     fn free(self) {
         aegis_mutex_free(self.lock)
         aegis_cond_free(self.cond)

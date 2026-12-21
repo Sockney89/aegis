@@ -3,10 +3,11 @@
 struct Trie { mut children: Map[Str, Trie], mut is_end: Bool }
 
 impl Trie {
+// Create an empty trie node.
     fn new(self) -> Trie {
         return Trie { children: {}, is_end: false }
     }
-
+// Insert `word` one character at a time; the empty suffix marks a word end.
     fn insert(mut self, word: Str) -> Empty {
         if word == "" {
             self.is_end = true
@@ -21,7 +22,7 @@ impl Trie {
         child.insert(rest)
         self.children[c] = child
     }
-
+// Whether `word` was inserted exactly (every character present and a word end).
     fn contains(self, word: Str) -> Bool {
         if word == "" {
             return self.is_end
@@ -34,7 +35,7 @@ impl Trie {
         let child = self.children[c]
         return child.contains(rest)
     }
-
+// Whether any inserted word starts with `prefix`.
     fn starts_with(self, prefix: Str) -> Bool {
         if prefix == "" { return true }
         let c = prefix.substring(0, 1)

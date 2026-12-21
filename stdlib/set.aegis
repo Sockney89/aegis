@@ -6,22 +6,23 @@
 struct Set[T] { mut data: Map[T, Int] }
 
 impl Set[T] {
+// Insert `v` into the set. Adding an existing element is a no-op.
     fn add(mut self, v: T) -> Empty {
         self.data.insert(v, 0)
     }
-
+// Remove `v`; returns whether it was present.
     fn remove(mut self, v: T) -> Bool {
         return self.data.remove(v)
     }
-
+// Whether `v` is a member of the set.
     fn contains(self, v: T) -> Bool {
         return self.data.contains(v)
     }
-
+// Whether the set holds no elements.
     fn is_empty(self) -> Bool {
         return self.data.length() == 0
     }
-
+// Number of distinct elements.
     fn len(self) -> Int {
         return self.data.length()
     }

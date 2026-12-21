@@ -9,27 +9,33 @@ struct Log {
 }
 
 impl Log {
+// Create a logger: level 1 (info), stdout, plain text, no rotation.
     fn new(self) -> Log {
         return Log { level: 1, to_file: false, path: "", json: false, max_bytes: 0 }
     }
 
+// Set the minimum level: 0=debug, 1=info, 2=warn, 3=error.
     fn set_level(mut self, level: Int) {
         self.level = level
     }
 
+// Write to `path` instead of stdout.
     fn set_file(mut self, path: Str) {
         self.to_file = true
         self.path = path
     }
 
+// Emit JSON lines instead of `ts [level] msg`.
     fn set_json(mut self, enabled: Bool) {
         self.json = enabled
     }
 
+// Rotate `path` to `path.1` once a line would exceed `n` bytes (0 = off).
     fn set_max_bytes(mut self, n: Int) {
         self.max_bytes = n
     }
 
+// Emit one line at `level`, skipped when below the configured level.
     fn write_line(self, level: Int, msg: Str) {
         if level < self.level {
             return
@@ -68,8 +74,12 @@ impl Log {
         }
     }
 
+// Log at debug (0) level.
     fn debug(self, msg: Str) { self.write_line(0, msg) }
+// Log at info (1) level.
     fn info(self, msg: Str) { self.write_line(1, msg) }
+// Log at warn (2) level.
     fn warn(self, msg: Str) { self.write_line(2, msg) }
+// Log at error (3) level.
     fn error(self, msg: Str) { self.write_line(3, msg) }
 }

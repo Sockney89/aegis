@@ -9,8 +9,24 @@
     { "open": "`", "close": "`", "notIn": ["string"] }
   ],
   "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""], ["`", "`"]],
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*",
   "indentationRules": {
     "increaseIndentPattern": "^.*\\{[^}\"']*$",
     "decreaseIndentPattern": "^\\s*\\}"
-  }
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*//",
+      "action": { "indent": "none", "appendText": "// " }
+    },
+    {
+      "beforeText": "^\\s*/\\*.*\\*/\\s*$",
+      "action": { "indent": "none" }
+    },
+    {
+      "beforeText": "^\\s*/\\*(?!.*\\*/).*$",
+      "afterText": "^\\s*\\*/",
+      "action": { "indent": "none", "appendText": " * " }
+    }
+  ]
 }

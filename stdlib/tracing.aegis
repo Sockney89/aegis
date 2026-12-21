@@ -5,10 +5,12 @@ struct Span { name: Str, start_ms: Int }
 struct Tracer { }
 
 impl Tracer {
+// Begin a span named `name` at the current monotonic time.
     fn start(self, name: Str) -> Span {
         return Span { name: name, start_ms: now_ms() }
     }
 
+// Print and return the span's duration in milliseconds.
     fn end(self, span: Span) -> Int {
         let dur = now_ms() - span.start_ms
         println("span " + span.name + " took " + str(dur) + " ms")

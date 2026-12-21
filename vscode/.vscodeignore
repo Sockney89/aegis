@@ -1,0 +1,7 @@
+.vscode/**
+.vscode-test/**
+tests/**
+**/*.snap
+package-lock.json
+.gitignore
+*.vsix

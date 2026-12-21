@@ -19,26 +19,32 @@ struct WsFrame { payload: Str, opcode: Int, close_code: Int }
 struct Ws { }
 
 impl Ws {
+// Open a client connection over TCP, performing the upgrade handshake.
     fn connect(self, host: Str, port: Int, path: Str) -> Handle[TcpConn] {
         return aegis_ws_connect(host, port, path)
     }
 
+// TLS variant of `connect` (`ca_path == ""` uses the system trust store).
     fn connect_tls(self, host: Str, port: Int, path: Str, server_name: Str, ca_path: Str) -> Handle[TcpConn] {
         return aegis_ws_connect_tls(host, port, path, server_name, ca_path)
     }
 
+// Send a text frame; returns the byte count or a negative error.
     fn send_text(self, conn: Handle[TcpConn], text: Str) -> Int {
         return aegis_ws_send_text(conn, text)
     }
 
+// Send a binary frame holding `data`.
     fn send_binary(self, conn: Handle[TcpConn], data: Str) -> Int {
         return aegis_ws_send_binary(conn, data, data.length())
     }
 
+// Receive a text frame (up to `max` bytes).
     fn recv_text(self, conn: Handle[TcpConn], max: Int) -> Str {
         return aegis_ws_recv_text(conn, max)
     }
 
+// Receive a binary frame (up to `max` bytes).
     fn recv_binary(self, conn: Handle[TcpConn], max: Int) -> Str {
         return aegis_ws_recv_binary(conn, max)
     }
@@ -50,18 +56,22 @@ impl Ws {
         return WsFrame { payload: p, opcode: op, close_code: cc }
     }
 
+// Send a ping frame.
     fn ping(self, conn: Handle[TcpConn], text: Str) -> Int {
         return aegis_ws_send_ping(conn, text)
     }
 
+// Send a pong frame.
     fn pong(self, conn: Handle[TcpConn], text: Str) -> Int {
         return aegis_ws_send_pong(conn, text)
     }
 
+// Send a close frame with `code`.
     fn close(self, conn: Handle[TcpConn], code: Int) -> Int {
         return aegis_ws_send_close(conn, code)
     }
 
+// The close code reported by the peer, or `-1` when none was received.
     fn close_code(self, conn: Handle[TcpConn]) -> Int {
         return aegis_ws_close_code(conn)
     }

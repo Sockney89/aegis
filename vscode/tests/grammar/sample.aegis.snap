@@ -1,0 +1,264 @@
+>// Aegis grammar sample: comments, strings, keywords, numbers, operators.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.aegis comment.line.double-slash.aegis
+>
+>// line comment
+#^^^^^^^^^^^^^^^ source.aegis comment.line.double-slash.aegis
+>/* block
+#^^ source.aegis comment.block.aegis
+#  ^^^^^^^ source.aegis comment.block.aegis
+>   comment */
+#^^^^^^^^^^^ source.aegis comment.block.aegis
+#           ^^ source.aegis comment.block.aegis
+>
+>struct Point {
+#^^^^^^ source.aegis keyword.declaration.aegis
+#      ^^^^^^^^^ source.aegis
+>    x: Int,
+#^^^^^^^ source.aegis
+#       ^^^ source.aegis storage.type.aegis
+#          ^^ source.aegis
+>    y: Float,
+#^^^^^^^ source.aegis
+#       ^^^^^ source.aegis storage.type.aegis
+#            ^^ source.aegis
+>}
+#^^ source.aegis
+>
+>enum Shape {
+#^^^^ source.aegis keyword.declaration.aegis
+#    ^^^^^^^^^ source.aegis
+>    Circle(Float),
+#^^^^^^^^^^^ source.aegis
+#           ^^^^^ source.aegis storage.type.aegis
+#                ^^^ source.aegis
+>    Empty,
+#^^^^ source.aegis
+#    ^^^^^ source.aegis storage.type.aegis
+#         ^^ source.aegis
+>}
+#^^ source.aegis
+>
+>trait Drawable {
+#^^^^^ source.aegis keyword.declaration.aegis
+#     ^^^^^^^^^^^^ source.aegis
+>    fn draw(self) -> Empty
+#^^^^ source.aegis
+#    ^^ source.aegis keyword.declaration.aegis
+#      ^^^^^^^^^^^^ source.aegis
+#                  ^^ source.aegis keyword.operator.aegis
+#                    ^ source.aegis
+#                     ^^^^^ source.aegis storage.type.aegis
+>}
+#^^ source.aegis
+>
+>actor Counter {
+#^^^^^ source.aegis keyword.declaration.aegis
+#     ^^^^^^^^^^^ source.aegis
+>    mut value: Int
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^ source.aegis
+#               ^^^ source.aegis storage.type.aegis
+>}
+#^^ source.aegis
+>
+>impl Point {
+#^^^^ source.aegis keyword.declaration.aegis
+#    ^^^^^^^^^ source.aegis
+>    fn move(mut self, dx: Int, dy: Int) -> Empty {
+#^^^^ source.aegis
+#    ^^ source.aegis keyword.declaration.aegis
+#      ^^^^^^ source.aegis
+#            ^^^ source.aegis keyword.declaration.aegis
+#               ^^^^^^^^^^^ source.aegis
+#                          ^^^ source.aegis storage.type.aegis
+#                             ^^^^^^ source.aegis
+#                                   ^^^ source.aegis storage.type.aegis
+#                                      ^^ source.aegis
+#                                        ^^ source.aegis keyword.operator.aegis
+#                                          ^ source.aegis
+#                                           ^^^^^ source.aegis storage.type.aegis
+#                                                ^^^ source.aegis
+>        self.x = self.x + dx
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.aegis
+>        self.y = self.y + dy
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.aegis
+>    }
+#^^^^^^ source.aegis
+>
+>    fn describe(self) -> String {
+#^^^^ source.aegis
+#    ^^ source.aegis keyword.declaration.aegis
+#      ^^^^^^^^^^^^^^^^ source.aegis
+#                      ^^ source.aegis keyword.operator.aegis
+#                        ^ source.aegis
+#                         ^^^^^^ source.aegis storage.type.aegis
+#                               ^^^ source.aegis
+>        if self.x > 0 && self.y > 0 {
+#^^^^^^^^ source.aegis
+#        ^^ source.aegis keyword.control.aegis
+#          ^^^^^^^^^^ source.aegis
+#                    ^ source.aegis constant.numeric.integer.aegis
+#                     ^ source.aegis
+#                      ^^ source.aegis keyword.operator.aegis
+#                        ^^^^^^^^^^ source.aegis
+#                                  ^ source.aegis constant.numeric.integer.aegis
+#                                   ^^^ source.aegis
+>            return "quadrant I"
+#^^^^^^^^^^^^ source.aegis
+#            ^^^^^^ source.aegis keyword.control.aegis
+#                  ^ source.aegis
+#                   ^ source.aegis string.quoted.double.aegis
+#                    ^^^^^^^^^^ source.aegis string.quoted.double.aegis
+#                              ^ source.aegis string.quoted.double.aegis
+>        } else {
+#^^^^^^^^^^ source.aegis
+#          ^^^^ source.aegis keyword.control.aegis
+#              ^^^ source.aegis
+>            return `raw "string" with `` backtick`
+#^^^^^^^^^^^^ source.aegis
+#            ^^^^^^ source.aegis keyword.control.aegis
+#                  ^ source.aegis
+#                   ^ source.aegis string.quoted.backtick.aegis
+#                    ^^^^^^^^^^^^^^^^^^ source.aegis string.quoted.backtick.aegis
+#                                      ^^ source.aegis string.quoted.backtick.aegis constant.character.escape.aegis
+#                                        ^^^^^^^^^ source.aegis string.quoted.backtick.aegis
+#                                                 ^ source.aegis string.quoted.backtick.aegis
+>        }
+#^^^^^^^^^^ source.aegis
+>    }
+#^^^^^^ source.aegis
+>}
+#^^ source.aegis
+>
+>fn main() -> Int {
+#^^ source.aegis keyword.declaration.aegis
+#  ^^^^^^^^ source.aegis
+#          ^^ source.aegis keyword.operator.aegis
+#            ^ source.aegis
+#             ^^^ source.aegis storage.type.aegis
+#                ^^^ source.aegis
+>    let greeting = "hello \" world"
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^^^^^ source.aegis
+#                   ^ source.aegis string.quoted.double.aegis
+#                    ^^^^^^ source.aegis string.quoted.double.aegis
+#                          ^^ source.aegis string.quoted.double.aegis constant.character.escape.aegis
+#                            ^^^^^^ source.aegis string.quoted.double.aegis
+#                                  ^ source.aegis string.quoted.double.aegis
+>    let count = 1_000
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^^ source.aegis
+#                ^^^^^ source.aegis constant.numeric.integer.aegis
+>    let ratio = 3.14
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^^ source.aegis
+#                ^^^^ source.aegis constant.numeric.float.aegis
+>    let nothing = null
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^^^^ source.aegis
+#                  ^^^^ source.aegis keyword.other.aegis
+>    let flag = true
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^ source.aegis
+#               ^^^^ source.aegis keyword.other.aegis
+>    let maybe = some(greeting)
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.declaration.aegis
+#       ^^^^^^^^^ source.aegis
+#                ^^^^ source.aegis keyword.other.aegis
+#                    ^^^^^^^^^^^ source.aegis
+>
+>    while flag {
+#^^^^ source.aegis
+#    ^^^^^ source.aegis keyword.control.aegis
+#         ^^^^^^^^ source.aegis
+>        break
+#^^^^^^^^ source.aegis
+#        ^^^^^ source.aegis keyword.control.aegis
+>    }
+#^^^^^^ source.aegis
+>
+>    for item in [1, 2, 3] {
+#^^^^ source.aegis
+#    ^^^ source.aegis keyword.control.aegis
+#       ^^^^^^ source.aegis
+#             ^^ source.aegis keyword.control.aegis
+#               ^^ source.aegis
+#                 ^ source.aegis constant.numeric.integer.aegis
+#                  ^^ source.aegis
+#                    ^ source.aegis constant.numeric.integer.aegis
+#                     ^^ source.aegis
+#                       ^ source.aegis constant.numeric.integer.aegis
+#                        ^^^^ source.aegis
+>        println(str(item))
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.aegis
+>    }
+#^^^^^^ source.aegis
+>
+>    loop item in [1, 2] {
+#^^^^ source.aegis
+#    ^^^^ source.aegis keyword.control.aegis
+#        ^^^^^^ source.aegis
+#              ^^ source.aegis keyword.control.aegis
+#                ^^ source.aegis
+#                  ^ source.aegis constant.numeric.integer.aegis
+#                   ^^ source.aegis
+#                     ^ source.aegis constant.numeric.integer.aegis
+#                      ^^^^ source.aegis
+>        continue
+#^^^^^^^^ source.aegis
+#        ^^^^^^^^ source.aegis keyword.control.aegis
+>    }
+#^^^^^^ source.aegis
+>
+>    match count {
+#^^^^ source.aegis
+#    ^^^^^ source.aegis keyword.control.aegis
+#         ^^^^^^^^^ source.aegis
+>        0 => println("zero")
+#^^^^^^^^ source.aegis
+#        ^ source.aegis constant.numeric.integer.aegis
+#         ^ source.aegis
+#          ^^ source.aegis keyword.operator.aegis
+#            ^^^^^^^^^ source.aegis
+#                     ^ source.aegis string.quoted.double.aegis
+#                      ^^^^ source.aegis string.quoted.double.aegis
+#                          ^ source.aegis string.quoted.double.aegis
+#                           ^^ source.aegis
+>        k if k < 0 => println("negative")
+#^^^^^^^^^^ source.aegis
+#          ^^ source.aegis keyword.control.aegis
+#            ^^^^^ source.aegis
+#                 ^ source.aegis constant.numeric.integer.aegis
+#                  ^ source.aegis
+#                   ^^ source.aegis keyword.operator.aegis
+#                     ^^^^^^^^^ source.aegis
+#                              ^ source.aegis string.quoted.double.aegis
+#                               ^^^^^^^^ source.aegis string.quoted.double.aegis
+#                                       ^ source.aegis string.quoted.double.aegis
+#                                        ^^ source.aegis
+>        _ => println(greeting)
+#^^^^^^^^^^ source.aegis
+#          ^^ source.aegis keyword.operator.aegis
+#            ^^^^^^^^^^^^^^^^^^^ source.aegis
+>    }
+#^^^^^^ source.aegis
+>
+>    @module example
+#^^^^ source.aegis
+#    ^^^^^^^ source.aegis keyword.other.attribute.aegis
+#           ^^^^^^^^^ source.aegis
+>    return count + 1
+#^^^^ source.aegis
+#    ^^^^^^ source.aegis keyword.control.aegis
+#          ^^^^^^^^^ source.aegis
+#                   ^ source.aegis constant.numeric.integer.aegis
+>}
+#^^ source.aegis
+>

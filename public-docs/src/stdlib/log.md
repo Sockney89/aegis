@@ -11,8 +11,10 @@ log.warn("low disk")
 
 | Method | Notes |
 | --- | --- |
+| `Log {}` / `new()` | fresh logger: level 1, stdout, no rotation |
 | `set_level(n)` | 0=debug,1=info,2=warn,3=error |
 | `set_file(path)` | write to file instead of stdout |
+| `write_line(level, msg)` | low-level emit behind the level check |
 | `debug/info/warn/error(msg)` | emit if level allows |
 
 ## New in 0.1.4

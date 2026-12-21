@@ -4,6 +4,9 @@
 struct Yaml { }
 
 impl Yaml {
+// Parse YAML text into a flat map. Nested mappings are flattened to
+// dotted keys (`a.b`), comments and blank lines are skipped, and one pair
+// of surrounding double quotes is stripped from values.
     fn parse(self, text: Str) -> Map[Str, Str] {
         let mut result: Map[Str, Str] = {}
         let lines = text.split("\n")
@@ -55,6 +58,7 @@ impl Yaml {
         return result
     }
 
+// Value of `key`, or `""` when absent.
     fn get(self, m: Map[Str, Str], key: Str) -> Str {
         return m.get_or(key, "")
     }

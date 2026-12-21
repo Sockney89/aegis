@@ -3,12 +3,13 @@
 struct Heap { mut items: List[Int] }
 
 impl Heap {
+// Create an empty min-heap.
     fn new(self) -> Heap { return Heap { items: [] } }
-
+// Number of elements in the heap.
     fn len(self) -> Int { return self.items.length() }
-
+// Whether the heap holds no elements.
     fn is_empty(self) -> Bool { return self.items.length() == 0 }
-
+// Insert `v`, sifting it up to restore the heap property.
     fn push(mut self, v: Int) -> Empty {
         self.items.append(v)
         // sift up
@@ -25,7 +26,8 @@ impl Heap {
             }
         }
     }
-
+// Remove and return the smallest element, sifting the last element down.
+// Requires a non-empty heap.
     requires !self.is_empty()
     fn pop(mut self) -> Int {
         let top = self.items[0]
@@ -57,12 +59,12 @@ impl Heap {
         }
         return top
     }
-
+// Read the smallest element without removing it. Requires a non-empty heap.
     requires !self.is_empty()
     fn peek(self) -> Int {
         return self.items[0]
     }
-
+// Read the smallest element, or `none` when the heap is empty.
     fn peek_opt(self) -> Option[Int] {
         if self.is_empty() {
             return none

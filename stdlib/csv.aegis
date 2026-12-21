@@ -29,6 +29,7 @@ impl Csv {
         return row[i]
     }
 
+// Column `i` parsed as an Int, or `err` naming the offending value.
     fn col_int(self, row: List[Str], i: Int) -> Result[Int, Str] {
         let s = self.col(row, i)
         match s.to_int() {
@@ -37,6 +38,7 @@ impl Csv {
         }
     }
 
+// Column `i` parsed as a Float, or `err` naming the offending value.
     fn col_float(self, row: List[Str], i: Int) -> Result[Float, Str] {
         let s = self.col(row, i)
         match s.to_float() {
@@ -45,6 +47,7 @@ impl Csv {
         }
     }
 
+// Parse comma-separated text into rows of fields.
     fn parse(self, text: Str) -> List[List[Str]] {
         return self.parse_delim(text, ",")
     }
@@ -62,6 +65,8 @@ impl Csv {
         return parts.join("")
     }
 
+// Parse text with a custom one-byte delimiter; quoted fields may contain
+// the delimiter, newlines, and doubled quotes.
     fn parse_delim(self, text: Str, delim: Str) -> List[List[Str]] {
         let mut rows: List[List[Str]] = []
         let mut row: List[Str] = []
@@ -158,10 +163,12 @@ impl Csv {
         return parts.join("")
     }
 
+// Encode rows as comma-separated text, quoting fields that need it.
     fn encode(self, rows: List[List[Str]]) -> Str {
         return self.encode_delim(rows, ",")
     }
 
+// Encode rows with a custom one-byte delimiter; every row ends in `\n`.
     fn encode_delim(self, rows: List[List[Str]], delim: Str) -> Str {
         let mut parts: List[Str] = []
         let mut r = 0

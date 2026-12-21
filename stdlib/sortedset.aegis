@@ -3,10 +3,11 @@
 struct SortedSet { mut items: List[Int] }
 
 impl SortedSet {
+// Create an empty sorted set.
     fn new(self) -> SortedSet { return SortedSet { items: [] } }
-
+// Number of distinct elements.
     fn len(self) -> Int { return self.items.length() }
-
+// Whether `v` is a member (binary search over the sorted backing list).
     fn contains(self, v: Int) -> Bool {
         let n = self.items.length()
         // binary search
@@ -24,7 +25,7 @@ impl SortedSet {
         }
         return false
     }
-
+// Insert `v`, keeping the backing list sorted. A duplicate is a no-op.
     fn insert(mut self, v: Int) -> Empty {
         if self.contains(v) { return }
         // find insertion point (binary search)
@@ -49,7 +50,7 @@ impl SortedSet {
         }
         self.items[pos] = v
     }
-
+// Remove `v`; returns whether it was present.
     fn remove(mut self, v: Int) -> Bool {
         let n = self.items.length()
         // binary search for v

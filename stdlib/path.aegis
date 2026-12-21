@@ -6,11 +6,13 @@
 pub struct Path {}
 
 impl Path {
+// Native path separator (`\` on Windows, `/` elsewhere), from `Os`.
     fn separator(self) -> Str {
         let os = Os {}
         return os.separator()
     }
-
+// Join two path fragments with the native separator, without doubling a
+// separator that is already there. An empty side returns the other.
     fn join(self, a: Str, b: Str) -> Str {
         if a == "" { return b }
         if b == "" { return a }
@@ -24,7 +26,7 @@ impl Path {
         }
         return a + sep + b
     }
-
+// Final component of `p`: the text after the last `/` or `\`.
     fn basename(self, p: Str) -> Str {
         let n = p.length()
         let mut i = n - 1
@@ -37,7 +39,7 @@ impl Path {
         }
         return p
     }
-
+// Everything before the last separator, or `.` when `p` has none.
     fn dirname(self, p: Str) -> Str {
         let n = p.length()
         let mut i = n - 1
@@ -51,7 +53,7 @@ impl Path {
         }
         return "."
     }
-
+// File extension of `p` without the dot, or `""` when there is none.
     fn ext(self, p: Str) -> Str {
         let base = self.basename(p)
         let n = base.length()
@@ -64,7 +66,7 @@ impl Path {
         }
         return ""
     }
-
+// Collapse repeated separators and drop a trailing one (except for a root).
     fn normalize(self, p: Str) -> Str {
         let n = p.length()
         let mut out = StrBuf { handle: 0 }
@@ -94,7 +96,8 @@ impl Path {
         }
         return r
     }
-
+// Create `p` and any missing parent directories. Returns `err` when a
+// component could not be created.
     fn mkdir_all(self, p: Str) -> Result[Empty, Str] {
         let os = Os {}
         let n = p.length()
@@ -131,7 +134,7 @@ impl Path {
         cur.free()
         return ok
     }
-
+// Recursively delete a file or a whole directory tree.
     fn remove_all(self, p: Str) -> Result[Empty, Str] {
         let os = Os {}
         if os.is_file(p) {
@@ -158,7 +161,8 @@ impl Path {
         }
         return os.remove(p)
     }
-
+// Names in `dir` matching `pattern` (single `*` wildcard), or `err` when the
+// directory cannot be listed.
     fn glob(self, dir: Str, pattern: Str) -> Result[List[Str], Str] {
         let ls = list_dir(dir)
         match ls {
@@ -179,7 +183,7 @@ impl Path {
             err(e) => { return err(e) }
         }
     }
-
+// Whether `name` matches `pattern`, supporting one leading/trailing `*`.
     fn glob_match(self, pattern: Str, name: Str) -> Bool {
         // support a single leading/trailing '*' wildcard
         let plen = pattern.length()
@@ -203,7 +207,7 @@ impl Path {
         }
         return pre_ok && suf_ok
     }
-
+// The temp directory: `TEMP`, then `TMP`, then `/tmp`.
     fn temp_dir(self) -> Str {
         let os = Os {}
         let t = os.env("TEMP")
@@ -212,7 +216,8 @@ impl Path {
         if t2 != "" { return t2 }
         return "/tmp"
     }
-
+// A unique path in the temp directory built from `prefix`, the pid, the
+// current time and a random suffix.
     fn temp_file(self, prefix: Str) -> Str {
         let os = Os {}
         let dir = self.temp_dir()

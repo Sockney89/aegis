@@ -9,14 +9,17 @@ the backing store; `len()` returns the byte length so far.
 struct StrBuf { mut handle: Int }
 
 impl StrBuf {
+    fn new() -> StrBuf
     fn append(mut self, s: String) -> Empty
     fn append_int(mut self, n: Int) -> Empty
     fn append_float(mut self, f: Float) -> Empty
     fn append_char(mut self, c: String) -> Empty
+    fn append_byte(mut self, byte: Int) -> Empty
     fn clear(mut self) -> Empty
     fn len(self) -> Int
     fn reserve(mut self, n: Int) -> Empty
     fn to_string(self) -> String
+    fn free(mut self) -> Empty
     fn write_file(self, path: String) -> Result[Int, String]
 }
 ```

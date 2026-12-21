@@ -3,12 +3,13 @@
 struct SortedMap { mut keys: List[Int], mut vals: Map[Int, Int] }
 
 impl SortedMap {
+// Create an empty sorted map.
     fn new(self) -> SortedMap { return SortedMap { keys: [], vals: {} } }
-
+// Number of entries.
     fn len(self) -> Int { return self.keys.length() }
-
+// Whether `key` has an entry.
     fn contains(self, key: Int) -> Bool { return self.vals.contains(key) }
-
+// Value stored for `key`, or `none` when absent.
     fn get(self, key: Int) -> Option[Int] {
         let mut v = 0
         match self.vals.get(key) {
@@ -17,7 +18,7 @@ impl SortedMap {
         }
         return some(v)
     }
-
+// Insert or update `key`, keeping the key list sorted.
     fn insert(mut self, key: Int, value: Int) -> Empty {
         if self.vals.contains(key) {
             self.vals[key] = value
@@ -45,7 +46,7 @@ impl SortedMap {
         self.keys[pos] = key
         self.vals[key] = value
     }
-
+// Remove `key`; returns whether it was present.
     fn remove(mut self, key: Int) -> Bool {
         if !self.vals.contains(key) { return false }
         let n = self.keys.length()
@@ -71,7 +72,7 @@ impl SortedMap {
         }
         return false
     }
-
+// Keys in ascending order.
     fn keys_list(self) -> List[Int] {
         return self.keys
     }

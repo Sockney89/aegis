@@ -3,21 +3,25 @@
 struct Platform {}
 
 impl Platform {
+// Whether the host path separator is `\` (Windows).
     fn is_windows(self) -> Bool {
         let os = Os {}
         let sep = os.separator()
         return sep == "\\"
     }
 
+// Whether the host is not Windows (POSIX).
     fn is_linux(self) -> Bool {
         return !self.is_windows()
     }
 
+// `"windows"` or `"linux"`.
     fn os_name(self) -> Str {
         if self.is_windows() { return "windows" }
         return "linux"
     }
 
+// The user's home directory: `HOME`, then `USERPROFILE`, else `""`.
     fn home_dir(self) -> Str {
         let os = Os {}
         let h = os.env("HOME")
@@ -27,6 +31,7 @@ impl Platform {
         return ""
     }
 
+// `APPDATA` on Windows, otherwise `<home>/.config`; `""` when unknown.
     fn config_dir(self) -> Str {
         let os = Os {}
         if self.is_windows() {
@@ -41,6 +46,7 @@ impl Platform {
         return ""
     }
 
+// `LOCALAPPDATA` on Windows, otherwise `<home>/.cache`; `""` when unknown.
     fn cache_dir(self) -> Str {
         let os = Os {}
         if self.is_windows() {
@@ -55,6 +61,7 @@ impl Platform {
         return ""
     }
 
+// The platform temp directory (`Path.temp_dir`: `TEMP`, `TMP`, `/tmp`).
     fn temp_dir(self) -> Str {
         let p = Path {}
         return p.temp_dir()

@@ -6,11 +6,13 @@
 struct Queue[T] { mut items: List[T], mut head: Int, mut len: Int }
 
 impl Queue[T] {
+// Append `v` at the tail of the queue.
     fn push(mut self, v: T) -> Empty {
         self.items.append(v)
         self.len = self.len + 1
     }
-
+// Remove and return the element at the head. Requires a non-empty queue.
+// Compacts the backing list once the head has advanced far enough.
     requires !self.is_empty()
     fn pop(mut self) -> T {
         let v = self.items[self.head]
@@ -29,23 +31,23 @@ impl Queue[T] {
         }
         return v
     }
-
+// Read the head element without removing it. Requires a non-empty queue.
     requires !self.is_empty()
     fn peek(self) -> T {
         return self.items[self.head]
     }
-
+// Read the head element, or `none` when the queue is empty.
     fn peek_opt(self) -> Option[T] {
         if self.is_empty() {
             return none
         }
         return some(self.peek())
     }
-
+// Whether the queue holds no elements.
     fn is_empty(self) -> Bool {
         return self.len == 0
     }
-
+// Number of queued elements.
     fn len(self) -> Int {
         return self.len
     }

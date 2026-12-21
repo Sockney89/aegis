@@ -89,6 +89,19 @@ A malformed request line is reported as a `Request` whose `method` is `""`
 (check with `is_valid`) - v1 cannot carry a struct inside `Option[...]`, so the
 empty sentinel is the error channel rather than `none`.
 
+Low-level helpers behind `parse_request`, for when you hold the pieces yourself:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `parse_headers(lines)` | `Map[Str, Str]` | header lines (`Name: value`); a duplicate keeps the last value |
+| `parse_query(raw_path)` | `Map[Str, Str]` | query parameters from the part after `?` |
+| `parse_cookies(req)` | `Map[Str, Str]` | the `Cookie:` header as name -> value |
+| `parse_form(body)` | `Map[Str, Str]` | `application/x-www-form-urlencoded` body |
+| `query_get(req, key)` | `Str` | query value, or `""` |
+| `cookie_get(req, name)` | `Str` | cookie value, or `""` |
+| `form_get(req, name)` | `Str` | form value, or `""` |
+| `status_phrase(code)` | `Str` | reason text for a status code |
+
 ## Forms, middleware, static files and streaming
 
 **Multipart forms.** `parse_multipart(req)` decodes a `multipart/form-data`
@@ -128,7 +141,9 @@ wraps it as a handler; `static_file(path)` serves one file.
 `handler(req, stream)` where `Stream` writes the response incrementally:
 `begin(code, headers)` sends the status line and headers with
 `Transfer-Encoding: chunked`, `write_chunk(text)` / `sse(event, data)` append
-chunks, and `end()` sends the terminator.
+chunks, and `end()` sends the terminator. The underlying helpers are
+`sse_headers()` (the `text/event-stream` header map) and `sse_format(event,
+data)` (one formatted event).
 
 ```aegis
 fn handler(self) -> fn(Request, Stream) -> Empty {
@@ -223,6 +238,10 @@ upgrade handshake; `ws_send`/`ws_recv` wrap the runtime's framed text helpers:
 | `ws_upgrade_response(req)` | `Response` | 101 Switching Protocols response |
 | `ws_send(conn, text)` | `Int` | send a text frame |
 | `ws_recv(conn, max)` | `Str` | receive a text frame (up to `max` bytes) |
+| `ws_send_binary(conn, data)` | `Int` | send a binary frame |
+| `ws_recv_binary(conn, max)` | `Str` | receive a binary frame (up to `max` bytes) |
+| `ws_connect(host, port, path)` | `Handle[TcpConn]` | client connection with the upgrade handshake |
+| `ws_connect_tls(host, port, path, server_name, ca_path)` | `Handle[TcpConn]` | TLS variant of `ws_connect` |
 | `ws_ping(conn, text)` | `Int` | send a ping frame |
 | `ws_pong(conn, text)` | `Int` | send a pong frame |
 | `ws_close(conn, code)` | `Int` | send a close frame |

@@ -3,28 +3,33 @@
 struct Metrics { }
 
 impl Metrics {
+// Create a counter map holding `name: value`.
     fn counter(self, name: Str, value: Int) -> Map[Str, Int] {
         let mut m: Map[Str, Int] = {}
         m.insert(name, value)
         return m
     }
 
+// Add `delta` to counter `name` (starting from 0) and return the map.
     fn inc(self, mut m: Map[Str, Int], name: Str, delta: Int) -> Map[Str, Int] {
         let cur = m.get_or(name, 0)
         m.insert(name, cur + delta)
         return m
     }
 
+// Current value of `name`, or 0 when absent.
     fn get(self, m: Map[Str, Int], name: Str) -> Int {
         return m.get_or(name, 0)
     }
 
+// Create a gauge map holding `name: value`.
     fn gauge(self, name: Str, value: Int) -> Map[Str, Int] {
         let mut m: Map[Str, Int] = {}
         m.insert(name, value)
         return m
     }
 
+// Set gauge `name` to `value` and return the map.
     fn set(self, mut m: Map[Str, Int], name: Str, value: Int) -> Map[Str, Int] {
         m.insert(name, value)
         return m

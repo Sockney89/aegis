@@ -59,10 +59,12 @@ impl Toml {
         return done
     }
 
+// Value of `key`, or `""` when absent.
     fn get(self, m: Map[Str, Str], key: Str) -> Str {
         return m.get_or(key, "")
     }
 
+// Value of `key` parsed as an Int, or 0 when absent or invalid.
     fn get_int(self, m: Map[Str, Str], key: Str) -> Int {
         let v = m.get_or(key, "0")
         match v.to_int() {
@@ -71,6 +73,7 @@ impl Toml {
         }
     }
 
+// Value of `key` as a Bool: true only for the text `"true"`.
     fn get_bool(self, m: Map[Str, Str], key: Str) -> Bool {
         let v = m.get_or(key, "false")
         return v == "true"

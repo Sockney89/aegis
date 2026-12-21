@@ -8,14 +8,15 @@
 struct Deque[T] { mut front: List[T], mut back: List[T] }
 
 impl Deque[T] {
+// Push `v` at the front of the deque.
     fn push_front(mut self, v: T) -> Empty {
         self.front.append(v)
     }
-
+// Push `v` at the back of the deque.
     fn push_back(mut self, v: T) -> Empty {
         self.back.append(v)
     }
-
+// Remove and return the front element. Requires a non-empty deque.
     requires !self.is_empty()
     fn pop_front(mut self) -> T {
         if self.front.length() == 0 {
@@ -24,7 +25,7 @@ impl Deque[T] {
         }
         return self.front.pop()
     }
-
+// Remove and return the back element. Requires a non-empty deque.
     requires !self.is_empty()
     fn pop_back(mut self) -> T {
         if self.back.length() == 0 {
@@ -33,7 +34,7 @@ impl Deque[T] {
         }
         return self.back.pop()
     }
-
+// Read the front element without removing it. Requires a non-empty deque.
     requires !self.is_empty()
     fn peek_front(self) -> T {
         if self.front.length() == 0 {
@@ -41,14 +42,14 @@ impl Deque[T] {
         }
         return self.front[self.front.length() - 1]
     }
-
+// Read the front element, or `none` when the deque is empty.
     fn peek_front_opt(self) -> Option[T] {
         if self.is_empty() {
             return none
         }
         return some(self.peek_front())
     }
-
+// Read the back element without removing it. Requires a non-empty deque.
     requires !self.is_empty()
     fn peek_back(self) -> T {
         if self.back.length() == 0 {
@@ -56,18 +57,18 @@ impl Deque[T] {
         }
         return self.back[self.back.length() - 1]
     }
-
+// Read the back element, or `none` when the deque is empty.
     fn peek_back_opt(self) -> Option[T] {
         if self.is_empty() {
             return none
         }
         return some(self.peek_back())
     }
-
+// Whether the deque holds no elements.
     fn is_empty(self) -> Bool {
         return self.front.length() == 0 && self.back.length() == 0
     }
-
+// Number of elements in the deque.
     fn len(self) -> Int {
         return self.front.length() + self.back.length()
     }

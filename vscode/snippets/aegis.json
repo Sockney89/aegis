@@ -6,7 +6,7 @@
   },
   "impl": {
     "prefix": "impl",
-    "body": ["impl ${1:Name} {", "    fn ${2:method}(mut self) -> ${3:Empty} {", "        $0", "    }", "}"],
+    "body": ["impl ${1:Name} {", "    fn ${2:method}(${3:mut self}) -> ${4:Empty} {", "        $0", "    }", "}"],
     "description": "impl block"
   },
   "fn": {
@@ -21,12 +21,32 @@
   },
   "match": {
     "prefix": "match",
-    "body": ["match ${1:expr} {", "    ${2:pattern} => { $0 }", "}"],
+    "body": ["match ${1:expr} {", "    ${2:pattern} => $0", "}"],
     "description": "match expression"
   },
   "if": {
     "prefix": "if",
     "body": ["if ${1:cond} {", "    $0", "}"],
     "description": "if statement"
+  },
+  "enum": {
+    "prefix": "enum",
+    "body": ["enum ${1:Name} {", "    ${2:Variant}(${3:Int}),", "    ${4:Unit},", "}"],
+    "description": "enum (sum type) definition"
+  },
+  "trait": {
+    "prefix": "trait",
+    "body": ["trait ${1:Name} {", "    fn ${2:method}(mut self) -> ${3:Empty}", "}"],
+    "description": "trait definition"
+  },
+  "actor": {
+    "prefix": "actor",
+    "body": ["actor ${1:Name} {", "    mut ${2:value}: ${3:Int}", "}"],
+    "description": "actor definition"
+  },
+  "spawn": {
+    "prefix": "spawn",
+    "body": ["spawn ${1:Actor} { ${2:field}: ${3:value} }"],
+    "description": "spawn an actor"
   }
 }

@@ -4,6 +4,7 @@
   "fileTypes": ["aegis"],
   "patterns": [
     { "include": "#comments" },
+    { "include": "#attributes" },
     { "include": "#strings" },
     { "include": "#rawstrings" },
     { "include": "#keywords" },
@@ -17,10 +18,15 @@
         { "name": "comment.block.aegis", "begin": "/\\*", "end": "\\*/" }
       ]
     },
+    "attributes": {
+      "patterns": [
+        { "name": "keyword.other.attribute.aegis", "match": "@[A-Za-z_][A-Za-z0-9_]*" }
+      ]
+    },
     "strings": {
       "name": "string.quoted.double.aegis",
       "begin": "\"",
-      "end": "\"",
+      "end": "(?<!\\\\)\"",
       "patterns": [
         { "name": "constant.character.escape.aegis", "match": "\\\\." }
       ]
@@ -28,23 +34,23 @@
     "rawstrings": {
       "name": "string.quoted.backtick.aegis",
       "begin": "`",
-      "end": "`",
+      "end": "(?<!`)`(?!`)",
       "patterns": [
-        { "name": "constant.character.escape.aegis", "match": "\\\\`" }
+        { "name": "constant.character.escape.aegis", "match": "``" }
       ]
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.aegis", "match": "\\b(if|else|loop|break|continue|match|return|requires|ensures|old|emit|on|state|transition)\\b" },
+        { "name": "keyword.control.aegis", "match": "\\b(if|else|loop|while|for|in|break|continue|match|return|requires|ensures|old|emit|on|after|state|transition)\\b" },
         { "name": "keyword.declaration.aegis", "match": "\\b(struct|impl|fn|let|mut|const|trait|enum|actor|spawn|send|import|pub|extern|export)\\b" },
-        { "name": "keyword.other.aegis", "match": "\\b(ok|err|some|none|true|false)\\b" },
+        { "name": "keyword.other.aegis", "match": "\\b(ok|err|some|none|null|true|false)\\b" },
         { "name": "storage.type.aegis", "match": "\\b(Int|Float|Bool|Str|String|List|Map|Option|Result|Handle|Empty)\\b" }
       ]
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.float.aegis", "match": "\\b\\d+\\.\\d+\\b" },
-        { "name": "constant.numeric.integer.aegis", "match": "\\b\\d+\\b" }
+        { "name": "constant.numeric.float.aegis", "match": "\\b\\d[\\d_]*\\.\\d[\\d_]*\\b" },
+        { "name": "constant.numeric.integer.aegis", "match": "\\b\\d[\\d_]*\\b" }
       ]
     },
     "operators": {
