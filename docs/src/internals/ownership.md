@@ -56,11 +56,18 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 - Stack struct locals: a constructed struct local releases its fields at
   scope exit unconditionally (R7b2), and a local initialized from another
   owner (`Ident`/field/index copy) retains first so both release exactly once.
+  A `return` releases the fields without dropping the compile-time entries, so
+  sibling paths after the return still emit their own drops. Value blocks
+  (`if`/match arm/`region` expressions) hand their tail out as an owned
+  reference: a block-local owner transfers it, a borrowed value is retained,
+  and a region tail is promoted at its own site before the block releases.
   Remaining gaps: assignment overwrite releases the final value only (the
   replaced payload leaks), struct values returned by calls are treated as
-  borrowed (leak, never a double free), and `expr_fresh_container` still uses
-  name matching for free-standing functions (receiver-type-aware freshness is
-  the follow-up).
+  borrowed (leak, never a double free), match-expression results are still not
+  treated as owning (a block arm that hands a container out is retained once
+  more by the receiving binding), and `expr_fresh_container` still uses name
+  matching for free-standing functions (receiver-type-aware freshness is the
+  follow-up).
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable

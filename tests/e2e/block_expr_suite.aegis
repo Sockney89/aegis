@@ -3,6 +3,15 @@
 
 struct Suite {}
 
+struct Holder {
+    name: Str,
+    xs: List[Int],
+}
+
+struct Tag {
+    name: Str,
+}
+
 impl Suite {
     fn pick(self, n: Int) -> Str {
         return match n {
@@ -80,6 +89,32 @@ impl Suite {
             })
         }
         if m != "three" { return 12 }
+
+        // Named struct through an if expression: the result is owned
+        let h = if true {
+            let xs = [1, 2]
+            Holder { name: "a", xs: xs }
+        } else {
+            Holder { name: "b", xs: [] }
+        }
+        if h.xs.length() != 2 { return 13 }
+
+        // composite region tail: the copy happens before branch locals die
+        let o = region {
+            let inner = [7, 8]
+            (if inner.length() == 2 { some(inner) } else { none })
+        }
+        match o {
+            some(v) => { if v.length() != 2 { return 14 } }
+            none => { return 14 }
+        }
+
+        // Named struct promoted out of a region
+        let h2 = region {
+            let n = "x" + "y"
+            Tag { name: n }
+        }
+        if h2.name != "xy" { return 15 }
 
         println("block expr suite OK")
         return 0

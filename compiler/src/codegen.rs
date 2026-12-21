@@ -13,7 +13,7 @@
 //! (compiler-generated default no-op). Contracts lower to calls of the
 //! external `@aegis_assert_fail(i8*)` supplied by the Aegis runtime.
 
-use crate::ast::{BinaryOp, Expr, ExportFnDef, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
+use crate::ast::{block_tail, BinaryOp, Expr, ExportFnDef, ImplDef, InterpPart, Item, LambdaBody, LambdaDef, Method, Program, Stmt, Type, UnaryOp};
 use crate::semantic::{Analyzer, FieldInfo, RType, NULL_TAG};
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
@@ -232,6 +232,8 @@ impl MatchArmView<'_> {
 struct MatchResult<'ctx> {
     slot: Option<(PointerValue<'ctx>, BasicTypeEnum<'ctx>)>,
     rt: Option<RType>,
+    /// Promote every arm value at its own site (region boundary intent).
+    promote: bool,
 }
 
 /// Snapshot of the per-function `Backend` state. Closure function bodies are
@@ -3303,10 +3305,34 @@ block_terminated: false,
                     .build_extract_value(sv, 1, "op")
                     .map_err(|e| e.to_string())?
                     .into_int_value();
-                let newp = self.promote_slot_value(payload, t)?;
+                let some_b = self.append_block("promo.some");
+                let none_b = self.append_block("promo.none");
+                let join = self.append_block("promo.join");
+                let cond = self.to_i1(flag)?;
+                self.builder
+                    .build_conditional_branch(cond, some_b, none_b)
+                    .map_err(|e| e.to_string())?;
+                self.move_to(some_b);
+                let sv2 = self.promote_slot_value(payload, t)?;
+                let some_end = self.cur_block.unwrap();
+                self.builder
+                    .build_unconditional_branch(join)
+                    .map_err(|e| e.to_string())?;
+                self.move_to(none_b);
+                let nv = self.ctx.i64_type().const_zero();
+                let none_end = self.cur_block.unwrap();
+                self.builder
+                    .build_unconditional_branch(join)
+                    .map_err(|e| e.to_string())?;
+                self.move_to(join);
+                let phi = self
+                    .builder
+                    .build_phi(self.ctx.i64_type(), "oval")
+                    .map_err(|e| e.to_string())?;
+                phi.add_incoming(&[(&sv2, some_end), (&nv, none_end)]);
                 let mut agg = sty.const_zero();
                 agg = self.insert_struct(agg, flag, 0)?.into_struct_value();
-                agg = self.insert_struct(agg, newp.into(), 1)?.into_struct_value();
+                agg = self.insert_struct(agg, phi.as_basic_value(), 1)?.into_struct_value();
                 Ok(agg.into())
             }
             RType::Result(t, e) => {
@@ -3502,8 +3528,10 @@ block_terminated: false,
         !escaped
     }
 
-    /// Release the heap fields of tracked struct locals from `base` upward.
-    fn release_struct_scope(&mut self, base: usize) -> Result<(), String> {
+    /// Release the heap fields of tracked struct locals from `base` upward,
+    /// keeping the compile-time entries: sibling paths after a `return` still
+    /// own their drops.
+    fn release_struct_range(&mut self, base: usize) -> Result<(), String> {
         let start = base.min(self.owned_structs.len());
         let items: Vec<(PointerValue<'ctx>, RType)> = self.owned_structs[start..].to_vec();
         if !self.block_terminated {
@@ -3515,6 +3543,13 @@ block_terminated: false,
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Release the heap fields of tracked struct locals from `base` upward and
+    /// drop the entries (block exit).
+    fn release_struct_scope(&mut self, base: usize) -> Result<(), String> {
+        self.release_struct_range(base)?;
         self.owned_structs.truncate(base);
         Ok(())
     }
@@ -3633,16 +3668,19 @@ block_terminated: false,
     // ----- statements -------------------------------------------------------
 
     fn compile_stmts(&mut self, stmts: &[Stmt]) -> Result<(), String> {
-        self.compile_stmts_value(stmts, None)
+        self.compile_stmts_value(stmts, None, false)
     }
 
     /// Compile a statement list. With `tail_out`, the final expression is the
     /// block's value: it is not released, and an owning local used as the tail
-    /// is handed to the caller instead of released at scope exit.
+    /// is handed to the caller instead of released at scope exit. With
+    /// `promote_tail`, the tail must be promoted at its own production site,
+    /// before any block releases its locals.
     fn compile_stmts_value(
         &mut self,
         stmts: &[Stmt],
         mut tail_out: Option<&mut Option<(BasicValueEnum<'ctx>, RType)>>,
+        promote_tail: bool,
     ) -> Result<(), String> {
         let owned_base = self.owned_containers.len();
         let struct_base = self.owned_structs.len();
@@ -3724,10 +3762,16 @@ block_terminated: false,
                     }
                     // R7b2: a struct constructed here owns its heap fields;
                     // every copy into another owner retains, so release is
-                    // unconditional.
+                    // unconditional. A value block hands out an owned struct
+                    // too (transferred, retained or promoted - see
+                    // `hand_out_tail_value`).
                     let constructed = matches!(&ls.value, Expr::StructInit(_, _))
                         || matches!(&ls.value, Expr::Call(c, _)
-                            if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")));
+                            if matches!(c.as_ref(), Expr::Ident(n) if n.contains("::")))
+                        || matches!(
+                            &ls.value,
+                            Expr::Region(_) | Expr::If(_) | Expr::Block(_)
+                        );
                     if matches!(rt, RType::Named(_)) {
                         if constructed {
                             self.owned_structs.push((slot, rt.clone()));
@@ -3903,7 +3947,7 @@ block_terminated: false,
                         None
                     };
                     self.arc_release_all(skip)?;
-                    self.release_struct_scope(0)?;
+                    self.release_struct_range(0)?;
                     self.emit_ret(Some(v.0))?;
                 }
                 Stmt::Return(None, ..) => {
@@ -3918,7 +3962,7 @@ block_terminated: false,
                     }
                     self.emit_ensures()?;
                     self.arc_release_all(None)?;
-                    self.release_struct_scope(0)?;
+                    self.release_struct_range(0)?;
                     self.emit_ret(None)?;
                 }
                 Stmt::Emit(em) => {
@@ -3929,23 +3973,29 @@ block_terminated: false,
                 Stmt::If(ifs) => self.compile_if(ifs)?,
                 Stmt::Match(ms) => self.compile_match(ms)?,
                 Stmt::Expr(e, _, _, _) => {
-                    let (v, rt) = self.lower_expr(e)?;
                     if tail_out.is_some() && si + 1 == stmts.len() {
-                        // Promote before this block releases its locals: the
-                        // tail may still point into the active region.
-                        let v = if self.analyzer.region_promotions.contains(&e.addr()) {
-                            self.promote_stmt_value(e.addr(), v, &rt)?
+                        // The block's value: promote at the leaf when the
+                        // enclosing region boundary asked for it (so inner
+                        // blocks still hold their locals), else hand it out as
+                        // an owned reference.
+                        let (v, rt) = if promote_tail {
+                            self.lower_expr_promoting(e)?
                         } else {
-                            self.hand_out_tail_value(e, v, &rt, owned_base)?
+                            let (v, rt) = self.lower_expr(e)?;
+                            let v = self.hand_out_tail_value(e, v, &rt, owned_base, struct_base)?;
+                            (v, rt)
                         };
                         if let Some(out) = tail_out.as_deref_mut() {
                             *out = Some((v, rt));
                         }
-                    } else if self.expr_fresh_container(e) {
-                        // Discarded expression result: a freshly created container
-                        // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
-                        // otherwise leak; release it. Borrowed values untouched.
-                        self.emit_release_temp(v, &rt)?;
+                    } else {
+                        let (v, rt) = self.lower_expr(e)?;
+                        if self.expr_fresh_container(e) {
+                            // Discarded expression result: a freshly created container
+                            // (e.g. `xs.slice(1,3);`, `m.keys();`, `[1,2];`) would
+                            // otherwise leak; release it. Borrowed values untouched.
+                            self.emit_release_temp(v, &rt)?;
+                        }
                     }
                 }
                 Stmt::Transition(e) => {
@@ -5426,7 +5476,12 @@ block_terminated: false,
         match body {
             MatchBody::Stmts(stmts) => self.compile_stmts(stmts),
             MatchBody::Expr(e) => {
-                let (v, rt) = self.lower_expr(e)?;
+                let promote = result.as_ref().map(|r| r.promote).unwrap_or(false);
+                let (v, rt) = if promote {
+                    self.lower_expr_promoting(e)?
+                } else {
+                    self.lower_expr(e)?
+                };
                 let result = result.ok_or_else(|| {
                     String::from("codegen: match arm expression without a result slot")
                 })?;
@@ -5510,6 +5565,7 @@ block_terminated: false,
     fn compile_match_expr(
         &mut self,
         me: &crate::ast::MatchExpr,
+        promote: bool,
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         let views: Vec<MatchArmView<'_>> = me
             .arms
@@ -5521,7 +5577,7 @@ block_terminated: false,
                 body: MatchBody::Expr(&a.body),
             })
             .collect();
-        let mut res = MatchResult { slot: None, rt: None };
+        let mut res = MatchResult { slot: None, rt: None, promote };
         self.compile_match_arms(&me.value, &views, Some(&mut res))?;
         let (slot, slot_ty) = res.slot.ok_or_else(|| {
             String::from("codegen: match expression has no arms to yield a value")
@@ -5538,13 +5594,50 @@ block_terminated: false,
         self.ctx.i64_type().const_zero().into()
     }
 
+    /// Lower an expression whose value must be promoted at the active region
+    /// boundary. Composite value forms push the intent into their branches, so
+    /// every leaf promotes before its block releases locals.
+    fn lower_expr_promoting(
+        &mut self,
+        e: &Expr,
+    ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
+        match e {
+            Expr::If(i) => self.compile_if_expr(i, true),
+            Expr::Match(m) => self.compile_match_expr(m, true),
+            Expr::Block(b) => self.compile_block_expr(b, true),
+            // A region promotes its own tail; its result is already owned.
+            Expr::Region(r) => self.compile_region_expr(r),
+            _ => {
+                let (v, rt) = self.lower_expr(e)?;
+                let promoted = self.promote_value(v, &rt)?;
+                // A struct initializer owns one reference per heap field. The
+                // promoted copy is independent, so drop the original - its
+                // fields would otherwise leak (there is no local owner for an
+                // aggregate tail). Call-returned structs stay borrowed.
+                if matches!(rt, RType::Named(_)) && matches!(e, Expr::StructInit(_, _)) {
+                    if let Some(df) = self.drop_fn_for(&rt)? {
+                        let tmp = self.entry_alloca(v.get_type(), "promo.src")?;
+                        self.builder
+                            .build_store(tmp, v)
+                            .map_err(|e| e.to_string())?;
+                        self.builder
+                            .build_call(df, &[tmp.into()], "")
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                Ok((promoted, rt))
+            }
+        }
+    }
+
     /// `{ ... }` in value position: the tail expression is the value.
     fn compile_block_expr(
         &mut self,
         b: &crate::ast::BlockExpr,
+        promote: bool,
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
-        self.compile_stmts_value(&b.stmts, Some(&mut tail))?;
+        self.compile_stmts_value(&b.stmts, Some(&mut tail), promote)?;
         Ok(tail.unwrap_or_else(|| (self.empty_value(), RType::Empty)))
     }
 
@@ -5553,6 +5646,7 @@ block_terminated: false,
     fn compile_if_expr(
         &mut self,
         i: &crate::ast::IfExpr,
+        promote: bool,
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         let (cond, _) = self.lower_expr(&i.condition)?;
         let i1 = self.to_i1(cond)?;
@@ -5564,11 +5658,11 @@ block_terminated: false,
             .map_err(|e| e.to_string())?;
         self.block_terminated = true;
 
-        let mut res = MatchResult { slot: None, rt: None };
+        let mut res = MatchResult { slot: None, rt: None, promote: false };
         for (bb, body) in [(then_b, &i.then_body), (else_b, &i.else_body)] {
             self.move_to(bb);
             let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
-            self.compile_stmts_value(body, Some(&mut tail))?;
+            self.compile_stmts_value(body, Some(&mut tail), promote)?;
             if self.block_terminated {
                 continue;
             }
@@ -5606,15 +5700,18 @@ block_terminated: false,
     }
 
     /// `region { ... }` in value position: the arena pops at the boundary. A
-    /// tainted tail is promoted by the value-block tail path before the pop.
+    /// tainted tail is promoted at its own site before the pop.
     fn compile_region_expr(
         &mut self,
         r: &crate::ast::RegionExpr,
     ) -> Result<(BasicValueEnum<'ctx>, RType), String> {
         self.region_push()?;
         let depth = self.region_depth;
+        let promote = block_tail(&r.body)
+            .map(|t| self.analyzer.region_promotions.contains(&t.addr()))
+            .unwrap_or(false);
         let mut tail: Option<(BasicValueEnum<'ctx>, RType)> = None;
-        self.compile_stmts_value(&r.body, Some(&mut tail))?;
+        self.compile_stmts_value(&r.body, Some(&mut tail), promote)?;
         let mut value = None;
         if !self.block_terminated {
             self.pop_regions_to(depth - 1)?;
@@ -5637,7 +5734,28 @@ block_terminated: false,
         v: BasicValueEnum<'ctx>,
         rt: &RType,
         owned_base: usize,
+        struct_base: usize,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(rt, RType::Named(_)) {
+            if let Expr::Ident(name) = e {
+                if let Some(ptr) = self.lookup_var(name).map(|cv| cv.ptr) {
+                    if let Some(idx) = self.owned_structs.iter().position(|(p, _)| *p == ptr) {
+                        if idx >= struct_base {
+                            self.owned_structs.remove(idx);
+                            return Ok(v);
+                        }
+                    }
+                    self.retain_struct_value(v, rt)?;
+                    return Ok(v);
+                }
+                return Ok(v);
+            }
+            // A copy out of another owner keeps both sides alive.
+            if matches!(e, Expr::Field(_, _) | Expr::Index(_, _)) {
+                self.retain_struct_value(v, rt)?;
+            }
+            return Ok(v);
+        }
         if !Self::container_ty(rt) {
             return Ok(v);
         }
@@ -7488,9 +7606,9 @@ block_terminated: false,
             Expr::StructInit(name, fields) => self.lower_struct_init(name, fields),
             Expr::Spawn(inner) => self.lower_spawn(inner),
             Expr::Lambda(lam) => self.lower_lambda(lam, None),
-            Expr::Match(me) => self.compile_match_expr(me),
-            Expr::Block(b) => self.compile_block_expr(b),
-            Expr::If(i) => self.compile_if_expr(i),
+            Expr::Match(me) => self.compile_match_expr(me, false),
+            Expr::Block(b) => self.compile_block_expr(b, false),
+            Expr::If(i) => self.compile_if_expr(i, false),
             Expr::Region(r) => self.compile_region_expr(r),
             Expr::Field(base, field) => {
                 // Field access on a container element: m[k].field or xs[i].field.

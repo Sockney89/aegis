@@ -3554,9 +3554,13 @@ impl Analyzer {
                 self.region_stmts(&r.body, &inner, ret.as_ref(), &mut st);
                 self.region_ret = prev;
                 // The tail value escapes the region by design: it is this
-                // expression's value. Promote it at the boundary.
+                // expression's value. Promote it at the boundary. `heapish`
+                // covers heap values the taint walk cannot see through
+                // (e.g. a list literal's own allocation).
                 if let Some(tail) = block_tail(&r.body) {
-                    if self.region_may_taint(tail, &inner, &st) {
+                    let escapes = self.region_may_taint(tail, &inner, &st)
+                        || self.region_heapish(tail, &inner);
+                    if escapes {
                         if self.region_promotable_ty(&ty) {
                             self.region_promotions.insert(tail.addr());
                         } else {
