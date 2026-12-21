@@ -44,7 +44,9 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
 - `H7` `[ ]` (optional, hardware-dependent); `MT6` `[ ]` (excluded by
   decision from the post-0.4 program).
 - **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
-  proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7**
+  proving no redundant per-iteration ARC remains) + **S9** SIMD `[x]` (SSE2
+  ASCII fast paths for `char_count` and case conversion, scalar elsewhere;
+  `char_count` 21ms -> 1-2ms on strbench, case map is allocation-bound); **R7**
   `[x]` reclamation policy (Linux leak gate **LEAK PASSED, 14/14**; see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at

@@ -50,6 +50,22 @@ impl Bench {
         println("char_loop(50 x ~4k chars): " + str(t_char) + "ms")
 
         t0 = now_ms()
+        let mut ncp = 0
+        loop p in 0..10000 {
+            ncp = ncp + chars_src.char_count()
+        }
+        let t_ccount = now_ms() - t0
+        println("char_count(10000 x ~4k): " + str(t_ccount) + "ms")
+
+        t0 = now_ms()
+        let mut clen = 0
+        loop p in 0..5000 {
+            clen = clen + chars_src.to_lower().length() + chars_src.to_upper().length()
+        }
+        let t_case = now_ms() - t0
+        println("case_map(5000 x 2 x ~4k): " + str(t_case) + "ms")
+
+        t0 = now_ms()
         let mut pred_hits = 0
         loop p in 0..100000 {
             if chars_src.contains("brown fox") { pred_hits = pred_hits + 1 }
@@ -81,7 +97,7 @@ impl Bench {
         let t_split = now_ms() - t0
         println("split_parse(20000 x 20 fields): " + str(t_split) + "ms")
 
-        let checksum = acc + hit + nchars + field_sum + s.length() + pred_hits + rep_len
+        let checksum = acc + hit + nchars + field_sum + s.length() + pred_hits + rep_len + ncp + clen
         if checksum == 0 {
             println("strbench failed: checksum vanished")
             return 1

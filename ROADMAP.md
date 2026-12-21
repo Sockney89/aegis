@@ -582,7 +582,13 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
     (`borrowed_container_local_skips_arc_in_loop`,
     `escaping_container_local_keeps_arc`), runtime cases in
     `arc_leak_suite.aegis`, and `borrow_loop` in `collbench.aegis`.
-- [ ] S9 - SIMD for char classification and case conversion (optional, profile-driven).
+- [x] S9 - SIMD for char classification and case conversion (SSE2 ASCII fast paths
+      in the C runtime, scalar fallback elsewhere): `char_count` scans ASCII runs
+      16 bytes at a time (21ms -> 1-2ms on strbench), case conversion vectorizes
+      ASCII runs and returns the receiver when nothing changes (66ms -> ~52ms;
+      the rest is the never-free allocation, not the transform). Mixed/invalid
+      UTF-8 still goes through the scalar decoder; boundary-width cases added to
+      `utf8_suite.aegis`.
 - [x] S10 - Data-path allocation removal: JSON/CSV hot paths on the S5/S6 runtime.
     `Jbuf.slice` is a zero-copy view; `string_raw` returns a view for unescaped
     strings and joins runs around escapes otherwise; `quote`/`to_string` append

@@ -47,6 +47,76 @@ static _Thread_local int ws_last_close_code = -1;
 #endif
 
 /* ------------------------------------------------------------------ */
+/* S9: SIMD ASCII fast paths. SSE2 is the x86_64 baseline; other       */
+/* targets keep the scalar path. Only byte-wise ASCII work is         */
+/* vectorized - multi-byte code points still go through utf8_decode.  */
+/* ------------------------------------------------------------------ */
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+#include <emmintrin.h>
+#define AEGIS_HAVE_SSE2 1
+#else
+#define AEGIS_HAVE_SSE2 0
+#endif
+
+/* Length of the ASCII prefix of p[0..n) (bytes with the high bit clear). */
+static size_t ascii_prefix_len(const char *p, size_t n) {
+    size_t i = 0;
+#if AEGIS_HAVE_SSE2
+    for (; i + 16 <= n; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
+        unsigned m = (unsigned)_mm_movemask_epi8(v);
+        if (m != 0) return i + (size_t)__builtin_ctz(m);
+    }
+#endif
+    while (i < n && ((unsigned char)p[i] & 0x80) == 0) i++;
+    return i;
+}
+
+/* Does an ASCII run contain any byte the case map would change? */
+static int ascii_needs_case(const char *p, size_t n, int upper) {
+    size_t i = 0;
+#if AEGIS_HAVE_SSE2
+    const __m128i lo = _mm_set1_epi8((char)(upper ? 'a' - 1 : 'A' - 1));
+    const __m128i hi = _mm_set1_epi8((char)(upper ? 'z' + 1 : 'Z' + 1));
+    for (; i + 16 <= n; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
+        __m128i m = _mm_and_si128(_mm_cmpgt_epi8(v, lo), _mm_cmpgt_epi8(hi, v));
+        if (_mm_movemask_epi8(m) != 0) return 1;
+    }
+#endif
+    for (; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (upper ? (c >= 'a' && c <= 'z') : (c >= 'A' && c <= 'Z')) return 1;
+    }
+    return 0;
+}
+
+/* Copy an ASCII run applying simple case mapping (0 = lower, 1 = upper). */
+static void ascii_copy_case(const char *src, char *dst, size_t n, int upper) {
+    size_t i = 0;
+#if AEGIS_HAVE_SSE2
+    const __m128i bit = _mm_set1_epi8(0x20);
+    const __m128i lo = _mm_set1_epi8((char)(upper ? 'a' - 1 : 'A' - 1));
+    const __m128i hi = _mm_set1_epi8((char)(upper ? 'z' + 1 : 'Z' + 1));
+    for (; i + 16 <= n; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(src + i));
+        __m128i m = _mm_and_si128(_mm_cmpgt_epi8(v, lo), _mm_cmpgt_epi8(hi, v));
+        v = _mm_xor_si128(v, _mm_and_si128(m, bit));
+        _mm_storeu_si128((__m128i *)(void *)(dst + i), v);
+    }
+#endif
+    for (; i < n; i++) {
+        char c = src[i];
+        if (upper) {
+            if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        } else {
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        }
+        dst[i] = c;
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* S5: string type (aegis_str). 24-byte header {len, hash} with the    */
 /* bytes inline at (char *)(s + 1) - one allocation per string, no     */
 /* SSO (the struct itself is always heap-allocated, so a tail buffer   */
@@ -3953,6 +4023,13 @@ int64_t aegis_str_char_count(const aegis_str *s) {
     const char *end = p + (size_t)s->len;
     int64_t n = 0;
     while (p < end) {
+        /* S9: an ASCII run is one code point per byte. */
+        if (((unsigned char)*p & 0x80) == 0) {
+            size_t run = ascii_prefix_len(p, (size_t)(end - p));
+            n += (int64_t)run;
+            p += run;
+            continue;
+        }
         uint32_t cp;
         p += utf8_decode(p, end, &cp);
         n++;
@@ -4000,6 +4077,18 @@ int64_t aegis_str_byte_index_of_char(const aegis_str *s, const aegis_str *ch) {
 static aegis_str *str_case_utf8(const aegis_str *s, int upper) {
     size_t n = s ? (size_t)s->len : 0;
     if (n == 0) return &g_aegis_str_empty;
+    /* S9: an all-ASCII string maps byte for byte (length is preserved), so
+       write straight into the result instead of a scratch buffer + copy. */
+    const char *src = str_bytes(s);
+    if (ascii_prefix_len(src, n) == n) {
+        /* Nothing to map: return the receiver (immutable, like a no-op
+           trim/substring). */
+        if (!ascii_needs_case(src, n, upper)) return (aegis_str *)s;
+        aegis_str *res = aegis_str_alloc(n);
+        if (res == NULL) return NULL;
+        ascii_copy_case(src, res->data, n, upper);
+        return res;
+    }
     const aegis_case_range *tbl;
     size_t tn;
     if (upper) {
@@ -4017,6 +4106,20 @@ static aegis_str *str_case_utf8(const aegis_str *s, int upper) {
     const char *end = p + n;
     while (p < end) {
         unsigned char ob = (unsigned char)p[0];
+        /* S9: map a whole ASCII run at once. */
+        if (ob < 0x80) {
+            size_t run = ascii_prefix_len(p, (size_t)(end - p));
+            if (oi + run + 1 > cap) {
+                cap = (oi + run + 1) * 2;
+                char *nb = (char *)realloc(buf, cap);
+                if (nb == NULL) { free(buf); return NULL; }
+                buf = nb;
+            }
+            ascii_copy_case(p, buf + oi, run, upper);
+            oi += run;
+            p += run;
+            continue;
+        }
         uint32_t cp;
         size_t u = utf8_decode(p, end, &cp);
         if (u == 1 && ob >= 0x80) {

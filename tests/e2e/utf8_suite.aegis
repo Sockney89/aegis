@@ -66,6 +66,27 @@ impl Suite {
         self.expect(bad2.char_count() == 2)
         self.expect(bad2.to_lower_utf8() == bad2)
 
+        // S9: SIMD ASCII paths - lengths around the 16-byte vector width,
+        // pure ASCII and with a multi-byte character straddling a boundary.
+        let ascii16 = "abcdefghijklmnop"
+        self.expect(ascii16.char_count() == 16)
+        self.expect(ascii16.to_upper_utf8() == "ABCDEFGHIJKLMNOP")
+        self.expect(ascii16.to_upper_utf8().to_lower_utf8() == ascii16)
+        let ascii17 = ascii16 + "q"
+        self.expect(ascii17.char_count() == 17)
+        self.expect(ascii17.to_upper_utf8() == "ABCDEFGHIJKLMNOPQ")
+        let mixed = "abcdefghijklmnoé"
+        self.expect(mixed.char_count() == 16)
+        self.expect(mixed.length() == 17)
+        self.expect(mixed.to_upper_utf8() == "ABCDEFGHIJKLMNOÉ")
+        let mixed2 = "é" + ascii16
+        self.expect(mixed2.char_count() == 17)
+        self.expect(mixed2.to_lower_utf8().char_count() == 17)
+        let long_ascii = "aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(40)
+        self.expect(long_ascii.char_count() == long_ascii.length())
+        self.expect(long_ascii.to_lower_utf8() == long_ascii.to_lower())
+        self.expect(long_ascii.to_upper_utf8() == long_ascii.to_upper())
+
         println("utf8 suite OK")
         return 0
     }
