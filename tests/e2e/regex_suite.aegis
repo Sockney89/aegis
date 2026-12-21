@@ -1,0 +1,116 @@
+// W5.4: the regex engine - matching, groups/captures, and the wrapper API.
+// Self-checked: "regex suite OK".
+
+struct Suite { }
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let r = Regex {}
+
+        // literals and search
+        self.expect(r.is_match("abc", "xabcx"))
+        self.expect(!r.is_match("abc", "ab"))
+        self.expect(r.find("b", "abc") == 1)
+        self.expect(r.find("z", "abc") == -1)
+        self.expect(r.find_from("b", "abcb", 2) == 3)
+
+        // anchors
+        self.expect(r.is_match("^abc$", "abc"))
+        self.expect(!r.is_match("^abc$", "xabc"))
+        self.expect(r.is_match("b$", "ab"))
+        self.expect(!r.is_match("b$", "ab\n"))
+
+        // dot, classes, negation
+        self.expect(r.is_match("a.c", "abc"))
+        self.expect(!r.is_match("a.c", "ac"))
+        self.expect(r.is_match("[a-z]+", "abc"))
+        self.expect(r.is_match("^[^0-9]+$", "abc"))
+        self.expect(!r.is_match("^[^0-9]+$", "a1"))
+        self.expect(r.is_match("[0-9a-f]+", "beef"))
+
+        // alternation and quantifiers
+        self.expect(r.is_match("cat|dog", "hotdog"))
+        self.expect(r.is_match("ab*c", "ac"))
+        self.expect(r.is_match("ab*c", "abbbbc"))
+        self.expect(!r.is_match("ab+c", "ac"))
+        self.expect(r.is_match("ab?c", "ac"))
+        self.expect(r.is_match("a\{2,3\}", "aa"))
+        self.expect(!r.is_match("^a\{2,3\}$", "a"))
+        self.expect(r.is_match("^a\{2\}$", "aa"))
+
+        // groups (capturing and not)
+        self.expect(r.is_match("(ab)+", "ababab"))
+        self.expect(r.is_match("(a|b)*c", "ababc"))
+        self.expect(r.is_match("((a)(b))c", "abc"))
+
+        // escapes
+        self.expect(r.is_match("\\d+", "x123"))
+        self.expect(r.is_match("\\w+", "a_1"))
+        self.expect(r.is_match("\\s", "a b"))
+        self.expect(r.is_match("\\D+", "abc"))
+        self.expect(!r.is_match("\\D+", "12"))
+        self.expect(r.is_match("\\.\\*", "a.*b"))
+        self.expect(r.is_match("a\\+b", "a+b"))
+        self.expect(!r.is_match("a\\+b", "aab"))
+
+        // captures: [0] is the whole match, [1..] the groups
+        let m = r.captures("(\\d+)-(\\d+)", "abc 12-34 xyz")
+        self.expect(m.length() == 3)
+        self.expect(m[0] == "12-34")
+        self.expect(m[1] == "12")
+        self.expect(m[2] == "34")
+        let nc = r.captures("(?:ab)(\\d)", "ab7")
+        self.expect(nc.length() == 2)
+        self.expect(nc[0] == "ab7")
+        self.expect(nc[1] == "7")
+        // a group that did not participate reads as ""
+        let opt = r.captures("a(b)?c", "ac")
+        self.expect(opt.length() == 2)
+        self.expect(opt[0] == "ac")
+        self.expect(opt[1] == "")
+        let no_match = r.captures("z", "abc")
+        self.expect(no_match.length() == 0)
+
+        // find_all
+        let all = r.find_all("\\d+", "a1 bb22 c333")
+        self.expect(all.length() == 3)
+        self.expect(all[0][0] == "1")
+        self.expect(all[1][0] == "22")
+        self.expect(all[2][0] == "333")
+
+        // replace / replace_all / split
+        self.expect(r.replace("\\d+", "a1b22", "#") == "a#b22")
+        self.expect(r.replace_all("\\d+", "a1b22", "#") == "a#b#")
+        self.expect(r.replace("z", "abc", "#") == "abc")
+        let parts = r.split(",\\s*", "a, b,c")
+        self.expect(parts.length() == 3)
+        self.expect(parts[0] == "a")
+        self.expect(parts[1] == "b")
+        self.expect(parts[2] == "c")
+        self.expect(r.split("", "ab").length() == 3)
+
+        // empty pattern/text
+        self.expect(r.find("", "abc") == 0)
+        self.expect(r.find_all("", "ab").length() == 3)
+        self.expect(r.is_match("", ""))
+
+        // greedy backtracking across the repeat boundary, and lazy
+        self.expect(r.is_match("a*a", "aaa"))
+        self.expect(r.is_match("a*ab", "aaab"))
+        self.expect(r.is_match(".*b", "aaab"))
+        let lazy = r.captures("a+?", "aaa")
+        self.expect(lazy.length() == 1)
+        self.expect(lazy[0].length() == 1)
+
+        // a pathological pattern fails closed on the step budget
+        let long = "a".repeat(30)
+        self.expect(!r.is_match("(a+)+b", long))
+
+        println("regex suite OK")
+        return 0
+    }
+}

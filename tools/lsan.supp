@@ -4,3 +4,5 @@
 # still fail the gate.
 leak:aegis_str_alloc
 leak:str_view
+# StrBuf.to_string and the other Str producers copy through str_copy_n.
+leak:str_copy_n

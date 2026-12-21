@@ -1447,158 +1447,488 @@ aegis_str *aegis_aes_gcm_decrypt(const aegis_str *key, const aegis_str *hexciphe
 }
 
 /* Simple backtracking regex matcher. Returns 1 on full match. */
-static int rx_match_char(const char *p, const char *t) {
-    if (*p == '\\') {
-        if (p[1] == 'd') return *t >= '0' && *t <= '9';
-        if (p[1] == 'w') return (*t >= 'a' && *t <= 'z') || (*t >= 'A' && *t <= 'Z') || (*t >= '0' && *t <= '9') || *t == '_';
-        if (p[1] == 's') return *t == ' ' || *t == '\t' || *t == '\n' || *t == '\r';
-        return *t == p[1];
+/* ------------------------------------------------------------------ */
+/* Regex engine. The pattern compiles to a tiny AST (node pool) and a  */
+/* backtracking matcher runs it with capture slots and a step budget,  */
+/* so pathological patterns fail closed instead of hanging.           */
+/* Byte-oriented: classes and escapes are ASCII, `.` is one byte.      */
+/* ------------------------------------------------------------------ */
+
+#define RX_MAX_GROUPS 10
+#define RX_MAX_NODES 1024
+#define RX_STEP_BUDGET 1000000L
+
+typedef enum {
+    RX_CHAR,
+    RX_ANY,
+    RX_CLASS,
+    RX_START,
+    RX_END,
+    RX_GROUP,
+    RX_SEQ,
+    RX_ALT,
+    RX_REPEAT,
+} rx_kind;
+
+typedef struct rx_node rx_node;
+struct rx_node {
+    rx_kind kind;
+    unsigned char ch;
+    unsigned char cls[32];
+    int group;
+    int greedy;
+    int min;
+    int max;
+    rx_node *a;
+    rx_node *b;
+};
+
+typedef struct {
+    rx_node nodes[RX_MAX_NODES];
+    int n;
+    int ngroups;
+    int bad;
+} rx_prog;
+
+typedef struct {
+    const char *text;
+    long len;
+    int ngroups;
+    long gs[RX_MAX_GROUPS];
+    long ge[RX_MAX_GROUPS];
+    long steps;
+} rx_ctx;
+
+static rx_node *rx_new(rx_prog *pr, rx_kind k) {
+    if (pr->n >= RX_MAX_NODES) {
+        pr->bad = 1;
+        return &pr->nodes[0];
     }
-    if (*p == '[') {
-        int neg = (p[1] == '^');
-        const char *q = p + (neg ? 2 : 1);
-        int matched = 0;
-        while (*q && *q != ']') {
-            if (q[1] == '-' && q[2] && q[2] != ']') {
-                if (*t >= q[0] && *t <= q[2]) matched = 1;
-                q += 3;
-            } else {
-                if (*t == *q) matched = 1;
-                q++;
-            }
-        }
-        return neg ? !matched : matched;
-    }
-    if (*p == '.') return *t != '\0';
-    return *p == *t;
+    rx_node *node = &pr->nodes[pr->n++];
+    memset(node, 0, sizeof(*node));
+    node->kind = k;
+    return node;
 }
 
-static int rx_atom_len(const char *p) {
-    if (*p == '\\') return 2;
-    if (*p == '[') {
-        const char *q = p + 1;
-        if (*q == '^') q++;
-        while (*q && *q != ']') q++;
-        return (int)(q - p) + 1;
+static void rx_class_set(unsigned char cls[32], int c) {
+    cls[c >> 3] = (unsigned char)(cls[c >> 3] | (1u << (c & 7)));
+}
+
+static int rx_class_has(const unsigned char cls[32], int c) {
+    return (cls[c >> 3] >> (c & 7)) & 1;
+}
+
+/* Fill a class bitmap for \d \w \s and their negations; 0 = not a class. */
+static int rx_escape_class(int e, unsigned char cls[32]) {
+    int lower = (e == 'd' || e == 'w' || e == 's');
+    int upper = (e == 'D' || e == 'W' || e == 'S');
+    if (!lower && !upper) return 0;
+    int base = lower ? e : (e - 'A' + 'a');
+    memset(cls, 0, 32);
+    if (base == 'd') {
+        for (int c = '0'; c <= '9'; c++) rx_class_set(cls, c);
+    } else if (base == 'w') {
+        for (int c = '0'; c <= '9'; c++) rx_class_set(cls, c);
+        for (int c = 'a'; c <= 'z'; c++) rx_class_set(cls, c);
+        for (int c = 'A'; c <= 'Z'; c++) rx_class_set(cls, c);
+        rx_class_set(cls, '_');
+    } else {
+        rx_class_set(cls, ' ');
+        rx_class_set(cls, '\t');
+        rx_class_set(cls, '\n');
+        rx_class_set(cls, '\r');
+    }
+    if (upper) {
+        for (int i = 0; i < 32; i++) cls[i] = (unsigned char)~cls[i];
     }
     return 1;
 }
 
-static int rx_match(const char *p, const char *t) {
-    if (*p == '\0') return *t == '\0';
-    /* alternation at top level */
-    /* find top-level '|' */
-    int depth = 0;
-    const char *alt = NULL;
-    for (const char *q = p; *q; q++) {
-        if (*q == '[') { while (*q && *q != ']') q++; if (!*q) break; }
-        else if (*q == '\\') { q++; if (!*q) break; }
-        else if (*q == '(') depth++;
-        else if (*q == ')') depth--;
-        else if (*q == '|' && depth == 0) { alt = q; break; }
+static int rx_escape_char(int e) {
+    switch (e) {
+        case 'n': return '\n';
+        case 't': return '\t';
+        case 'r': return '\r';
+        case '0': return '\0';
+        default: return e;
     }
-    if (alt) {
-        /* try left */
-        char *left = (char *)malloc(alt - p + 1);
-        memcpy(left, p, alt - p); left[alt-p] = '\0';
-        if (rx_match(left, t)) { free(left); return 1; }
-        free(left);
-        return rx_match(alt + 1, t);
-    }
-    /* quantifiers */
-    int qlen = 0;
-    if (p[1] == '*' || p[1] == '+' || p[1] == '?') qlen = 2;
-    /* atom length without quantifier */
-    int alen = rx_atom_len(p);
-    if (qlen) {
-        const char *rest = p + alen + 1;
-        if (p[1] == '*') {
-            if (rx_match(rest, t)) return 1;
-            while (*t && rx_match_char(p, t)) {
-                t++;
-                if (rx_match(rest, t)) return 1;
-            }
-            return 0;
-        }
-        if (p[1] == '+') {
-            if (!(*t && rx_match_char(p, t))) return 0;
-            t++;
-            if (rx_match(rest, t)) return 1;
-            while (*t && rx_match_char(p, t)) {
-                t++;
-                if (rx_match(rest, t)) return 1;
-            }
-            return 0;
-        }
-        if (p[1] == '?') {
-            if (rx_match(rest, t)) return 1;
-            if (*t && rx_match_char(p, t)) {
-                return rx_match(rest, t + 1);
-            }
-            return 0;
-        }
-    }
-    /* anchor $ */
-    if (p[0] == '$' && p[1] == '\0') return *t == '\0';
-    /* groups */
-    if (p[0] == '(') {
-        /* find matching ) */
-        int depth2 = 1; const char *q = p + 1;
-        while (*q && depth2 > 0) {
-            if (*q == '\\') q++;
-            else if (*q == '(') depth2++;
-            else if (*q == ')') depth2--;
-            q++;
-        }
-        int glen = (int)(q - p); /* includes parens */
-        /* check quantifier after group */
-        if (q[0] == '*' || q[0] == '+' || q[0] == '?') {
-            /* handle like atom with group as atom */
-            char *sub = (char *)malloc(glen - 1);
-            memcpy(sub, p + 1, glen - 2); sub[glen-2] = '\0';
-            const char *rest = p + glen + 1;
-            if (q[0] == '*') {
-                if (rx_match(rest, t)) { free(sub); return 1; }
-                /* try consume one group match then recurse on same group */
-                /* We need match sub against prefix of t; use a helper */
-                /* Simplify: try increasing consumption */
-                /* For correctness, recursively try */
-                /* match sub at t, then * */
-                /* Use a loop: attempt match of sub then rest */
-                /* We'll implement by trying to match sub then calling rx_match on rest */
-                /* Since sub may consume variable length, backtrack via recursion */
-                /* Try zero */
-                /* Already tried. Try one or more: */
-                /* We'll just delegate to a helper that matches sub then rest */
-                /* For simplicity, handle group* by recursion on sub+rest */
-                /* Not fully backtracking but acceptable for P3 */
-                free(sub);
-                return rx_match(p + glen, t); /* skip quantifier handling for groups (fallback) */
-            }
-            free(sub);
-        }
-        /* no quantifier: match sub then rest */
-        /* We can't easily match group without extracting; skip group support in matcher */
-        /* Fall through: treat '(' as literal */
-    }
-    if (!rx_match_char(p, t)) return 0;
-    int al = rx_atom_len(p);
-    return rx_match(p + al, t + 1);
 }
 
-int64_t aegis_regex_match(const aegis_str *pattern, const aegis_str *text) {
-    const char *pattern_c = aegis_str_data(pattern);
-    const char *text_c = aegis_str_data(text);
-    /* handle leading ^ */
-    if (pattern_c[0] == '^') {
-        return rx_match(pattern_c + 1, text_c);
+static rx_node *rx_parse_alt(rx_prog *pr, const char **pp);
+
+static rx_node *rx_parse_class(rx_prog *pr, const char **pp) {
+    const char *p = *pp + 1;
+    int neg = 0;
+    if (*p == '^') {
+        neg = 1;
+        p++;
     }
-    /* try at every position for unanchored match */
-    const char *t = text_c;
-    do {
-        if (rx_match(pattern_c, t)) return 1;
-    } while (*t++);
-    return 0;
+    rx_node *n = rx_new(pr, RX_CLASS);
+    int first = 1;
+    while (*p && (first || *p != ']')) {
+        first = 0;
+        int lo;
+        if (*p == '\\' && p[1]) {
+            unsigned char tmp[32];
+            if (rx_escape_class((unsigned char)p[1], tmp)) {
+                for (int i = 0; i < 32; i++) n->cls[i] = (unsigned char)(n->cls[i] | tmp[i]);
+                p += 2;
+                continue;
+            }
+            lo = rx_escape_char((unsigned char)p[1]);
+            p += 2;
+        } else {
+            lo = (unsigned char)*p++;
+        }
+        if (*p == '-' && p[1] && p[1] != ']') {
+            p++;
+            int hi;
+            if (*p == '\\' && p[1]) {
+                hi = rx_escape_char((unsigned char)p[1]);
+                p += 2;
+            } else {
+                hi = (unsigned char)*p++;
+            }
+            if (hi < lo) {
+                int t = lo;
+                lo = hi;
+                hi = t;
+            }
+            for (int c = lo; c <= hi; c++) rx_class_set(n->cls, c);
+        } else {
+            rx_class_set(n->cls, lo);
+        }
+    }
+    if (*p == ']') p++;
+    else pr->bad = 1;
+    if (neg) {
+        for (int i = 0; i < 32; i++) n->cls[i] = (unsigned char)~n->cls[i];
+    }
+    *pp = p;
+    return n;
+}
+
+static rx_node *rx_parse_atom(rx_prog *pr, const char **pp) {
+    const char *p = *pp;
+    rx_node *n;
+    switch (*p) {
+        case '(': {
+            p++;
+            int cap = 1;
+            if (p[0] == '?' && p[1] == ':') {
+                cap = 0;
+                p += 2;
+            }
+            int g = 0;
+            if (cap) {
+                g = pr->ngroups++;
+                if (g >= RX_MAX_GROUPS) {
+                    pr->bad = 1;
+                    g = 0;
+                }
+            }
+            rx_node *inner = rx_parse_alt(pr, &p);
+            if (*p == ')') p++;
+            else pr->bad = 1;
+            n = rx_new(pr, RX_GROUP);
+            n->group = g;
+            n->a = inner;
+            break;
+        }
+        case '[':
+            n = rx_parse_class(pr, &p);
+            break;
+        case '.':
+            p++;
+            n = rx_new(pr, RX_ANY);
+            break;
+        case '^':
+            p++;
+            n = rx_new(pr, RX_START);
+            break;
+        case '$':
+            p++;
+            n = rx_new(pr, RX_END);
+            break;
+        case '\\': {
+            if (!p[1]) {
+                pr->bad = 1;
+                p++;
+                n = rx_new(pr, RX_CHAR);
+                break;
+            }
+            unsigned char tmp[32];
+            if (rx_escape_class((unsigned char)p[1], tmp)) {
+                n = rx_new(pr, RX_CLASS);
+                memcpy(n->cls, tmp, 32);
+            } else {
+                n = rx_new(pr, RX_CHAR);
+                n->ch = (unsigned char)rx_escape_char((unsigned char)p[1]);
+            }
+            p += 2;
+            break;
+        }
+        default:
+            n = rx_new(pr, RX_CHAR);
+            n->ch = (unsigned char)*p++;
+            break;
+    }
+    *pp = p;
+    return n;
+}
+
+static rx_node *rx_parse_concat(rx_prog *pr, const char **pp) {
+    rx_node *head = NULL;
+    rx_node *last = NULL;
+    while (**pp && **pp != ')' && **pp != '|') {
+        rx_node *atom = rx_parse_atom(pr, pp);
+        int min = -1;
+        int max = -1;
+        if (**pp == '*') {
+            min = 0;
+            max = -1;
+            (*pp)++;
+        } else if (**pp == '+') {
+            min = 1;
+            max = -1;
+            (*pp)++;
+        } else if (**pp == '?') {
+            min = 0;
+            max = 1;
+            (*pp)++;
+        } else if (**pp == '{') {
+            const char *q = *pp + 1;
+            int lo = 0, hi = -1, any = 0, comma = 0;
+            while (*q >= '0' && *q <= '9') {
+                lo = lo * 10 + (*q - '0');
+                q++;
+                any = 1;
+            }
+            if (any && *q == ',') {
+                comma = 1;
+                q++;
+                hi = 0;
+                int hany = 0;
+                while (*q >= '0' && *q <= '9') {
+                    hi = hi * 10 + (*q - '0');
+                    q++;
+                    hany = 1;
+                }
+                if (!hany) hi = -1;
+            } else if (any) {
+                hi = lo;
+            }
+            if (any && *q == '}') {
+                min = lo;
+                max = comma ? hi : lo;
+                *pp = q + 1;
+            }
+        }
+        if (min >= 0) {
+            rx_node *rep = rx_new(pr, RX_REPEAT);
+            rep->min = min;
+            rep->max = max;
+            rep->greedy = 1;
+            if (**pp == '?') {
+                rep->greedy = 0;
+                (*pp)++;
+            }
+            rep->a = atom;
+            atom = rep;
+        }
+        rx_node *cell = rx_new(pr, RX_SEQ);
+        cell->a = atom;
+        if (last) last->b = cell;
+        else head = cell;
+        last = cell;
+    }
+    return head;
+}
+
+static rx_node *rx_parse_alt(rx_prog *pr, const char **pp) {
+    rx_node *left = rx_parse_concat(pr, pp);
+    while (**pp == '|') {
+        (*pp)++;
+        rx_node *right = rx_parse_concat(pr, pp);
+        rx_node *alt = rx_new(pr, RX_ALT);
+        alt->a = left;
+        alt->b = right;
+        left = alt;
+    }
+    return left;
+}
+
+static void rx_save(const rx_ctx *c, long *gs, long *ge) {
+    memcpy(gs, c->gs, sizeof(c->gs));
+    memcpy(ge, c->ge, sizeof(c->ge));
+}
+
+static void rx_restore(rx_ctx *c, const long *gs, const long *ge) {
+    memcpy(c->gs, gs, sizeof(c->gs));
+    memcpy(c->ge, ge, sizeof(c->ge));
+}
+
+static long rx_run(rx_node *n, long pos, rx_ctx *c);
+static long rx_match_from(rx_node *seq, long pos, rx_ctx *c);
+
+/* Try one more iteration before (greedy) or after (lazy) the rest of the
+   sequence, backtracking across the repeat boundary. */
+static long rx_repeat_then(rx_node *rep, rx_node *rest, long pos, int count, rx_ctx *c) {
+    int can_more = (rep->max < 0 || count < rep->max);
+    long gs[RX_MAX_GROUPS], ge[RX_MAX_GROUPS];
+    if (rep->greedy) {
+        if (can_more) {
+            rx_save(c, gs, ge);
+            long p = rx_run(rep->a, pos, c);
+            if (p > pos) {
+                long r = rx_repeat_then(rep, rest, p, count + 1, c);
+                if (r >= 0) return r;
+            }
+            rx_restore(c, gs, ge);
+        }
+        if (count >= rep->min) return rx_match_from(rest, pos, c);
+        return -1;
+    }
+    if (count >= rep->min) {
+        long r = rx_match_from(rest, pos, c);
+        if (r >= 0) return r;
+    }
+    if (can_more) {
+        rx_save(c, gs, ge);
+        long p = rx_run(rep->a, pos, c);
+        if (p > pos) return rx_repeat_then(rep, rest, p, count + 1, c);
+        rx_restore(c, gs, ge);
+    }
+    return -1;
+}
+
+static long rx_match_from(rx_node *seq, long pos, rx_ctx *c) {
+    if (!seq) return pos;
+    // The top of a pattern (or a group body) may be a single node, not a cell.
+    if (seq->kind != RX_SEQ) return rx_run(seq, pos, c);
+    rx_node *atom = seq->a;
+    if (atom->kind == RX_REPEAT) return rx_repeat_then(atom, seq->b, pos, 0, c);
+    long p = rx_run(atom, pos, c);
+    if (p < 0) return -1;
+    return rx_match_from(seq->b, p, c);
+}
+
+static long rx_run(rx_node *n, long pos, rx_ctx *c) {
+    if (!n) return pos;
+    if (++c->steps > RX_STEP_BUDGET) return -1;
+    switch (n->kind) {
+        case RX_CHAR:
+            return (pos < c->len && (unsigned char)c->text[pos] == n->ch) ? pos + 1 : -1;
+        case RX_ANY:
+            return pos < c->len ? pos + 1 : -1;
+        case RX_CLASS:
+            return (pos < c->len && rx_class_has(n->cls, (unsigned char)c->text[pos]))
+                ? pos + 1
+                : -1;
+        case RX_START:
+            return pos == 0 ? pos : -1;
+        case RX_END:
+            return pos == c->len ? pos : -1;
+        case RX_SEQ:
+            return rx_match_from(n, pos, c);
+        case RX_GROUP: {
+            long old_s = c->gs[n->group], old_e = c->ge[n->group];
+            if (n->group > 0) c->gs[n->group] = pos;
+            long p = rx_run(n->a, pos, c);
+            if (p < 0) {
+                c->gs[n->group] = old_s;
+                c->ge[n->group] = old_e;
+                return -1;
+            }
+            if (n->group > 0) c->ge[n->group] = p;
+            return p;
+        }
+        case RX_ALT: {
+            long gs[RX_MAX_GROUPS], ge[RX_MAX_GROUPS];
+            rx_save(c, gs, ge);
+            long p = rx_run(n->a, pos, c);
+            if (p >= 0) return p;
+            rx_restore(c, gs, ge);
+            return rx_run(n->b, pos, c);
+        }
+        case RX_REPEAT:
+            return rx_repeat_then(n, NULL, pos, 0, c);
+    }
+    return -1;
+}
+
+/* Last successful find, read back by the group accessors (scalar-only FFI:
+   the Aegis wrapper slices the text itself). */
+static _Thread_local int rx_hit = 0;
+static _Thread_local int rx_hit_ngroups = 0;
+static _Thread_local long rx_hit_gs[RX_MAX_GROUPS];
+static _Thread_local long rx_hit_ge[RX_MAX_GROUPS];
+
+/* Leftmost match at or after `start`: byte offset or -1. Pattern is
+   NUL-terminated (recompiled per call); the text is matched by length.
+   Captures are read back with the group accessors. */
+static int64_t rx_find(const char *pattern, const char *text, long text_len, int64_t start) {
+    rx_hit = 0;
+    if (!pattern || !text) return -1;
+    if (start < 0) start = 0;
+    rx_prog pr;
+    memset(&pr, 0, sizeof(pr));
+    pr.ngroups = 1;
+    const char *p = pattern;
+    rx_node *root = rx_parse_alt(&pr, &p);
+    if (*p != '\0') pr.bad = 1;
+    if (pr.bad) return -1;
+    rx_ctx c;
+    memset(&c, 0, sizeof(c));
+    c.text = text;
+    c.len = text_len;
+    c.ngroups = pr.ngroups;
+    for (long pos = (long)start; pos <= c.len; pos++) {
+        for (int g = 0; g < RX_MAX_GROUPS; g++) {
+            c.gs[g] = -1;
+            c.ge[g] = -1;
+        }
+        c.steps = 0;
+        long end = rx_match_from(root, pos, &c);
+        if (end >= 0) {
+            c.gs[0] = pos;
+            c.ge[0] = end;
+            rx_hit = 1;
+            rx_hit_ngroups = pr.ngroups;
+            memcpy(rx_hit_gs, c.gs, sizeof(rx_hit_gs));
+            memcpy(rx_hit_ge, c.ge, sizeof(rx_hit_ge));
+            return pos;
+        }
+        if (c.steps > RX_STEP_BUDGET) return -1;
+    }
+    return -1;
+}
+
+/* Public entry for stdlib externs: Str parameters arrive as char*. */
+int64_t aegis_regex_find(const char *pattern, const char *text, int64_t start) {
+    if (!text) return -1;
+    return rx_find(pattern, text, (long)strlen(text), start);
+}
+
+int64_t aegis_regex_group_count(void) {
+    return rx_hit ? rx_hit_ngroups : 0;
+}
+
+int64_t aegis_regex_group_start(int64_t i) {
+    return (rx_hit && i >= 0 && i < rx_hit_ngroups) ? rx_hit_gs[i] : -1;
+}
+
+int64_t aegis_regex_group_end(int64_t i) {
+    return (rx_hit && i >= 0 && i < rx_hit_ngroups) ? rx_hit_ge[i] : -1;
+}
+
+/* Builtin `regex_match(pattern, text)`: receives aegis_str values and
+   matches the text by length, so interior text views need no snapshot.
+   The pattern parser walks to NUL, so the pattern goes through
+   aegis_str_data (which snapshots an interior view). */
+int64_t aegis_regex_match(const aegis_str *pattern, const aegis_str *text) {
+    if (!pattern || !text) return 0;
+    return rx_find(aegis_str_data(pattern), str_bytes(text), (long)text->len, 0) >= 0 ? 1 : 0;
 }
 /* FNV-1a (64-bit), the same family the Map uses for string keys. The
    result is masked to 63 bits so it is a non-negative Aegis Int. */

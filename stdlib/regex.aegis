@@ -1,13 +1,172 @@
-// regex: a recursive matcher backed by the runtime regex engine.
-// Supports '.', '*', '+', '?', character classes [a-z], anchors ^/$,
-// alternation '|', and escapes (\d \w \s).
+// regex: capture-aware matching backed by the runtime regex engine.
+// Supports '.', '*', '+', '?', '{n,m}', character classes [a-z]/[^...],
+// anchors ^/$, alternation '|', groups (...)/(?:...), and escapes
+// (\d \w \s and their negations). Byte-oriented: classes are ASCII and
+// '.' matches one byte.
+//
+// The runtime keeps the last match; these scalar accessors read it back
+// and the wrapper slices the text into Str views. Capture results are
+// plain lists (a struct wrapping a list would leak: struct results of
+// calls are not tracked by the ownership model yet).
+
+extern "C" fn aegis_regex_find(pattern: Str, text: Str, start: Int) -> Int
+extern "C" fn aegis_regex_group_count() -> Int
+extern "C" fn aegis_regex_group_start(i: Int) -> Int
+extern "C" fn aegis_regex_group_end(i: Int) -> Int
 
 struct Regex { }
 
 impl Regex {
-// Whether `pattern` matches anywhere in `text`; anchor with `^`/`$` for a
-// whole-string match.
+// Whether `pattern` matches anywhere in `text`.
     fn is_match(self, pattern: Str, text: Str) -> Bool {
-        return regex_match(pattern, text)
+        return aegis_regex_find(pattern, text, 0) >= 0
+    }
+
+// Byte offset of the first match in `text`, or -1.
+    fn find(self, pattern: Str, text: Str) -> Int {
+        return aegis_regex_find(pattern, text, 0)
+    }
+
+// Byte offset of the first match at or after `start`, or -1.
+    fn find_from(self, pattern: Str, text: Str, start: Int) -> Int {
+        return aegis_regex_find(pattern, text, start)
+    }
+
+// The capture groups of the first match: [0] is the whole match, [1..]
+// the groups (a group that did not participate is ""). Empty when the
+// pattern does not match.
+    fn captures(self, pattern: Str, text: Str) -> List[Str] {
+        return self.captures_at(pattern, text, 0)
+    }
+
+// The capture groups of the first match at or after `start`.
+    fn captures_at(self, pattern: Str, text: Str, start: Int) -> List[Str] {
+        let mut groups: List[Str] = []
+        if aegis_regex_find(pattern, text, start) < 0 {
+            return groups
+        }
+        let count = aegis_regex_group_count()
+        let mut i = 0
+        loop {
+            if i >= count {
+                break
+            }
+            let gs = aegis_regex_group_start(i)
+            let ge = aegis_regex_group_end(i)
+            if gs < 0 {
+                groups.append("")
+            } else {
+                groups.append(text.substring(gs, ge))
+            }
+            i = i + 1
+        }
+        return groups
+    }
+
+// Every non-overlapping match's capture groups; an empty match advances
+// one byte.
+    fn find_all(self, pattern: Str, text: Str) -> List[List[Str]] {
+        let mut out: List[List[Str]] = []
+        let mut at = 0
+        let n = text.length()
+        loop {
+            if at > n {
+                break
+            }
+            let hit = self.captures_at(pattern, text, at)
+            if hit.length() == 0 {
+                break
+            }
+            out.append(hit)
+            let ms = aegis_regex_group_start(0)
+            let me = aegis_regex_group_end(0)
+            if me > ms {
+                at = me
+            } else {
+                at = ms + 1
+            }
+        }
+        return out
+    }
+
+// Replace the first match with `with`.
+    fn replace(self, pattern: Str, text: Str, with: Str) -> Str {
+        let hit = self.captures(pattern, text)
+        if hit.length() == 0 {
+            return text
+        }
+        let ms = aegis_regex_group_start(0)
+        let me = aegis_regex_group_end(0)
+        let head = text.substring(0, ms) + with
+        return head + text.substring(me, text.length())
+    }
+
+// Replace every match with `with`.
+    fn replace_all(self, pattern: Str, text: Str, with: Str) -> Str {
+        let mut out = StrBuf {}
+        let mut pos = 0
+        let mut at = 0
+        let n = text.length()
+        loop {
+            if at > n {
+                break
+            }
+            let hit = self.captures_at(pattern, text, at)
+            if hit.length() == 0 {
+                break
+            }
+            let ms = aegis_regex_group_start(0)
+            let me = aegis_regex_group_end(0)
+            out.append(text.substring(pos, ms))
+            out.append(with)
+            if me > ms {
+                pos = me
+                at = me
+            } else {
+                // Empty match: keep the skipped byte, advance one.
+                if ms < n {
+                    out.append(text.substring(ms, ms + 1))
+                }
+                pos = ms + 1
+                at = ms + 1
+            }
+        }
+        if pos < n {
+            out.append(text.substring(pos, n))
+        }
+        let r = out.to_string()
+        out.free()
+        return r
+    }
+
+// Split `text` around every match.
+    fn split(self, pattern: Str, text: Str) -> List[Str] {
+        let mut out: List[Str] = []
+        let mut pos = 0
+        let mut at = 0
+        let n = text.length()
+        loop {
+            if at > n {
+                break
+            }
+            let hit = self.captures_at(pattern, text, at)
+            if hit.length() == 0 {
+                break
+            }
+            let ms = aegis_regex_group_start(0)
+            let me = aegis_regex_group_end(0)
+            out.append(text.substring(pos, ms))
+            if me > ms {
+                pos = me
+                at = me
+            } else {
+                pos = ms + 1
+                at = ms + 1
+            }
+        }
+        if pos <= n {
+            out.append(text.substring(pos, n))
+        }
+        return out
     }
 }

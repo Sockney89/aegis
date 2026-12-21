@@ -174,7 +174,7 @@ changes have stronger regression coverage.
 - W5.1 SQLite trait driver
 - W5.2 JSON correctness and streaming
 - W5.3 CSV/Table typed and streaming APIs
-- W5.4 serialization/regex extensions
+- W5.4 serialization/regex extensions **`[x]` regex done**; see `ROADMAP.md` Data (AST engine, captures, `Match` API); serialization derives remain open.
 
 ### Acceptance gates
 

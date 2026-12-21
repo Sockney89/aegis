@@ -293,7 +293,8 @@ value vs. size of the Aegis runtime surface.
 - [x] HTTP client maturity: cookies, redirects, multipart/form-data, chunked responses, timeouts, retries, proxy; `client_get_follow`. (Only **streaming request/response bodies** remain, see `[ ]`.)
       streaming bodies remain.
 - [ ] WebSocket: full framing (ping/pong/close) on top of the existing handshake.
-- [x] Regex: minimal recursive matcher (`.` `*` `?`) in `stdlib/regex.aegis`.
+- [x] Regex: minimal recursive matcher (`.` `*` `?`) in `stdlib/regex.aegis`
+      (superseded by the AST engine with groups and captures, see the Data section).
 
 ### P3 (large / optional)
 - Compression (gzip/deflate) via runtime helpers.
@@ -379,7 +380,12 @@ Planned (runtime / larger work), grouped by assessment area:
 - [ ] JSON pretty-print/indent, full Unicode \uXXXX, JSON Lines, streaming parser, JSON Pointer/Path, schema validation, arbitrary-precision numbers (subset done).
 - [ ] CSV/TSV configurable delimiters, streaming encode/decode, typed columns; Table alignment/CSV import-export.
 - [~] Serialization binding: `Json::Int` keeps i64 precision, and `JsonCodec`/`CsvCodec` traits plus field/column helpers bind structs to JSON and CSV (`tests/e2e/bind_suite.aegis`). Compiler-synthesized derives and binary formats (CBOR/MessagePack/protobuf) remain open.
-- [ ] Regex captures (minimal recursive matcher present).
+- [x] Regex captures: the runtime engine is now AST-based with real groups
+      (capturing and `(?:...)`), captures, `{n,m}`, lazy quantifiers, negated
+      classes/escapes, and a step budget that fails closed on pathological
+      backtracking. `stdlib/regex.aegis` exposes `find`, `captures`, `find_all`,
+      `replace`, `replace_all` and `split` over a `Match` struct;
+      `tests/e2e/regex_suite.aegis` gates it.
 
 ### Extensibility
 - [ ] True hot-swap: in-place code replacement, richer marshaling, plugin ABI for skill modules.
