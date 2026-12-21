@@ -123,3 +123,13 @@ http.aegis: serve_on_tls
 table.aegis: header_line
 table.aegis: rule_line
 table.aegis: data_line
+csv.aegis: end_field
+csv.aegis: end_row
+json.aegis: hex_val
+json.aegis: hex_to_int
+json.aegis: utf8_encode
+json.aegis: hex_digit
+json.aegis: is_number
+jsonschema.aegis: type_ok
+jsonschema.aegis: check
+jsonschema.aegis: type_name

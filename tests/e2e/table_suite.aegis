@@ -40,6 +40,16 @@ impl Suite {
         let small = t.render(h2, short)
         self.expect(small == "A | B | C\n--+---+--\n1 |   |  \n")
 
+        // --- table-list helpers (header row first) ---
+        let c = Csv {}
+        let tbl = c.parse("Name,Age\nAl,7\nBea,12\n")
+        let rendered = t.render_table(tbl)
+        self.expect(rendered == "Name | Age\n-----+----\nAl   | 7  \nBea  | 12 \n")
+        let md = t.markdown(tbl)
+        self.expect(md == "| Name | Age |\n| --- | --- |\n| Al | 7 |\n| Bea | 12 |\n")
+        self.expect(t.render_table([]) == "")
+        self.expect(t.markdown([]) == "")
+
         println("table stdlib suite OK")
         return 0
     }

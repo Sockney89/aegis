@@ -1,6 +1,6 @@
 // M6 json: a typed JSON value (RFC 8259) with a recursive-descent parser,
-// a compact serializer, and typed accessors. Self-contained - only compiler
-// builtins, so it compiles standalone like net/http.
+// a compact serializer, and typed accessors. Self-contained apart from the
+// regex module used by schema `pattern` validation.
 //
 //   let jp = JsonParser {}
 //   match jp.parse(text) {
@@ -8,11 +8,17 @@
 //       err(m) => { println(m) }
 //   }
 //
-// Strings decode the literal escapes \" \\ \/ \n \t \r plus the unicode forms
-// for those same code points (\u0022 \u005c \u002f \u000a \u0009 \u000d) and
-// \u0000. Other \uXXXX escapes - and \b / \f, which have no Aegis literal -
-// are reported as errors: the value type is a String of bytes, not a code
-// point stream.
+// Strings decode the literal escapes \" \\ \/ \n \t \r \b \f and any
+// \uXXXX escape, including surrogate pairs (encoded to UTF-8). A lone
+// surrogate is an error.
+//
+// Numbers: integer text that fits in i64 stays Json::Int (exact); every
+// other number is Json::Num (f64), so integers beyond i64 lose precision.
+// Arbitrary-precision numbers are not represented - a policy decision, not
+// an accident: the value type is a machine number.
+//
+// Nesting is limited to 512 levels, so malformed or hostile input fails with
+// a deterministic error instead of overflowing the stack.
 
 // A parsed JSON value: `Int` keeps exact integer numbers, `Num` is an f64.
 enum Json {
@@ -30,7 +36,8 @@ enum Json {
 // and fold failures into `Result`, so the caller threads no state of its own.
 struct Jbuf {
     src: String,
-    mut i: Int
+    mut i: Int,
+    mut depth: Int
 }
 
 impl Jbuf {
@@ -101,31 +108,93 @@ impl Jbuf {
         return h
     }
 
-    // Decode the `\uXXXX` escapes representable as Aegis bytes; others are errors.
-    fn unicode_escape(mut self) -> Result[Int, Str] {
+    // Value of one hex digit byte, or -1.
+    fn hex_val(self, b: Int) -> Int {
+        if b >= 48 && b <= 57 {
+            return b - 48
+        }
+        if b >= 97 && b <= 102 {
+            return b - 87
+        }
+        if b >= 65 && b <= 70 {
+            return b - 55
+        }
+        return -1
+    }
+
+    // Encode a code point as UTF-8 bytes (chr is a raw byte constructor).
+    fn utf8_encode(self, cp: Int) -> Str {
+        if cp < 128 {
+            return chr(cp)
+        }
+        if cp < 2048 {
+            return chr(192 + cp / 64) + chr(128 + cp % 64)
+        }
+        if cp < 65536 {
+            return chr(224 + cp / 4096) + chr(128 + (cp / 64) % 64) + chr(128 + cp % 64)
+        }
+        return chr(240 + cp / 262144) + chr(128 + (cp / 4096) % 64) + chr(128 + (cp / 64) % 64) + chr(128 + cp % 64)
+    }
+
+    // Four hex digits as an integer, or -1 when they are not all hex.
+    fn hex_to_int(self, h: Str) -> Int {
+        if h.length() != 4 {
+            return -1
+        }
+        let mut v = 0
+        let mut k = 0
+        loop {
+            if k >= 4 {
+                break
+            }
+            let d = self.hex_val(h.byte_at(k))
+            if d < 0 {
+                return -1
+            }
+            v = v * 16 + d
+            k = k + 1
+        }
+        return v
+    }
+
+    // Decode a `\uXXXX` escape to UTF-8, combining surrogate pairs.
+    fn unicode_escape(mut self) -> Result[Str, Str] {
         let h = self.hex4()
-        if h == "0022" {
-            return ok(34)
+        if h.length() != 4 {
+            return err("incomplete: unicode escape")
         }
-        if h == "005c" {
-            return ok(92)
+        let cp = self.hex_to_int(h)
+        if cp < 0 {
+            return err("invalid unicode escape")
         }
-        if h == "002f" {
-            return ok(47)
+        if cp >= 55296 && cp <= 56319 {
+            // High surrogate: a low surrogate must follow as \uDC00..\uDFFF.
+            if self.i + 6 > self.src.length() {
+                return err("incomplete: unicode escape")
+            }
+            if self.peek() != 92 {
+                return err("lone high surrogate")
+            }
+            self.i = self.i + 1
+            if self.peek() != 117 {
+                return err("lone high surrogate")
+            }
+            self.i = self.i + 1
+            let lo_h = self.hex4()
+            if lo_h.length() != 4 {
+                return err("incomplete: unicode escape")
+            }
+            let lo = self.hex_to_int(lo_h)
+            if lo < 56320 || lo > 57343 {
+                return err("lone high surrogate")
+            }
+            let full = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+            return ok(self.utf8_encode(full))
         }
-        if h == "000a" {
-            return ok(10)
+        if cp >= 56320 && cp <= 57343 {
+            return err("lone low surrogate")
         }
-        if h == "000d" {
-            return ok(13)
-        }
-        if h == "0009" {
-            return ok(9)
-        }
-        if h == "0000" {
-            return ok(0)
-        }
-        return err("unsupported unicode escape")
+        return ok(self.utf8_encode(cp))
     }
 
     // Parse a quoted string, decoding escapes. The opening quote is consumed.
@@ -145,13 +214,13 @@ impl Jbuf {
             self.i = self.i + 1
         }
         if self.i >= self.src.length() {
-            return err("unterminated string")
+            return err("incomplete: unterminated string")
         }
         let mut parts: List[Str] = []
         parts.append(self.src.substring(start, self.i))
         loop {
             if self.i >= self.src.length() {
-                return err("unterminated string")
+                return err("incomplete: unterminated string")
             }
             let c = self.peek()
             if c == 34 {
@@ -178,9 +247,13 @@ impl Jbuf {
                     parts.append("\r")
                 } else if e == 117 {
                     match self.unicode_escape() {
-                        ok(b) => { parts.append(chr(b)) }
+                        ok(s) => { parts.append(s) }
                         err(m) => { return err(m) }
                     }
+                } else if e == 98 {
+                    parts.append(chr(8))
+                } else if e == 102 {
+                    parts.append(chr(12))
                 } else {
                     return err("invalid escape")
                 }
@@ -222,11 +295,17 @@ impl Jbuf {
                 self.i = self.i + 1
             }
         } else {
+            if self.peek() == -1 {
+                return err("incomplete: number")
+            }
             return err("invalid number")
         }
         if self.peek() == 46 {
             self.i = self.i + 1
             if !self.is_digit(self.peek()) {
+                if self.peek() == -1 {
+                    return err("incomplete: number")
+                }
                 return err("expected digit after '.'")
             }
             while self.is_digit(self.peek()) {
@@ -239,6 +318,9 @@ impl Jbuf {
                 self.i = self.i + 1
             }
             if !self.is_digit(self.peek()) {
+                if self.peek() == -1 {
+                    return err("incomplete: number")
+                }
                 return err("expected digit in exponent")
             }
             while self.is_digit(self.peek()) {
@@ -281,6 +363,8 @@ impl Jbuf {
             } else if c == 93 {
                 self.i = self.i + 1
                 return ok(Json::Arr(xs))
+            } else if c == -1 {
+                return err("incomplete: unterminated array")
             } else {
                 return err("expected ',' or ']' in array")
             }
@@ -298,6 +382,9 @@ impl Jbuf {
         }
         loop {
             self.skip_ws()
+            if self.peek() == -1 {
+                return err("incomplete: unterminated object")
+            }
             if self.peek() != 34 {
                 return err("expected string key in object")
             }
@@ -307,6 +394,9 @@ impl Jbuf {
                 err(e) => { return err(e) }
             }
             self.skip_ws()
+            if self.peek() == -1 {
+                return err("incomplete: unterminated object")
+            }
             if self.peek() != 58 {
                 return err("expected ':' after object key")
             }
@@ -325,6 +415,8 @@ impl Jbuf {
             } else if c == 125 {
                 self.i = self.i + 1
                 return ok(Json::Obj(m))
+            } else if c == -1 {
+                return err("incomplete: unterminated object")
             } else {
                 return err("expected ',' or '}' in object")
             }
@@ -335,11 +427,14 @@ impl Jbuf {
     fn value(mut self) -> Result[Json, Str] {
         self.skip_ws()
         let c = self.peek()
-        if c == 123 {
-            return self.object()
-        }
-        if c == 91 {
-            return self.array()
+        if c == 123 || c == 91 {
+            self.depth = self.depth + 1
+            if self.depth > 512 {
+                return err("nesting too deep (limit 512)")
+            }
+            let r = if c == 123 { self.object() } else { self.array() }
+            self.depth = self.depth - 1
+            return r
         }
         if c == 34 {
             return self.string_node()
@@ -348,7 +443,7 @@ impl Jbuf {
             return self.literal()
         }
         if c == -1 {
-            return err("unexpected end of input")
+            return err("incomplete: unexpected end of input")
         }
         return self.number()
     }
@@ -380,7 +475,7 @@ impl JsonParser {
     // Parse a complete JSON document; `err` on syntax errors or trailing
     // characters.
     fn parse(self, text: String) -> Result[Json, Str] {
-        let mut b = Jbuf { src: text, i: 0 }
+        let mut b = Jbuf { src: text, i: 0, depth: 0 }
         let mut r = Json::Null
         match b.value() {
             ok(j) => { r = j }
@@ -582,6 +677,14 @@ impl JsonParser {
     }
 
     // Append the quoted and escaped form of `s` to `parts`.
+    // One lowercase hex digit as a 1-char string.
+    fn hex_digit(self, v: Int) -> Str {
+        if v < 10 {
+            return str(v)
+        }
+        return chr(87 + v)
+    }
+
     fn quote_into(self, s: String, mut parts: List[Str]) -> Empty {
         parts.append("\"")
         let mut run = 0
@@ -599,6 +702,13 @@ impl JsonParser {
                 esc = "\\t"
             } else if b == 13 {
                 esc = "\\r"
+            } else if b == 8 {
+                esc = "\\b"
+            } else if b == 12 {
+                esc = "\\f"
+            } else if b < 32 {
+                // RFC 8259: every remaining control byte must be escaped.
+                esc = "\\u00" + self.hex_digit(b / 16) + self.hex_digit(b % 16)
             }
             if esc.length() > 0 {
                 if i > run {
@@ -796,6 +906,87 @@ impl JsonParser {
     }
 }
 
+// Incremental reader: push chunks, pull complete values. A number that ends
+// exactly at the buffer end waits for more input (it could be extended);
+// call `finish` when no more chunks will arrive.
+struct JsonStream {
+    mut buf: Str,
+    mut done: Bool
+}
 
+impl JsonStream {
+// Feed the next chunk of input.
+    fn push(mut self, chunk: Str) {
+        if self.done {
+            return
+        }
+        self.buf = self.buf + chunk
+    }
 
+// Whether `j` is a number (ambiguous at a chunk boundary).
+    fn is_number(self, j: Json) -> Bool {
+        match j {
+            Json::Int(_) => { return true }
+            Json::Num(_) => { return true }
+            _ => { return false }
+        }
+    }
+
+// The next complete value, or `none` when more input is needed.
+    fn next(mut self) -> Option[Result[Json, Str]] {
+        if self.done {
+            return none
+        }
+        if self.buf.trim().length() == 0 {
+            self.buf = ""
+            return none
+        }
+        let mut b = Jbuf { src: self.buf, i: 0, depth: 0 }
+        match b.value() {
+            ok(j) => {
+                if b.i >= self.buf.length() && self.is_number(j) {
+                    return none
+                }
+                self.buf = self.buf.substring(b.i, self.buf.length())
+                return some(ok(j))
+            }
+            err(m) => {
+                if m.index_of("incomplete") == 0 {
+                    return none
+                }
+                self.done = true
+                return some(err(m))
+            }
+        }
+    }
+
+// No more chunks: flush the final value, or report what is left as an error.
+    fn finish(mut self) -> Option[Result[Json, Str]] {
+        if self.done {
+            return none
+        }
+        if self.buf.trim().length() == 0 {
+            self.done = true
+            self.buf = ""
+            return none
+        }
+        let mut b = Jbuf { src: self.buf, i: 0, depth: 0 }
+        match b.value() {
+            ok(j) => {
+                let rest = self.buf.substring(b.i, self.buf.length())
+                self.done = true
+                self.buf = ""
+                if rest.trim().length() > 0 {
+                    return some(err("trailing characters at offset " + str(b.i)))
+                }
+                return some(ok(j))
+            }
+            err(m) => {
+                self.done = true
+                self.buf = ""
+                return some(err(m))
+            }
+        }
+    }
+}
 

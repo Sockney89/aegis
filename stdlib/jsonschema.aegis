@@ -1,0 +1,207 @@
+// Minimal JSON Schema subset for validating JSON documents (see Json in
+// json.aegis). Kept out of json.aegis so that module stays self-contained:
+// `pattern` needs the regex module.
+
+// Minimal JSON Schema subset for validating documents: `type`, `enum`,
+// `required`, `properties`, `items`, `minItems`, `maxItems`, `minLength`,
+// `maxLength` and `pattern` (regex). Every violation is collected, not just
+// the first; `at` is a JSON-Pointer-ish location for each message.
+struct JsonSchema {}
+
+impl JsonSchema {
+// The JSON type name of `j`.
+    fn type_name(self, j: Json) -> Str {
+        match j {
+            Json::Null => { return "null" }
+            Json::Bool(_) => { return "boolean" }
+            Json::Num(_) => { return "number" }
+            Json::Int(_) => { return "integer" }
+            Json::Str(_) => { return "string" }
+            Json::Arr(_) => { return "array" }
+            Json::Obj(_) => { return "object" }
+        }
+    }
+
+    fn type_ok(self, want: Str, j: Json) -> Bool {
+        let got = self.type_name(j)
+        if want == got {
+            return true
+        }
+        if want == "number" && got == "integer" {
+            return true
+        }
+        return false
+    }
+
+    fn check(self, schema: Json, doc: Json, at: Str, mut errs: List[Str]) -> Empty {
+        let jp = JsonParser {}
+        let rx = Regex {}
+        match jp.get(schema, "type") {
+            some(t) => {
+                match t {
+                    Json::Str(name) => {
+                        if !self.type_ok(name, doc) {
+                            errs.append(at + ": expected " + name + ", got " + self.type_name(doc))
+                        }
+                    }
+                    _ => { }
+                }
+            }
+            none => { }
+        }
+        match jp.get(schema, "enum") {
+            some(opts) => {
+                let mut any = false
+                match opts {
+                    Json::Arr(xs) => {
+                        loop x in xs {
+                            // Structural compare through the canonical encoding.
+                            if jp.to_string(x) == jp.to_string(doc) {
+                                any = true
+                            }
+                        }
+                    }
+                    _ => { any = true }
+                }
+                if !any {
+                    errs.append(at + ": value is not one of the enum values")
+                }
+            }
+            none => { }
+        }
+        match doc {
+            Json::Obj(m) => {
+                match jp.get(schema, "required") {
+                    some(r) => {
+                        match r {
+                            Json::Arr(names) => {
+                                loop n in names {
+                                    match n {
+                                        Json::Str(name) => {
+                                            if !m.contains(name) {
+                                                errs.append(at + ": missing required key '" + name + "'")
+                                            }
+                                        }
+                                        _ => { }
+                                    }
+                                }
+                            }
+                            _ => { }
+                        }
+                    }
+                    none => { }
+                }
+                match jp.get(schema, "properties") {
+                    some(props) => {
+                        match props {
+                            Json::Obj(pm) => {
+                                loop (key, sub) in pm {
+                                    match m.get(key) {
+                                        some(v) => { self.check(sub, v, at + "/" + key, errs) }
+                                        none => { }
+                                    }
+                                }
+                            }
+                            _ => { }
+                        }
+                    }
+                    none => { }
+                }
+            }
+            Json::Arr(xs) => {
+                match jp.get(schema, "items") {
+                    some(sub) => {
+                        let mut idx = 0
+                        loop x in xs {
+                            self.check(sub, x, at + "/" + str(idx), errs)
+                            idx = idx + 1
+                        }
+                    }
+                    none => { }
+                }
+                match jp.get(schema, "minItems") {
+                    some(v) => {
+                        match jp.as_int(v) {
+                            some(k) => {
+                                if xs.length() < k {
+                                    errs.append(at + ": expected at least " + str(k) + " items")
+                                }
+                            }
+                            none => { }
+                        }
+                    }
+                    none => { }
+                }
+                match jp.get(schema, "maxItems") {
+                    some(v) => {
+                        match jp.as_int(v) {
+                            some(k) => {
+                                if xs.length() > k {
+                                    errs.append(at + ": expected at most " + str(k) + " items")
+                                }
+                            }
+                            none => { }
+                        }
+                    }
+                    none => { }
+                }
+            }
+            Json::Str(s) => {
+                match jp.get(schema, "minLength") {
+                    some(v) => {
+                        match jp.as_int(v) {
+                            some(k) => {
+                                if s.length() < k {
+                                    errs.append(at + ": expected at least " + str(k) + " bytes")
+                                }
+                            }
+                            none => { }
+                        }
+                    }
+                    none => { }
+                }
+                match jp.get(schema, "maxLength") {
+                    some(v) => {
+                        match jp.as_int(v) {
+                            some(k) => {
+                                if s.length() > k {
+                                    errs.append(at + ": expected at most " + str(k) + " bytes")
+                                }
+                            }
+                            none => { }
+                        }
+                    }
+                    none => { }
+                }
+                match jp.get(schema, "pattern") {
+                    some(v) => {
+                        match v {
+                            Json::Str(pat) => {
+                                if !rx.is_match(pat, s) {
+                                    errs.append(at + ": does not match pattern '" + pat + "'")
+                                }
+                            }
+                            _ => { }
+                        }
+                    }
+                    none => { }
+                }
+            }
+            _ => { }
+        }
+    }
+
+// Validate `doc` against `schema`; `err` carries every violation.
+    fn validate(self, schema: Json, doc: Json) -> Result[Empty, List[Str]] {
+        let mut errs: List[Str] = []
+        self.check(schema, doc, "$", errs)
+        if errs.length() > 0 {
+            return err(errs)
+        }
+        return ok
+    }
+}
+
+
+
+

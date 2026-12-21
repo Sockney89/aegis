@@ -158,4 +158,57 @@ impl Table {
         if align == "center" { return self.pad_cell_center(s, width) }
         return self.pad_cell(s, width)
     }
+
+// Render a table whose first row is the header.
+    fn render_table(self, table: List[List[Str]]) -> Str {
+        if table.length() == 0 {
+            return ""
+        }
+        let mut data: List[List[Str]] = []
+        let mut r = 1
+        while r < table.length() {
+            data.append(table[r])
+            r = r + 1
+        }
+        return self.render(table[0], data)
+    }
+
+// GitHub-flavored Markdown table; the first row is the header.
+    fn markdown(self, table: List[List[Str]]) -> Str {
+        if table.length() == 0 {
+            return ""
+        }
+        let header = table[0]
+        let mut parts: List[Str] = []
+        parts.append("|")
+        let mut j = 0
+        while j < header.length() {
+            parts.append(" " + header[j] + " |")
+            j = j + 1
+        }
+        parts.append("\n|")
+        j = 0
+        while j < header.length() {
+            parts.append(" --- |")
+            j = j + 1
+        }
+        parts.append("\n")
+        let mut r = 1
+        while r < table.length() {
+            let row = table[r]
+            parts.append("|")
+            j = 0
+            while j < header.length() {
+                if j < row.length() {
+                    parts.append(" " + row[j] + " |")
+                } else {
+                    parts.append("  |")
+                }
+                j = j + 1
+            }
+            parts.append("\n")
+            r = r + 1
+        }
+        return parts.join("")
+    }
 }

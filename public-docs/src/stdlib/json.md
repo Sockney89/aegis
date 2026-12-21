@@ -164,3 +164,44 @@ The field helpers report the field and the actual type instead of aborting:
 - to_string_pretty(j) - indented JSON.
 - parse_lines(text) / encode_lines(items) - JSON Lines.
 - pointer(j, path) - JSON Pointer (RFC 6901) lookup.
+
+### Streaming
+
+`JsonStream` parses incrementally: push chunks, pull complete values.
+
+```aegis
+let mut js = JsonStream { buf: "", done: false }
+js.push("{\"a\": 1}\n[2,")
+js.push("3]")
+// js.next() -> some(ok({"a": 1}))
+// js.next() -> some(ok([2, 3]))
+```
+
+- `push(chunk)` feeds input.
+- `next()` returns `Option[Result[Json, Str]]`; `none` means more input is needed.
+- A number ending exactly at the buffer end waits for more input (it may be
+  extended); `finish()` forces it once no more chunks will arrive.
+
+### Schema validation
+
+`JsonSchema.validate(schema, doc)` checks a subset of JSON Schema and reports
+every violation, not just the first:
+
+| Keyword | Applies to |
+| --- | --- |
+| `type` | any (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`) |
+| `enum` | any |
+| `required` | objects |
+| `properties` | objects (validated per key) |
+| `items` | arrays |
+| `minItems`, `maxItems` | arrays |
+| `minLength`, `maxLength` | strings |
+| `pattern` | strings (regex) |
+
+```aegis
+let jsc = JsonSchema {}
+match jsc.validate(schema, doc) {
+    ok(_) => { }
+    err(errs) => { loop e in errs { println(e) } }
+}
+```

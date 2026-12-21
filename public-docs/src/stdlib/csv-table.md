@@ -6,8 +6,8 @@ standalone and are covered by their self-test suites.
 
 ## CSV (`stdlib/csv.aegis`)
 
-`Csv` encodes and decodes an RFC 4180 subset. A table is a `List[List[Str]]` —
-rows of fields — which needs no new runtime support (`List` of `List` of `Str`
+`Csv` encodes and decodes an RFC 4180 subset. A table is a `List[List[Str]]` â€”
+rows of fields â€” which needs no new runtime support (`List` of `List` of `Str`
 is an ordinary nested container).
 
 | Method | Returns | Notes |
@@ -86,3 +86,42 @@ trailing-newline rule, blank input, encode round-trips, and table alignment.
 - Csv.append_file(path, rows) - reads the existing file, appends the encoded
   rows in memory, and rewrites the file; it is not a streaming append.
 - Table.pad_cell_right / pad_cell_center / pad_aligned - alignment helpers.
+
+### Table helpers
+
+A parsed table is still just rows - row 0 is the header. `CsvTable` reads it by name:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `header_index(table, name)` | `Int` | column of `name`, or `-1` |
+| `cell(table, r, c)` | `Str` | `""` out of range |
+| `cell_int(table, r, c)` | `Result[Int, Str]` | typed cell |
+| `cell_float(table, r, c)` | `Result[Float, Str]` | typed cell |
+| `cell_bool(table, r, c)` | `Result[Bool, Str]` | `true`/`false`/`1`/`0` |
+
+### Streaming
+
+`encode_into(rows, parts)` appends the encoded rows to a `List[Str]` parts
+list (join once at the end) - the streaming writer form of `encode`.
+
+`CsvStream` decodes incrementally: quoted fields and quotes may span chunks.
+
+```aegis
+let mut st = CsvStream {}
+st.init(",")
+st.push("a,\"b")
+// st.next() -> none: the row is still open
+st.push("c\",d\ne,f\n")
+// st.next() -> some(["a", "bc", "d"])
+// st.next() -> some(["e", "f"])
+```
+
+`next()` yields one completed row per call; `finish()` flushes the final
+unterminated row.
+
+### Table-list helpers
+
+| Method | Notes |
+| --- | --- |
+| `render_table(table)` | fixed-width table, row 0 as the header |
+| `markdown(table)` | GitHub-flavored Markdown table |

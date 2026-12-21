@@ -160,14 +160,51 @@ impl Suite {
             some(s) => { self.expect(s == "b\\b") }
             none => { self.expect(false) }
         }
-        // supported \u code points decode; others are a documented error
+        // any \u code point decodes (UTF-8), including surrogate pairs
         match jp.as_str(self.parse_ok(jp, "\"x\\u0009y\"")) {
             some(s) => { self.expect(s == "x\ty") }
             none => { self.expect(false) }
         }
-        self.expect(self.is_err(jp, "\"\\u0041\""))
+        match jp.as_str(self.parse_ok(jp, "\"\\u0041\"")) {
+            some(s) => { self.expect(s == "A") }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"\\u00e9\"")) {
+            some(s) => { self.expect(s == "é") }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"\\u20ac\"")) {
+            some(s) => { self.expect(s == "€") }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"\\ud83d\\ude00\"")) {
+            some(s) => { self.expect(s == "😀") }
+            none => { self.expect(false) }
+        }
+        match jp.as_str(self.parse_ok(jp, "\"a\\bb\\fc\"")) {
+            some(s) => { self.expect(s == "a" + chr(8) + "b" + chr(12) + "c") }
+            none => { self.expect(false) }
+        }
+        // lone surrogates and bad hex are errors
+        self.expect(self.is_err(jp, "\"\\ud83d\""))
+        self.expect(self.is_err(jp, "\"\\ude00\""))
+        self.expect(self.is_err(jp, "\"\\u00zz\""))
         self.expect(self.is_err(jp, "\"\\x41\""))
         self.expect(self.is_err(jp, "\"abc"))
+
+        // encoder escapes controls and round-trips every escape form
+        self.expect(jp.to_string(Json::Str(chr(1))) == "\"\\u0001\"")
+        self.expect(jp.to_string(Json::Str(chr(8))) == "\"\\b\"")
+        self.expect(jp.to_string(Json::Str(chr(12))) == "\"\\f\"")
+        let esc = "a" + chr(1) + chr(8) + chr(12) + "é"
+        match jp.as_str(self.parse_ok(jp, jp.to_string(Json::Str(esc)))) {
+            some(s) => { self.expect(s == esc) }
+            none => { self.expect(false) }
+        }
+
+        // nesting is bounded (deterministic error, no stack overflow)
+        self.expect(!self.is_err(jp, "[".repeat(500) + "]".repeat(500)))
+        self.expect(self.is_err(jp, "[".repeat(600) + "]".repeat(600)))
 
         // --- arrays ---
         let ja = self.parse_ok(jp, "[1,2,3]")
@@ -227,6 +264,109 @@ impl Suite {
         self.expect(jp.to_string(jrt2) == s1)
         self.expect(self.int_of(jp, jrt, "x") == -999999)
         self.expect(self.elem_int(jp, self.parse_ok(jp, "[7,8]"), 1) == 8)
+
+        // --- incremental streaming ---
+        let mut st = JsonStream { buf: "", done: false }
+        st.push("\{\"a\": 1\}")
+        // a complete object at the buffer end is self-delimiting
+        match st.next() {
+            some(r) => {
+                match r {
+                    ok(j) => { self.expect(self.int_of(jp, j, "a") == 1) }
+                    err(e) => { self.expect(false) }
+                }
+            }
+            none => { self.expect(false) }
+        }
+        // an array split across chunks waits for more input
+        st.push("[1, 2")
+        match st.next() {
+            some(r) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        st.push(", 3][4]")
+        match st.next() {
+            some(r) => {
+                match r {
+                    ok(j) => { self.expect(self.elem_int(jp, j, 2) == 3) }
+                    err(e) => { self.expect(false) }
+                }
+            }
+            none => { self.expect(false) }
+        }
+        // the second value stayed buffered
+        match st.next() {
+            some(r) => {
+                match r {
+                    ok(j) => { self.expect(self.elem_int(jp, j, 0) == 4) }
+                    err(e) => { self.expect(false) }
+                }
+            }
+            none => { self.expect(false) }
+        }
+        // a number touching the buffer end is ambiguous until finish
+        let mut st2 = JsonStream { buf: "", done: false }
+        st2.push("12")
+        match st2.next() {
+            some(r) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        st2.push("3")
+        match st2.next() {
+            some(r) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        match st2.finish() {
+            some(r) => {
+                match r {
+                    ok(j) => {
+                        match jp.as_int(j) {
+                            some(n) => { self.expect(n == 123) }
+                            none => { self.expect(false) }
+                        }
+                    }
+                    err(e) => { self.expect(false) }
+                }
+            }
+            none => { self.expect(false) }
+        }
+        // malformed input surfaces as an error, not as "wait"
+        let mut st3 = JsonStream { buf: "", done: false }
+        st3.push("[1,]")
+        match st3.next() {
+            some(r) => {
+                match r {
+                    ok(j) => { self.expect(false) }
+                    err(e) => { self.expect(true) }
+                }
+            }
+            none => { self.expect(false) }
+        }
+
+        // --- schema validation ---
+        let jsc = JsonSchema {}
+        let schema = self.parse_ok(jp, "\{\"type\":\"object\",\"required\":[\"id\"],\"properties\":\{\"id\":\{\"type\":\"integer\"\},\"name\":\{\"type\":\"string\",\"pattern\":\"^[a-z]+$\"\}\}\}")
+        match jsc.validate(schema, self.parse_ok(jp, "\{\"id\": 1, \"name\": \"bob\"\}")) {
+            ok(_) => { }
+            err(_) => { self.expect(false) }
+        }
+        match jsc.validate(schema, self.parse_ok(jp, "\{\"name\": \"Bob!\", \"extra\": true\}")) {
+            ok(_) => { self.expect(false) }
+            err(errs) => { self.expect(errs.length() >= 2) }
+        }
+        let aschema = self.parse_ok(jp, "\{\"type\":\"array\",\"items\":\{\"type\":\"integer\"\},\"minItems\":2\}")
+        match jsc.validate(aschema, self.parse_ok(jp, "[1, 2, 3]")) {
+            ok(_) => { }
+            err(_) => { self.expect(false) }
+        }
+        match jsc.validate(aschema, self.parse_ok(jp, "[1, \"x\"]")) {
+            ok(_) => { self.expect(false) }
+            err(errs) => { self.expect(errs.length() == 1) }
+        }
+        match jsc.validate(aschema, self.parse_ok(jp, "[]")) {
+            ok(_) => { self.expect(false) }
+            err(errs) => { self.expect(errs.length() == 1) }
+        }
 
         println("json stdlib suite OK")
         return 0

@@ -81,6 +81,95 @@ impl Suite {
         let back = c.encode(parsed)
         self.expect(back == src)
 
+        // --- RFC 4180 edges ---
+        // A quoted field may contain a newline: the record continues.
+        let multi = c.parse("a,\"line1\nline2\",b\nc,d,e\n")
+        self.expect(multi.length() == 2)
+        let m0 = multi[0]
+        self.expect(m0.length() == 3)
+        self.expect(m0[1] == "line1\nline2")
+        // Trailing empty field and empty record.
+        let trailing = c.parse("a,b,\n")
+        self.expect(trailing.length() == 1)
+        self.expect(trailing[0].length() == 3)
+        self.expect(trailing[0][2] == "")
+        // Empty quoted field stays distinct from a missing one.
+        let emptyq = c.parse("\"\",x")
+        self.expect(emptyq[0][0] == "")
+        self.expect(emptyq[0].length() == 2)
+
+        // --- table helpers: header row first ---
+        let ct = CsvTable {}
+        let tbl = c.parse("id,name\n1,alice\n2,bob\n")
+        self.expect(ct.header_index(tbl, "name") == 1)
+        self.expect(ct.header_index(tbl, "nope") == -1)
+        self.expect(ct.cell(tbl, 0, 0) == "id")
+        self.expect(ct.cell(tbl, 2, 1) == "bob")
+        self.expect(ct.cell(tbl, 9, 0) == "")
+        match ct.cell_int(tbl, 1, 0) {
+            ok(v) => { self.expect(v == 1) }
+            err(e) => { self.expect(false) }
+        }
+        match ct.cell_int(tbl, 1, 1) {
+            ok(v) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("expected Int")) }
+        }
+        match ct.cell_bool(c.parse("f\ntrue\n0\n"), 1, 0) {
+            ok(v) => { self.expect(v) }
+            err(e) => { self.expect(false) }
+        }
+
+        // --- streaming writer into a StrBuf ---
+        let mut sb: List[Str] = []
+        c.encode_into(parsed, sb)
+        self.expect(sb.join("") == src)
+
+
+        // --- incremental streaming reader ---
+        let mut st = CsvStream {}
+        st.init(",")
+        st.push("a,\"b")
+        match st.next() {
+            some(r) => { self.expect(false) }
+            none => { self.expect(true) }
+        }
+        st.push("c\",d\ne")
+        match st.next() {
+            some(r) => {
+                self.expect(r.length() == 3)
+                self.expect(r[0] == "a")
+                self.expect(r[1] == "bc")
+                self.expect(r[2] == "d")
+            }
+            none => { self.expect(false) }
+        }
+        st.push(",f\n")
+        match st.next() {
+            some(r) => {
+                self.expect(r.length() == 2)
+                self.expect(r[0] == "e")
+                self.expect(r[1] == "f")
+            }
+            none => { self.expect(false) }
+        }
+        // Doubled quote split across chunks.
+        let mut st2 = CsvStream {}
+        st2.init(",")
+        st2.push("\"x\"")
+        st2.push("\"y\"")
+        match st2.finish() {
+            some(r) => { self.expect(r[0] == "x\"y") }
+            none => { self.expect(false) }
+        }
+        // The final unterminated row flushes on finish.
+        let mut st3 = CsvStream {}
+        st3.init(",")
+        st3.push("a,b")
+        match st3.finish() {
+            some(r) => { self.expect(r.length() == 2) }
+            none => { self.expect(false) }
+        }
+
         println("csv stdlib suite OK")
         return 0
     }

@@ -172,8 +172,8 @@ changes have stronger regression coverage.
 ### Milestones
 
 - W5.1 SQLite trait driver
-- W5.2 JSON correctness and streaming
-- W5.3 CSV/Table typed and streaming APIs
+- W5.2 JSON correctness and streaming **[x]**; see ROADMAP.md Data (unicode escapes, depth limit, JsonStream, schema subset in jsonschema.aegis).
+- W5.3 CSV/Table typed and streaming APIs **[x]**; see ROADMAP.md Data (CsvTable, CsvStream, encode_into, Table.markdown).
 - W5.4 serialization/regex extensions **`[x]` regex done**; see `ROADMAP.md` Data (AST engine, captures, `Match` API); serialization derives remain open.
 
 ### Acceptance gates
@@ -287,3 +287,4 @@ changes have stronger regression coverage.
 MT6, hot-swap in multi-threaded mode with stop-the-world/per-thread migration,
 is not part of this nine-workstream program. It remains a separate optional
 roadmap item and must not be pulled into W1-W9 acceptance criteria.
+
