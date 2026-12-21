@@ -15,10 +15,19 @@ impl Suite {
         return p.x + p.y + k
     }
 
+    fn make(self, x: Int, y: Int) -> Point {
+        return Point { x: x, y: y }
+    }
+
     fn run(self) -> Int {
         let p = Point { x: 3, y: 4 }
         self.expect(self.add(p, 5) == 12)
         self.expect(self.add(Point { x: 1, y: 2 }, 0) == 3)
+        // Field access on a call result (previously "not an assignable target").
+        self.expect(self.make(7, 8).x == 7)
+        self.expect(self.make(7, 8).y == 8)
+        let via_if = (if true { self.make(9, 10) } else { self.make(0, 0) }).y
+        self.expect(via_if == 10)
         println("struct arg suite OK")
         return 0
     }

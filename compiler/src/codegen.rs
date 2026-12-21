@@ -7705,6 +7705,44 @@ block_terminated: false,
                     let v = self.builder.build_load(self.basic_ty(&fty)?, fptr, field).map_err(|e| e.to_string())?;
                     return Ok((v, fty));
                 }
+                // Any other base is an lvalue (ident or field chain) - except
+                // value expressions like a call result or a block, which are
+                // parked in a temp slot and read through it.
+                if !matches!(base.as_ref(), Expr::Ident(_) | Expr::Field(_, _)) {
+                    let (bv, bty) = self.lower_expr(base)?;
+                    let sname = match &bty {
+                        RType::Named(n) => n.clone(),
+                        _ => {
+                            return Err(format!(
+                                "codegen: cannot access field '{}' on non-struct value",
+                                field
+                            ))
+                        }
+                    };
+                    let slot = match bv {
+                        BasicValueEnum::PointerValue(p) => p,
+                        other => {
+                            let slot = self.entry_alloca(other.get_type(), "fld.tmp")?;
+                            self.builder
+                                .build_store(slot, other)
+                                .map_err(|e| e.to_string())?;
+                            slot
+                        }
+                    };
+                    let idx = self.field_index(&sname, field)?;
+                    let sty = self.struct_ty(&sname)?;
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(sty, slot, idx, field)
+                        .map_err(|e| e.to_string())?;
+                    let layout = self.layouts.get(&sname).unwrap();
+                    let fty = layout.fields[idx as usize].ty.clone();
+                    let v = self
+                        .builder
+                        .build_load(self.basic_ty(&fty)?, fptr, field)
+                        .map_err(|e| e.to_string())?;
+                    return Ok((v, fty));
+                }
                 let (ptr, ty) = self.lower_lvalue(expr)?;
                 let v = self.builder.build_load(self.basic_ty(&ty)?, ptr, field).map_err(|e| e.to_string())?;
                 Ok((v, ty))
