@@ -45,7 +45,7 @@ executable (default entry via a `main` method), and a fixed bare-`loop` lowering
   decision from the post-0.4 program).
 - **S8** retain/release loop optimization `[x]` (borrow elision + IR probe
   proving no redundant per-iteration ARC remains) + **S9** SIMD `[ ]`; **R7**
-  `[~]` reclamation policy (Linux leak gate 12/14; see `ROADMAP`);
+  `[x]` reclamation policy (Linux leak gate **LEAK PASSED, 14/14**; see `ROADMAP`);
   region value promotion out of a region (R-5.3) `[~]` (promoted: `Str`,
   containers of copyable elements, structs, enums, boxes, `Option`/`Result` at
   direct stores, Ident call arguments, `emit` arguments, `?` error payloads;

@@ -247,6 +247,8 @@ struct FnState<'ctx, 'p> {
     loop_stack: Vec<LoopCtx<'ctx>>,
     alloca_seq: usize,
     owned_containers: Vec<(PointerValue<'ctx>, RType)>,
+    /// Struct locals whose heap fields the current function owns (R7b).
+    owned_structs: Vec<(PointerValue<'ctx>, RType)>,
     /// compile_stmts nesting depth: 0 inside a function/closure body, >0 in a
     /// block whose declarations must leave the release set at block exit.
     stmt_depth: usize,
@@ -1827,6 +1829,7 @@ block_terminated: false,
             loop_stack: self.loop_stack.clone(),
             alloca_seq: self.alloca_seq,
             owned_containers: self.owned_containers.clone(),
+            owned_structs: self.owned_structs.clone(),
             stmt_depth: self.stmt_depth,
             region_depth: self.region_depth,
             cur_ret_rt: self.cur_ret_rt.clone(),
@@ -1846,6 +1849,7 @@ block_terminated: false,
         self.loop_stack = s.loop_stack;
         self.alloca_seq = s.alloca_seq;
         self.owned_containers = s.owned_containers;
+        self.owned_structs = s.owned_structs;
         self.stmt_depth = s.stmt_depth;
         self.region_depth = s.region_depth;
         self.cur_ret_rt = s.cur_ret_rt;
@@ -2291,11 +2295,13 @@ block_terminated: false,
     }
 
     /// Compiler/runtime builtin methods that return a freshly allocated
-    /// container (nothing else owns it).
+    /// container (nothing else owns it). `pop` transfers the removed slot's
+    /// reference to the caller (the runtime does not release it).
     fn builtin_fresh_name(name: &str) -> bool {
         matches!(
             name,
-            "reverse" | "dedupe" | "slice" | "map" | "filter" | "sort" | "keys" | "values" | "split"
+            "reverse" | "dedupe" | "slice" | "map" | "filter" | "sort" | "keys" | "values"
+                | "split" | "pop"
         )
     }
 
@@ -3101,6 +3107,23 @@ block_terminated: false,
             .map_err(|e| e.to_string())
     }
 
+    /// Marshal `v` into an owning slot (list element, map value, envelope
+    /// payload). A fresh container hands its reference to the slot, so it is
+    /// not retained; anything else is retained because another owner keeps
+    /// its reference.
+    fn slot_for_store(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        rt: &RType,
+        fresh: bool,
+    ) -> Result<IntValue<'ctx>, String> {
+        if Self::container_ty(rt) && fresh {
+            self.container_to_slot64_noretain(v, rt)
+        } else {
+            self.to_slot64(v, rt)
+        }
+    }
+
     /// Release every owned container local, optionally keeping one slot alive
     /// (e.g. the slot being returned by value).
     fn arc_release_all(&mut self, skip: Option<PointerValue<'ctx>>) -> Result<(), String> {
@@ -3473,7 +3496,7 @@ block_terminated: false,
                     }
                     *escaped |= Self::uses_struct_value(&a.value, name);
                 }
-                Stmt::Return(Some(e), ..) => *escaped |= Self::expr_mentions(e, name),
+                Stmt::Return(Some(e), ..) => *escaped |= Self::uses_struct_value(e, name),
                 Stmt::Return(None, ..) => {}
                 Stmt::Emit(em) => {
                     *escaped |= Self::expr_mentions(&em.event, name)
@@ -6301,8 +6324,16 @@ block_terminated: false,
                         lv
                     };
                     // A captured closure value is a pointer to a nested env;
-                    // kind 4 lets env release drop that reference.
-                    let kind = if matches!(t, RType::Func(_, _)) { 4 } else { 0 };
+                    // kind 4 lets env release drop that reference. A Named
+                    // capture is boxed by to_slot64 (or retains an existing
+                    // box), so kind 5 releases that reference.
+                    let kind = if matches!(t, RType::Func(_, _)) {
+                        4
+                    } else if matches!(t, RType::Named(_)) {
+                        5
+                    } else {
+                        0
+                    };
                     (self.to_slot64(val, t)?, kind)
                 }
             };
@@ -10268,7 +10299,8 @@ block_terminated: false,
             None,
         )?;
         for (i, (v, rt)) in lowered.iter().enumerate() {
-            let sv = self.to_slot64(*v, rt)?;
+            let fresh = Self::container_ty(rt) && self.expr_fresh_container(&items[i]);
+            let sv = self.slot_for_store(*v, rt, fresh)?;
             let idx = i64t.const_int(i as u64, false);
             self.builder
                 .build_call(set, &[runtime.into(), idx.into(), sv.into()], "list.set")
@@ -10358,7 +10390,8 @@ block_terminated: false,
         for (k, v) in kvs {
             let (kind, a, b, krt) = self.map_key_slot(k)?;
             let (vv, vrt) = self.lower_expr(v)?;
-            let sv = self.to_slot64(vv, &vrt)?;
+            let fresh = Self::container_ty(&vrt) && self.expr_fresh_container(v);
+            let sv = self.slot_for_store(vv, &vrt, fresh)?;
             lowered.push((kind, a, b, krt, sv, vrt));
         }
         let kt = lowered

@@ -15,7 +15,7 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 | 2 | `Map` handle | `aegis_map_release` |
 | 3 | `Str` pointer | never (strings are never freed) |
 | 4 | closure env | `aegis_env_release` |
-| 5 | box pointer | planned (drop glue) |
+| 5 | box pointer | `aegis_box_release` (generated drop glue) |
 
 ## Producers
 
@@ -23,17 +23,17 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 | --- | --- | --- |
 | `to_slot64` (general store) | yes for List/Map/Func | the destination slot |
 | `container_to_slot64_noretain` (fresh handle handed over) | no | the destination slot |
-| list/map literal element | via `to_slot64` | the new container |
+| list/map literal element | fresh container: handed over (`slot_for_store`); else `to_slot64` | the new container |
 | `append` / `insert` argument | via `to_slot64` | the container |
 | index assignment `xs[i] = v` | new value via `to_slot64`; old value released by the container | the container |
-| closure capture | yes (`aegis_env_retain`) | the env slot (kind-tagged) |
+| closure capture | yes (`aegis_env_retain`; kind 5 for a boxed Named struct) | the env slot (kind-tagged) |
 | struct field init/assign | yes (`arc_retain_value` / old released) | the field |
 | `m[k]` / `.get` / `.get_or` read | no | borrowed from the container |
 | `pop` | no (slot removed) | the caller's binding |
 | `remove` | no (value released inside the runtime) | nobody |
 | event enqueue payload | by codegen convention | event queue until dispatch |
 | `Option`/`Result` payload | via `to_slot64` | the wrapper value |
-| enum box payload | boxes are never freed (kind 5 planned) | the slot |
+| enum box payload | the slot owns one box reference | the slot (released via kind 5) |
 
 ## Release sites
 
@@ -51,10 +51,14 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 
 - Boxes (kind 5) and their contents: refcounted with generated drop glue (R-3);
   a box retains its payload's heap fields at creation (R7b), so the box and a
-  stack struct that was boxed from each own one reference.
-- Stack struct locals: fields are released at scope exit when the value never
-  escapes (R7b1); struct values copied between stack locations still share
-  handles without retaining, so unconditional release awaits copy-site retains.
+  stack struct that was boxed from each own one reference. Closure env slots
+  holding a boxed struct are tagged kind 5 and released with the env.
+- Stack struct locals: fields are released at scope exit when the value-use
+  scan proves the value never escapes (R7b1); the scan treats `return` by
+  value-use semantics (a returned field or method result does not count as
+  escaping the struct). Struct values copied between stack locations still
+  share handles without retaining, so unconditional release awaits copy-site
+  retains (R7b2).
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable
