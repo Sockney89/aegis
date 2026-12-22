@@ -43,6 +43,56 @@ struct Ui {
     mut focus: Str,
 }
 
+// A widget rectangle.
+struct Rect {
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+}
+
+// A one-dimensional stacking cursor (column or row).
+struct Layout {
+    mut x: Int,
+    mut y: Int,
+    mut w: Int,
+    mut h: Int,
+    mut gap: Int,
+    mut horizontal: Bool,
+    mut used: Int,
+}
+
+// Layout factory (Aegis has no free functions).
+struct Layouts { }
+
+impl Layouts {
+// A vertical stack of `w`-wide children at (x, y), `gap` apart.
+    fn column(self, x: Int, y: Int, w: Int, gap: Int) -> Layout {
+        return Layout { x: x, y: y, w: w, h: 0, gap: gap, horizontal: false, used: 0 }
+    }
+
+// A horizontal row of `h`-tall children at (x, y), `gap` apart.
+    fn row(self, x: Int, y: Int, h: Int, gap: Int) -> Layout {
+        return Layout { x: x, y: y, w: 0, h: h, gap: gap, horizontal: true, used: 0 }
+    }
+}
+
+impl Layout {
+// The next `size`-long slot, advancing the cursor.
+    fn next(mut self, size: Int) -> Rect {
+        if self.horizontal {
+            let r = Rect { x: self.x, y: self.y, w: size, h: self.h }
+            self.x = self.x + size + self.gap
+            self.used = self.used + 1
+            return r
+        }
+        let r = Rect { x: self.x, y: self.y, w: self.w, h: size }
+        self.y = self.y + size + self.gap
+        self.used = self.used + 1
+        return r
+    }
+}
+
 // Widget factory (Aegis has no free functions).
 struct Widgets { }
 

@@ -131,6 +131,24 @@ kept as serialized strings (a struct in a boxed slot is not safe today).
 `Theme` supplies the default colors: `background`, `foreground`, `button`,
 `button_hover`, `button_active`, `accent`, `border`, `track` (all `Int`).
 
+## Layout
+
+A stacking cursor for placing widgets without manual coordinates.
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Layouts.column(x, y, w, gap)` | `Layout` | vertical stack at `(x, y)`, children `w` wide |
+| `Layouts.row(x, y, h, gap)` | `Layout` | horizontal row at `(x, y)`, children `h` tall |
+| `Layout.next(size)` | `Rect` | the next slot (`size` tall in a column, wide in a row), advancing the cursor |
+
+`Rect` carries `x`, `y`, `w`, `h`:
+
+```aegis
+let mut col = Layouts { }.column(10, 10, 160, 4)
+let r = col.next(24)
+if ui.button("ok", "OK", r.x, r.y, r.w, r.h) { }
+```
+
 ## Scenarios
 
 `gui_scenario.aegis` scripts UI interaction and golden checks. A script is

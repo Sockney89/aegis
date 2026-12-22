@@ -242,6 +242,18 @@ impl Suite {
         self.expect(ui.elements.length() == 2)
         self.expect(ui.element("title").w == c.text_width("Hello"))
 
+        // stacking layout: a column advances y, a row advances x
+        let mut col = Layouts { }.column(10, 10, 100, 4)
+        let r1 = col.next(20)
+        let r2 = col.next(20)
+        self.expect(r1.x == 10 && r1.y == 10 && r1.w == 100 && r1.h == 20)
+        self.expect(r2.x == 10 && r2.y == 34)
+        let mut rw = Layouts { }.row(0, 5, 12, 2)
+        let q1 = rw.next(30)
+        let q2 = rw.next(40)
+        self.expect(q1.x == 0 && q1.y == 5 && q1.w == 30 && q1.h == 12)
+        self.expect(q2.x == 32 && q2.y == 5 && q2.w == 40)
+
         // layout warnings: zero size, out of bounds, duplicate id
         ui.begin()
         ui.button("zero", "Z", 0, 0, 0, 0)
