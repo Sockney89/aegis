@@ -30,6 +30,7 @@
   - [Logging](stdlib/log.md)
   - [Auth](stdlib/auth.md)
   - [OAuth2 / OIDC](stdlib/oauth.md)
+  - [GUI](stdlib/gui.md)
   - [Net](stdlib/net.md)
   - [HTTP](stdlib/http.md)
   - [WebSocket](stdlib/ws.md)

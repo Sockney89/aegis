@@ -1,0 +1,152 @@
+// GUI toolkit suite: canvas primitives, font, image encoders and ASCII view.
+// Self-checked: "gui suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let gui = Gui {}
+        let red = gui.rgb(255, 0, 0)
+        let blue = gui.rgba(0, 0, 255, 255)
+
+        // --- pixels, clipping and bounds ---
+        let c = gui.canvas(16, 10)
+        self.expect(c.get(0, 0) == 0)
+        c.fill_rect(2, 2, 8, 4, red)
+        self.expect(c.get(2, 2) == red)
+        self.expect(c.get(9, 5) == red)
+        self.expect(c.get(1, 2) == 0)
+        self.expect(c.get(10, 2) == 0)
+        c.fill_rect(-4, -4, 6, 6, blue)
+        self.expect(c.get(0, 0) == blue)
+        c.fill_rect(12, 8, 100, 100, blue)
+        self.expect(c.get(15, 9) == blue)
+        self.expect(c.get(11, 7) == 0)
+        self.expect(c.get(-1, 0) == 0 && c.get(100, 100) == 0)
+        // color packing is 0xRRGGBBAA
+        self.expect(red == 4278190335)
+        self.expect(gui.rgba(1, 2, 3, 4) == (1 * 16777216 + 2 * 65536 + 3 * 256 + 4))
+
+        // --- line ---
+        let c2 = gui.canvas(8, 8)
+        c2.line(0, 0, 7, 7, red)
+        self.expect(c2.get(0, 0) == red && c2.get(4, 4) == red && c2.get(7, 7) == red)
+        self.expect(c2.get(7, 0) == 0)
+
+        // --- text (5x7 glyphs in a 6x8 cell) ---
+        let c3 = gui.canvas(64, 16)
+        c3.text(0, 0, "A", red)
+        self.expect(c3.text_width("A") == 6)
+        self.expect(c3.text_width("AB") == 12)
+        self.expect(c3.get(2, 0) == red)   // row 0 of 'A' is "..#.."
+        self.expect(c3.get(1, 0) == 0)
+        self.expect(c3.get(0, 2) == red)   // row 2 is "#...#"
+        self.expect(c3.get(4, 4) == red)   // row 4 is "#####"
+        // lowercase maps to uppercase for now
+        let ca = gui.canvas(16, 16)
+        ca.text(0, 0, "A", red)
+        let cb = gui.canvas(16, 16)
+        cb.text(0, 0, "a", red)
+        self.expect(ca.hash() == cb.hash())
+        // unknown characters fall back to '?'
+        let cq = gui.canvas(16, 16)
+        cq.text(0, 0, "?", red)
+        let cu = gui.canvas(16, 16)
+        cu.text(0, 0, chr(200), red)
+        self.expect(cq.hash() == cu.hash())
+
+        // --- frame hash ---
+        let c5 = gui.canvas(4, 4)
+        let before = c5.hash()
+        self.expect(c5.hash() == before)
+        c5.set(1, 1, red)
+        self.expect(c5.hash() != before)
+
+        // --- checksums against known vectors ---
+        self.expect(c.crc32("123456789") == 3421780262)
+        self.expect(c.adler32("Wikipedia") == 300286872)
+
+        // --- ASCII preview ---
+        let c6 = gui.canvas(20, 10)
+        c6.fill_rect(0, 0, 20, 10, gui.rgb(255, 255, 255))
+        let art = c6.ascii(10)
+        self.expect(art.length() > 0)
+        self.expect(art.contains("@"))
+
+        // --- image files ---
+        let plat = Platform {}
+        let tmp = plat.temp_dir()
+        let png = tmp + "/aegis_gui_test.png"
+        let bmp = tmp + "/aegis_gui_test.bmp"
+        let c7 = gui.canvas(2, 2)
+        c7.fill_rect(0, 0, 1, 1, gui.rgba(255, 0, 0, 255))
+        match c7.save_png(png) {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match c7.save_bmp(bmp) {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        let os = Os {}
+        let mut f = File { handle: 0 }
+        match f.open(png) {
+            ok => {
+                let data = match f.read(4096) {
+                    ok(d) => d
+                    err(e) => ""
+                }
+                self.expect(data.length() == 86)
+                self.expect(data.byte_at(0) == 137)
+                self.expect(data.byte_at(1) == 80)
+                self.expect(data.byte_at(2) == 78)
+                self.expect(data.byte_at(3) == 71)
+                // IHDR chunk: length 13, type IHDR, 2x2 RGBA
+                self.expect(data.byte_at(8) == 0 && data.byte_at(11) == 13)
+                self.expect(data.byte_at(12) == 73)
+                self.expect(data.byte_at(16) == 0 && data.byte_at(19) == 2)
+                self.expect(data.byte_at(20) == 0 && data.byte_at(23) == 2)
+            }
+            err(e) => { self.expect(false) }
+        }
+        let mut fb = File { handle: 0 }
+        match fb.open(bmp) {
+            ok => {
+                let data = match fb.read(4096) {
+                    ok(d) => d
+                    err(e) => ""
+                }
+                // 2x2 24-bit BMP: 54-byte header + 4 rows of 8 bytes
+                self.expect(data.length() == 70)
+                self.expect(data.byte_at(0) == 66)
+                self.expect(data.byte_at(1) == 77)
+            }
+            err(e) => { self.expect(false) }
+        }
+        match os.remove(png) {
+            ok(v) => { }
+            err(e) => { }
+        }
+        match os.remove(bmp) {
+            ok(v) => { }
+            err(e) => { }
+        }
+        c.free()
+        c2.free()
+        c3.free()
+        ca.free()
+        cb.free()
+        cq.free()
+        cu.free()
+        c5.free()
+        c6.free()
+        c7.free()
+
+        println("gui suite OK")
+        return 0
+    }
+}

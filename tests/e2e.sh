@@ -429,6 +429,16 @@ run_ok run-oauth "$oauthExe"
 out_of run-oauth | grep -q "oauth suite OK" || die "oauth_suite unexpected output: $(out_of run-oauth)"
 echo "ok: oauth suite"
 
+# --- gui: canvas, font, image encoders (headless) ---
+
+guiSuite="$root/tests/e2e/gui_suite.aegis"
+guiExe="$tmp/gui_suite"
+rm -f "$guiExe"
+run_ok compile-gui "$compiler" "$guiSuite" --main Suite::run --emit-exe "$guiExe"
+run_ok run-gui "$guiExe"
+out_of run-gui | grep -q "gui suite OK" || die "gui_suite unexpected output: $(out_of run-gui)"
+echo "ok: gui suite"
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 
 regexSuite="$root/tests/e2e/regex_suite.aegis"

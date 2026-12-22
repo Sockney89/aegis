@@ -1,0 +1,487 @@
+// gui: a headless-first, immediate-mode GUI toolkit.
+//
+// A `Canvas` is an RGBA pixel buffer (a runtime primitive); everything else -
+// the font, image encoders, ASCII preview and widgets - is Aegis. The same
+// canvas is what a platform backend will blit to a window later, so a UI can
+// be developed and tested with no window at all.
+
+extern "C" fn aegis_canvas_new(w: Int, h: Int) -> Int
+extern "C" fn aegis_canvas_free(handle: Int)
+extern "C" fn aegis_canvas_w(handle: Int) -> Int
+extern "C" fn aegis_canvas_h(handle: Int) -> Int
+extern "C" fn aegis_canvas_set_pixel(handle: Int, x: Int, y: Int, color: Int)
+extern "C" fn aegis_canvas_get_pixel(handle: Int, x: Int, y: Int) -> Int
+extern "C" fn aegis_canvas_fill_rect(handle: Int, x: Int, y: Int, w: Int, h: Int, color: Int)
+extern "C" fn aegis_canvas_line(handle: Int, x0: Int, y0: Int, x1: Int, y1: Int, color: Int)
+extern "C" fn aegis_canvas_hash(handle: Int) -> Int
+extern "C" fn aegis_canvas_bytes(handle: Int) -> Str
+extern "C" fn aegis_file_open(path: Str, mode: Int) -> Int
+extern "C" fn aegis_file_write_handle(handle: Int, data: Str, len: Int) -> Int
+extern "C" fn aegis_file_close_handle(handle: Int) -> Int
+extern "C" fn aegis_buf_new() -> Int
+
+// One input event. The Win32/X11 backends will produce exactly these values;
+// headless runs feed them from a scenario.
+struct Event {
+    kind: Str,
+    x: Int,
+    y: Int,
+    key: Str,
+    text: Str,
+}
+
+// An RGBA pixel buffer. The handle is owned: call `free()` when done.
+struct Canvas {
+    handle: Int,
+    width: Int,
+    height: Int,
+}
+
+impl Canvas {
+// A `w` x `h` canvas, transparent black to start.
+    fn fill_rect(self, x: Int, y: Int, w: Int, h: Int, color: Int) {
+        aegis_canvas_fill_rect(self.handle, x, y, w, h, color)
+    }
+
+// A one-pixel rect outline.
+    fn rect_outline(self, x: Int, y: Int, w: Int, h: Int, color: Int) {
+        if w <= 0 || h <= 0 {
+            return
+        }
+        self.fill_rect(x, y, w, 1, color)
+        self.fill_rect(x, y + h - 1, w, 1, color)
+        self.fill_rect(x, y, 1, h, color)
+        self.fill_rect(x + w - 1, y, 1, h, color)
+    }
+
+    fn line(self, x0: Int, y0: Int, x1: Int, y1: Int, color: Int) {
+        aegis_canvas_line(self.handle, x0, y0, x1, y1, color)
+    }
+
+    fn set(self, x: Int, y: Int, color: Int) {
+        aegis_canvas_set_pixel(self.handle, x, y, color)
+    }
+
+    fn get(self, x: Int, y: Int) -> Int {
+        return aegis_canvas_get_pixel(self.handle, x, y)
+    }
+
+// FNV-1a over the raw pixels - a stable frame fingerprint.
+    fn hash(self) -> Int {
+        return aegis_canvas_hash(self.handle)
+    }
+
+// The raw RGBA bytes.
+    fn bytes(self) -> Str {
+        return aegis_canvas_bytes(self.handle)
+    }
+
+    fn width(self) -> Int {
+        return self.width
+    }
+
+    fn height(self) -> Int {
+        return self.height
+    }
+
+// Width of `s` in pixels (5x7 glyphs in a 6x8 cell).
+    fn text_width(self, s: Str) -> Int {
+        return s.length() * 6
+    }
+
+    fn text(self, x: Int, y: Int, s: Str, color: Int) {
+        let mut i = 0
+        while i < s.length() {
+            self.glyph_at(x + i * 6, y, s.byte_at(i), color)
+            i = i + 1
+        }
+    }
+
+    fn glyph_at(self, x: Int, y: Int, c: Int, color: Int) {
+        let rows = self.glyph(c).split("/")
+        let mut row = 0
+        while row < 7 && row < rows.length() {
+            let line = rows[row]
+            let mut col = 0
+            while col < 5 && col < line.length() {
+                if line.byte_at(col) == 35 {
+                    self.fill_rect(x + col, y + row, 1, 1, color)
+                }
+                col = col + 1
+            }
+            row = row + 1
+        }
+    }
+
+// 7 rows of 5 characters ('#' on) separated by '/'. Lowercase maps to
+// uppercase; anything outside 32..90 renders as '?'.
+    fn glyph(self, c: Int) -> Str {
+        let mut code = c
+        if code >= 97 && code <= 122 {
+            code = code - 32
+        }
+        if code < 32 || code > 90 {
+            code = 63
+        }
+        let data = self.font_data()
+        let i = (code - 32) * 41
+        return data.substring(i, i + 41)
+    }
+
+// The bitmap font, one 41-character entry per printable ASCII code
+// (space through 'Z').
+    fn font_data(self) -> Str {
+        let mut d = ""
+        d = d + "...../...../...../...../...../...../....."  // ' '
+        d = d + "..#../..#../..#../..#../..#../...../..#.."  // '!'
+        d = d + ".#.#./.#.#./...../...../...../...../....."  // '"'
+        d = d + ".#.#./.#.#./#####/.#.#./#####/.#.#./.#.#."  // '#'
+        d = d + "..#../.####/#.#../.###./..#.#/####./..#.."  // '$'
+        d = d + "##..#/##..#/...#./..#../.#.../#..##/#..##"  // '%'
+        d = d + ".##../#..#./#.#../.#.../#.#.#/#..#./.##.#"  // '&'
+        d = d + "..#../..#../...../...../...../...../....."  // "'"
+        d = d + "...#./..#../.#.../.#.../.#.../..#../...#."  // '('
+        d = d + ".#.../..#../...#./...#./...#./..#../.#..."  // ')'
+        d = d + "...../..#../#.#.#/.###./#.#.#/..#../....."  // '*'
+        d = d + "...../..#../..#../#####/..#../..#../....."  // '+'
+        d = d + "...../...../...../...../...../..#../.#..."  // ','
+        d = d + "...../...../...../#####/...../...../....."  // '-'
+        d = d + "...../...../...../...../...../...../..#.."  // '.'
+        d = d + "....#/....#/...#./..#../.#.../#..../#...."  // '/'
+        d = d + ".###./#...#/#..##/#.#.#/##..#/#...#/.###."  // '0'
+        d = d + "..#../.##../..#../..#../..#../..#../.###."  // '1'
+        d = d + ".###./#...#/....#/...#./..#../.#.../#####"  // '2'
+        d = d + "#####/...#./..#../...#./....#/#...#/.###."  // '3'
+        d = d + "...#./..##./.#.#./#..#./#####/...#./...#."  // '4'
+        d = d + "#####/#..../####./....#/....#/#...#/.###."  // '5'
+        d = d + "..##./.#.../#..../####./#...#/#...#/.###."  // '6'
+        d = d + "#####/....#/...#./..#../.#.../.#.../.#..."  // '7'
+        d = d + ".###./#...#/#...#/.###./#...#/#...#/.###."  // '8'
+        d = d + ".###./#...#/#...#/.####/....#/...#./.##.."  // '9'
+        d = d + "...../..#../..#../...../..#../..#../....."  // ':'
+        d = d + "...../..#../..#../...../..#../.#.../....."  // ';'
+        d = d + "...#./..#../.#.../#..../.#.../..#../...#."  // '<'
+        d = d + "...../...../#####/...../#####/...../....."  // '='
+        d = d + ".#.../..#../...#./....#/...#./..#../.#..."  // '>'
+        d = d + ".###./#...#/....#/...#./..#../...../..#.."  // '?'
+        d = d + ".###./#...#/#.###/#.#.#/#.###/#..../.###."  // '@'
+        d = d + "..#../.#.#./#...#/#...#/#####/#...#/#...#"  // 'A'
+        d = d + "####./#...#/#...#/####./#...#/#...#/####."  // 'B'
+        d = d + ".###./#...#/#..../#..../#..../#...#/.###."  // 'C'
+        d = d + "###../#..#./#...#/#...#/#...#/#..#./###.."  // 'D'
+        d = d + "#####/#..../#..../####./#..../#..../#####"  // 'E'
+        d = d + "#####/#..../#..../####./#..../#..../#...."  // 'F'
+        d = d + ".###./#...#/#..../#.###/#...#/#...#/.####"  // 'G'
+        d = d + "#...#/#...#/#...#/#####/#...#/#...#/#...#"  // 'H'
+        d = d + ".###./..#../..#../..#../..#../..#../.###."  // 'I'
+        d = d + "..###/...#./...#./...#./...#./#..#./.##.."  // 'J'
+        d = d + "#...#/#..#./#.#../##.../#.#../#..#./#...#"  // 'K'
+        d = d + "#..../#..../#..../#..../#..../#..../#####"  // 'L'
+        d = d + "#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#"  // 'M'
+        d = d + "#...#/##..#/#.#.#/#..##/#...#/#...#/#...#"  // 'N'
+        d = d + ".###./#...#/#...#/#...#/#...#/#...#/.###."  // 'O'
+        d = d + "####./#...#/#...#/####./#..../#..../#...."  // 'P'
+        d = d + ".###./#...#/#...#/#...#/#.#.#/#..#./.##.#"  // 'Q'
+        d = d + "####./#...#/#...#/####./#.#../#..#./#...#"  // 'R'
+        d = d + ".####/#..../#..../.###./....#/....#/####."  // 'S'
+        d = d + "#####/..#../..#../..#../..#../..#../..#.."  // 'T'
+        d = d + "#...#/#...#/#...#/#...#/#...#/#...#/.###."  // 'U'
+        d = d + "#...#/#...#/#...#/#...#/#...#/.#.#./..#.."  // 'V'
+        d = d + "#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#"  // 'W'
+        d = d + "#...#/#...#/.#.#./..#../.#.#./#...#/#...#"  // 'X'
+        d = d + "#...#/#...#/.#.#./..#../..#../..#../..#.."  // 'Y'
+        d = d + "#####/....#/...#./..#../.#.../#..../#####"  // 'Z'
+        return d
+    }
+
+// A coarse luminance view for text-only callers: `cols` characters wide,
+// rows scaled for the 2:1 character aspect.
+    fn ascii(self, cols: Int) -> Str {
+        if cols <= 0 || self.width <= 0 {
+            return ""
+        }
+        let ramp = " .:-=+*#%@"
+        let mut step = self.width / cols
+        if step < 1 {
+            step = 1
+        }
+        let rows = self.height / (step * 2)
+        let mut b = StrBuf { handle: aegis_buf_new() }
+        let mut ry = 0
+        while ry < rows {
+            let mut rx = 0
+            while rx < cols {
+                let mut sum = 0
+                let mut n = 0
+                let mut yy = ry * step * 2
+                while yy < (ry + 1) * step * 2 && yy < self.height {
+                    let mut xx = rx * step
+                    while xx < (rx + 1) * step && xx < self.width {
+                        let c = self.get(xx, yy)
+                        let r = (c / 16777216) % 256
+                        let g = (c / 65536) % 256
+                        let bl = (c / 256) % 256
+                        sum = sum + (r * 30 + g * 59 + bl * 11) / 100
+                        n = n + 1
+                        xx = xx + 1
+                    }
+                    yy = yy + 1
+                }
+                let lum = if n > 0 { sum / n } else { 0 }
+                let idx = lum * (ramp.length() - 1) / 255
+                b.append(ramp.substring(idx, idx + 1))
+                rx = rx + 1
+            }
+            b.append("\n")
+            ry = ry + 1
+        }
+        let done = b.to_string()
+        b.free()
+        return done
+    }
+
+// Write a 24-bit bottom-up BMP.
+    fn save_bmp(self, path: Str) -> Result[Empty, Str] {
+        let row_bytes = self.width * 3
+        let pad = (4 - row_bytes % 4) % 4
+        let stride = row_bytes + pad
+        let size = 54 + stride * self.height
+        let mut b = StrBuf { handle: aegis_buf_new() }
+        b.append("BM")
+        self.put_le32(b, size)
+        self.put_le32(b, 0)
+        self.put_le32(b, 54)
+        self.put_le32(b, 40)
+        self.put_le32(b, self.width)
+        self.put_le32(b, self.height)
+        self.put_le16(b, 1)
+        self.put_le16(b, 24)
+        self.put_le32(b, 0)
+        self.put_le32(b, stride * self.height)
+        self.put_le32(b, 2835)
+        self.put_le32(b, 2835)
+        self.put_le32(b, 0)
+        self.put_le32(b, 0)
+        let mut y = self.height - 1
+        while y >= 0 {
+            let mut x = 0
+            while x < self.width {
+                let c = self.get(x, y)
+                b.append_byte((c / 256) % 256)
+                b.append_byte((c / 65536) % 256)
+                b.append_byte((c / 16777216) % 256)
+                x = x + 1
+            }
+            let mut p = 0
+            while p < pad {
+                b.append_byte(0)
+                p = p + 1
+            }
+            y = y - 1
+        }
+        let data = b.to_string()
+        b.free()
+        return self.write_bytes(path, data)
+    }
+
+// Write an RGBA PNG (stored deflate blocks, so no compression dependency).
+    fn save_png(self, path: Str) -> Result[Empty, Str] {
+        let mut raw = StrBuf { handle: aegis_buf_new() }
+        let mut y = 0
+        while y < self.height {
+            raw.append_byte(0)
+            let mut x = 0
+            while x < self.width {
+                let c = self.get(x, y)
+                raw.append_byte((c / 16777216) % 256)
+                raw.append_byte((c / 65536) % 256)
+                raw.append_byte((c / 256) % 256)
+                raw.append_byte(c % 256)
+                x = x + 1
+            }
+            y = y + 1
+        }
+        let filtered = raw.to_string()
+        raw.free()
+
+        let mut z = StrBuf { handle: aegis_buf_new() }
+        z.append_byte(120)
+        z.append_byte(1)
+        let mut off = 0
+        while off < filtered.length() {
+            let mut n = filtered.length() - off
+            if n > 65535 {
+                n = 65535
+            }
+            let last = off + n >= filtered.length()
+            z.append_byte(if last { 1 } else { 0 })
+            self.put_le16(z, n)
+            self.put_le16(z, 65535 - n)
+            self.append_bytes(z, filtered.substring(off, off + n))
+            off = off + n
+        }
+        let adler = self.adler32(filtered)
+        z.append_byte((adler / 16777216) % 256)
+        z.append_byte((adler / 65536) % 256)
+        z.append_byte((adler / 256) % 256)
+        z.append_byte(adler % 256)
+        let zdata = z.to_string()
+        z.free()
+
+        let mut p = StrBuf { handle: aegis_buf_new() }
+        p.append_byte(137)
+        p.append_byte(80)
+        p.append_byte(78)
+        p.append_byte(71)
+        p.append_byte(13)
+        p.append_byte(10)
+        p.append_byte(26)
+        p.append_byte(10)
+        let mut ihdr = StrBuf { handle: aegis_buf_new() }
+        self.put_u32(ihdr, self.width)
+        self.put_u32(ihdr, self.height)
+        ihdr.append_byte(8)
+        ihdr.append_byte(6)
+        ihdr.append_byte(0)
+        ihdr.append_byte(0)
+        ihdr.append_byte(0)
+        let ihdr_data = ihdr.to_string()
+        ihdr.free()
+        self.png_chunk(p, "IHDR", ihdr_data)
+        self.png_chunk(p, "IDAT", zdata)
+        self.png_chunk(p, "IEND", "")
+        let data = p.to_string()
+        p.free()
+        return self.write_bytes(path, data)
+    }
+
+    fn png_chunk(self, mut p: StrBuf, kind: Str, data: Str) {
+        self.put_u32(p, data.length())
+        let body = kind + data
+        self.append_bytes(p, body)
+        self.put_u32(p, self.crc32(body))
+    }
+
+// Byte-wise append: StrBuf.append goes through strlen, so binary payloads
+// (PNG zlib data, image rows) must be appended one byte at a time.
+    fn append_bytes(self, mut b: StrBuf, s: Str) {
+        let mut i = 0
+        while i < s.length() {
+            b.append_byte(s.byte_at(i))
+            i = i + 1
+        }
+    }
+
+    fn put_u16(self, mut b: StrBuf, v: Int) {
+        b.append_byte((v / 256) % 256)
+        b.append_byte(v % 256)
+    }
+
+    fn put_u32(self, mut b: StrBuf, v: Int) {
+        b.append_byte((v / 16777216) % 256)
+        b.append_byte((v / 65536) % 256)
+        b.append_byte((v / 256) % 256)
+        b.append_byte(v % 256)
+    }
+
+    fn put_le16(self, mut b: StrBuf, v: Int) {
+        b.append_byte(v % 256)
+        b.append_byte((v / 256) % 256)
+    }
+
+    fn put_le32(self, mut b: StrBuf, v: Int) {
+        b.append_byte(v % 256)
+        b.append_byte((v / 256) % 256)
+        b.append_byte((v / 65536) % 256)
+        b.append_byte((v / 16777216) % 256)
+    }
+
+    fn write_bytes(self, path: Str, data: Str) -> Result[Empty, Str] {
+        let h = aegis_file_open(path, 1)
+        if h == 0 {
+            return err("cannot create " + path)
+        }
+        let n = aegis_file_write_handle(h, data, data.length())
+        aegis_file_close_handle(h)
+        if n != data.length() {
+            return err("short write to " + path)
+        }
+        return ok
+    }
+
+    fn adler32(self, s: Str) -> Int {
+        let mut a = 1
+        let mut b = 0
+        let mut i = 0
+        while i < s.length() {
+            a = (a + s.byte_at(i)) % 65521
+            b = (b + a) % 65521
+            i = i + 1
+        }
+        return b * 65536 + a
+    }
+
+    fn crc32(self, s: Str) -> Int {
+        let mut table: List[Int] = []
+        let mut n = 0
+        while n < 256 {
+            let mut c = n
+            let mut k = 0
+            while k < 8 {
+                if c % 2 == 1 {
+                    c = (c / 2) ^ 3988292384
+                } else {
+                    c = c / 2
+                }
+                k = k + 1
+            }
+            table.append(c)
+            n = n + 1
+        }
+        let mut crc = 4294967295
+        let mut i = 0
+        while i < s.length() {
+            crc = table[(crc ^ s.byte_at(i)) % 256] ^ (crc / 256)
+            i = i + 1
+        }
+        return crc ^ 4294967295
+    }
+
+    fn free(self) {
+        aegis_canvas_free(self.handle)
+    }
+}
+
+// Toolkit factories and color helpers (Aegis has no free functions).
+struct Gui { }
+
+impl Gui {
+// A `w` x `h` canvas.
+    fn canvas(self, w: Int, h: Int) -> Canvas {
+        return Canvas { handle: aegis_canvas_new(w, h), width: w, height: h }
+    }
+
+// Opaque color from components (0-255).
+    fn rgb(self, r: Int, g: Int, b: Int) -> Int {
+        return self.rgba(r, g, b, 255)
+    }
+
+    fn rgba(self, r: Int, g: Int, b: Int, a: Int) -> Int {
+        return (r % 256) * 16777216 + (g % 256) * 65536 + (b % 256) * 256 + a % 256
+    }
+
+// A mouse click at (x, y).
+    fn click(self, x: Int, y: Int) -> Event {
+        return Event { kind: "click", x: x, y: y, key: "", text: "" }
+    }
+
+// A key press by name ("enter", "tab", "a").
+    fn key(self, k: Str) -> Event {
+        return Event { kind: "key", x: 0, y: 0, key: k, text: "" }
+    }
+
+// Typed text.
+    fn typed(self, t: Str) -> Event {
+        return Event { kind: "text", x: 0, y: 0, key: "", text: t }
+    }
+}

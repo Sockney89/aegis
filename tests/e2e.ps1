@@ -402,6 +402,16 @@ $oauthOut = & $oauthExe
 if ($LASTEXITCODE -ne 0) { throw "oauth_suite.exe failed with exit $LASTEXITCODE" }
 if (($oauthOut -join ",") -notmatch "oauth suite OK") { throw "oauth_suite.exe unexpected output: $oauthOut" }
 
+# --- gui: canvas, font, image encoders (headless) ---
+$guiSuite = Join-Path $root "tests\e2e\gui_suite.aegis"
+$guiExe = Join-Path $tmp "gui_suite.exe"
+Remove-Item $guiExe -ErrorAction SilentlyContinue
+& $compiler $guiSuite --main Suite::run --emit-exe $guiExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (gui_suite.aegis) failed" }
+$guiOut = & $guiExe
+if ($LASTEXITCODE -ne 0) { throw "gui_suite.exe failed with exit $LASTEXITCODE" }
+if (($guiOut -join ",") -notmatch "gui suite OK") { throw "gui_suite.exe unexpected output: $guiOut" }
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
 $regexExe = Join-Path $tmp "regex_suite.exe"

@@ -72,6 +72,7 @@ manifest=(
     "file_io_suite|Suite::run|tests/e2e/file_io_suite.aegis"
     "watch_suite|Suite::run|tests/e2e/watch_suite.aegis"
     "unix_socket_suite|Suite::run|tests/e2e/unix_socket_suite.aegis"
+    "gui_suite|Suite::run|tests/e2e/gui_suite.aegis"
     "scope_suite|Suite::run|tests/e2e/scope_suite.aegis"
     "enum_suite|Suite::run|tests/e2e/enum_suite.aegis"
     "coll_suite|Suite::run|tests/e2e/coll_suite.aegis"

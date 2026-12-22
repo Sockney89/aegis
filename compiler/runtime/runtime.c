@@ -4595,6 +4595,130 @@ int64_t aegis_buf_write_file(int64_t h, const char *path) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* GUI canvas: an RGBA pixel buffer behind an opaque handle. A handle */
+/* is a pointer to an aegis_canvas; 0 means invalid. Not thread-safe. */
+/* Colors are 0xRRGGBBAA.                                             */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    int32_t w;
+    int32_t h;
+    uint8_t *px;
+} aegis_canvas;
+
+static aegis_canvas *canvas_of(int64_t h) {
+    return (aegis_canvas *)(intptr_t)h;
+}
+
+int64_t aegis_canvas_new(int64_t w, int64_t h) {
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return 0;
+    aegis_canvas *c = (aegis_canvas *)malloc(sizeof(aegis_canvas));
+    if (c == NULL) return 0;
+    c->w = (int32_t)w;
+    c->h = (int32_t)h;
+    c->px = (uint8_t *)calloc((size_t)(w * h * 4), 1);
+    if (c->px == NULL) {
+        free(c);
+        return 0;
+    }
+    return (int64_t)(intptr_t)c;
+}
+
+void aegis_canvas_free(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL) return;
+    free(c->px);
+    free(c);
+}
+
+int64_t aegis_canvas_w(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    return c == NULL ? 0 : c->w;
+}
+
+int64_t aegis_canvas_h(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    return c == NULL ? 0 : c->h;
+}
+
+void aegis_canvas_set_pixel(int64_t h, int64_t x, int64_t y, int64_t color) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL || x < 0 || y < 0 || x >= c->w || y >= c->h) return;
+    uint8_t *p = c->px + ((size_t)y * (size_t)c->w + (size_t)x) * 4;
+    p[0] = (uint8_t)((color >> 24) & 0xFF);
+    p[1] = (uint8_t)((color >> 16) & 0xFF);
+    p[2] = (uint8_t)((color >> 8) & 0xFF);
+    p[3] = (uint8_t)(color & 0xFF);
+}
+
+int64_t aegis_canvas_get_pixel(int64_t h, int64_t x, int64_t y) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL || x < 0 || y < 0 || x >= c->w || y >= c->h) return 0;
+    uint8_t *p = c->px + ((size_t)y * (size_t)c->w + (size_t)x) * 4;
+    return ((int64_t)p[0] << 24) | ((int64_t)p[1] << 16) | ((int64_t)p[2] << 8) | p[3];
+}
+
+void aegis_canvas_fill_rect(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t color) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL || w <= 0 || hh <= 0) return;
+    int64_t x0 = x < 0 ? 0 : x;
+    int64_t y0 = y < 0 ? 0 : y;
+    int64_t x1 = x + w;
+    int64_t y1 = y + hh;
+    if (x1 > c->w) x1 = c->w;
+    if (y1 > c->h) y1 = c->h;
+    uint8_t r = (uint8_t)((color >> 24) & 0xFF);
+    uint8_t g = (uint8_t)((color >> 16) & 0xFF);
+    uint8_t b = (uint8_t)((color >> 8) & 0xFF);
+    uint8_t a = (uint8_t)(color & 0xFF);
+    for (int64_t yy = y0; yy < y1; yy++) {
+        uint8_t *row = c->px + ((size_t)yy * (size_t)c->w) * 4;
+        for (int64_t xx = x0; xx < x1; xx++) {
+            uint8_t *p = row + (size_t)xx * 4;
+            p[0] = r;
+            p[1] = g;
+            p[2] = b;
+            p[3] = a;
+        }
+    }
+}
+
+void aegis_canvas_line(int64_t h, int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t color) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL) return;
+    int64_t dx = x1 > x0 ? x1 - x0 : x0 - x1;
+    int64_t dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    int64_t sx = x0 < x1 ? 1 : -1;
+    int64_t sy = y0 < y1 ? 1 : -1;
+    int64_t err = dx - dy;
+    for (;;) {
+        aegis_canvas_set_pixel(h, x0, y0, color);
+        if (x0 == x1 && y0 == y1) break;
+        int64_t e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx) { err += dx; y0 += sy; }
+    }
+}
+
+int64_t aegis_canvas_hash(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL) return 0;
+    uint64_t hash = 1469598103934665603ULL;
+    size_t n = (size_t)c->w * (size_t)c->h * 4;
+    for (size_t i = 0; i < n; i++) {
+        hash ^= c->px[i];
+        hash *= 1099511628211ULL;
+    }
+    return (int64_t)hash;
+}
+
+aegis_str *aegis_canvas_bytes(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL) return aegis_str_from_bytes("", 0);
+    return aegis_str_from_bytes((const char *)c->px, (int64_t)((size_t)c->w * (size_t)c->h * 4));
+}
+
+
 static int str_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
