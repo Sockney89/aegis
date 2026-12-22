@@ -86,9 +86,10 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 | `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
 | `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed), ending with an `exit N` line. `format: "json"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` with the streams kept apart. The child gets a minimal environment by default (`env` adds newline-separated `K=V` pairs, `inherit_env: true` restores full inheritance); every run appends a JSONL record to `<workspace>/.aegis/audit.log`. `background: true` spawns without waiting (stdio to null) and returns `{ok, pid}`. The executable must resolve inside the allowed roots (session workspace / server cwd, or `AEGIS_MCP_ROOT` when set). With `session_id`, a relative `exe` resolves against the workspace and runs there. Bounded by the server timeout and a per-stream output cap; policy limits (memory, CPU, processes) apply when configured - see Execution trust boundary |
 | `kill_object` | kill a background process started by `run_object` (its whole tree), returning `{ok, pid, exit}`; an untracked pid is an error |
+| `list_processes` | list the tracked background processes (`pid`, `session`, `exe`, `started_ms`) |
 | `sandbox_status` | report the active execution policy and what the platform actually enforces (`enforced`, `unavailable`, `policy`, `refused`) |
 | `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
-| `close_session` | drop the session |
+| `close_session` | drop the session; background children it started are killed too |
 
 A session behaves exactly like a daemon connection: streaming a chunk that
 references a missing symbol returns a live `stream` report with a warning that

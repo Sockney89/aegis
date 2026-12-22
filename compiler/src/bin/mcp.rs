@@ -891,8 +891,25 @@ struct Tools {
     timeout: Duration,
     policy: Policy,
     /// Background processes spawned by run_object, keyed by pid, so they can
-    /// be killed explicitly or when the server exits.
-    children: HashMap<u32, (process::Child, ChildGuard)>,
+    /// be listed, killed explicitly, or cleaned up with their session.
+    children: HashMap<u32, BgChild>,
+}
+
+/// One supervised background child.
+struct BgChild {
+    child: process::Child,
+    guard: ChildGuard,
+    session: String,
+    exe: String,
+    started_ms: u64,
+}
+
+/// Wall-clock milliseconds since the Unix epoch (0 if the clock is before it).
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Execution policy for children launched by `run_object`: capability
@@ -1007,6 +1024,7 @@ impl Tools {
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
             "kill_object" => self.kill_object(args),
+            "list_processes" => self.list_processes(),
             "sandbox_status" => self.sandbox_status(),
             "sessions" => self.sessions_list(),
             other => (err_text(&format!("unknown tool '{}'", other)), true),
@@ -1139,7 +1157,25 @@ impl Tools {
         match a.get("session_id").and_then(|v| v.as_str()) {
             Some(id) => {
                 self.sessions.remove(id);
-                (serde_json::json!({ "ok": true, "closed": id }).to_string(), false)
+                // Background children belong to the session that started
+                // them: closing it stops them too.
+                let pids: Vec<u32> = self
+                    .children
+                    .iter()
+                    .filter(|(_, c)| c.session == id)
+                    .map(|(pid, _)| *pid)
+                    .collect();
+                let killed = pids.len();
+                for pid in pids {
+                    if let Some(mut c) = self.children.remove(&pid) {
+                        c.guard.kill_tree(&mut c.child);
+                        let _ = c.child.wait();
+                    }
+                }
+                (
+                    serde_json::json!({ "ok": true, "closed": id, "killed": killed }).to_string(),
+                    false,
+                )
             }
             None => (err_text("missing 'session_id'"), true),
         }
@@ -1464,7 +1500,7 @@ impl Tools {
     /// Reap background children that have already exited.
     fn reap_children(&mut self) {
         self.children
-            .retain(|_, (child, _)| !matches!(child.try_wait(), Ok(Some(_))));
+            .retain(|_, c| !matches!(c.child.try_wait(), Ok(Some(_))));
     }
 
     /// Refuse a run when the policy asks for something this build cannot
@@ -1533,10 +1569,7 @@ impl Tools {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return Some(format!("audit: {}: {}", dir.display(), e));
         }
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let ts = unix_ms();
         let rec = serde_json::json!({
             "ts": ts,
             "session": a.get("session_id").and_then(|v| v.as_str()).unwrap_or(""),
@@ -1570,9 +1603,9 @@ impl Tools {
         };
         let pid = pid as u32;
         match self.children.remove(&pid) {
-            Some((mut child, guard)) => {
-                guard.kill_tree(&mut child);
-                let exit = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+            Some(mut c) => {
+                c.guard.kill_tree(&mut c.child);
+                let exit = c.child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
                 (
                     serde_json::json!({ "ok": true, "pid": pid, "exit": exit }).to_string(),
                     false,
@@ -1583,6 +1616,25 @@ impl Tools {
                 true,
             ),
         }
+    }
+
+    /// List the background processes started by `run_object`.
+    fn list_processes(&mut self) -> (String, bool) {
+        self.reap_children();
+        let mut items: Vec<serde_json::Value> = self
+            .children
+            .iter()
+            .map(|(pid, c)| {
+                serde_json::json!({
+                    "pid": pid,
+                    "session": c.session,
+                    "exe": c.exe,
+                    "started_ms": c.started_ms,
+                })
+            })
+            .collect();
+        items.sort_by_key(|v| v["pid"].as_u64().unwrap_or(0));
+        (serde_json::json!({ "processes": items }).to_string(), false)
     }
 
     /// Run a linked executable and capture stdout+stderr. `args` is an optional
@@ -1650,7 +1702,13 @@ impl Tools {
                     }
                     let pid = child.id();
                     self.reap_children();
-                    self.children.insert(pid, (child, guard));
+                    self.children.insert(pid, BgChild {
+                        child,
+                        guard,
+                        session: a.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        exe: exe.display().to_string(),
+                        started_ms: unix_ms(),
+                    });
                     let mut reply = serde_json::json!({ "ok": true, "pid": pid });
                     if let Some(note) = self.audit(a, &exe, &args, None, Some(pid)) {
                         reply["audit_error"] = serde_json::Value::String(note);
@@ -2211,6 +2269,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             &["pid"],
         ),
         tool(
+            "list_processes",
+            "List the background processes started by `run_object` (pid, session, exe, started_ms).",
+            &[],
+            &[],
+        ),
+        tool(
             "sandbox_status",
             "Report the active execution policy and what this platform actually enforces (limits, tree kill, network/filesystem isolation). A policy request that is not enforceable makes runs fail closed.",
             &[],
@@ -2412,8 +2476,8 @@ fn main() {
     }
 
     // Do not leave background children running after the server is gone.
-    for (_, (mut child, guard)) in server.tools.children.drain() {
-        guard.kill_tree(&mut child);
-        let _ = child.wait();
+    for (_, mut c) in server.tools.children.drain() {
+        c.guard.kill_tree(&mut c.child);
+        let _ = c.child.wait();
     }
 }

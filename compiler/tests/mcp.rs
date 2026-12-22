@@ -1272,6 +1272,24 @@ fn mcp_background_kill() {
     let (r, err) = m.tool(9, "kill_object", json!({"pid": pid}));
     assert!(err && r.contains("no tracked background process"), "second kill: {}", r);
 
+    // a second background child is listed and dies with its session
+    let (r, err) = m.tool(10, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe", "background": true}));
+    assert!(!err, "{}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("background reply is JSON");
+    let pid2 = v["pid"].as_u64().expect("pid returned");
+    let (r, err) = m.tool(11, "list_processes", json!({}));
+    assert!(!err, "{}", r);
+    let lv: serde_json::Value = serde_json::from_str(&r).expect("list reply is JSON");
+    let procs = lv["processes"].as_array().expect("processes array");
+    assert_eq!(procs.len(), 1, "one tracked child: {}", lv);
+    assert_eq!(procs[0]["pid"], pid2, "{}", lv);
+    assert_eq!(procs[0]["session"], "mcp-1", "{}", lv);
+    assert!(procs[0]["started_ms"].as_u64().unwrap() > 0, "{}", lv);
+    let (r, err) = m.tool(12, "close_session", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"killed\":1"), "close kills the session's children: {}", r);
+    let (r, err) = m.tool(13, "kill_object", json!({"pid": pid2}));
+    assert!(err, "the child died with its session: {}", r);
+
     m.shutdown();
     let _ = m.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
