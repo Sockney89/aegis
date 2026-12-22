@@ -4903,29 +4903,274 @@ int64_t aegis_gui_event_y(void) { return g_gui_win != NULL ? g_gui_win->ev_y : 0
 const char *aegis_gui_event_key(void) { return g_gui_win != NULL ? g_gui_win->ev_key : ""; }
 const char *aegis_gui_event_text(void) { return g_gui_win != NULL ? g_gui_win->ev_text : ""; }
 
-#else /* no window backend on this platform yet: same API, no window */
+#else /* POSIX: X11 backend through dlopen; headless no-op without a display */
+
+/* Minimal Xlib surface - no X headers needed, and libX11 is optional. */
+typedef struct _XDisplay Display;
+typedef unsigned long XWindow;
+typedef unsigned long XDrawable;
+typedef unsigned long XAtom;
+typedef struct _XGC *GC;
+typedef struct _XImage XImage;
+typedef struct {
+    void *visual;
+    unsigned long visualid;
+    int screen;
+    int depth;
+    int c_class;
+    unsigned long red_mask;
+    unsigned long green_mask;
+    unsigned long blue_mask;
+    int colormap_size;
+    int bits_per_rgb;
+} XVisualInfo;
+typedef union {
+    int type;
+    long pad[24];
+} XEvent;
+
+static void *g_x11 = NULL;
+static Display *(*x_open_display)(const char *);
+static int (*x_default_screen)(Display *);
+static XWindow (*x_root_window)(Display *, int);
+static XWindow (*x_create_simple_window)(Display *, XWindow, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long);
+static int (*x_store_name)(Display *, XWindow, const char *);
+static int (*x_select_input)(Display *, XWindow, long);
+static int (*x_map_window)(Display *, XWindow);
+static int (*x_flush)(Display *);
+static int (*x_sync)(Display *, int);
+static GC (*x_create_gc)(Display *, XDrawable, unsigned long, void *);
+static XImage *(*x_create_image)(Display *, void *, unsigned, int, int, char *, unsigned, unsigned, int, int);
+static int (*x_put_image)(Display *, XDrawable, GC, XImage *, int, int, int, int, unsigned, unsigned);
+static int (*x_destroy_image)(XImage *);
+static int (*x_query_pointer)(Display *, XWindow, XWindow *, XWindow *, int *, int *, int *, int *, unsigned *);
+static int (*x_pending)(Display *);
+static int (*x_next_event)(Display *, XEvent *);
+static int (*x_match_visual_info)(Display *, int, int, int, XVisualInfo *);
+static int (*x_destroy_window)(Display *, XWindow);
+static int (*x_close_display)(Display *);
+static XAtom (*x_intern_atom)(Display *, const char *, int);
+static int (*x_set_wm_protocols)(Display *, XWindow, XAtom *, int);
+static int (*x_lookup_string)(XEvent *, char *, int, unsigned long *, void *);
+
+static int x11_ready(void) {
+    if (g_x11 == (void *)-1) return 0;
+    if (g_x11 != NULL) return 1;
+    g_x11 = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (g_x11 == NULL) g_x11 = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+    if (g_x11 == NULL) {
+        g_x11 = (void *)-1;
+        return 0;
+    }
+    *(void **)(&x_open_display) = dlsym(g_x11, "XOpenDisplay");
+    *(void **)(&x_default_screen) = dlsym(g_x11, "XDefaultScreen");
+    *(void **)(&x_root_window) = dlsym(g_x11, "XRootWindow");
+    *(void **)(&x_create_simple_window) = dlsym(g_x11, "XCreateSimpleWindow");
+    *(void **)(&x_store_name) = dlsym(g_x11, "XStoreName");
+    *(void **)(&x_select_input) = dlsym(g_x11, "XSelectInput");
+    *(void **)(&x_map_window) = dlsym(g_x11, "XMapWindow");
+    *(void **)(&x_flush) = dlsym(g_x11, "XFlush");
+    *(void **)(&x_sync) = dlsym(g_x11, "XSync");
+    *(void **)(&x_create_gc) = dlsym(g_x11, "XCreateGC");
+    *(void **)(&x_create_image) = dlsym(g_x11, "XCreateImage");
+    *(void **)(&x_put_image) = dlsym(g_x11, "XPutImage");
+    *(void **)(&x_destroy_image) = dlsym(g_x11, "XDestroyImage");
+    *(void **)(&x_query_pointer) = dlsym(g_x11, "XQueryPointer");
+    *(void **)(&x_pending) = dlsym(g_x11, "XPending");
+    *(void **)(&x_next_event) = dlsym(g_x11, "XNextEvent");
+    *(void **)(&x_match_visual_info) = dlsym(g_x11, "XMatchVisualInfo");
+    *(void **)(&x_destroy_window) = dlsym(g_x11, "XDestroyWindow");
+    *(void **)(&x_close_display) = dlsym(g_x11, "XCloseDisplay");
+    *(void **)(&x_intern_atom) = dlsym(g_x11, "XInternAtom");
+    *(void **)(&x_set_wm_protocols) = dlsym(g_x11, "XSetWMProtocols");
+    *(void **)(&x_lookup_string) = dlsym(g_x11, "XLookupString");
+    if (x_open_display == NULL || x_default_screen == NULL || x_create_simple_window == NULL
+        || x_map_window == NULL || x_flush == NULL || x_create_gc == NULL
+        || x_create_image == NULL || x_put_image == NULL || x_destroy_image == NULL
+        || x_query_pointer == NULL || x_pending == NULL || x_next_event == NULL
+        || x_match_visual_info == NULL || x_destroy_window == NULL
+        || x_close_display == NULL) {
+        g_x11 = (void *)-1;
+        return 0;
+    }
+    return 1;
+}
+
+typedef struct {
+    Display *dpy;
+    XWindow win;
+    GC gc;
+    void *visual;
+    int depth;
+    int width;
+    int height;
+    int ev_kind;
+    int ev_x;
+    int ev_y;
+    char ev_key[32];
+    char ev_text[32];
+    int prev_button1;
+    int last_x;
+    int last_y;
+} aegis_gui_window;
+
+static aegis_gui_window *g_gui_win = NULL;
 
 int64_t aegis_gui_open(const char *title, int64_t cw, int64_t ch) {
-    (void)title;
-    (void)cw;
-    (void)ch;
-    return 0;
+    if (g_gui_win != NULL) return (int64_t)(intptr_t)g_gui_win;
+    if (cw <= 0 || ch <= 0 || cw > 8192 || ch > 8192) return 0;
+    if (!x11_ready()) return 0;
+    Display *dpy = x_open_display(NULL);
+    if (dpy == NULL) return 0; /* no DISPLAY: headless */
+    int scr = x_default_screen(dpy);
+    XVisualInfo vi;
+    memset(&vi, 0, sizeof vi);
+    /* TrueColor class is 4; 24-bit is the common depth. */
+    if (!x_match_visual_info(dpy, scr, 24, 4, &vi) && !x_match_visual_info(dpy, scr, 32, 4, &vi)) {
+        x_close_display(dpy);
+        return 0;
+    }
+    XWindow root = x_root_window(dpy, scr);
+    XWindow win = x_create_simple_window(dpy, root, 0, 0, (unsigned)cw, (unsigned)ch, 1, 0, 0x00202020);
+    if (win == 0) {
+        x_close_display(dpy);
+        return 0;
+    }
+    aegis_gui_window *w = (aegis_gui_window *)calloc(1, sizeof(aegis_gui_window));
+    if (w == NULL) {
+        x_destroy_window(dpy, win);
+        x_close_display(dpy);
+        return 0;
+    }
+    w->dpy = dpy;
+    w->win = win;
+    w->visual = vi.visual;
+    w->depth = vi.depth;
+    w->width = (int)cw;
+    w->height = (int)ch;
+    w->gc = x_create_gc(dpy, win, 0, NULL);
+    x_store_name(dpy, win, title != NULL ? title : "Aegis");
+    /* Exposure | KeyPress | StructureNotify */
+    x_select_input(dpy, win, (1L << 15) | 1L | (1L << 17));
+    if (x_intern_atom != NULL && x_set_wm_protocols != NULL) {
+        XAtom del = x_intern_atom(dpy, "WM_DELETE_WINDOW", 0);
+        x_set_wm_protocols(dpy, win, &del, 1);
+    }
+    x_map_window(dpy, win);
+    x_flush(dpy);
+    g_gui_win = w;
+    return (int64_t)(intptr_t)w;
 }
-void aegis_gui_close(int64_t h) { (void)h; }
+
+void aegis_gui_close(int64_t h) {
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    if (w == NULL) return;
+    if (g_gui_win == w) g_gui_win = NULL;
+    if (w->dpy != NULL && w->win != 0) x_destroy_window(w->dpy, w->win);
+    if (w->dpy != NULL) x_close_display(w->dpy);
+    free(w);
+}
+
 int64_t aegis_gui_present(int64_t h, int64_t canvas_h) {
-    (void)h;
-    (void)canvas_h;
-    return 0;
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    aegis_canvas *c = canvas_of(canvas_h);
+    if (w == NULL || w->dpy == NULL || c == NULL) return 0;
+    size_t n = (size_t)c->w * (size_t)c->h;
+    char *data = (char *)malloc(n * 4);
+    if (data == NULL) return 0;
+    /* X11 32bpp truecolor is BGRX in memory; the canvas is RGBA. */
+    for (size_t i = 0; i < n; i++) {
+        data[i * 4 + 0] = (char)c->px[i * 4 + 2];
+        data[i * 4 + 1] = (char)c->px[i * 4 + 1];
+        data[i * 4 + 2] = (char)c->px[i * 4 + 0];
+        data[i * 4 + 3] = 0;
+    }
+    XImage *img = x_create_image(w->dpy, w->visual, (unsigned)w->depth, 2, 0, data,
+                                 (unsigned)c->w, (unsigned)c->h, 32, 0);
+    if (img == NULL) {
+        free(data);
+        return 0;
+    }
+    x_put_image(w->dpy, w->win, w->gc, img, 0, 0, 0, 0, (unsigned)c->w, (unsigned)c->h);
+    x_destroy_image(img); /* frees `data` too */
+    x_flush(w->dpy);
+    return 1;
 }
+
 int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
-    (void)h;
-    (void)timeout_ms;
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    if (w == NULL || w->dpy == NULL) return 0;
+    while (x_pending(w->dpy) > 0) {
+        XEvent ev;
+        memset(&ev, 0, sizeof ev);
+        x_next_event(w->dpy, &ev);
+        int type = ev.type;
+        if (type == 33) { /* ClientMessage: WM_DELETE_WINDOW */
+            w->ev_kind = 1;
+        } else if (type == 17) { /* DestroyNotify */
+            w->ev_kind = 1;
+        } else if (type == 2) { /* KeyPress */
+            char text[32];
+            memset(text, 0, sizeof text);
+            unsigned long ks = 0;
+            int n = x_lookup_string(&ev, text, (int)sizeof text - 1, &ks, NULL);
+            if (ks == 0xFF08) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "backspace");
+            } else if (ks == 0xFF0D) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "enter");
+            } else if (ks == 0xFF09) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "tab");
+            } else if (ks == 0xFF1B) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "escape");
+            } else if (n > 0) {
+                w->ev_kind = 5;
+                memcpy(w->ev_text, text, (size_t)n);
+                w->ev_text[n] = '\0';
+            }
+        }
+        if (w->ev_kind != 0) break;
+    }
+    if (w->ev_kind == 0) {
+        XWindow root_ret = 0;
+        XWindow child_ret = 0;
+        int rx = 0;
+        int ry = 0;
+        int wx = 0;
+        int wy = 0;
+        unsigned mask = 0;
+        if (x_query_pointer(w->dpy, w->win, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &mask)) {
+            w->ev_x = wx;
+            w->ev_y = wy;
+            int b1 = ((int)mask & 0x100) != 0 ? 1 : 0;
+            if (b1 == 1 && w->prev_button1 == 0) {
+                w->ev_kind = 2;
+            } else if (wx != w->last_x || wy != w->last_y) {
+                w->ev_kind = 3;
+            }
+            w->prev_button1 = b1;
+            w->last_x = wx;
+            w->last_y = wy;
+        }
+    }
+    if (w->ev_kind != 0) {
+        int k = w->ev_kind;
+        w->ev_kind = 0;
+        return k;
+    }
+    if (timeout_ms > 0) {
+        usleep((useconds_t)((timeout_ms > 100 ? 100 : timeout_ms) * 1000));
+    }
     return 0;
 }
-int64_t aegis_gui_event_x(void) { return 0; }
-int64_t aegis_gui_event_y(void) { return 0; }
-const char *aegis_gui_event_key(void) { return ""; }
-const char *aegis_gui_event_text(void) { return ""; }
+
+int64_t aegis_gui_event_x(void) { return g_gui_win != NULL ? g_gui_win->ev_x : 0; }
+int64_t aegis_gui_event_y(void) { return g_gui_win != NULL ? g_gui_win->ev_y : 0; }
+const char *aegis_gui_event_key(void) { return g_gui_win != NULL ? g_gui_win->ev_key : ""; }
+const char *aegis_gui_event_text(void) { return g_gui_win != NULL ? g_gui_win->ev_text : ""; }
 #endif
 
 

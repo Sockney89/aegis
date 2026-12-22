@@ -205,6 +205,35 @@ impl Suite {
         ui.handle(gui.click(60, 74))
         self.expect(ui.slider("vol", 10, 70, 100, 25, 0, 10) == 5)
 
+        // text field: click to focus, type, backspace, enter, unfocus
+        ui.begin()
+        ui.handle(gui.click(20, 84))
+        self.expect(ui.text_field("name", 10, 80, 120, "") == "")
+        ui.begin()
+        ui.handle(gui.typed("abc"))
+        self.expect(ui.text_field("name", 10, 80, 120, "") == "abc")
+        self.expect(ui.find("name").contains("\"status\":\"focused\""))
+        ui.begin()
+        ui.handle(gui.key("backspace"))
+        self.expect(ui.text_field("name", 10, 80, 120, "abc") == "ab")
+        ui.begin()
+        ui.handle(gui.key("enter"))
+        self.expect(ui.text_field("name", 10, 80, 120, "ab") == "ab")
+        // unfocused: typing no longer reaches the field
+        ui.begin()
+        ui.handle(gui.typed("x"))
+        self.expect(ui.text_field("name", 10, 80, 120, "ab") == "ab")
+        // clicking outside also unfocuses
+        ui.begin()
+        ui.handle(gui.click(20, 84))
+        self.expect(ui.text_field("name", 10, 80, 120, "") == "")
+        ui.begin()
+        ui.handle(gui.click(180, 5))
+        self.expect(ui.text_field("name", 10, 80, 120, "") == "")
+        ui.begin()
+        ui.handle(gui.typed("y"))
+        self.expect(ui.text_field("name", 10, 80, 120, "") == "")
+
         // labels and panels are listed too
         ui.begin()
         ui.panel("body", 0, 0, 200, 100)

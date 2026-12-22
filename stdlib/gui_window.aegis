@@ -1,8 +1,8 @@
 // gui_window: the platform window backend for the GUI toolkit.
 //
 // The Aegis API is the same everywhere; the runtime implements the
-// aegis_gui_* externs for the host (Win32 today, other backends later
-// implementing the same externs). Single window, main thread only.
+// aegis_gui_* externs for the host (Win32 and X11 today, other backends
+// later implementing the same externs). Single window, main thread only.
 
 extern "C" fn aegis_gui_open(title: Str, w: Int, h: Int) -> Int
 extern "C" fn aegis_gui_close(win: Int)

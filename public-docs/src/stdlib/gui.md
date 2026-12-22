@@ -111,6 +111,7 @@ let report = ui.end()
 | `Ui.button(id, label, x, y, w, h)` | `Bool` | true on the frame it is clicked |
 | `Ui.checkbox(id, label, x, y, checked)` | `Bool` | the (possibly toggled) state |
 | `Ui.slider(id, x, y, w, value, lo, hi)` | `Int` | the (possibly updated, clamped) value |
+| `Ui.text_field(id, x, y, w, value)` | `Str` | the edited text: click focuses, typing appends, backspace deletes, enter unfocuses |
 | `Ui.label(id, text, x, y)` | `Empty` | static text element |
 | `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
 | `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |
@@ -167,9 +168,9 @@ caller's frame instead.
 ## Window backend
 
 `gui_window.aegis` opens a real window and presents canvases. The Aegis API is
-the same on every platform; the runtime implements it per host (Win32 today,
-other backends later). On a platform without a backend `is_open()` is false,
-so an app can fall back to headless output.
+the same on every platform; the runtime implements it per host (Win32 and X11
+today). On a platform without a backend `is_open()` is false, so an app can
+fall back to headless output.
 
 | Method | Returns | Notes |
 | --- | --- | --- |

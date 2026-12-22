@@ -32,6 +32,9 @@ struct Ui {
     mut mouse_y: Int,
     mut clicked: Bool,
     mut typed: Str,
+    mut backspaces: Int,
+    mut enter_pressed: Bool,
+    mut focus: Str,
 }
 
 // Widget factory (Aegis has no free functions).
@@ -49,6 +52,9 @@ impl Widgets {
             mouse_y: 0,
             clicked: false,
             typed: "",
+            backspaces: 0,
+            enter_pressed: false,
+            focus: "",
         }
     }
 }
@@ -81,6 +87,12 @@ impl Ui {
             self.mouse_y = ev.y
         } else if ev.kind == "text" {
             self.typed = self.typed + ev.text
+        } else if ev.kind == "key" {
+            if ev.key == "backspace" {
+                self.backspaces = self.backspaces + 1
+            } else if ev.key == "enter" {
+                self.enter_pressed = true
+            }
         }
     }
 
@@ -99,6 +111,8 @@ impl Ui {
         }
         self.clicked = false
         self.typed = ""
+        self.backspaces = 0
+        self.enter_pressed = false
     }
 
 // The mouse is inside the rect.
@@ -176,6 +190,55 @@ impl Ui {
         self.canvas.fill_rect(x, y + 4, frac, 4, Theme { }.accent())
         self.canvas.fill_rect(x + frac - 2, y, 4, 12, Theme { }.foreground())
         self.push(Element { id: id, kind: "slider", x: x, y: y, w: w, h: 12, label: "", value: str(v), status: status })
+        return v
+    }
+
+// A single-line text field; returns the (possibly edited) text. Click to
+// focus, type to append, backspace to delete, enter to unfocus.
+    fn text_field(mut self, id: Str, x: Int, y: Int, w: Int, value: Str) -> Str {
+        let hovered = self.hit(x, y, w, 20)
+        if self.clicked {
+            if hovered {
+                self.focus = id
+            } else if self.focus == id {
+                self.focus = ""
+            }
+        }
+        let focused = self.focus == id
+        let mut v = value
+        if focused {
+            v = v + self.typed
+            self.typed = ""
+            let mut n = self.backspaces
+            while n > 0 && v.length() > 0 {
+                v = v.substring(0, v.length() - 1)
+                n = n - 1
+            }
+            self.backspaces = n
+            if self.enter_pressed {
+                self.focus = ""
+            }
+        }
+        let mut bg = Theme { }.button()
+        if hovered {
+            bg = Theme { }.button_hover()
+        }
+        self.canvas.fill_rect(x, y, w, 20, bg)
+        let mut border = Theme { }.border()
+        if focused {
+            border = Theme { }.accent()
+        }
+        self.canvas.rect_outline(x, y, w, 20, border)
+        let mut shown = v
+        if focused {
+            shown = v + "_"
+        }
+        self.canvas.text(x + 4, y + 6, shown, Theme { }.foreground())
+        let mut status = self.hover_state(hovered)
+        if focused {
+            status = "focused"
+        }
+        self.push(Element { id: id, kind: "text_field", x: x, y: y, w: w, h: 20, label: "", value: v, status: status })
         return v
     }
 
