@@ -3673,7 +3673,7 @@ double aegis_math_sqrt(double x) {
     return sqrt(x);
 }
 
-/* M1: numeric math builtins — libm wrappers (inexpressible in Aegis). */
+/* M1: numeric math builtins â€” libm wrappers (inexpressible in Aegis). */
 double aegis_math_round(double x) { return round(x); }
 double aegis_math_ceil(double x) { return ceil(x); }
 double aegis_math_trunc(double x) { return trunc(x); }
@@ -5007,6 +5007,7 @@ typedef struct aegis_sock {
     void *tls_ctx;
     int owns_tls_ctx;
     int ws_client; /* 1 when this conn is a WS client (outgoing frames must be masked) */
+    char *unix_path; /* filesystem node owned by a Unix-socket listener (POSIX) */
 } aegis_sock;
 
 
@@ -5052,6 +5053,7 @@ typedef struct aegis_sock {
     void *tls_ctx;
     int owns_tls_ctx;
     int ws_client; /* 1 when this conn is a WS client (outgoing frames must be masked) */
+    char *unix_path; /* filesystem node owned by a Unix-socket listener (POSIX) */
 } aegis_sock;
 
 static void aegis_sock_close(aegis_sock *k) {
@@ -5059,6 +5061,10 @@ static void aegis_sock_close(aegis_sock *k) {
     aegis_io_unwatch((void *)k);
     aegis_tls_dispose(k);
     if (k->fd >= 0) close(k->fd);
+    if (k->unix_path) {
+        unlink(k->unix_path);
+        free(k->unix_path);
+    }
     free(k->buf);
     free(k);
 }
@@ -6439,6 +6445,69 @@ static aegis_sock *aegis_tcp_connect_impl(const char *host, int64_t port) {
 
 void *aegis_tcp_connect(const char *host, int64_t port) {
     return aegis_tcp_connect_impl(host, port);
+}
+
+/* W6.3b: Unix domain sockets. Only the address family differs, so the
+   existing recv/send/poll/accept/close plumbing applies unchanged. A POSIX
+   listener owns its filesystem node and unlinks it on close. */
+#ifdef _WIN32
+#include <afunix.h>
+#else
+#include <sys/un.h>
+#endif
+
+static void *aegis_unix_sock(const char *path, int64_t listen_mode) {
+    if (path == NULL || path[0] == '\0') return NULL;
+    if (aegis_tcp_init() != 0) return NULL;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(addr.sun_path)) return NULL;
+    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+    aegis_sock *k = aegis_sock_new(listen_mode ? 1 : 0);
+    if (k == NULL) return NULL;
+#ifdef _WIN32
+    SOCKET s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) { aegis_sock_close(k); return NULL; }
+    k->s = s;
+    if (listen_mode) {
+        if (bind(s, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0
+            || listen(s, 64) != 0) {
+            aegis_sock_close(k);
+            return NULL;
+        }
+    } else if (connect(s, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0) {
+        aegis_sock_close(k);
+        return NULL;
+    }
+#else
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) { aegis_sock_close(k); return NULL; }
+    k->fd = fd;
+    if (listen_mode) {
+        unlink(path);
+        if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0
+            || listen(fd, 64) != 0) {
+            aegis_sock_close(k);
+            return NULL;
+        }
+        k->unix_path = str_copy_n(path, strlen(path));
+    } else if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        aegis_sock_close(k);
+        return NULL;
+    }
+#endif
+    return k;
+}
+
+/* Listen on a Unix domain socket path; NULL on failure. */
+void *aegis_unix_listen(const char *path) {
+    return aegis_unix_sock(path, 1);
+}
+
+/* Connect to a Unix domain socket path; NULL on failure. */
+void *aegis_unix_connect(const char *path) {
+    return aegis_unix_sock(path, 0);
 }
 
 void *aegis_tcp_connect_timeout(const char *host, int64_t port, int64_t timeout_ms) {

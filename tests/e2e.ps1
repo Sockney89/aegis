@@ -118,7 +118,7 @@ if ($LASTEXITCODE -ne 0) { throw "graph.exe failed with exit $LASTEXITCODE" }
 $g = ($gOut -join ",")
 if ($g -ne "even<10 sum=20,down from 5=5,max=9") { throw "graph.exe unexpected output: $g" }
 
-# --- L2 scenario: sum types ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ok/err + some/none destructuring and `?` propagation ---
+# --- L2 scenario: sum types ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ok/err + some/none destructuring and `?` propagation ---
 
 $optExe = Join-Path $tmp "optiondemo.exe"
 Remove-Item $optExe -ErrorAction SilentlyContinue
@@ -371,6 +371,16 @@ if ($LASTEXITCODE -ne 0) { throw "derive_suite.exe failed with exit $LASTEXITCOD
 if (($deriveOut -join ",") -ne "derive suite OK") { throw "derive_suite.exe unexpected output: $deriveOut" }
 & $compiler (Join-Path $root "tests\e2e\derivebad.aegis") --emit-obj (Join-Path $tmp "derivebad.o") | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "derivebad.aegis (unsupported field type) must NOT compile" }
+
+# --- W6.3b: Unix domain sockets ---
+$unixSuite = Join-Path $root "tests\e2e\unix_socket_suite.aegis"
+$unixExe = Join-Path $tmp "unix_socket_suite.exe"
+Remove-Item $unixExe -ErrorAction SilentlyContinue
+& $compiler $unixSuite --main Suite::run --emit-exe $unixExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (unix_socket_suite.aegis) failed" }
+$unixOut = & $unixExe
+if ($LASTEXITCODE -ne 0) { throw "unix_socket_suite.exe failed with exit $LASTEXITCODE" }
+if (($unixOut -join ",") -notmatch "unix socket suite OK") { throw "unix_socket_suite.exe unexpected output: $unixOut" }
 
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
@@ -844,7 +854,7 @@ $handleBadObj = Join-Path $tmp "handlebad.o"
 & $compiler (Join-Path $root "tests\e2e\handlebad.aegis") --emit-obj $handleBadObj | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "handlebad.aegis compiled but a handle must be opaque" }
 
-# (c2) I3: out params. `out name: T` means `T*` ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the compiler allocates a
+# (c2) I3: out params. `out name: T` means `T*` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â the compiler allocates a
 # slot, passes its address, and binds the callee's write as a fresh local.
 $outExe = Join-Path $tmp "out_suite.exe"
 & $compiler (Join-Path $root "tests\e2e\out_suite.aegis") (Join-Path $root "tests\e2e\out_host.c") --main Suite::run --emit-exe $outExe | Out-Null
@@ -1675,7 +1685,7 @@ $platOut = & $platExe
 if ($LASTEXITCODE -ne 0) { throw "platform.exe failed with exit $LASTEXITCODE" }
 echo "ok: platform suite"
 
-Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, W5.1 SQLite driver ok, W6.1 Process API ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad, ARC leak suite ok, M1 match expressions ok+bad, block expressions ok+bad, regex suite ok, file io suite ok, watch suite ok, cli framework ok, pbt suite ok, log suite ok, derive suite ok)"
+Write-Output "E2E PASSED (positive, requires-abort, features, event-loop ok+abort, L1 hello+fizzbuzz, L2 wordcount+graph+sumtypes, L3 closures+hof ok+bad, L3 stdlib math+string ok+bad, L3c split/join/trim+stack+interp ok+bad, L3d set+queue+deque ok+bad, L3e traits ok+bad, L3 gate pipeline, L3f builtins ok+bad, L4 generics+impls ok+bad, L4a generic methods+traits+bounds ok+bad, L4b modules+visibility ok+bad, L4 archive ok, L4c FFI, I1 widths ok+bad (sized ints + uint32_t FFI), I2 handles ok+bad (opaque Handle[Tag] + null), I3 out-params ok+bad (out name: T slots + fresh bindings), I4 C-string marshaling ok (-> Str snapshots, NULL -> "", out-Str readback, aegis_str_cstr), I5 C callbacks ok+bad (closures -> C-ABI thunks, captures outlive the C call), I6 extern structs ok+bad (C-layout structs by-value/out params), I9 C-struct returns by value ok+bad (register + hidden sret pointer), I7 SQLite milestone ok, W5.1 SQLite driver ok, W6.1 Process API ok, I8 export fn ok+bad (--emit-lib, --emit-dylib + import lib), L5a timers, L5b actors, L3 trait objects ok, L3 contract subsumption ok, L5 verify ok, L5 stategate (gated+ungated impls), L6a multi-line literals, L6 format specifiers, L6 power operator, L6 main-result exit codes, L8 map pair iteration, L8b enumerate/zip pair views, L8c container-capturing closures, L8d nested closures, L8e user iterator protocol, L7 user sum types (enums), L7b JSON stdlib ok+bad, L7 pattern depth (guards/ranges/alternatives), L7 nested enum patterns, L7 or-alternatives survive bitwise-|, L6b bitwise ok+bad (& | ^ ~ << >> + compound assigns), L-app wordfreq ok, M7 dir listing ok, M7 format stdlib ok (csv+table), block scoping ok+bad, ARC leak suite ok, M1 match expressions ok+bad, block expressions ok+bad, regex suite ok, file io suite ok, watch suite ok, cli framework ok, pbt suite ok, log suite ok, derive suite ok, unix socket suite ok)"
 
 
 

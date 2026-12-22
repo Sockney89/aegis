@@ -246,3 +246,19 @@ pool.close(p)
 useful for reuse); prefer `release_host`. Expired idle connections are closed
 automatically on acquire.
 
+
+### Unix domain sockets
+
+`listen_unix(path)` and `connect_unix(path)` speak the same stream API as TCP
+(`accept`, `recv`, `send`, `poll`, `close_*`) over an `AF_UNIX` socket - handy
+for local IPC and talking to daemons like Docker's.
+
+```aegis
+let net = Net {}
+let listener = net.listen_unix("/tmp/app.sock")
+let conn = net.connect_unix("/tmp/app.sock")
+```
+
+POSIX creates a filesystem node that is unlinked when the listener closes;
+Windows 10+ supports `AF_UNIX` without a filesystem node, and older systems
+return `null` from both calls.

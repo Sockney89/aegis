@@ -158,6 +158,7 @@ fn samples() -> Vec<(PathBuf, bool)> {
         ("tests/e2e/log_suite.aegis", false),
         ("tests/e2e/derive_suite.aegis", false),
         ("tests/e2e/derivebad.aegis", false),
+        ("tests/e2e/unix_socket_suite.aegis", false),
         ("tests/e2e/arc_temp_suite.aegis", true),
     ]
     .into_iter()

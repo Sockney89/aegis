@@ -6,6 +6,8 @@ extern "C" fn aegis_tcp_init() -> Int
 extern "C" fn aegis_tcp_listen(host: Str, port: Int) -> Handle[TcpListener]
 extern "C" fn aegis_tcp_port(listener: Handle[TcpListener]) -> Int
 extern "C" fn aegis_tcp_connect(host: Str, port: Int) -> Handle[TcpConn]
+extern "C" fn aegis_unix_listen(path: Str) -> Handle[TcpListener]
+extern "C" fn aegis_unix_connect(path: Str) -> Handle[TcpConn]
 extern "C" fn aegis_tcp_accept(listener: Handle[TcpListener]) -> Handle[TcpConn]
 extern "C" fn aegis_tcp_recv(conn: Handle[TcpConn], max: Int) -> Str
 extern "C" fn aegis_tcp_send(conn: Handle[TcpConn], data: Str) -> Int
@@ -67,6 +69,17 @@ impl Net {
     // Dial `host:port`; `null` on failure.
     fn connect(self, host: Str, port: Int) -> Handle[TcpConn] {
         return aegis_tcp_connect(host, port)
+    }
+
+    // Listen on a Unix domain socket path (POSIX; Windows 10+). `null` on
+    // failure. The POSIX socket node is unlinked when the listener closes.
+    fn listen_unix(self, path: Str) -> Handle[TcpListener] {
+        return aegis_unix_listen(path)
+    }
+
+    // Connect to a Unix domain socket path; `null` on failure.
+    fn connect_unix(self, path: Str) -> Handle[TcpConn] {
+        return aegis_unix_connect(path)
     }
 
     // Block until a connection arrives; `null` when the listener died.

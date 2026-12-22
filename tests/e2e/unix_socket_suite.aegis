@@ -1,0 +1,58 @@
+// W6.3b: Unix domain sockets - listen/connect/accept/send/recv over the
+// socket plumbing, bidirectional. Self-checked: "unix socket suite OK"
+// (or skipped where AF_UNIX is unavailable).
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let net = Net {}
+        let os = Os {}
+        // A native temp filesystem: AF_UNIX bind is unsupported on WSL's
+        // /mnt DrvFs mounts, so /tmp wins when present.
+        let mut base = "/tmp"
+        if !os.is_dir(base) {
+            base = os.env("TEMP")
+        }
+        let path = base + "/aegis_unix_fixture.sock"
+        match os.remove(path) {
+            ok(_) => { }
+            err(_) => { }
+        }
+        let l = net.listen_unix(path)
+        if l == null {
+            // AF_UNIX unavailable (older Windows): nothing to test.
+            println("unix socket suite skipped (no AF_UNIX)")
+            return 0
+        }
+        let c = net.connect_unix(path)
+        if c == null {
+            return 1
+        }
+        let s = net.accept(l)
+        if s == null {
+            return 2
+        }
+        let sent = net.send(c, "ping")
+        if sent != 4 {
+            return 3
+        }
+        self.expect(net.recv(s, 16) == "ping")
+        let sent2 = net.send(s, "pong")
+        if sent2 != 4 {
+            return 4
+        }
+        self.expect(net.recv(c, 16) == "pong")
+        net.close_conn(s)
+        net.close_conn(c)
+        net.close_listener(l)
+        // the POSIX socket node is gone once the listener closes
+        self.expect(!os.is_file(path))
+        println("unix socket suite OK")
+        return 0
+    }
+}
