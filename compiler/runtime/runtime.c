@@ -7272,7 +7272,7 @@ static int rsa_parse_pubkey(const unsigned char *der, size_t len,
         if (der_next(&q, qend, &tag3, &v3, &l3) != 0 || tag3 != 0x03 || l3 < 2) return -1;
         return rsa_parse_pkcs1(v3 + 1, l3 - 1, mod, modlen, exp, explen);
     }
-    return rsa_parse_pkcs1(val, vlen, mod, modlen, exp, explen);
+    return rsa_parse_pkcs1(der, len, mod, modlen, exp, explen);
 }
 
 /* EM = 00 01 FF..FF 00 || DigestInfo(SHA-256) || hash */
@@ -7411,6 +7411,191 @@ int64_t aegis_rsa_verify(const char *pub_der, int64_t der_len, const char *msg, 
     return res;
 #endif
 }
+
+/* X.509 certificate field extraction: a portable DER walk that pulls the
+   subject/issuer common names and the validity window. Parsed fields live in
+   thread-local slots read back by the accessors (same pattern as the regex
+   captures). This only reads public data - no platform crypto is involved. */
+
+#define X509_CN_MAX 256
+#define X509_TIME_MAX 32
+
+typedef struct {
+    char subject_cn[X509_CN_MAX];
+    char issuer_cn[X509_CN_MAX];
+    char not_before[X509_TIME_MAX];
+    char not_after[X509_TIME_MAX];
+    int64_t not_before_unix;
+    int64_t not_after_unix;
+} x509_fields;
+
+static _Thread_local x509_fields g_x509;
+
+static void x509_copy(char *dst, size_t cap, const unsigned char *src, size_t len) {
+    size_t n = len < cap - 1 ? len : cap - 1;
+    if (n > 0) memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+/* CN is an AttributeTypeAndValue with OID 2.5.4.3 inside the Name sequence.
+   `name`/`len` are the RDNSequence contents (the Name SEQUENCE payload).
+   The first match wins; string types other than BMPString are copied as-is. */
+static void x509_find_cn(const unsigned char *name, size_t len, char *out, size_t cap) {
+    static const unsigned char cn_oid[] = {0x55, 0x04, 0x03};
+    const unsigned char *p = name, *end = name + len;
+    out[0] = '\0';
+    while (p < end) {
+        int t;
+        const unsigned char *set;
+        size_t sl;
+        if (der_next(&p, end, &t, &set, &sl) != 0) return;
+        if (t != 0x31) continue;
+        const unsigned char *r = set, *rend = set + sl;
+        while (r < rend) {
+            int t2;
+            const unsigned char *atv;
+            size_t al;
+            if (der_next(&r, rend, &t2, &atv, &al) != 0) return;
+            if (t2 != 0x30) continue;
+            const unsigned char *s = atv, *send = atv + al;
+            int t3;
+            const unsigned char *oid;
+            size_t olen;
+            if (der_next(&s, send, &t3, &oid, &olen) != 0 || t3 != 0x06) continue;
+            if (olen != 3 || memcmp(oid, cn_oid, 3) != 0) continue;
+            int t4;
+            const unsigned char *v;
+            size_t vl;
+            if (der_next(&s, send, &t4, &v, &vl) != 0) continue;
+            if (t4 == 0x1E) {
+                /* BMPString: UCS-2 big-endian -> UTF-8 */
+                size_t o = 0;
+                for (size_t i = 0; i + 1 < vl && o + 3 < cap; i += 2) {
+                    unsigned cp = ((unsigned)v[i] << 8) | v[i + 1];
+                    if (cp < 0x80) {
+                        out[o++] = (char)cp;
+                    } else if (cp < 0x800) {
+                        out[o++] = (char)(0xC0 | (cp >> 6));
+                        out[o++] = (char)(0x80 | (cp & 0x3F));
+                    } else {
+                        out[o++] = (char)(0xE0 | (cp >> 12));
+                        out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                        out[o++] = (char)(0x80 | (cp & 0x3F));
+                    }
+                }
+                out[o] = '\0';
+            } else {
+                x509_copy(out, cap, v, vl);
+            }
+            return;
+        }
+    }
+}
+
+static int64_t x509_days_from_civil(int y, int m, int d) {
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1);
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+static int x509_two(const unsigned char *p) {
+    if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9') return -1;
+    return (p[0] - '0') * 10 + (p[1] - '0');
+}
+
+/* UTCTime (tag 0x17) or GeneralizedTime (tag 0x18) -> unix seconds + ISO text.
+   Seconds are optional; a trailing Z or +/-hhmm offset is honoured. */
+static int x509_parse_time(const unsigned char *v, size_t len, int tag,
+                           char *iso, size_t cap, int64_t *unix_out) {
+    int y, mo, d, h, mi, s = 0;
+    size_t i;
+    if (tag == 0x17) {
+        if (len < 11) return -1;
+        int yy = x509_two(v);
+        if (yy < 0) return -1;
+        y = yy >= 50 ? 1900 + yy : 2000 + yy;
+        i = 2;
+    } else if (tag == 0x18) {
+        if (len < 13) return -1;
+        y = (v[0] - '0') * 1000 + (v[1] - '0') * 100 + (v[2] - '0') * 10 + (v[3] - '0');
+        i = 4;
+    } else {
+        return -1;
+    }
+    if (i + 8 > len) return -1;
+    mo = x509_two(v + i);
+    d = x509_two(v + i + 2);
+    h = x509_two(v + i + 4);
+    mi = x509_two(v + i + 6);
+    i += 8;
+    if (i + 1 < len && v[i] >= '0' && v[i] <= '9' && v[i + 1] >= '0' && v[i + 1] <= '9') {
+        s = x509_two(v + i);
+        i += 2;
+    }
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23
+        || mi < 0 || mi > 59 || s < 0 || s > 60) {
+        return -1;
+    }
+    int off = 0;
+    if (i < len && (v[i] == '+' || v[i] == '-') && i + 4 < len) {
+        int oh = x509_two(v + i + 1);
+        int om = x509_two(v + i + 3);
+        if (oh >= 0 && om >= 0) off = (oh * 60 + om) * 60 * (v[i] == '-' ? -1 : 1);
+    }
+    *unix_out = x509_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - off;
+    snprintf(iso, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ", y, mo, d, h, mi, s);
+    return 0;
+}
+
+/* Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature }.
+   Returns 1 when the certificate parsed; the fields are then read with the
+   accessors below (all thread-local, reset by every parse). */
+int64_t aegis_x509_parse(const char *der, int64_t len) {
+    memset(&g_x509, 0, sizeof(g_x509));
+    if (der == NULL || len <= 0) return 0;
+    const unsigned char *p = (const unsigned char *)der, *end = p + len;
+    int tag;
+    const unsigned char *val;
+    size_t vlen;
+    if (der_next(&p, end, &tag, &val, &vlen) != 0 || tag != 0x30) return 0;
+    const unsigned char *q = val, *qend = val + vlen;
+    const unsigned char *tbs;
+    size_t tbslen;
+    if (der_next(&q, qend, &tag, &tbs, &tbslen) != 0 || tag != 0x30) return 0;
+    const unsigned char *r = tbs, *rend = tbs + tbslen;
+    if (der_next(&r, rend, &tag, &val, &vlen) != 0) return 0;
+    if (tag == 0xA0 && der_next(&r, rend, &tag, &val, &vlen) != 0) return 0;
+    if (tag != 0x02) return 0;
+    if (der_next(&r, rend, &tag, &val, &vlen) != 0 || tag != 0x30) return 0;
+    const unsigned char *issuer, *validity, *subject;
+    size_t issuer_len, validity_len, subject_len;
+    if (der_next(&r, rend, &tag, &issuer, &issuer_len) != 0 || tag != 0x30) return 0;
+    if (der_next(&r, rend, &tag, &validity, &validity_len) != 0 || tag != 0x30) return 0;
+    if (der_next(&r, rend, &tag, &subject, &subject_len) != 0 || tag != 0x30) return 0;
+    const unsigned char *s = validity, *send = validity + validity_len;
+    int t1, t2;
+    const unsigned char *nb, *na;
+    size_t nbl, nal;
+    if (der_next(&s, send, &t1, &nb, &nbl) != 0) return 0;
+    if (der_next(&s, send, &t2, &na, &nal) != 0) return 0;
+    if (x509_parse_time(nb, nbl, t1, g_x509.not_before, sizeof(g_x509.not_before),
+                        &g_x509.not_before_unix) != 0) return 0;
+    if (x509_parse_time(na, nal, t2, g_x509.not_after, sizeof(g_x509.not_after),
+                        &g_x509.not_after_unix) != 0) return 0;
+    x509_find_cn(subject, subject_len, g_x509.subject_cn, sizeof(g_x509.subject_cn));
+    x509_find_cn(issuer, issuer_len, g_x509.issuer_cn, sizeof(g_x509.issuer_cn));
+    return 1;
+}
+
+const char *aegis_x509_subject_cn(void) { return g_x509.subject_cn; }
+const char *aegis_x509_issuer_cn(void) { return g_x509.issuer_cn; }
+const char *aegis_x509_not_before(void) { return g_x509.not_before; }
+const char *aegis_x509_not_after(void) { return g_x509.not_after; }
+int64_t aegis_x509_not_before_unix(void) { return g_x509.not_before_unix; }
+int64_t aegis_x509_not_after_unix(void) { return g_x509.not_after_unix; }
 
 static const char *aegis_b64enc(const unsigned char *in, size_t len) {
     static const char t[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

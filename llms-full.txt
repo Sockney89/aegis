@@ -3201,6 +3201,28 @@ Verification works with both `BEGIN PUBLIC KEY` (SubjectPublicKeyInfo) and
 `BEGIN RSA PUBLIC KEY` (PKCS#1) keys. It is a pure check - no private key ever
 enters the process - and returns `false` when the platform has no RSA support.
 
+## X.509
+
+```aegis
+let x509 = X509 {}
+match x509.parse(pem_text) {
+    ok(c) => println(c.subject_cn + " valid until " + c.not_after),
+    err(e) => println("bad cert: " + e),
+}
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `X509.parse(cert)` | `Result[Cert, Str]` | PEM (`BEGIN CERTIFICATE`) or raw DER |
+| `Cert.is_valid_at(now)` | `Bool` | `now` (Unix seconds) inside `[not_before, not_after]` |
+| `Cert.is_expired_at(now)` | `Bool` | `now` past `not_after` |
+
+`Cert` carries `subject_cn`, `issuer_cn`, `not_before`, `not_after` (ISO-8601
+UTC text) plus `not_before_unix` and `not_after_unix` (Unix seconds). Only the
+public fields are read - the certificate signature is **not** verified; use
+`rsa_verify_sha256` against the issuer key when authenticity matters. A
+malformed certificate is an `err`, never a crash.
+
 
 # stdlib/net
 

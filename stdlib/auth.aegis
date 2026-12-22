@@ -3,6 +3,13 @@
 extern "C" fn aegis_sha1_hex(data: Str, len: Int) -> Str
 extern "C" fn aegis_blake2b_hex(data: Str, len: Int) -> Str
 extern "C" fn aegis_rsa_verify(pub_der: Str, der_len: Int, msg: Str, msg_len: Int, sig: Str, sig_len: Int) -> Int
+extern "C" fn aegis_x509_parse(der: Str, len: Int) -> Int
+extern "C" fn aegis_x509_subject_cn() -> Str
+extern "C" fn aegis_x509_issuer_cn() -> Str
+extern "C" fn aegis_x509_not_before() -> Str
+extern "C" fn aegis_x509_not_after() -> Str
+extern "C" fn aegis_x509_not_before_unix() -> Int
+extern "C" fn aegis_x509_not_after_unix() -> Int
 
 struct Auth { }
 
@@ -224,5 +231,59 @@ impl Auth {
             none => { }
         }
         return ok(j)
+    }
+}
+
+// Parsed X.509 certificate fields (the parts a TLS client normally needs
+// to log or sanity-check a peer certificate).
+struct Cert {
+    subject_cn: Str,
+    issuer_cn: Str,
+    not_before: Str,
+    not_after: Str,
+    not_before_unix: Int,
+    not_after_unix: Int,
+}
+
+// Stateless entry point for certificate parsing: `X509 {}.parse(pem)`.
+struct X509 { }
+
+impl X509 {
+// Parse a PEM ("BEGIN CERTIFICATE") or raw DER certificate. Only the
+// public fields are read: the signature is NOT verified here - pair this
+// with `rsa_verify_sha256` on the TBS bytes when authenticity matters.
+    fn parse(self, cert: Str) -> Result[Cert, Str] {
+        let mut der = cert
+        if cert.contains("-----BEGIN") {
+            let a = Auth {}
+            let enc = Encoding {}
+            der = enc.base64_decode(a.pem_body(cert))
+        }
+        if der.length() == 0 {
+            return err("empty certificate")
+        }
+        if aegis_x509_parse(der, der.length()) != 1 {
+            return err("malformed X.509 certificate")
+        }
+        return ok(Cert {
+            subject_cn: aegis_x509_subject_cn(),
+            issuer_cn: aegis_x509_issuer_cn(),
+            not_before: aegis_x509_not_before(),
+            not_after: aegis_x509_not_after(),
+            not_before_unix: aegis_x509_not_before_unix(),
+            not_after_unix: aegis_x509_not_after_unix(),
+        })
+    }
+}
+
+impl Cert {
+// True when `now` (Unix seconds) lies inside the validity window.
+    fn is_valid_at(self, now: Int) -> Bool {
+        return now >= self.not_before_unix && now <= self.not_after_unix
+    }
+
+// True when `now` (Unix seconds) is past notAfter.
+    fn is_expired_at(self, now: Int) -> Bool {
+        return now > self.not_after_unix
     }
 }

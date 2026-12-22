@@ -68,6 +68,44 @@ impl Suite {
         self.expect(a.rsa_verify_sha256(pub_pem, "hello rsa", rsig))
         self.expect(!a.rsa_verify_sha256(pub_pem, "hello rsa!", rsig))
         self.expect(!a.rsa_verify_sha256(pub_pem, "hello rsa", rsig.substring(0, 10)))
+        // the PKCS#1 ("BEGIN RSA PUBLIC KEY") form of the same key verifies too
+        let pkcs1_pem = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAxKUaA5MrvViTdeEqoCOu4LTUjbrH+LtNNXosMOZru3zANXgusIBt\ntj4MYHrISqHemGrjZo2piPsNsP++YDrsL37WilayVc7iL5Jg8hTXseNMFTvyA2Rz\npfoEvcg4wfHxpT7CN9MAXAHFCQqwjCWf83HoZ4RgK4ISMrI5fmUeDxdt6eNe4+44\nmfqnZ+xCoew7ldRS8j7z5HP5WD7P/tfa+d3qhJl3sOlbtiYQgL6SX4oD6EYtixw+\nXAymz9sl+Gt3tiyA3tTKF0qFYT3JqjL3dhlaf4UYEFSw7PPWeXx4N/pR98WbJa8f\nfOskYybCGHZkXEVDiH7YwuJTQ/QQt3tTOwIDAQAB\n-----END RSA PUBLIC KEY-----\n"
+        self.expect(a.rsa_verify_sha256(pkcs1_pem, "hello rsa", rsig))
+
+        // --- X.509 field extraction (CA-signed leaf: subject != issuer) ---
+        let x509 = X509 {}
+        let leaf_pem = "-----BEGIN CERTIFICATE-----\nMIIDGjCCAgKgAwIBAgIUabxgSQfDuwU08WYqe3o21DgMBVEwDQYJKoZIhvcNAQEL\nBQAwGDEWMBQGA1UEAwwNQWVnaXMgVGVzdCBDQTAeFw0yNjEyMjIxMTQyNDJaFw0y\nNzEyMjIxMTQyNDJaMDIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQKDAVBZWdpczETMBEG\nA1UEAwwKYWVnaXMudGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB\nAOLXHgQqEwb7XdaPDF8E+IiPDdDirtiI4pTQ8nFS0dyyAz1VKym+FCQ+lWMOPKX3\ngopyu9jPPPfP3PaSyxJPboow/6Nn3hXHwBtYb+XP745aA8tbUB6Jmaprr3ylVJqc\niFyGg7v2v/PuDOecQ+f3DB+85f9nVuuiOz5SCUjCa0Z0Y4ULRTF7FyFkYRrE8hGM\nc8DWFy5fpBYtGriwOKVS+53l7XlAuTiJeh8llEtB1TsBURZ5CVIXYMUc+l61s5L+\no1lW9HdMVChckHrVml46D2B21yrhogtAQnhnEcMevfxriedUatO6sd9BCR5QQVNP\nP0TmwOXP4Tbu4IC4Wcxsj5UCAwEAAaNCMEAwHQYDVR0OBBYEFK365llLMfsIoA07\ni0PjpFVuAqs9MB8GA1UdIwQYMBaAFHQBseTsQe71PRoZ99wIHsOPbiWxMA0GCSqG\nSIb3DQEBCwUAA4IBAQBZW2DZ5RAYRQhMa+x/c3J8codzxqH1wfqU8fUnIIQJIX16\nRF7WkEz8gZLjewQfMovHt+89vgQ3LCLmydlUPWOgG7kmBfgBFsxEiAEQMYxaW6X9\nV4tFnUHzLz7fR77KaWWgc+f/GaG0iPJgzqRPErQMLoHkabNlZI81BUucnzNKU2hN\nkZXsO7AeAu8PQq8iZcrqppMdHivbG92LeZHzrIrLruJrx5tTNhfuyZZhvwdZEiFj\niqgNKFzjmMo2iAHrxPAWOPQM+MJkFf8B982yU577AJPQ4nbrDKnNjfgB0vb0fMYj\neste3JF+FqrRaLVFk7qyHjDKqrANNxPPXwqqLYru\n-----END CERTIFICATE-----\n"
+        match x509.parse(leaf_pem) {
+            ok(c) => {
+                self.expect(c.subject_cn == "aegis.test")
+                self.expect(c.issuer_cn == "Aegis Test CA")
+                self.expect(c.not_before == "2026-12-22T11:42:42Z")
+                self.expect(c.not_after == "2027-12-22T11:42:42Z")
+                self.expect(c.not_before_unix == 1797939762)
+                self.expect(c.not_after_unix == 1829475762)
+                self.expect(c.is_valid_at(c.not_before_unix))
+                self.expect(c.is_valid_at(c.not_after_unix))
+                self.expect(!c.is_valid_at(c.not_before_unix - 1))
+                self.expect(!c.is_valid_at(c.not_after_unix + 1))
+                self.expect(!c.is_expired_at(c.not_after_unix))
+                self.expect(c.is_expired_at(c.not_after_unix + 1))
+            }
+            err(e) => { self.expect(false) }
+        }
+        // the same certificate as raw DER parses identically
+        match x509.parse(enc.base64_decode(a.pem_body(leaf_pem))) {
+            ok(c) => { self.expect(c.subject_cn == "aegis.test") }
+            err(e) => { self.expect(false) }
+        }
+        // garbage and truncated DER are rejected, not a crash
+        match x509.parse("not a certificate") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(true) }
+        }
+        match x509.parse(enc.base64_decode(a.pem_body(leaf_pem)).substring(0, 40)) {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(true) }
+        }
 
         println("crypto suite OK")
         return 0
