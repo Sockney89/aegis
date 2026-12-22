@@ -1,0 +1,84 @@
+// gui_window: the platform window backend for the GUI toolkit.
+//
+// The Aegis API is the same everywhere; the runtime implements the
+// aegis_gui_* externs for the host (Win32 today, other backends later
+// implementing the same externs). Single window, main thread only.
+
+extern "C" fn aegis_gui_open(title: Str, w: Int, h: Int) -> Int
+extern "C" fn aegis_gui_close(win: Int)
+extern "C" fn aegis_gui_present(win: Int, canvas: Int) -> Int
+extern "C" fn aegis_gui_poll(win: Int, timeout_ms: Int) -> Int
+extern "C" fn aegis_gui_event_x() -> Int
+extern "C" fn aegis_gui_event_y() -> Int
+extern "C" fn aegis_gui_event_key() -> Str
+extern "C" fn aegis_gui_event_text() -> Str
+
+struct Window {
+    handle: Int,
+    width: Int,
+    height: Int,
+}
+
+// Window factory (Aegis has no free functions).
+struct Screens { }
+
+impl Screens {
+// Open the platform window; `is_open()` is false when the host has no
+// backend (e.g. a platform without one yet, or a headless host).
+    fn open(self, title: Str, w: Int, h: Int) -> Window {
+        return Window { handle: aegis_gui_open(title, w, h), width: w, height: h }
+    }
+}
+
+impl Window {
+    fn is_open(self) -> Bool {
+        return self.handle != 0
+    }
+
+// Blit a canvas into the window.
+    fn present(self, c: Canvas) -> Empty {
+        let presented = aegis_gui_present(self.handle, c.handle)
+    }
+
+// The next input event kind ("quit", "click", "move", "key", "text"), or ""
+// when there is none. Field values are read with the event_* accessors.
+    fn poll(self, timeout_ms: Int) -> Str {
+        let k = aegis_gui_poll(self.handle, timeout_ms)
+        if k == 0 {
+            return ""
+        }
+        if k == 1 {
+            return "quit"
+        }
+        if k == 2 {
+            return "click"
+        }
+        if k == 3 {
+            return "move"
+        }
+        if k == 4 {
+            return "key"
+        }
+        return "text"
+    }
+
+    fn event_x(self) -> Int {
+        return aegis_gui_event_x()
+    }
+
+    fn event_y(self) -> Int {
+        return aegis_gui_event_y()
+    }
+
+    fn event_key(self) -> Str {
+        return aegis_gui_event_key()
+    }
+
+    fn event_text(self) -> Str {
+        return aegis_gui_event_text()
+    }
+
+    fn close(self) -> Empty {
+        aegis_gui_close(self.handle)
+    }
+}

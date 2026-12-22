@@ -163,3 +163,25 @@ and `Transcript`. An unknown command is a `bad` step, which a transcript
 records as a failure. Steps are kept as text because a struct stored in a
 container slot is not safe today; `Scenario.step` returns a `Step` in the
 caller's frame instead.
+
+## Window backend
+
+`gui_window.aegis` opens a real window and presents canvases. The Aegis API is
+the same on every platform; the runtime implements it per host (Win32 today,
+other backends later). On a platform without a backend `is_open()` is false,
+so an app can fall back to headless output.
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Screens.open(title, w, h)` | `Window` | open the platform window |
+| `Window.is_open()` | `Bool` | false when the host has no backend |
+| `Window.present(c)` | `Empty` | blit a canvas into the window |
+| `Window.poll(timeout_ms)` | `Str` | next event kind (`quit`, `click`, `move`, `key`, `text`) or `""` |
+| `Window.event_x()` / `Window.event_y()` | `Int` | pointer position of the last event |
+| `Window.event_key()` | `Str` | key name of the last key event |
+| `Window.event_text()` | `Str` | typed text of the last text event |
+| `Window.close()` | `Empty` | destroy the window |
+
+`examples/gui_demo.aegis` is a small interactive demo (move/click, optional
+frame cap for smoke runs). Windows are single-threaded: open, poll and present
+from the main thread.

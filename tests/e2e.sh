@@ -459,6 +459,14 @@ run_ok run-dc "$dcExe"
 out_of run-dc | grep -q "dead code suite OK" || die "dead_code_suite unexpected output: $(out_of run-dc)"
 echo "ok: dead code suite"
 
+# --- gui window backend: the demo compiles (no window is opened) ---
+
+guiDemo="$root/examples/gui_demo.aegis"
+guiDemoObj="$tmp/gui_demo.o"
+rm -f "$guiDemoObj"
+run_ok compile-gui-demo "$compiler" "$guiDemo" --main Demo::main --emit-obj "$guiDemoObj"
+echo "ok: gui window demo compiles"
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 
 regexSuite="$root/tests/e2e/regex_suite.aegis"

@@ -1,0 +1,54 @@
+// Interactive GUI demo: a window, a canvas, a box that follows the mouse and
+// a click counter. Optional argument: a frame cap (0 = run until closed),
+// which makes it smoke-testable without a user.
+//
+//   compiler examples/gui_demo.aegis --main Demo::main --emit-exe gui_demo.exe
+//   gui_demo.exe 0
+
+struct Demo {}
+
+impl Demo {
+    fn main(self) {
+        let mut max_frames = 0
+        match arg(1).to_int() {
+            ok(n) => { max_frames = n }
+            err(e) => { }
+        }
+        let win = Screens { }.open("Aegis GUI", 400, 300)
+        if !win.is_open() {
+            println("no window backend on this platform")
+            return
+        }
+        let c = Gui { }.canvas(400, 300)
+        let mut mx = 100
+        let mut my = 100
+        let mut clicks = 0
+        let mut frames = 0
+        let mut running = true
+        while running {
+            let kind = win.poll(1)
+            if kind == "quit" {
+                running = false
+            } else if kind == "move" {
+                mx = win.event_x()
+                my = win.event_y()
+            } else if kind == "click" {
+                clicks = clicks + 1
+                mx = win.event_x()
+                my = win.event_y()
+            }
+            c.fill_rect(0, 0, 400, 300, Gui { }.rgb(30, 30, 46))
+            c.fill_rect(mx, my, 24, 24, Gui { }.rgb(137, 180, 250))
+            c.text(10, 10, "move the mouse, click", Gui { }.rgb(205, 214, 244))
+            c.text(10, 26, "clicks " + str(clicks), Gui { }.rgb(205, 214, 244))
+            win.present(c)
+            frames = frames + 1
+            if max_frames > 0 && frames >= max_frames {
+                running = false
+            }
+        }
+        win.close()
+        c.free()
+        println("gui demo done after " + str(frames) + " frames")
+    }
+}

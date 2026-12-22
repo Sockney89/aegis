@@ -4718,6 +4718,216 @@ aegis_str *aegis_canvas_bytes(int64_t h) {
     return aegis_str_from_bytes((const char *)c->px, (int64_t)((size_t)c->w * (size_t)c->h * 4));
 }
 
+/* ------------------------------------------------------------------ */
+/* GUI window backend. The Aegis side is gui_window.aegis and is the */
+/* same on every platform; this is the platform layer (Win32 today,  */
+/* X11/Cocoa later implementing the same externs). Single window,     */
+/* main thread only. Event kinds: 0 none, 1 quit, 2 click, 3 move,   */
+/* 4 key, 5 text.                                                    */
+/* ------------------------------------------------------------------ */
+#ifdef _WIN32
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
+typedef struct {
+    HWND hwnd;
+    int width;
+    int height;
+    int ev_kind;
+    int ev_x;
+    int ev_y;
+    char ev_key[32];
+    char ev_text[32];
+} aegis_gui_window;
+
+static aegis_gui_window *g_gui_win = NULL;
+
+static LRESULT CALLBACK aegis_gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    aegis_gui_window *w = g_gui_win;
+    switch (msg) {
+        case WM_CLOSE:
+            if (w != NULL) w->ev_kind = 1;
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+        case WM_MOUSEMOVE:
+            if (w != NULL && w->ev_kind == 0) {
+                w->ev_kind = 3;
+                w->ev_x = (int)(int16_t)LOWORD(lp);
+                w->ev_y = (int)(int16_t)HIWORD(lp);
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+            if (w != NULL) {
+                w->ev_kind = 2;
+                w->ev_x = (int)(int16_t)LOWORD(lp);
+                w->ev_y = (int)(int16_t)HIWORD(lp);
+            }
+            return 0;
+        case WM_CHAR:
+            if (w != NULL) {
+                if (wp >= 32 && wp < 127) {
+                    w->ev_kind = 5;
+                    w->ev_text[0] = (char)wp;
+                    w->ev_text[1] = '\0';
+                } else if (wp == 13) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "enter");
+                } else if (wp == 9) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "tab");
+                } else if (wp == 8) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "backspace");
+                }
+            }
+            return 0;
+        case WM_KEYDOWN:
+            if (w != NULL && wp == VK_ESCAPE) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof(w->ev_key), "escape");
+            }
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int64_t aegis_gui_open(const char *title, int64_t cw, int64_t ch) {
+    if (g_gui_win != NULL) return (int64_t)(intptr_t)g_gui_win;
+    if (cw <= 0 || ch <= 0 || cw > 8192 || ch > 8192) return 0;
+    aegis_gui_window *w = (aegis_gui_window *)calloc(1, sizeof(aegis_gui_window));
+    if (w == NULL) return 0;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    WNDCLASSW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = aegis_gui_wndproc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = L"AegisGuiWindow";
+    RegisterClassW(&wc);
+    RECT rc;
+    rc.left = 0;
+    rc.top = 0;
+    rc.right = (LONG)cw;
+    rc.bottom = (LONG)ch;
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    WCHAR wtitle[256];
+    MultiByteToWideChar(CP_UTF8, 0, title != NULL ? title : "Aegis", -1, wtitle, 256);
+    HWND hwnd = CreateWindowExW(0, L"AegisGuiWindow", wtitle, WS_OVERLAPPEDWINDOW,
+                               CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+                               NULL, NULL, inst, NULL);
+    if (hwnd == NULL) {
+        free(w);
+        return 0;
+    }
+    w->hwnd = hwnd;
+    w->width = (int)cw;
+    w->height = (int)ch;
+    g_gui_win = w;
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    return (int64_t)(intptr_t)w;
+}
+
+void aegis_gui_close(int64_t h) {
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    if (w == NULL) return;
+    if (g_gui_win == w) g_gui_win = NULL;
+    if (w->hwnd != NULL) DestroyWindow(w->hwnd);
+    free(w);
+}
+
+int64_t aegis_gui_present(int64_t h, int64_t canvas_h) {
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    aegis_canvas *c = canvas_of(canvas_h);
+    if (w == NULL || c == NULL || w->hwnd == NULL) return 0;
+    HDC dc = GetDC(w->hwnd);
+    if (dc == NULL) return 0;
+    /* GDI wants BGRA in memory; the canvas is RGBA. */
+    size_t n = (size_t)c->w * (size_t)c->h;
+    uint8_t *tmp = (uint8_t *)malloc(n * 4);
+    if (tmp == NULL) {
+        ReleaseDC(w->hwnd, dc);
+        return 0;
+    }
+    for (size_t i = 0; i < n; i++) {
+        tmp[i * 4 + 0] = c->px[i * 4 + 2];
+        tmp[i * 4 + 1] = c->px[i * 4 + 1];
+        tmp[i * 4 + 2] = c->px[i * 4 + 0];
+        tmp[i * 4 + 3] = c->px[i * 4 + 3];
+    }
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = c->w;
+    bi.bmiHeader.biHeight = -c->h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, 0, 0, c->w, c->h, 0, 0, c->w, c->h, tmp, &bi, DIB_RGB_COLORS, SRCCOPY);
+    ReleaseDC(w->hwnd, dc);
+    free(tmp);
+    return 1;
+}
+
+int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
+    aegis_gui_window *w = (aegis_gui_window *)(intptr_t)h;
+    if (w == NULL) return 0;
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            w->ev_kind = 1;
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (w->ev_kind != 0) {
+        int k = w->ev_kind;
+        w->ev_kind = 0;
+        return k;
+    }
+    if (timeout_ms > 0) Sleep((DWORD)(timeout_ms > 100 ? 100 : timeout_ms));
+    return 0;
+}
+
+int64_t aegis_gui_event_x(void) { return g_gui_win != NULL ? g_gui_win->ev_x : 0; }
+int64_t aegis_gui_event_y(void) { return g_gui_win != NULL ? g_gui_win->ev_y : 0; }
+const char *aegis_gui_event_key(void) { return g_gui_win != NULL ? g_gui_win->ev_key : ""; }
+const char *aegis_gui_event_text(void) { return g_gui_win != NULL ? g_gui_win->ev_text : ""; }
+
+#else /* no window backend on this platform yet: same API, no window */
+
+int64_t aegis_gui_open(const char *title, int64_t cw, int64_t ch) {
+    (void)title;
+    (void)cw;
+    (void)ch;
+    return 0;
+}
+void aegis_gui_close(int64_t h) { (void)h; }
+int64_t aegis_gui_present(int64_t h, int64_t canvas_h) {
+    (void)h;
+    (void)canvas_h;
+    return 0;
+}
+int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
+    (void)h;
+    (void)timeout_ms;
+    return 0;
+}
+int64_t aegis_gui_event_x(void) { return 0; }
+int64_t aegis_gui_event_y(void) { return 0; }
+const char *aegis_gui_event_key(void) { return ""; }
+const char *aegis_gui_event_text(void) { return ""; }
+#endif
+
 
 static int str_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';

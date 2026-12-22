@@ -432,6 +432,11 @@ $dcOut = & $dcExe
 if ($LASTEXITCODE -ne 0) { throw "dead_code_suite.exe failed with exit $LASTEXITCODE" }
 if (($dcOut -join ",") -notmatch "dead code suite OK") { throw "dead_code_suite.exe unexpected output: $dcOut" }
 
+# --- gui window backend: the demo compiles (no window is opened) ---
+$guiDemo = Join-Path $root "examples\gui_demo.aegis"
+& $compiler $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (gui_demo.aegis) failed" }
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
 $regexExe = Join-Path $tmp "regex_suite.exe"

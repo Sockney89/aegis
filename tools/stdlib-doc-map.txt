@@ -14,6 +14,7 @@ lru.aegis=collections.md
 gui.aegis=gui.md
 gui_widgets.aegis=gui.md
 gui_scenario.aegis=gui.md
+gui_window.aegis=gui.md
 mathstr.aegis=math.md
 metrics.aegis=metrics.md
 net.aegis=net.md
