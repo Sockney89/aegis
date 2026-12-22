@@ -1057,3 +1057,222 @@ fn mcp_run_object_json_result() {
     let _ = m.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+// ---------------------------------------------------------------------------
+// run_object/link_object stay inside the allowed roots, like chunk_source
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_refuses_outside_paths() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("confine");
+    let outside = std::env::temp_dir().join(format!("aegis-mcp-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { println(\"inside ok\") } }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    // the workspace copy runs
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(!err && r.contains("inside ok"), "in-workspace run: {}", r);
+
+    // a copy outside the roots is refused, absolute or relative
+    std::fs::copy(ws.join("app.exe"), outside.join("app.exe")).unwrap();
+    let abs = outside.join("app.exe");
+    let (r, err) = m.tool(8, "run_object", json!({"exe": abs.to_str().unwrap()}));
+    assert!(err && r.contains("outside the allowed roots"), "absolute escape: {}", r);
+    let rel = format!("../{}/app.exe", outside.file_name().unwrap().to_str().unwrap());
+    let (r, err) = m.tool(9, "run_object", json!({"exe": rel}));
+    assert!(err && r.contains("outside the allowed roots"), "relative escape: {}", r);
+
+    // link outputs are confined too
+    let (r, err) = m.tool(10, "link_object", json!({
+        "session_id": "mcp-1", "object": "app.o", "exe": abs.to_str().unwrap()
+    }));
+    assert!(err && r.contains("outside the allowed roots"), "link escape: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+// ---------------------------------------------------------------------------
+// run_object does not inherit the server environment unless asked
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_env_policy() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("envpol");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_TEST_SECRET", "s3cr3t")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "extern \"C\" fn aegis_os_env_get(name: Str) -> Str"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { println(\"secret=[\" + aegis_os_env_get(\"AEGIS_TEST_SECRET\") + \"]\") } }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(6, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(7, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    // default: the server's secret is not inherited
+    let (r, err) = m.tool(8, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(!err, "{}", r);
+    assert!(!r.contains("s3cr3t"), "the server environment must not leak: {}", r);
+
+    // explicit env is passed through
+    let (r, err) = m.tool(9, "run_object", json!({
+        "session_id": "mcp-1", "exe": "app.exe", "env": "AEGIS_TEST_SECRET=visible"
+    }));
+    assert!(!err && r.contains("visible"), "explicit env: {}", r);
+
+    // inherit_env restores the old behavior
+    let (r, err) = m.tool(10, "run_object", json!({
+        "session_id": "mcp-1", "exe": "app.exe", "inherit_env": true
+    }));
+    assert!(!err && r.contains("s3cr3t"), "inherit_env: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// every run_object appends a JSONL audit record to the workspace
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_audit_log() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("audit");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": "impl App { fn main(self) { println(\"audited\") } }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(!err, "{}", r);
+
+    let log = std::fs::read_to_string(ws.join(".aegis").join("audit.log")).expect("audit log written");
+    assert!(log.contains("\"tool\":\"run_object\""), "{}", log);
+    assert!(log.contains("\"session\":\"mcp-1\""), "{}", log);
+    assert!(log.contains("\"exit\":0"), "{}", log);
+    assert!(log.contains("\"duration_ms\":"), "{}", log);
+    assert_eq!(log.lines().count(), 1, "one record per run: {}", log);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// background children are tracked and killable
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_background_kill() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("bgkill");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { loop { println(\"spin\") } } }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe", "background": true}));
+    assert!(!err, "{}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("background reply is JSON");
+    let pid = v["pid"].as_u64().expect("pid returned");
+    assert_eq!(v["ok"], true, "{}", v);
+
+    let (r, err) = m.tool(8, "kill_object", json!({"pid": pid}));
+    assert!(!err, "kill: {}", r);
+    // the pid is no longer tracked
+    let (r, err) = m.tool(9, "kill_object", json!({"pid": pid}));
+    assert!(err && r.contains("no tracked background process"), "second kill: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}

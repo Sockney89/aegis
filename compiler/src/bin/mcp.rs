@@ -437,17 +437,50 @@ fn format_run(out: &RunOut) -> String {
 }
 
 /// Machine-readable form of a run: streams kept apart, plus exit status and
-/// wall-clock duration.
-fn run_json(out: &RunOut) -> String {
-    serde_json::json!({
+/// wall-clock duration. `audit_error` appears only when the audit write failed.
+fn run_json(out: &RunOut, audit_error: Option<&str>) -> String {
+    let mut v = serde_json::json!({
         "stdout": out.stdout,
         "stderr": out.stderr,
         "exit": out.code.unwrap_or(-1),
         "timed_out": out.timed_out,
         "truncated": out.truncated,
         "duration_ms": out.duration.as_millis() as u64,
-    })
-    .to_string()
+    });
+    if let Some(e) = audit_error {
+        v["audit_error"] = serde_json::Value::String(e.to_string());
+    }
+    v.to_string()
+}
+
+/// Launch environment for `run_object`: by default only what a program needs
+/// to function - the server's secrets are not inherited - plus explicit `K=V`
+/// lines from the caller. `inherit` restores full inheritance.
+fn configure_env(cmd: &mut process::Command, inherit: bool, extra: &str) {
+    if !inherit {
+        cmd.env_clear();
+        #[cfg(windows)]
+        for key in ["SystemRoot", "windir", "PATH", "PATHEXT", "TEMP", "TMP", "ComSpec"] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        #[cfg(not(windows))]
+        for key in ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL"] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+    }
+    for line in extra.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(eq) = line.find('=') {
+            cmd.env(&line[..eq], &line[eq + 1..]);
+        }
+    }
 }
 
 fn read_capped<R: Read>(mut r: R, cap: usize) -> (Vec<u8>, bool) {
@@ -546,6 +579,9 @@ struct Tools {
     stdlib_dir: PathBuf,
     max_sessions: usize,
     timeout: Duration,
+    /// Background processes spawned by run_object, keyed by pid, so they can
+    /// be killed explicitly or when the server exits.
+    children: HashMap<u32, process::Child>,
 }
 
 impl Tools {
@@ -563,6 +599,7 @@ impl Tools {
             "link_object" => self.link_object(args),
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
+            "kill_object" => self.kill_object(args),
             "sessions" => self.sessions_list(),
             other => (err_text(&format!("unknown tool '{}'", other)), true),
         }
@@ -834,6 +871,12 @@ impl Tools {
         let (Some(obj), Some(exe)) = (self.resolve_path(a, "object"), self.resolve_path(a, "exe")) else {
             return (err_text("requires 'object' (.o) and 'exe' output path"), true);
         };
+        if let Some(msg) = self.confine_error(&obj, "object") {
+            return (err_text(&msg), true);
+        }
+        if let Some(msg) = self.confine_error(&exe, "exe") {
+            return (err_text(&msg), true);
+        }
         if !self.compiler_exe.exists() {
             return (
                 err_text(&format!("compiler not found at {}", self.compiler_exe.display())),
@@ -890,6 +933,9 @@ impl Tools {
                 if !resolved.exists() {
                     return (err_text(&format!("source not found: {}", resolved.display())), true);
                 }
+                if let Some(msg) = self.confine_error(&resolved, "source") {
+                    return (err_text(&msg), true);
+                }
                 extras.push(resolved);
             }
         }
@@ -923,6 +969,12 @@ impl Tools {
         let (Some(obj), Some(dylib)) = (self.resolve_path(a, "object"), self.resolve_path(a, "dylib")) else {
             return (err_text("requires 'object' (.o) and 'dylib' output path"), true);
         };
+        if let Some(msg) = self.confine_error(&obj, "object") {
+            return (err_text(&msg), true);
+        }
+        if let Some(msg) = self.confine_error(&dylib, "dylib") {
+            return (err_text(&msg), true);
+        }
         if !self.compiler_exe.exists() {
             return (
                 err_text(&format!("compiler not found at {}", self.compiler_exe.display())),
@@ -969,6 +1021,9 @@ impl Tools {
                 if !resolved.exists() {
                     return (err_text(&format!("source not found: {}", resolved.display())), true);
                 }
+                if let Some(msg) = self.confine_error(&resolved, "source") {
+                    return (err_text(&msg), true);
+                }
                 extras.push(resolved);
             }
         }
@@ -998,6 +1053,84 @@ impl Tools {
         (text, out.timed_out || out.code.unwrap_or(-1) != 0)
     }
 
+    /// Reap background children that have already exited.
+    fn reap_children(&mut self) {
+        self.children.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    /// Append a JSONL audit line for a run to `<workspace>/.aegis/audit.log`
+    /// (server cwd when there is no session workspace). Best effort: returns a
+    /// note on failure, never fails the run.
+    fn audit(
+        &self,
+        a: &serde_json::Map<String, serde_json::Value>,
+        exe: &Path,
+        args: &[String],
+        out: Option<&RunOut>,
+        pid: Option<u32>,
+    ) -> Option<String> {
+        let root = a
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(|sid| self.sessions.get(sid))
+            .and_then(|s| s.workspace.clone())
+            .or_else(|| std::env::current_dir().ok())?;
+        let dir = root.join(".aegis");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return Some(format!("audit: {}: {}", dir.display(), e));
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let rec = serde_json::json!({
+            "ts": ts,
+            "session": a.get("session_id").and_then(|v| v.as_str()).unwrap_or(""),
+            "tool": "run_object",
+            "exe": exe.display().to_string(),
+            "args": args.join(" "),
+            "pid": pid,
+            "exit": out.map(|o| o.code.unwrap_or(-1)),
+            "timed_out": out.map(|o| o.timed_out).unwrap_or(false),
+            "truncated": out.map(|o| o.truncated).unwrap_or(false),
+            "duration_ms": out.map(|o| o.duration.as_millis() as u64),
+        })
+        .to_string();
+        let path = dir.join("audit.log");
+        match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(mut f) => {
+                use std::io::Write;
+                match writeln!(f, "{}", rec) {
+                    Ok(_) => None,
+                    Err(e) => Some(format!("audit: {}: {}", path.display(), e)),
+                }
+            }
+            Err(e) => Some(format!("audit: {}: {}", path.display(), e)),
+        }
+    }
+
+    /// Kill a background process started by `run_object`.
+    fn kill_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(pid) = a.get("pid").and_then(|v| v.as_u64()) else {
+            return (err_text("requires 'pid' (from a background run_object)"), true);
+        };
+        let pid = pid as u32;
+        match self.children.remove(&pid) {
+            Some(mut child) => {
+                let _ = child.kill();
+                let exit = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+                (
+                    serde_json::json!({ "ok": true, "pid": pid, "exit": exit }).to_string(),
+                    false,
+                )
+            }
+            None => (
+                err_text(&format!("no tracked background process with pid {}", pid)),
+                true,
+            ),
+        }
+    }
+
     /// Run a linked executable and capture stdout+stderr. `args` is an optional
     /// space-separated string; stdin is closed so a line reader sees EOF instead
     /// of blocking. This keeps the compile -> link -> run loop inside MCP, so a
@@ -1014,6 +1147,15 @@ impl Tools {
                 return (err_text(&format!("executable not found at {}", exe.display())), true)
             }
         };
+        if !self.path_allowed(&exe) {
+            return (
+                err_text(&format!(
+                    "executable outside the allowed roots (session workspace / server cwd): {}",
+                    exe.display()
+                )),
+                true,
+            );
+        }
         let args: Vec<String> = a
             .get("args")
             .and_then(|v| v.as_str())
@@ -1024,30 +1166,48 @@ impl Tools {
         if format != "text" && format != "json" {
             return (err_text("'format' must be \"text\" or \"json\""), true);
         }
+        let inherit_env = a.get("inherit_env").and_then(|v| v.as_bool()).unwrap_or(false);
+        let extra_env = a.get("env").and_then(|v| v.as_str()).unwrap_or("");
+        let mut cmd = process::Command::new(&exe);
+        cmd.args(&args);
+        if let Some(dir) = exe.parent() {
+            cmd.current_dir(dir);
+        }
+        configure_env(&mut cmd, inherit_env, extra_env);
         if background {
-            let mut cmd = process::Command::new(&exe);
-            cmd.args(&args);
-            if let Some(dir) = exe.parent() {
-                cmd.current_dir(dir);
-            }
+            // The server's own stdout is the JSON-RPC channel: never let a
+            // background child inherit it. Background runs have no capture.
+            cmd.stdin(process::Stdio::null());
+            cmd.stdout(process::Stdio::null());
+            cmd.stderr(process::Stdio::null());
             match cmd.spawn() {
-                Ok(child) => (
-                    serde_json::json!({ "ok": true, "pid": child.id() }).to_string(),
-                    false,
-                ),
+                Ok(child) => {
+                    let pid = child.id();
+                    self.reap_children();
+                    self.children.insert(pid, child);
+                    let mut reply = serde_json::json!({ "ok": true, "pid": pid });
+                    if let Some(note) = self.audit(a, &exe, &args, None, Some(pid)) {
+                        reply["audit_error"] = serde_json::Value::String(note);
+                    }
+                    (reply.to_string(), false)
+                }
                 Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             }
         } else {
-            let mut cmd = process::Command::new(&exe);
-            cmd.args(&args);
-            if let Some(dir) = exe.parent() {
-                cmd.current_dir(dir);
-            }
             let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
                 Ok(o) => o,
                 Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             };
-            let body = if format == "json" { run_json(&out) } else { format_run(&out) };
+            let note = self.audit(a, &exe, &args, Some(&out), None);
+            let body = if format == "json" {
+                run_json(&out, note.as_deref())
+            } else {
+                let mut text = format_run(&out);
+                if let Some(n) = note {
+                    text.push_str(&format!("\n[{}]", n));
+                }
+                text
+            };
             (body, out.timed_out || out.code.unwrap_or(-1) != 0)
         }
     }
@@ -1062,7 +1222,13 @@ impl Tools {
     /// outside these is refused (arbitrary-file-read containment).
     fn allowed_roots(&self) -> Vec<PathBuf> {
         let mut roots: Vec<PathBuf> = Vec::new();
-        if let Ok(cwd) = std::env::current_dir() {
+        // A host can pin the boundary explicitly; otherwise the server's
+        // working directory is the default root.
+        if let Some(pin) = std::env::var_os("AEGIS_MCP_ROOT") {
+            if let Ok(c) = std::fs::canonicalize(pin) {
+                roots.push(c);
+            }
+        } else if let Ok(cwd) = std::env::current_dir() {
             if let Ok(c) = std::fs::canonicalize(cwd) {
                 roots.push(c);
             }
@@ -1079,6 +1245,32 @@ impl Tools {
 
     fn path_allowed(&self, canonical: &Path) -> bool {
         self.allowed_roots().iter().any(|r| canonical.starts_with(r))
+    }
+
+    /// Containment check for a path that may not exist yet (a link output):
+    /// canonicalize the parent and re-attach the file name. `Some(error)` when
+    /// the path falls outside the allowed roots or cannot be resolved.
+    fn confine_error(&self, path: &Path, what: &str) -> Option<String> {
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(c) => Some(c),
+            Err(_) => {
+                let parent = match path.parent() {
+                    Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+                    _ => PathBuf::from("."),
+                };
+                std::fs::canonicalize(&parent)
+                    .ok()
+                    .and_then(|p| path.file_name().map(|n| p.join(n)))
+            }
+        };
+        match resolved {
+            Some(c) if self.path_allowed(&c) => None,
+            _ => Some(format!(
+                "{} outside the allowed roots (session workspace / server cwd): {}",
+                what,
+                path.display()
+            )),
+        }
     }
 
     /// Resolve a path argument against the session workspace when it is
@@ -1535,8 +1727,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "run_object",
-            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line. `format: \"json\"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. Set `background: true` to spawn it without waiting (returns a pid) for long-running apps.",
-            &[("exe", "string"), ("args", "string"), ("background", "boolean"), ("format", "string")],
+            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line. `format: \"json\"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. By default the child gets a minimal environment (no server secrets); `env` adds newline-separated `K=V` pairs and `inherit_env: true` restores full inheritance. Every run is appended to `<workspace>/.aegis/audit.log`. Set `background: true` to spawn it without waiting (returns a pid) for long-running apps.",
+            &[("exe", "string"), ("args", "string"), ("background", "boolean"), ("format", "string"), ("env", "string"), ("inherit_env", "boolean")],
             &["exe"],
         ),
         tool(
@@ -1544,6 +1736,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "Read a byte window of a corpus resource (`aegis://...`) so large documents can be paged. Returns a header line with the total size and `next_offset`, then the text. Pass `offset` to continue.",
             &[("uri", "string"), ("offset", "integer"), ("length", "integer")],
             &["uri"],
+        ),
+        tool(
+            "kill_object",
+            "Kill a background process started by `run_object` (`background: true`). Returns its pid and exit code; a pid that is not tracked is an error.",
+            &[("pid", "integer")],
+            &["pid"],
         ),
         tool(
             "close_session",
@@ -1632,6 +1830,7 @@ fn main() {
             stdlib_dir: stdlib.clone(),
             max_sessions: env_usize("AEGIS_MCP_MAX_SESSIONS", DEFAULT_MAX_SESSIONS),
             timeout: Duration::from_secs(env_u64("AEGIS_MCP_TIMEOUT_SECS", DEFAULT_SUBPROCESS_TIMEOUT_SECS)),
+            children: HashMap::new(),
         },
         resources: Resources {
             docs,
@@ -1710,5 +1909,11 @@ fn main() {
             }
             let _ = out.flush();
         }
+    }
+
+    // Do not leave background children running after the server is gone.
+    for (_, mut child) in server.tools.children.drain() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

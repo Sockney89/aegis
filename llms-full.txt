@@ -4677,10 +4677,14 @@ On Windows a running executable or a loaded DLL cannot be overwritten:
 path (`app_v2.exe`, `module_v2.dll`) or stop the running process first.
 `run_object` waits for the process to exit (bounded by the server timeout) and
 captures stdout+stderr, ending with an `exit N` line; `format: "json"` returns
-`{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. For a
-long-running app pass `background: true` (or launch out of band): that mode
-spawns without waiting and returns a pid, with no output capture. The full tool
-contract is in the MCP reference.
+`{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. The child
+gets a minimal environment (server secrets are not inherited) - `env` adds
+`K=V` pairs and `inherit_env: true` restores full inheritance - and every run
+is appended to `<workspace>/.aegis/audit.log`. Executables outside the session
+workspace / server working directory are refused. For a long-running app pass
+`background: true` (or launch out of band): that mode spawns without waiting
+and returns a pid, with no output capture; `kill_object` stops it. The full
+tool contract is in the MCP reference.
 
 ## Manual registration
 
