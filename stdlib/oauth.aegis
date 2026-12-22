@@ -184,3 +184,217 @@ struct TokenResponse {
     scope: Str,
     id_token: Str,
 }
+
+// OpenID Connect ID token validation against a JWKS document.
+struct Oidc { }
+
+impl Oidc {
+// DER length field (short form below 128, else minimal long form).
+    fn der_len(self, n: Int) -> Str {
+        if n < 128 {
+            return chr(n)
+        }
+        let mut out = ""
+        let mut v = n
+        while v > 0 {
+            out = chr(v % 256) + out
+            v = v / 256
+        }
+        return chr(128 + out.length()) + out
+    }
+
+// DER INTEGER from an unsigned big-endian magnitude: leading zeros
+// dropped, 0x00 prefixed when the high bit is set.
+    fn der_uint(self, raw: Str) -> Str {
+        let mut i = 0
+        while i + 1 < raw.length() && raw.byte_at(i) == 0 {
+            i = i + 1
+        }
+        let mut body = raw.substring(i, raw.length())
+        if body.length() == 0 || body.byte_at(0) >= 128 {
+            body = chr(0) + body
+        }
+        return chr(2) + self.der_len(body.length()) + body
+    }
+
+// RSAPublicKey PKCS#1 DER from the base64url JWK members `n` and `e`.
+    fn rsa_public_der(self, n_b64: Str, e_b64: Str) -> Str {
+        let enc = Encoding {}
+        let n = enc.base64url_decode(n_b64)
+        let e = enc.base64url_decode(e_b64)
+        if n.length() == 0 || e.length() == 0 {
+            return ""
+        }
+        let body = self.der_uint(n) + self.der_uint(e)
+        return chr(48) + self.der_len(body.length()) + body
+    }
+
+// The RSA JWK in `jwks` matching `kid` (or the only RSA key when `kid`
+// is empty); Json::Null when there is none.
+    fn jwks_key(self, jwks: Json, kid: Str) -> Json {
+        let o = Oauth {}
+        let jp = JsonParser {}
+        match jp.get(jwks, "keys") {
+            some(keys) => {
+                match jp.as_arr(keys) {
+                    some(items) => {
+                        let mut only = Json::Null
+                        let mut count = 0
+                        let mut i = 0
+                        while i < items.length() {
+                            let k = items[i]
+                            if o.json_str(k, "kty") == "RSA" {
+                                count = count + 1
+                                only = k
+                                if kid != "" && o.json_str(k, "kid") == kid {
+                                    return k
+                                }
+                            }
+                            i = i + 1
+                        }
+                        if kid == "" && count == 1 {
+                            return only
+                        }
+                    }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return Json::Null
+    }
+
+// Verify an RS256 JWT against a JWKS document (JSON text) and return its
+// payload. `none` and non-RSA algorithms are rejected (no algorithm
+// confusion).
+    fn verify_rs256(self, token: Str, jwks_text: Str) -> Result[Str, Str] {
+        let o = Oauth {}
+        let enc = Encoding {}
+        let jp = JsonParser {}
+        let parts = token.split(".")
+        if parts.length() != 3 {
+            return err("malformed token")
+        }
+        let mut jwks = Json::Null
+        match jp.parse(jwks_text) {
+            ok(j) => { jwks = j }
+            err(e) => { return err("malformed JWKS") }
+        }
+        let mut header = Json::Null
+        match jp.parse(enc.base64url_decode(parts[0])) {
+            ok(h) => { header = h }
+            err(e) => { return err("malformed token header") }
+        }
+        let alg = o.json_str(header, "alg")
+        if alg == "none" {
+            return err("unsigned tokens ('none') are rejected")
+        }
+        if alg != "RS256" {
+            return err("token alg '" + alg + "' is not RS256")
+        }
+        let kid = o.json_str(header, "kid")
+        let key = self.jwks_key(jwks, kid)
+        if jp.is_null(key) {
+            return err("no matching JWKS key")
+        }
+        let der = self.rsa_public_der(o.json_str(key, "n"), o.json_str(key, "e"))
+        if der.length() == 0 {
+            return err("malformed JWKS key")
+        }
+        let sig = enc.base64url_decode(parts[2])
+        if sig.length() == 0 {
+            return err("malformed signature")
+        }
+        let a = Auth {}
+        if !a.rsa_verify_sha256_der(der, parts[0] + "." + parts[1], enc.hex_encode(sig)) {
+            return err("signature mismatch")
+        }
+        return ok(enc.base64url_decode(parts[1]))
+    }
+
+// True when the `aud` claim (string or list) contains `client_id`.
+    fn audience_contains(self, claims: Json, client_id: Str) -> Bool {
+        let jp = JsonParser {}
+        match jp.get(claims, "aud") {
+            some(v) => {
+                match jp.as_str(v) {
+                    some(s) => { return s == client_id }
+                    none => { }
+                }
+                match jp.as_arr(v) {
+                    some(items) => {
+                        let mut i = 0
+                        while i < items.length() {
+                            match jp.as_str(items[i]) {
+                                some(s) => { if s == client_id { return true } }
+                                none => { }
+                            }
+                            i = i + 1
+                        }
+                    }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return false
+    }
+
+// Number of `aud` entries (1 for a string or a missing claim).
+    fn audience_count(self, claims: Json) -> Int {
+        let jp = JsonParser {}
+        match jp.get(claims, "aud") {
+            some(v) => {
+                match jp.as_arr(v) {
+                    some(items) => { return items.length() }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return 1
+    }
+
+// Verify an OIDC ID token (RS256 via a JWKS document) and validate `iss`,
+// `aud`/`azp`, `exp` and `iat`; `nonce` is checked when it is not empty.
+// Returns the claims payload text.
+    fn verify_id_token(self, token: Str, jwks_text: Str, issuer: Str, client_id: Str, now: Int, leeway: Int, nonce: Str) -> Result[Str, Str] {
+        let o = Oauth {}
+        let mut payload = ""
+        match self.verify_rs256(token, jwks_text) {
+            ok(p) => { payload = p }
+            err(e) => { return err(e) }
+        }
+        let jp = JsonParser {}
+        let mut claims = Json::Null
+        match jp.parse(payload) {
+            ok(c) => { claims = c }
+            err(e) => { return err("malformed claims") }
+        }
+        if o.json_str(claims, "iss") != issuer {
+            return err("issuer mismatch")
+        }
+        if !self.audience_contains(claims, client_id) {
+            return err("audience mismatch")
+        }
+        if self.audience_count(claims) > 1 && o.json_str(claims, "azp") != client_id {
+            return err("azp mismatch")
+        }
+        let exp = o.json_int(claims, "exp")
+        if exp == 0 {
+            return err("token has no exp")
+        }
+        if now > exp + leeway {
+            return err("token expired")
+        }
+        let iat = o.json_int(claims, "iat")
+        if iat != 0 && now + leeway < iat {
+            return err("token issued in the future")
+        }
+        if nonce != "" && o.json_str(claims, "nonce") != nonce {
+            return err("nonce mismatch")
+        }
+        return ok(payload)
+    }
+}
+

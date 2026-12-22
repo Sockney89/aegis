@@ -51,6 +51,7 @@ Signatures are compared in constant time, and a token whose header says
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `rsa_verify_sha256(pem, msg, sig_hex)` | `Bool` | PKCS#1 v1.5 SHA-256 signature check against a PEM public key |
+| `rsa_verify_sha256_der(der, msg, sig_hex)` | `Bool` | same check with a raw DER key (PKCS#1 or SubjectPublicKeyInfo) |
 | `pem_body(pem)` | `Str` | the base64 body of a PEM blob (armor lines dropped) |
 
 Verification works with both `BEGIN PUBLIC KEY` (SubjectPublicKeyInfo) and

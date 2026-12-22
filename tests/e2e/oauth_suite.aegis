@@ -84,7 +84,97 @@ impl Suite {
             err(e) => { self.expect(true) }
         }
 
+        self.oidcChecks()
         println("oauth suite OK")
         return 0
+    }
+
+    fn oidcChecks(self) -> Empty {
+        // --- OIDC ID token validation over JWKS ---
+        let oidc = Oidc {}
+        let jwksText = "\{\"keys\":[\{\"kty\":\"RSA\",\"kid\":\"k1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"yk0M93p204twzYcnV9tbvB0Cm3NeGzhIJDkkZrKb0ome1IL2KTYSzRz7F1XKP7UTShsvLizg-U3rIDcBG-lOpXiILRsNy8Fa-kteUioWdM_C24y4whbehiGEV-QK1tuBkuX85Xuylm9Iha-4-g9966dN8EMnFeUzjngnJZsOckpqfpDTGfh_p86Gv2IKe0OnXeDdLVkvW51K35l9Z3NouKFEz6x8iKVdz-hHpBDCZbLC48G58Qzo-W4cPbHV42UPsktvvv_FRuyg04rGmOvIRGuUuKrmLdQHNZEVjWCGuSKRH7i6wJQSfLnbZyT0cfaY69sQ9UBwEX2cmOQ2dlaEsQ\",\"e\":\"AQAB\"\}]\}"
+        let now = 1766401000
+        let validTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInN1YiI6InUxIiwiaWF0IjoxNzY2NDAwMDAwLCJleHAiOjE3NjY0MDM2MDAsIm5vbmNlIjoibi0xIn0.tgnN9UlTvYlCLv7MPYVwiH3QL9O8fT5rkPsRNcRwUy0ArGYXtFedq-CCg74m5c4zZ4VB2rz42KXPqlinhyp-tgYxA-EBcIhuuiuIWZOC6JrQPY-LCGUIBcNVLYml3fYCqayHhb8i7AS_KHLNE3fFKNVqqsnp0QtiLz4T6AMurbTSdgzTdcq74xHFdt5zLCfvLB-_bzR2MYulsCz3UjindVPM41ai0vQRQ4KKP0-3z48WM3gAlSorgWsOai5gjk0U_fIWbnegIIZdHdyKUiAntNNzpPa2nrXVQsLm5gU6elsiv6QKEKIMqAVEQORFdFeargo9kltgo6OKwYNDSad5QQ"
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", now, 0, "n-1") {
+            ok(p) => { self.expect(p.contains("\"sub\":\"u1\"")) }
+            err(e) => { self.expect(false) }
+        }
+        // the nonce is only checked when the caller passes one
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", now, 0, "n-2") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("nonce")) }
+        }
+
+        // expiry: exactly at exp is still valid, one second later is not,
+        // and leeway widens the window
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", 1766403600, 0, "") {
+            ok(c) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", 1766403601, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("expired")) }
+        }
+        match oidc.verify_id_token(validTok, jwksText, "https://id.example", "client-1", 1766403601, 100, "") {
+            ok(c) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        let expiredTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInN1YiI6InUxIiwiaWF0IjoxNzY2MzkwMDAwLCJleHAiOjE3NjYzOTM2MDB9.xR64JD7B8m8IuAAPt8fJuTf1NFCBDERgYqdYg-qn3bya50THDHKTf-dEJvuuG8Tkaywp8QqvMPonrG6RgGbPx_Gtfs6FOj1fCbsqKQkQI5Ds-0gtQP3lyeMDJrdchAMtjbxS6mOhFrCG76Ud_Cw6P3dADAZxZOlTF_PyeRNexbu-wXiKPtHj0byV638miyv6ZaGWAuEeeXqbDdclyb54Xgssne99_chOwHuYIJr0xmvTFysrG6ReRlJuQs8AyKrP49mKB2DeppLyCyqkLWmGxY76Kj0TFzd3lck3zWJDR35J5aRI0ZpkDE_ogccxV1aazLiZcVxmnZZrY7j5oCeHlw"
+        match oidc.verify_id_token(expiredTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("expired")) }
+        }
+
+        // issuer / audience
+        let wrongIssTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2V2aWwuZXhhbXBsZSIsImF1ZCI6ImNsaWVudC0xIiwic3ViIjoidTEiLCJpYXQiOjE3NjY0MDAwMDAsImV4cCI6MTc2NjQwMzYwMH0.e3yFTwHQgCOs-ZevDOTQHz1t8fI0Q8h5Pn8rlxT61_Db6_yX3S9AYHHUGgRU4mHifQqtkK6tc1r9ofBQSg9XptGNX3DbC7KDcy977rgUcBgNTrEZMYeM9ou_5F6DFQJgZtrLYTKZlu0zDkKKruPwExkTW4w0Zw0tEgzouwcuXjTPhcAD0sWVc3hwQGwJe1MGy4waML7ZnWNe6IadY_vCKrJ7hpR4CIz2ooSwescm9DGxgTYRMTzNp2seeImiC-qf_kUdaGa4bjIqbqFGoITSaPc3iCv2lu5SCJWAhMmCXxB_4ZtDGTf9PklPd2rJTM-_Oo79AX99UF5q_NUTmgs7YA"
+        match oidc.verify_id_token(wrongIssTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("issuer")) }
+        }
+        let wrongAudTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMiIsInN1YiI6InUxIiwiaWF0IjoxNzY2NDAwMDAwLCJleHAiOjE3NjY0MDM2MDB9.aFGJd-JuhsJyF26ljjq-4EJesq2RQ0JNUogbbJRg8iz0aHFpVdF-qdepbAPN1AXtUuZ8CWxbeImZ5ydSPCD1Vo5KVBKhBStCbhnp6D4VfovKJG1BJrg8e3RhJvOVCPkngu067knIfUsoBtmmoDXe2K-YUXlK02vItcjoW2_1gMlHFfBk7zxrylUTrGRgFi6M9ru-diZ9xXffY3f7QdcM2bPUAO3LpA1KJqFfxHz_PPPVLqyW5efJWW4N7VVc0Qq93d3QBUV80jUK5kvFYrW_ehTgaulayxzuAsiOAOV0pYnE-pmdl5ZtTMDhhbYB9vpL_Ga5xSswSqhbCaCqaIsS4Q"
+        match oidc.verify_id_token(wrongAudTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("audience")) }
+        }
+
+        // aud as a list: azp must name this client when there are several
+        let multiAudTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOlsiY2xpZW50LTEiLCJjbGllbnQtMiJdLCJhenAiOiJjbGllbnQtMSIsInN1YiI6InUxIiwiaWF0IjoxNzY2NDAwMDAwLCJleHAiOjE3NjY0MDM2MDB9.yOriYgOLXCBZehUC0IdWO_XO2t9u2QEgQ1stxAynl_c5cLyxVk7E0Gsgw-qyoLwz9QAWxUugTkQTLlhImOQSl7iZY9ojUVOa8NPBKImhPZLOncsBlvXTBrU-h-2LwGLJSugyF2BZBhJmXKgpfa-CUAhKcwuFLpZBw11Dq4hx1z970adHeudVy2E-HYvKAWvxHukUe4w_TvLlNWDotU5cxyyHHIjgpeZ6njOkBzGqBk0S0HW3KaypFieewe7lUBYZAV_rrZeY18e9aMb9Yc-UHkrbn24uBwJbOwgVPxW3tWkHOjc939jL7UPnC6yml2Sr3Ma50rJPgDXEIgPxkdpvZw"
+        match oidc.verify_id_token(multiAudTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        let badAzpTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOlsiY2xpZW50LTEiLCJjbGllbnQtMiJdLCJhenAiOiJjbGllbnQtOSIsInN1YiI6InUxIiwiaWF0IjoxNzY2NDAwMDAwLCJleHAiOjE3NjY0MDM2MDB9.Ayolgau_8Y8whESAcSRjKr0g46JoAyu9U1YfWKB9WKcv8PzX8odEbKGP4njH8B1Scqzxzs0ftrmklEG3xm0i78T-Oua_l-0hOK2PY_YSc_qP3vtGH9WALgSsJ1mZiOxTnN31n3pHyV4myhmyaXXvNTIzccXmgGbo__vcFcFmKwJb6_whYWGScu64295ELtFPc7T5ar5hQVNrGo8US_VnpPr8XKJ_dCnCZ0i6jZ-tgXmkvkI6yb5IYSLgpjxaP1vd19DVLq82YsAF4_7Kua3uVUHTgyiqemyogydIUPqzqB9CUSPpN_wIus3SX6yvAblk7hjoBF0xwIoM6ITymsOa-A"
+        match oidc.verify_id_token(badAzpTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("azp")) }
+        }
+
+        // unknown kid, algorithm confusion, tampering, malformed input
+        let unknownKidTok = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsyIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInN1YiI6InUxIiwiaWF0IjoxNzY2NDAwMDAwLCJleHAiOjE3NjY0MDM2MDB9.d_2DGonvPKVR8aFdVZYEXAPN1ZutgBMF42RkMSQjg9DUpea6mBT3jkmYSkNo3bGWov82ggqFubvpAjBR5kPenNSf7xC7rWvD9pz-I_JshuI06XQQ2FIwcRV87seoCaHwkNIfI_OmyXtk02QDKhB6jXxmplMbt8TDGCtumooU-lcNR1HsVpn1vC9uak6J4vskiEgOKq6kfgaZR26ARCp_do1sTHp2EzZzc6Qz8Fj2zVMbz3zq1w4EyQGmGPfGRPvQ6NfxaMNIs0RKZcEB9-D7morFnSKsIK6TSfLIZPc07FlOzTp3QNavqZkAAu6K5bgcxFSCa0XI0T03aPQzhnU2XA"
+        match oidc.verify_id_token(unknownKidTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("JWKS")) }
+        }
+        let hsTok = Auth { }.jwt_sign("\{\"sub\":\"u1\"\}", "secret")
+        match oidc.verify_id_token(hsTok, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("RS256")) }
+        }
+        let enc = Encoding {}
+        let parts = validTok.split(".")
+        let tampered = parts[0] + "." + enc.base64url_encode("\{\"sub\":\"admin\"\}") + "." + parts[2]
+        match oidc.verify_id_token(tampered, jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("signature")) }
+        }
+        match oidc.verify_id_token("abc", jwksText, "https://id.example", "client-1", now, 0, "") {
+            ok(c) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("malformed")) }
+        }
+
     }
 }

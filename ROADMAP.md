@@ -440,7 +440,7 @@ Excluded (per request): package manager.
 
 ### Security & crypto
 - [~] Constant-time string compare (Auth.const_time_eq) + secure_rand builtin (CSPRNG); password hashing pending.
-- [~] Expand crypto: SHA-1 [x], BLAKE2b-256 [x], AES-GCM on both targets [x], RSA PKCS#1 v1.5 SHA-256 verify [x], X.509 field extraction [x]; remaining: BLAKE3, RSA/ECDSA signing, ECDSA verification, X.509 chain/signature validation, JWT algorithms beyond HS256, OAuth2/OIDC helpers, CSRF/session management.
+- [~] Expand crypto: SHA-1 [x], BLAKE2b-256 [x], AES-GCM on both targets [x], RSA PKCS#1 v1.5 SHA-256 verify [x], X.509 field extraction [x], OAuth2/OIDC helpers [x]; remaining: BLAKE3, RSA/ECDSA signing, ECDSA verification, X.509 chain/signature validation, JWT algorithms beyond HS256, CSRF/session management.
 - [~] Sandboxing helpers: safe subprocess execution wrappers (stdlib/sandbox.aegis).
 
 ### Observability & testing

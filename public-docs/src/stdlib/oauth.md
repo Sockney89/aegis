@@ -55,3 +55,29 @@ is returned as `err("code: description")`, and a response without
 | --- | --- | --- |
 | `json_str(j, key)` | `Str` | string member of a JSON object (`""` when absent or not a string) |
 | `json_int(j, key)` | `Int` | integer member (`0` when absent or not an integer) |
+
+## OIDC ID token validation
+
+```aegis
+let oidc = Oidc {}
+match oidc.verify_id_token(id_token, jwks_text, "https://id.example", "client-1", now, 60, nonce) {
+    ok(claims) => println(claims),
+    err(e) => println("rejected: " + e),
+}
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `verify_rs256(token, jwks)` | `Result[Str, Str]` | RS256 JWT check against a JWKS document; returns the payload |
+| `verify_id_token(token, jwks, issuer, client_id, now, leeway, nonce)` | `Result[Str, Str]` | signature plus `iss`/`aud`/`azp`/`exp`/`iat` (`nonce` when non-empty); returns the claims payload |
+| `jwks_key(jwks, kid)` | `Json` | matching RSA JWK, or `Json::Null` |
+| `rsa_public_der(n, e)` | `Str` | PKCS#1 DER built from a JWK's base64url modulus/exponent |
+| `audience_contains(claims, client_id)` | `Bool` | `aud` (string or list) contains the client |
+| `audience_count(claims)` | `Int` | number of `aud` entries |
+| `der_len(n)` / `der_uint(raw)` | `Str` | DER length/INTEGER encoding helpers |
+
+The JWKS is passed as JSON text and claims come back as text - parse them
+with `JsonParser` when you need individual fields. `alg` must be `RS256`:
+`none` and HMAC algorithms are rejected, so a JWKS token cannot be downgraded.
+`kid` selects the key; when the header has no `kid`, a JWKS with exactly one
+RSA key is accepted. Signature checking uses `rsa_verify_sha256_der`.

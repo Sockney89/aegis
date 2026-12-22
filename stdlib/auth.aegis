@@ -48,6 +48,17 @@ impl Auth {
         }
         return aegis_rsa_verify(der, der.length(), msg, msg.length(), sig, sig.length()) == 1
     }
+
+// Like `rsa_verify_sha256`, but the public key is raw DER (PKCS#1 or
+// SubjectPublicKeyInfo) - used when a JWK is assembled at runtime.
+    fn rsa_verify_sha256_der(self, pub_der: Str, msg: Str, sig_hex: Str) -> Bool {
+        let enc = Encoding {}
+        let sig = enc.hex_decode(sig_hex)
+        if pub_der.length() == 0 || sig.length() == 0 {
+            return false
+        }
+        return aegis_rsa_verify(pub_der, pub_der.length(), msg, msg.length(), sig, sig.length()) == 1
+    }
 // Encode `user:pass` as base64 for an `Authorization: Basic ...` header.
     fn basic_encode(self, user: Str, pass: Str) -> Str {
         let enc = Encoding {}
