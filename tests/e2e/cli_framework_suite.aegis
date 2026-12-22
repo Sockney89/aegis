@@ -1,0 +1,137 @@
+// W9 CLI framework: declarative specs, flags/options/positionals,
+// subcommands, typed validation, `--`, clustering and help.
+// Self-checked: "cli framework suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn spec(self) -> CliSpec {
+        let mut app = CliSpec {}
+        app.init("tool", "does things")
+        app.flag("verbose", "v", "more output")
+        app.flag("quiet", "q", "less output")
+        app.option("output", "o", "write here", "str")
+        app.option("port", "p", "listen port", "int")
+        app.required("input")
+        app.command("serve", "run the server")
+        return app
+    }
+
+    fn run(self) -> Int {
+        let app = self.spec()
+        let no_args: List[Str] = []
+
+        // long and short forms, a value option, a positional
+        match app.parse(["--verbose", "--output", "out.txt", "-p", "8080", "data.csv"]) {
+            ok(args) => {
+                self.expect(args.flag("verbose"))
+                self.expect(!args.flag("quiet"))
+                self.expect(args.str("output") == "out.txt")
+                match args.int("port") {
+                    some(p) => { self.expect(p == 8080) }
+                    none => { self.expect(false) }
+                }
+                self.expect(args.pos(0) == "data.csv")
+                self.expect(args.pos_count() == 1)
+            }
+            err(m) => { self.expect(false) }
+        }
+
+        // --name=value and clustered short flags
+        match app.parse(["-vq", "--output=x", "in.txt"]) {
+            ok(args) => {
+                self.expect(args.flag("verbose"))
+                self.expect(args.flag("quiet"))
+                self.expect(args.str("output") == "x")
+            }
+            err(m) => { self.expect(false) }
+        }
+
+        // `--` terminates option parsing
+        match app.parse(["--", "--verbose"]) {
+            ok(args) => {
+                self.expect(!args.flag("verbose"))
+                self.expect(args.pos(0) == "--verbose")
+            }
+            err(m) => { self.expect(false) }
+        }
+
+        // subcommand: the remainder goes to rest()
+        match app.parse(["serve", "--port", "9", "x"]) {
+            ok(args) => {
+                self.expect(args.command() == "serve")
+                self.expect(args.rest().length() == 3)
+                self.expect(args.rest()[0] == "--port")
+            }
+            err(m) => { self.expect(false) }
+        }
+
+        // errors
+        match app.parse(["--nope", "x"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("unknown option")) }
+        }
+        match app.parse(["--output"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("needs a value")) }
+        }
+        match app.parse(["--port", "abc", "x"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("expected Int")) }
+        }
+        match app.parse(no_args) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("missing required argument")) }
+        }
+        match app.parse(["a", "b"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("unexpected argument")) }
+        }
+
+        // help
+        match app.parse(["--help"]) {
+            ok(args) => { self.expect(args.want_help()) }
+            err(m) => { self.expect(false) }
+        }
+        let h = app.help()
+        self.expect(h.contains("usage: tool"))
+        self.expect(h.contains("--verbose"))
+        self.expect(h.contains("serve"))
+
+        // required option and float validation
+        let mut ro = CliSpec {}
+        ro.init("t2", "")
+        ro.required_option("config", "c", "config path", "str")
+        match ro.parse(no_args) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("missing required option")) }
+        }
+        match ro.parse(["-c", "x.ini"]) {
+            ok(args) => { self.expect(args.str("config") == "x.ini") }
+            err(m) => { self.expect(false) }
+        }
+        let mut fo = CliSpec {}
+        fo.init("t3", "")
+        fo.option("ratio", "", "ratio", "float")
+        match fo.parse(["--ratio", "0.5"]) {
+            ok(args) => {
+                match args.float("ratio") {
+                    some(f) => { self.expect(f == 0.5) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(m) => { self.expect(false) }
+        }
+        match fo.parse(["--ratio", "half"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("expected Float")) }
+        }
+
+        println("cli framework suite OK")
+        return 0
+    }
+}

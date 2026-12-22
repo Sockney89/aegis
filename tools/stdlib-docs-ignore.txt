@@ -134,3 +134,5 @@ jsonschema.aegis: type_ok
 jsonschema.aegis: check
 jsonschema.aegis: type_name
 io.aegis: open_mode
+cli.aegis: find_opt
+cli.aegis: is_command

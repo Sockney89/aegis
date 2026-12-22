@@ -85,3 +85,408 @@ impl Cli {
         return done
     }
 }
+// ---------------------------------------------------------------------
+// Declarative argument parsing: declare a spec once, parse argv into a
+// typed result, and get usage/help and precise errors.
+//
+//   let mut app = CliSpec {}
+//   app.init("mytool", "does things")
+//   app.flag("verbose", "v", "more output")
+//   app.option("output", "o", "write here", "str")
+//   app.required("input")
+//   match app.parse_env() {
+//       ok(a) => { if a.flag("verbose") { } }
+//       err(m) => { println(app.help()); println("error: " + m) }
+//   }
+// ---------------------------------------------------------------------
+
+// One declared option: a boolean flag or a typed value option.
+struct OptSpec {
+    pub name: Str,
+    pub short: Str,
+    pub kind: Str,
+    pub help: Str,
+    pub required: Bool
+}
+
+// One declared subcommand (its own parsing is the caller's job via rest()).
+struct CmdSpec {
+    pub name: Str,
+    pub help: Str
+}
+
+// The parsed command line.
+struct CliArgs {
+    values: Map[Str, Str],
+    positionals: List[Str],
+    command: Str,
+    rest: List[Str],
+    want_help: Bool
+}
+
+// The declarative spec of one command line.
+struct CliSpec {
+    mut name: Str,
+    mut about: Str,
+    mut opts: List[OptSpec],
+    mut positionals: List[Str],
+    mut required_pos: Int,
+    mut commands: List[CmdSpec]
+}
+
+impl CliSpec {
+// Start a fresh spec (call right after `CliSpec {}`).
+    fn init(mut self, name: Str, about: Str) {
+        self.name = name
+        self.about = about
+        self.opts = []
+        self.positionals = []
+        self.required_pos = 0
+        self.commands = []
+    }
+
+// A boolean flag: --name or -short.
+    fn flag(mut self, name: Str, short: Str, help: Str) {
+        self.opts.append(OptSpec { name: name, short: short, kind: "flag", help: help, required: false })
+    }
+
+// A value option of kind "str", "int" or "float": --name value.
+    fn option(mut self, name: Str, short: Str, help: Str, kind: Str) {
+        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: false })
+    }
+
+// A value option that must be present.
+    fn required_option(mut self, name: Str, short: Str, help: Str, kind: Str) {
+        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: true })
+    }
+
+// A positional argument that must be present.
+    fn required(mut self, name: Str) {
+        self.positionals.append(name)
+        self.required_pos = self.required_pos + 1
+    }
+
+// An optional positional argument.
+    fn positional(mut self, name: Str) {
+        self.positionals.append(name)
+    }
+
+// A subcommand name; the first positional that matches selects it and
+// every later argument goes to `rest()` for the command's own parser.
+    fn command(mut self, name: Str, help: Str) {
+        self.commands.append(CmdSpec { name: name, help: help })
+    }
+
+    fn find_opt(self, key: Str) -> Int {
+        let mut i = 0
+        while i < self.opts.length() {
+            let o = self.opts[i]
+            if key == ("--" + o.name) || key == o.name {
+                return i
+            }
+            if o.short != "" && key == ("-" + o.short) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fn is_command(self, name: Str) -> Bool {
+        let mut i = 0
+        while i < self.commands.length() {
+            if self.commands[i].name == name {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+// Parse the process arguments.
+    fn parse_env(self) -> Result[CliArgs, Str] {
+        let mut argv: List[Str] = []
+        let n = argc()
+        let mut i = 1
+        while i < n {
+            argv.append(arg(i))
+            i = i + 1
+        }
+        return self.parse(argv)
+    }
+
+// Parse an explicit argv list (no program name).
+    fn parse(self, argv: List[Str]) -> Result[CliArgs, Str] {
+        let mut values: Map[Str, Str] = {}
+        let mut positionals: List[Str] = []
+        let mut command = ""
+        let mut rest: List[Str] = []
+        let mut want_help = false
+        let mut no_more_opts = false
+        let mut i = 0
+        let n = argv.length()
+        while i < n {
+            let a = argv[i]
+            if command != "" {
+                rest.append(a)
+                i = i + 1
+            } else if !no_more_opts && a == "--" {
+                no_more_opts = true
+                i = i + 1
+            } else if !no_more_opts && a.length() > 1 && a[0] == "-" {
+                if a == "-h" || a == "--help" {
+                    want_help = true
+                    i = i + 1
+                } else {
+                    let eq = a.index_of("=")
+                    let mut key = a
+                    let mut inline_val = ""
+                    let mut has_inline = false
+                    if eq > 0 {
+                        key = a.substring(0, eq)
+                        inline_val = a.substring(eq + 1, a.length())
+                        has_inline = true
+                    }
+                    let oi = self.find_opt(key)
+                    if oi >= 0 {
+                        let o = self.opts[oi]
+                        if o.kind == "flag" {
+                            if has_inline {
+                                return err("option " + key + " takes no value")
+                            }
+                            values.insert(o.name, "true")
+                        } else {
+                            let mut v = inline_val
+                            if !has_inline {
+                                if i + 1 >= n {
+                                    return err("option " + key + " needs a value")
+                                }
+                                v = argv[i + 1]
+                                i = i + 1
+                            }
+                            if o.kind == "int" {
+                                match v.to_int() {
+                                    ok(x) => { }
+                                    err(e) => { return err(key + ": expected Int, got '" + v + "'") }
+                                }
+                            } else if o.kind == "float" {
+                                match v.to_float() {
+                                    ok(x) => { }
+                                    err(e) => { return err(key + ": expected Float, got '" + v + "'") }
+                                }
+                            }
+                            values.insert(o.name, v)
+                        }
+                        i = i + 1
+                    } else if a.length() > 2 && a[1] != "-" {
+                        // clustered short flags: -abc
+                        let mut k = 1
+                        let mut all_flags = true
+                        while k < a.length() {
+                            let ci = self.find_opt("-" + a.substring(k, k + 1))
+                            if ci < 0 || self.opts[ci].kind != "flag" {
+                                all_flags = false
+                            } else {
+                                values.insert(self.opts[ci].name, "true")
+                            }
+                            k = k + 1
+                        }
+                        if !all_flags {
+                            return err("unknown option " + a)
+                        }
+                        i = i + 1
+                    } else {
+                        return err("unknown option " + key)
+                    }
+                }
+            } else if positionals.length() == 0 && self.is_command(a) {
+                command = a
+                i = i + 1
+            } else {
+                positionals.append(a)
+                i = i + 1
+            }
+        }
+        // Help wins over validation: print it instead of complaining.
+        if want_help {
+            return ok(CliArgs { values: values, positionals: positionals, command: command, rest: rest, want_help: true })
+        }
+        let mut j = 0
+        while j < self.opts.length() {
+            if self.opts[j].required {
+                match values.get(self.opts[j].name) {
+                    some(v) => { }
+                    none => { return err("missing required option --" + self.opts[j].name) }
+                }
+            }
+            j = j + 1
+        }
+        if command == "" {
+            if positionals.length() < self.required_pos {
+                return err("missing required argument <" + self.positionals[positionals.length()] + ">")
+            }
+            if positionals.length() > self.positionals.length() {
+                return err("unexpected argument '" + positionals[self.positionals.length()] + "'")
+            }
+        }
+        return ok(CliArgs { values: values, positionals: positionals, command: command, rest: rest, want_help: want_help })
+    }
+
+// Left-pad `s` with spaces to `width`.
+    fn pad(self, s: Str, width: Int) -> Str {
+        if s.length() >= width {
+            return s
+        }
+        return s + " ".repeat(width - s.length())
+    }
+
+// Usage, options and commands as one help text.
+    fn help(self) -> Str {
+        let mut b = StrBuf {}
+        b.append(self.name)
+        if self.about != "" {
+            b.append(" - ")
+            b.append(self.about)
+        }
+        b.append("\n\nusage: ")
+        b.append(self.name)
+        if self.opts.length() > 0 {
+            b.append(" [options]")
+        }
+        let mut i = 0
+        while i < self.positionals.length() {
+            if i < self.required_pos {
+                b.append(" <" + self.positionals[i] + ">")
+            } else {
+                b.append(" [" + self.positionals[i] + "]")
+            }
+            i = i + 1
+        }
+        if self.commands.length() > 0 {
+            b.append(" [command]")
+        }
+        b.append("\n")
+        if self.opts.length() > 0 {
+            b.append("\noptions:\n")
+            let mut labels: List[Str] = []
+            i = 0
+            while i < self.opts.length() {
+                let o = self.opts[i]
+                let mut lab = "    "
+                if o.short != "" {
+                    lab = "-" + o.short + ", "
+                }
+                lab = lab + "--" + o.name
+                if o.kind != "flag" {
+                    lab = lab + " <" + o.kind + ">"
+                }
+                labels.append(lab)
+                i = i + 1
+            }
+            let mut width = 0
+            i = 0
+            while i < labels.length() {
+                if labels[i].length() > width {
+                    width = labels[i].length()
+                }
+                i = i + 1
+            }
+            i = 0
+            while i < self.opts.length() {
+                b.append("  " + self.pad(labels[i], width) + "  " + self.opts[i].help + "\n")
+                i = i + 1
+            }
+        }
+        if self.commands.length() > 0 {
+            b.append("\ncommands:\n")
+            let mut width = 0
+            i = 0
+            while i < self.commands.length() {
+                if self.commands[i].name.length() > width {
+                    width = self.commands[i].name.length()
+                }
+                i = i + 1
+            }
+            i = 0
+            while i < self.commands.length() {
+                b.append("  " + self.pad(self.commands[i].name, width) + "  " + self.commands[i].help + "\n")
+                i = i + 1
+            }
+        }
+        let out = b.to_string()
+        b.free()
+        return out
+    }
+}
+
+impl CliArgs {
+// Whether -h/--help was passed anywhere before a subcommand.
+    fn want_help(self) -> Bool {
+        return self.want_help
+    }
+
+// Whether a boolean flag was given.
+    fn flag(self, name: Str) -> Bool {
+        match self.values.get(name) {
+            some(v) => { return v == "true" }
+            none => { return false }
+        }
+    }
+
+// A string option's value ("" when absent).
+    fn str(self, name: Str) -> Str {
+        match self.values.get(name) {
+            some(v) => { return v }
+            none => { return "" }
+        }
+    }
+
+// An Int option's value, already validated during parsing.
+    fn int(self, name: Str) -> Option[Int] {
+        match self.values.get(name) {
+            some(v) => {
+                match v.to_int() {
+                    ok(x) => { return some(x) }
+                    err(e) => { return none }
+                }
+            }
+            none => { return none }
+        }
+    }
+
+// A Float option's value, already validated during parsing.
+    fn float(self, name: Str) -> Option[Float] {
+        match self.values.get(name) {
+            some(v) => {
+                match v.to_float() {
+                    ok(x) => { return some(x) }
+                    err(e) => { return none }
+                }
+            }
+            none => { return none }
+        }
+    }
+
+// The i-th positional ("" out of range).
+    fn pos(self, i: Int) -> Str {
+        if i < 0 || i >= self.positionals.length() {
+            return ""
+        }
+        return self.positionals[i]
+    }
+
+// Number of positionals seen.
+    fn pos_count(self) -> Int {
+        return self.positionals.length()
+    }
+
+// The selected subcommand ("" when none).
+    fn command(self) -> Str {
+        return self.command
+    }
+
+// Arguments after the subcommand, for its own parser.
+    fn rest(self) -> List[Str] {
+        return self.rest
+    }
+}
