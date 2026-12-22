@@ -21,7 +21,7 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
 
 | Producer | Retains? | Owner after the store |
 | --- | --- | --- |
-| `to_slot64` (general store) | yes for List/Map/Func | the destination slot |
+| `to_slot64` (general store) | yes for List/Map/Func; a Named value is copied into a box the slot owns | the destination slot |
 | `container_to_slot64_noretain` (fresh handle handed over) | no | the destination slot |
 | list/map literal element | fresh container: handed over (`slot_for_store`); else `to_slot64` | the new container |
 | `append` / `insert` argument | via `to_slot64` | the container |
@@ -68,6 +68,11 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
   the follow-up). Match-expression arms hand out owned references too (a
   borrowed arm value is retained, a block arm transfers), so a match result is
   tracked by its binding like any other value block.
+- Boxed slots: a `Named` value stored into a slot (list/map element,
+  `Option`/`Result` payload, enum box, event argument) is copied into a heap box
+  owned by the slot - whether the source is a struct value or a reference.
+  Borrowing a stack reference would dangle once the frame returns (this used to
+  be a use-after-free; the box is released by the slot's drop glue).
 - Strings and views: never released unless a region is active. `region { ... }`
   (R-5.2) pops the arena on every exit path; an escaping value with copy glue
   is deep-copied to the global heap (R-5.3: strings, containers of copyable

@@ -1,0 +1,41 @@
+// A Named value stored in a boxed slot (a list element here) must own heap
+// storage: the source may be a stack reference that dies with its frame.
+// Regression: use-after-free reading back a struct appended from a parameter.
+
+struct Item {
+    id: Str,
+    kind: Str,
+    n: Int,
+}
+
+struct Widgets { }
+
+impl Widgets {
+    fn add(self, mut xs: List[Item], it: Item) -> Empty {
+        xs.append(it)
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let mut xs: List[Item] = []
+        Widgets { }.add(xs, Item { id: "a", kind: "k", n: 7 })
+        Widgets { }.add(xs, Item { id: "b", kind: "j", n: 9 })
+        self.expect(xs.length() == 2)
+        let it = xs[0]
+        self.expect(it.id == "a")
+        self.expect(it.kind == "k")
+        self.expect(it.n == 7)
+        let it2 = xs[1]
+        self.expect(it2.id == "b")
+        self.expect(it2.n == 9)
+        println("struct slot suite OK")
+        return 0
+    }
+}

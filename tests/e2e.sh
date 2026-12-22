@@ -459,6 +459,16 @@ run_ok run-dc "$dcExe"
 out_of run-dc | grep -q "dead code suite OK" || die "dead_code_suite unexpected output: $(out_of run-dc)"
 echo "ok: dead code suite"
 
+# --- struct values in boxed slots (use-after-free regression) ---
+
+ssSuite="$root/tests/e2e/struct_slot_suite.aegis"
+ssExe="$tmp/struct_slot_suite"
+rm -f "$ssExe"
+run_ok compile-ss "$compiler" "$ssSuite" --main Suite::run --emit-exe "$ssExe"
+run_ok run-ss "$ssExe"
+out_of run-ss | grep -q "struct slot suite OK" || die "struct_slot_suite unexpected output: $(out_of run-ss)"
+echo "ok: struct slot suite"
+
 # --- gui window backend: the demo compiles (no window is opened) ---
 
 guiDemo="$root/examples/gui_demo.aegis"

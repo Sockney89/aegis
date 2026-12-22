@@ -10824,19 +10824,35 @@ block_terminated: false,
                     .build_ptr_to_int(box_p, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
-            (RType::Named(_), BasicValueEnum::PointerValue(p)) => {
-                // The slot takes its own reference to the box; the magic
-                // check in the runtime ignores non-box (stack) pointers.
-                let retain = self.ensure_function(
-                    "aegis_box_retain",
-                    vec![self.ctx.ptr_type(AddressSpace::default()).into()],
-                    None,
+            (RType::Named(n), BasicValueEnum::PointerValue(p)) => {
+                // A Named pointer may be a stack reference (a parameter, a
+                // literal temporary) that dies with its frame. The slot must
+                // own heap storage, so copy the pointee into a box exactly
+                // like a struct value - borrowing it would dangle.
+                let sty = self.struct_ty(n)?;
+                let src = self.builder.build_load(sty, p, "nref").map_err(|e| e.to_string())?;
+                let size = sty.size_of().unwrap_or_else(|| i64t.const_zero());
+                let (drop, copy) = self.box_glue(&RType::Named(n.clone()))?;
+                let box_f = self.ensure_function(
+                    "aegis_box_alloc",
+                    vec![i64t.into(), self.ctx.ptr_type(AddressSpace::default()).into(), self.ctx.ptr_type(AddressSpace::default()).into()],
+                    Some(self.ctx.ptr_type(AddressSpace::default()).into()),
                 )?;
-                self.builder
-                    .build_call(retain, &[p.into()], "")
+                let raw = self
+                    .builder
+                    .build_call(box_f, &[size.into(), drop.into(), copy.into()], "box")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .unwrap_basic()
+                    .into_pointer_value();
+                let box_ptr = self
+                    .builder
+                    .build_pointer_cast(raw, self.ctx.ptr_type(AddressSpace::default()), "sbox")
                     .map_err(|e| e.to_string())?;
+                self.builder.build_store(box_ptr, src).map_err(|e| e.to_string())?;
+                self.retain_box_payload(&RType::Named(n.clone()), box_ptr)?;
                 self.builder
-                    .build_ptr_to_int(p, i64t, "slot")
+                    .build_ptr_to_int(box_ptr, i64t, "slot")
                     .map_err(|e| e.to_string())?
             }
             // A struct value is heap-boxed so the box outlives the source

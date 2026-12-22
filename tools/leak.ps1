@@ -81,6 +81,7 @@ $manifest = @(
     @{ Name = "watch_suite";     Sources = @("tests\e2e\watch_suite.aegis");                           Main = "Suite::run" },
     @{ Name = "unix_socket_suite"; Sources = @("tests\e2e\unix_socket_suite.aegis");                   Main = "Suite::run" },
     @{ Name = "gui_suite";         Sources = @("tests\e2e\gui_suite.aegis");                           Main = "Suite::run" },
+    @{ Name = "struct_slot_suite"; Sources = @("tests\e2e\struct_slot_suite.aegis");                   Main = "Suite::run" },
     @{ Name = "arc_temp_suite";  Sources = @("tests\e2e\arc_temp_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "scope_suite";     Sources = @("tests\e2e\scope_suite.aegis");                          Main = "Suite::run" },
     @{ Name = "enum_suite";      Sources = @("tests\e2e\enum_suite.aegis");                           Main = "Suite::run" },

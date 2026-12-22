@@ -432,6 +432,16 @@ $dcOut = & $dcExe
 if ($LASTEXITCODE -ne 0) { throw "dead_code_suite.exe failed with exit $LASTEXITCODE" }
 if (($dcOut -join ",") -notmatch "dead code suite OK") { throw "dead_code_suite.exe unexpected output: $dcOut" }
 
+# --- struct values in boxed slots (use-after-free regression) ---
+$ssSuite = Join-Path $root "tests\e2e\struct_slot_suite.aegis"
+$ssExe = Join-Path $tmp "struct_slot_suite.exe"
+Remove-Item $ssExe -ErrorAction SilentlyContinue
+& $compiler $ssSuite --main Suite::run --emit-exe $ssExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (struct_slot_suite.aegis) failed" }
+$ssOut = & $ssExe
+if ($LASTEXITCODE -ne 0) { throw "struct_slot_suite.exe failed with exit $LASTEXITCODE" }
+if (($ssOut -join ",") -notmatch "struct slot suite OK") { throw "struct_slot_suite.exe unexpected output: $ssOut" }
+
 # --- gui window backend: the demo compiles (no window is opened) ---
 $guiDemo = Join-Path $root "examples\gui_demo.aegis"
 & $compiler $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null
