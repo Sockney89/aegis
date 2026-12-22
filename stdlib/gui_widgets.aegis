@@ -309,6 +309,92 @@ impl Ui {
         self.push(Element { id: id, kind: "panel", x: x, y: y, w: w, h: h, label: "", value: "", status: "normal" })
     }
 
+// A filled progress bar of `value` out of `max`.
+    fn progress(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, max: Int) {
+        let mut v = value
+        if v < 0 {
+            v = 0
+        }
+        if v > max {
+            v = max
+        }
+        let frac = if max > 0 { v * w / max } else { 0 }
+        self.canvas.fill_rect(x, y, w, 8, Theme { }.track())
+        self.canvas.fill_rect(x, y, frac, 8, Theme { }.accent())
+        self.canvas.rect_outline(x, y, w, 8, Theme { }.border())
+        self.push(Element { id: id, kind: "progress", x: x, y: y, w: w, h: 8, label: "", value: str(v), status: "normal" })
+    }
+
+// An on/off switch; returns the (possibly toggled) state.
+    fn toggle(mut self, id: Str, label: Str, x: Int, y: Int, enabled: Bool) -> Bool {
+        let hovered = self.hit(x, y, 34, 16)
+        let pressed = hovered && self.clicked
+        let next = if pressed { !enabled } else { enabled }
+        let mut bg = Theme { }.track()
+        if next {
+            bg = Theme { }.accent()
+        }
+        self.canvas.fill_rect(x, y, 34, 16, bg)
+        self.canvas.rect_outline(x, y, 34, 16, Theme { }.border())
+        let knob_x = if next { x + 20 } else { x + 2 }
+        self.canvas.fill_rect(knob_x, y + 2, 12, 12, Theme { }.foreground())
+        self.canvas.text(x + 40, y + 4, label, Theme { }.foreground())
+        let value = if next { "true" } else { "false" }
+        let mut status = self.hover_state(hovered)
+        if pressed {
+            status = "active"
+        }
+        self.push(Element { id: id, kind: "toggle", x: x, y: y, w: 34, h: 16, label: label, value: value, status: status })
+        return next
+    }
+
+// A radio dot; true when clicked (the caller owns the group selection).
+    fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool) -> Bool {
+        let hovered = self.hit(x, y, 14, 14)
+        let pressed = hovered && self.clicked
+        self.canvas.fill_rect(x, y, 14, 14, Theme { }.button())
+        self.canvas.rect_outline(x, y, 14, 14, Theme { }.border())
+        if selected {
+            self.canvas.fill_rect(x + 4, y + 4, 6, 6, Theme { }.accent())
+        }
+        self.canvas.text(x + 18, y + 4, label, Theme { }.foreground())
+        let value = if selected { "true" } else { "false" }
+        let mut status = self.hover_state(hovered)
+        if pressed {
+            status = "active"
+        }
+        self.push(Element { id: id, kind: "radio", x: x, y: y, w: 14, h: 14, label: label, value: value, status: status })
+        return pressed
+    }
+
+// A thin horizontal rule.
+    fn separator(mut self, id: Str, x: Int, y: Int, w: Int) {
+        self.canvas.fill_rect(x, y, w, 1, Theme { }.border())
+        self.push(Element { id: id, kind: "separator", x: x, y: y, w: w, h: 1, label: "", value: "", status: "normal" })
+    }
+
+// A selectable row; true when clicked.
+    fn list_item(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, selected: Bool) -> Bool {
+        let hovered = self.hit(x, y, w, h)
+        let pressed = hovered && self.clicked
+        let mut bg = Theme { }.background()
+        if hovered {
+            bg = Theme { }.button_hover()
+        }
+        if selected {
+            bg = Theme { }.button()
+        }
+        self.canvas.fill_rect(x, y, w, h, bg)
+        self.canvas.text(x + 4, y + (h - 7) / 2, label, Theme { }.foreground())
+        let value = if selected { "true" } else { "false" }
+        let mut status = self.hover_state(hovered)
+        if pressed {
+            status = "active"
+        }
+        self.push(Element { id: id, kind: "list_item", x: x, y: y, w: w, h: h, label: label, value: value, status: status })
+        return pressed
+    }
+
     fn push(mut self, el: Element) {
         if el.w <= 0 || el.h <= 0 {
             self.warnings.append("zero-size element: " + el.id)

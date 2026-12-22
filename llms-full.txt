@@ -3432,6 +3432,11 @@ let report = ui.end()
 | `Ui.checkbox(id, label, x, y, checked)` | `Bool` | the (possibly toggled) state |
 | `Ui.slider(id, x, y, w, value, lo, hi)` | `Int` | the (possibly updated, clamped) value |
 | `Ui.text_field(id, x, y, w, value)` | `Str` | the edited text: click focuses, typing appends, backspace deletes, enter unfocuses |
+| `Ui.progress(id, x, y, w, value, max)` | `Empty` | filled bar, value clamped to `[0, max]` |
+| `Ui.toggle(id, label, x, y, enabled)` | `Bool` | on/off switch, the new state |
+| `Ui.radio(id, label, x, y, selected)` | `Bool` | true when clicked (the caller owns the group) |
+| `Ui.separator(id, x, y, w)` | `Empty` | horizontal rule |
+| `Ui.list_item(id, label, x, y, w, h, selected)` | `Bool` | selectable row, true when clicked |
 | `Ui.label(id, text, x, y)` | `Empty` | static text element |
 | `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
 | `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |

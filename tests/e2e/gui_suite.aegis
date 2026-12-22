@@ -242,6 +242,24 @@ impl Suite {
         self.expect(ui.elements.length() == 2)
         self.expect(ui.element("title").w == c.text_width("Hello"))
 
+        // progress, toggle, radio, separator and list item
+        ui.begin()
+        ui.progress("load", 0, 0, 100, 150, 100)
+        ui.separator("sep", 0, 50, 100)
+        ui.list_item("row", "Row", 0, 55, 100, 18, false)
+        self.expect(ui.element("load").value == "100")
+        self.expect(ui.element("sep").h == 1)
+        ui.begin()
+        ui.handle(gui.click(10, 16))
+        self.expect(ui.toggle("dark", "Dark", 0, 12, false))
+        self.expect(ui.element("dark").value == "true")
+        ui.begin()
+        ui.handle(gui.click(5, 35))
+        self.expect(ui.radio("mode", "A", 0, 32, true))
+        ui.begin()
+        ui.handle(gui.click(10, 60))
+        self.expect(ui.list_item("row", "Row", 0, 55, 100, 18, false))
+
         // stacking layout: a column advances y, a row advances x
         let mut col = Layouts { }.column(10, 10, 100, 4)
         let r1 = col.next(20)
