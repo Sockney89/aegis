@@ -457,6 +457,16 @@ $guiDemo = Join-Path $root "examples\gui_demo.aegis"
 & $compiler $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (gui_demo.aegis) failed" }
 
+# --- gui golden frame: renders a fixed form and compares its hash ---
+$ggSuite = Join-Path $root "tests\e2e\gui_golden_suite.aegis"
+$ggExe = Join-Path $tmp "gui_golden_suite.exe"
+Remove-Item $ggExe -ErrorAction SilentlyContinue
+& $compiler $ggSuite --main Suite::run --emit-exe $ggExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (gui_golden_suite.aegis) failed" }
+$ggOut = & $ggExe
+if ($LASTEXITCODE -ne 0) { throw "gui_golden_suite.exe failed with exit $LASTEXITCODE" }
+if (($ggOut -join ",") -notmatch "gui golden suite OK") { throw "gui_golden_suite.exe unexpected output: $ggOut" }
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
 $regexExe = Join-Path $tmp "regex_suite.exe"

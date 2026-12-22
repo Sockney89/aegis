@@ -487,6 +487,16 @@ rm -f "$guiDemoObj"
 run_ok compile-gui-demo "$compiler" "$guiDemo" --main Demo::main --emit-obj "$guiDemoObj"
 echo "ok: gui window demo compiles"
 
+# --- gui golden frame: renders a fixed form and compares its hash ---
+
+ggSuite="$root/tests/e2e/gui_golden_suite.aegis"
+ggExe="$tmp/gui_golden_suite"
+rm -f "$ggExe"
+run_ok compile-gg "$compiler" "$ggSuite" --main Suite::run --emit-exe "$ggExe"
+run_ok run-gg "$ggExe"
+out_of run-gg | grep -q "gui golden suite OK" || die "gui_golden_suite unexpected output: $(out_of run-gg)"
+echo "ok: gui golden suite"
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 
 regexSuite="$root/tests/e2e/regex_suite.aegis"

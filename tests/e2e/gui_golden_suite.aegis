@@ -1,0 +1,56 @@
+// Golden-frame check: a fixed form renders to a stable hash. The committed
+// tests/gui/golden/form.hash is the gate; form.png is regenerated for humans.
+// Run with AEGIS_UPDATE_GOLDEN=1 (from the repo root) to refresh both.
+
+struct Suite {}
+
+impl Suite {
+    fn draw(self, mut ui: Ui) -> Empty {
+        ui.panel("body", 0, 0, 200, 100)
+        let mut col = Layouts { }.column(8, 8, 120, 4)
+        let r1 = col.next(24)
+        let pressed = ui.button("ok", "OK", r1.x, r1.y, r1.w, r1.h)
+        let r2 = col.next(14)
+        let agreed = ui.checkbox("agree", "Agree", r2.x, r2.y, true)
+        let r3 = col.next(12)
+        let vol = ui.slider("vol", r3.x, r3.y, r3.w, 40, 0, 100)
+        ui.text_field("name", 8, 80, 120, "aegis")
+    }
+
+    fn run(self) -> Int {
+        let gui = Gui {}
+        let c = gui.canvas(200, 100)
+        let mut ui = Widgets { }.ui(c)
+        ui.begin()
+        self.draw(ui)
+        let rep = ui.end()
+        let hash = str(c.hash())
+        let os = Os {}
+        let golden = Golden { }
+        let updating = os.env("AEGIS_UPDATE_GOLDEN") != ""
+        let path = "tests/gui/golden/form.hash"
+        if updating {
+            match golden.update(path, hash + "\n") {
+                ok => { }
+                err(e) => { println("update failed: " + e) }
+            }
+            match c.save_png("tests/gui/golden/form.png") {
+                ok => { }
+                err(e) => { println("png failed: " + e) }
+            }
+        }
+        match golden.check(path, hash) {
+            ok => {
+                println("golden OK " + hash)
+            }
+            err(e) => {
+                println("golden FAILED: " + e + " (got " + hash + ")")
+                c.free()
+                return 1
+            }
+        }
+        c.free()
+        println("gui golden suite OK")
+        return 0
+    }
+}
