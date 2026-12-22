@@ -3,6 +3,7 @@ mod codegen;
 mod fmt;
 mod lexer;
 mod monomorphize;
+mod derive;
 mod parser;
 mod report;
 mod semantic;
@@ -889,6 +890,13 @@ fn main() {
 
     if !json_mode {
         eprintln!("Parsed {} top-level items", program.items.len());
+    }
+
+    // Derives: @derive(...) tags expand into trait impls before analysis.
+    let mut program = program;
+    if let Err(e) = derive::expand_derives(&mut program) {
+        eprintln!("derive error: {}", e);
+        process::exit(1);
     }
 
     // L4: Monomorphize generic structs before semantic analysis

@@ -156,6 +156,10 @@ pub struct StructDef {
     /// nested extern structs (checked in semantic).
     #[serde(default, skip_serializing_if = "is_false")]
     pub repr_c: bool,
+    /// `@derive(Name, ...)` tags attached to this struct: trait
+    /// implementations synthesized before semantic analysis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derives: Vec<String>,
 }
 
 fn is_private(v: &Visibility) -> bool {

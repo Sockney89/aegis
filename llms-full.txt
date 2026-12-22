@@ -943,6 +943,23 @@ level value semantics are preserved automatically.
   a compile error, as is mutating a list through an immutable binding
   (`xs.pop()` requires a `mut` list).
 
+## Derives
+
+`@derive` on a struct synthesizes trait implementations, so common conversions are declared once instead of hand-written:
+
+```aegis
+@derive(JsonCodec, CsvCodec)
+struct User {
+    id: Int,
+    name: Str,
+}
+```
+
+- `JsonCodec` generates `to_json` / `from_json` (field names become JSON keys; a missing or mistyped field is a field-precise `err`).
+- `CsvCodec` generates `to_row` / `from_row` (columns in field order).
+
+Supported field types are `Int`, `Float`, `Bool` and `Str` (`Bool` is not supported by `CsvCodec`). `@derive` must precede the struct and generic structs are not supported.
+
 
 # language/control-flow
 

@@ -175,6 +175,31 @@ impl Parser {
                     let name = self.expect_ident("module name")?;
                     self.module_name = Some(name.clone());
                     Ok(Item::ModuleTag(ModuleTag { name, line, col }))
+                } else if tag == "derive" {
+                    // @derive(A, B) attaches to the struct that follows.
+                    self.expect(&TokenKind::LParen)?;
+                    let mut names = Vec::new();
+                    loop {
+                        names.push(self.expect_ident("derive name")?);
+                        if !self.advance_if(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(&TokenKind::RParen)?;
+                    self.skip_newlines();
+                    let mut item = self.parse_item()?;
+                    if let Item::Struct(ref mut s) = item {
+                        for d in names {
+                            s.derives.push(d);
+                        }
+                        Ok(item)
+                    } else {
+                        Err(ParseError {
+                            message: String::from("@derive must precede a struct"),
+                            line,
+                            col,
+                        })
+                    }
                 } else {
                     Err(ParseError {
                         message: format!("unknown tag '{}'", tag),
@@ -257,7 +282,7 @@ impl Parser {
                     self.parse_extern_fn_after_extern()
                 }
             }
-            // I8: `export fn name(...) -> Ret { body }` — a top-level function
+            // I8: `export fn name(...) -> Ret { body }` â€” a top-level function
             // with an exact C symbol name, callable from an embedding host.
             TokenKind::Ident(s) if s == "export" => self.parse_export_fn(),
             k => {
@@ -299,7 +324,7 @@ impl Parser {
         self.parse_struct_like(t.line, t.col, false)
     }
 
-    /// L5b: `actor Name { ... }` — same declaration as a struct plus the actor
+    /// L5b: `actor Name { ... }` â€” same declaration as a struct plus the actor
     /// marker, so the type can be `spawn`ed into independent instances.
     fn parse_actor(&mut self) -> Result<Item, ParseError> {
         let t = self.peek().clone();
@@ -341,6 +366,7 @@ impl Parser {
             visibility: Visibility::Private,
             is_actor,
             repr_c: false,
+            derives: Vec::new(),
         }))
     }
 
@@ -384,7 +410,7 @@ impl Parser {
         Ok(Item::ExternFn(ExternFnDef { name, params, ret_ty, line: t.line, col: t.col }))
     }
 
-    /// I6: `extern struct Name { f: T, ... }` — the `struct` token is already
+    /// I6: `extern struct Name { f: T, ... }` â€” the `struct` token is already
     /// the current token. Declares a C-layout struct whose fields are plain C
     /// data (scalars, handles, nested extern structs); field modifiers are
     /// rejected in semantic so the layout stays a clean `repr(C)` shape.
@@ -417,6 +443,7 @@ impl Parser {
             visibility: Visibility::Public,
             is_actor: false,
             repr_c: true,
+            derives: Vec::new(),
         }))
     }
 
@@ -484,7 +511,7 @@ impl Parser {
         Ok(Item::State(StateDef { name, variants, line: first.line, col: first.col }))
     }
 
-    /// L7: `enum Name { V0(T, ...), V1, ... }` — a user sum type. Variants with
+    /// L7: `enum Name { V0(T, ...), V1, ... }` â€” a user sum type. Variants with
     /// a parenthesized field list carry payloads; others are unit variants.
     fn parse_enum(&mut self) -> Result<Item, ParseError> {
         let first = self.peek().clone();
@@ -527,7 +554,7 @@ impl Parser {
     fn parse_impl(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Impl)?;
         let mut first = self.expect_ident("impl target")?;
-        // L4a: `impl Sink[Int] for Stack` — a trait instantiated with concrete
+        // L4a: `impl Sink[Int] for Stack` â€” a trait instantiated with concrete
         // type arguments; the args ride inside the trait name string.
         if self.check(&TokenKind::LBracket) {
             first = self.parse_type_args_suffix(&first)?;
@@ -564,7 +591,7 @@ impl Parser {
     }
 
     /// Parse a `[T1, T2]` type-argument suffix after a name, returning the
-    /// joint name string (`Sink[Int]`, `Stack[List[Int]]`) — the same idiom
+    /// joint name string (`Sink[Int]`, `Stack[List[Int]]`) â€” the same idiom
     /// generic structs and generic-method call sites use.
     fn parse_type_args_suffix(&mut self, name: &str) -> Result<String, ParseError> {
         self.expect(&TokenKind::LBracket)?;
@@ -584,7 +611,7 @@ impl Parser {
         Ok(format!("{}[{}]", name, args_str))
     }
 
-    /// `trait Name { fn sig ... }` — method declarations only, no bodies.
+    /// `trait Name { fn sig ... }` â€” method declarations only, no bodies.
     fn parse_trait(&mut self) -> Result<Item, ParseError> {
         let t = self.expect(&TokenKind::Trait)?;
         let name = self.expect_ident("trait name")?;
@@ -746,7 +773,7 @@ impl Parser {
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
         let is_mut = self.advance_if(&TokenKind::Mut);
-        // I3: `out name: T` — only meaningful on extern params, validated in
+        // I3: `out name: T` â€” only meaningful on extern params, validated in
         // semantic. Context-sensitive: `out` followed by an ident is the
         // marker, so a param *named* `out` (`out: Int`) still parses.
         let is_out = matches!(self.peek_kind(), TokenKind::Ident(w) if w == "out")
@@ -1029,7 +1056,7 @@ impl Parser {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
         self.expect(&TokenKind::Loop)?;
-        // `loop (k, v) in map { }` — bind a map entry's key and value.
+        // `loop (k, v) in map { }` â€” bind a map entry's key and value.
         if self.check(&TokenKind::LParen) {
             self.advance();
             let k = self.expect_ident("map key binding")?;
@@ -1076,7 +1103,7 @@ impl Parser {
                         return Err(e);
                     }
                 };
-                // `loop i in a..b { }` — a bounded integer range iterable
+                // `loop i in a..b { }` â€” a bounded integer range iterable
                 if self.advance_if(&TokenKind::DotDot) {
                     let upper = self.parse_expr();
                     self.suppress_struct_init = false;
@@ -1199,7 +1226,7 @@ impl Parser {
                 self.skip_newlines();
                 or_patterns.push(self.parse_pattern()?);
             }
-            // L7: `pat if <expr> =>` — an optional guard. The guard is a full
+            // L7: `pat if <expr> =>` â€” an optional guard. The guard is a full
             // expression (it may reference the arm's bindings).
             let guard = if self.check(&TokenKind::If) {
                 self.advance();
@@ -1286,7 +1313,7 @@ impl Parser {
         // L7 nested: inside a pattern a `Variant(...)` payload parses its
         // arguments as patterns too, so `Outer::A(Inner::B(x))` and a `_`
         // wildcard payload (`Kind::Pair(_)`) are legal. The flag is only live
-        // while a pattern's own call arguments are being parsed — see the
+        // while a pattern's own call arguments are being parsed â€” see the
         // LParen branch of the postfix chain.
         self.in_pattern = true;
         let mut pat = self.parse_bxor()?;
@@ -1559,7 +1586,7 @@ impl Parser {
         )
     }
 
-    /// `|x, y: Int| [-> Ret] expr-or-block` — anonymous closure.
+    /// `|x, y: Int| [-> Ret] expr-or-block` â€” anonymous closure.
     fn parse_lambda(&mut self) -> Result<Expr, ParseError> {
         let t = self.peek().clone();
         let id = self.nodes.fresh();
@@ -1659,7 +1686,7 @@ impl Parser {
     /// L6: `a ** b` power sugar, desugared to `a.pow(b)` (right-associative:
     /// `2 ** 3 ** 2` is `2 ** (3 ** 2)`). Binding tighter than unary minus on
     /// the left (`-2 ** 2` is `-(2 ** 2)`), looser on the right so `2 ** -2`
-    /// works — `parse_unary` is the right operand.
+    /// works â€” `parse_unary` is the right operand.
     fn parse_power(&mut self) -> Result<Expr, ParseError> {
         let left = self.parse_postfix()?;
         if self.advance_if(&TokenKind::StarStar) {
@@ -1729,7 +1756,7 @@ impl Parser {
                 TokenKind::LParen => {
                     self.advance();
                     // L7 nested: when this call is a match pattern, its args
-                    // are patterns too — nested variant payloads and `_`
+                    // are patterns too â€” nested variant payloads and `_`
                     // wildcards. Force the flag for the whole arg list and
                     // restore afterwards, so a nested pattern's own exit does
                     // not leak into later args (`Kind::F(Kind::Int(m), xs)`).
@@ -1856,7 +1883,7 @@ impl Parser {
                     self.expect(&TokenKind::RParen)?;
                     return Ok(Expr::Old(Box::new(e)));
                 }
-                // I3: `out name` — a call-site out argument. Context-sensitive:
+                // I3: `out name` â€” a call-site out argument. Context-sensitive:
                 // an ident `out` directly followed by an ident is the marker
                 // (`return out`, `out = x`, `out.method()` all stay idents).
                 if name == "out"
@@ -1895,7 +1922,7 @@ impl Parser {
                     // is a struct literal only when the braced body parses as
                     // `field: value` pairs. A `{` opening a control-flow block
                     // (or an empty `{ }` body) fails that scan, so back off and
-                    // let the caller treat the ident as a plain value — this
+                    // let the caller treat the ident as a plain value â€” this
                     // keeps `if flag { }` / `loop i in 0..n { }` intact while
                     // still allowing struct literals inside head call args
                     // (e.g. `if f(Point { x: 1 }) ...`).
@@ -2022,7 +2049,7 @@ impl Parser {
                 let fields = self.parse_struct_init_fields()?;
                 return Ok(Some(Expr::StructInit(full_name, fields)));
             }
-            // Not a generic struct init — restore position
+            // Not a generic struct init â€” restore position
             self.pos = saved_pos;
         }
         if self.check(&TokenKind::LBrace) {
@@ -2033,7 +2060,7 @@ impl Parser {
         Ok(None)
     }
 
-    /// `{ field: value, ... }` — the field list of a struct or actor
+    /// `{ field: value, ... }` â€” the field list of a struct or actor
     /// initializer (the `{` is already consumed).
     fn parse_struct_init_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut fields = Vec::new();

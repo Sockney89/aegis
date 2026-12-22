@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 /// v5 added the R-5.2 `Stmt::Region` variant.
 /// v6 added the M1 `Expr::Match` variant.
 /// v7 added the `Expr::Block`, `Expr::If` and `Expr::Region` variants.
-pub const SCHEMA_VERSION: u32 = 7;
+/// v8 added the `@derive` tags on `StructDef`.
+pub const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireChunk {
@@ -72,6 +73,7 @@ mod tests {
             visibility: Visibility::Public,
             is_actor: false,
             repr_c: false,
+            derives: vec![],
         })
     }
 

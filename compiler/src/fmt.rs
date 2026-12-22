@@ -117,6 +117,9 @@ impl Formatter {
                 self.writeln_indent(&format!("let {}{}{}{}", mutkw, g.name, ann, init));
             }
             Item::Struct(s) => {
+                if !s.derives.is_empty() {
+                    self.writeln_indent(&format!("@derive({})", s.derives.join(", ")));
+                }
                 self.write_indent();
                 let vis = if matches!(s.visibility, Visibility::Public) { "pub " } else { "" };
                 let kind = if s.repr_c {

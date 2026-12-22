@@ -174,7 +174,7 @@ changes have stronger regression coverage.
 - W5.1 SQLite trait driver
 - W5.2 JSON correctness and streaming **[x]**; see ROADMAP.md Data (unicode escapes, depth limit, JsonStream, schema subset in jsonschema.aegis).
 - W5.3 CSV/Table typed and streaming APIs **[x]**; see ROADMAP.md Data (CsvTable, CsvStream, encode_into, Table.markdown).
-- W5.4 serialization/regex extensions **`[x]` regex done**; see `ROADMAP.md` Data (AST engine, captures, `Match` API); serialization derives remain open.
+- W5.4 serialization/regex extensions **`[x]` regex done**; see `ROADMAP.md` Data (AST engine, captures, `Match` API); serialization derives landed (@derive(JsonCodec, CsvCodec)); binary formats remain open.
 
 ### Acceptance gates
 

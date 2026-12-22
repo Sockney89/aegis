@@ -1,0 +1,14 @@
+// negative: @derive only supports scalar fields in v1.
+@derive(JsonCodec)
+struct Bad {
+    id: Int,
+    tags: List[Int],
+}
+
+struct P {}
+
+impl P {
+    fn run(self) -> Int {
+        return 0
+    }
+}
