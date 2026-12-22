@@ -236,6 +236,73 @@ impl Os {
         }
         return ok(out)
     }
+// Recursively copies `src` into `dst`: directories are created (an
+// existing `dst` is reused) and empty directories are preserved. A file
+// `src` is copied like `copy`. Stops at the first error, so a failed copy
+// can leave a partial tree.
+    fn copy_tree(self, src: Str, dst: Str) -> Result[Empty, Str] {
+        if !self.is_dir(src) {
+            return self.copy(src, dst)
+        }
+        match self.mkdir(dst) {
+            ok(_) => { }
+            err(e) => {
+                if !self.is_dir(dst) {
+                    return err(e)
+                }
+            }
+        }
+        match list_dir(src) {
+            ok(names) => {
+                let mut i = 0
+                while i < names.length() {
+                    let from = self.join_path(src, names[i])
+                    let to = self.join_path(dst, names[i])
+                    if self.is_dir(from) {
+                        match self.copy_tree(from, to) {
+                            ok(_) => { }
+                            err(e) => { return err(e) }
+                        }
+                    } else {
+                        match self.copy(from, to) {
+                            ok(_) => { }
+                            err(e) => { return err(e) }
+                        }
+                    }
+                    i = i + 1
+                }
+            }
+            err(e) => { return err(e) }
+        }
+        return ok
+    }
+
+// Recursively removes `path` (a file or a whole directory). Errors when
+// the path does not exist or a child cannot be removed.
+    fn remove_tree(self, path: Str) -> Result[Empty, Str] {
+        if self.is_dir(path) {
+            match list_dir(path) {
+                ok(names) => {
+                    let mut i = 0
+                    while i < names.length() {
+                        let child = self.join_path(path, names[i])
+                        match self.remove_tree(child) {
+                            ok(_) => { }
+                            err(e) => { return err(e) }
+                        }
+                        i = i + 1
+                    }
+                }
+                err(e) => { return err(e) }
+            }
+            return self.rmdir(path)
+        }
+        if self.is_file(path) {
+            return self.remove(path)
+        }
+        return err("no such file or directory: " + path)
+    }
+
 // Join two path fragments with the host separator, avoiding a doubled one.
     fn join_path(self, a: Str, b: Str) -> Str {
         let sep = self.separator()

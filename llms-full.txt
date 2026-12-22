@@ -2612,6 +2612,8 @@ free functions. Failure is a value, never an abort: mutating calls return
 | `os.remove(path)` | `Result[Empty, Str]` | deletes a file |
 | `os.rename(old, new)` | `Result[Empty, Str]` | rename or move |
 | `os.copy(src, dst)` | `Result[Empty, Str]` | byte-for-byte |
+| `os.copy_tree(src, dst)` | `Result[Empty, Str]` | recursive copy; keeps empty dirs; stops at the first error |
+| `os.remove_tree(path)` | `Result[Empty, Str]` | recursive delete; errors on a missing path |
 | `os.is_dir(path)` | `Bool` | |
 | `os.is_file(path)` | `Bool` | |
 | `os.file_size(path)` | `Result[Int, Str]` | bytes |

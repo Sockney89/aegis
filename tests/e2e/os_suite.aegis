@@ -170,6 +170,71 @@ impl Suite {
                 return 1
             }
         }
+        // --- recursive copy/remove ---
+        let tree = dir + "/tree"
+        let treec = dir + "/tree_copy"
+        match os.mkdir(tree) {
+            ok(v) => {}
+            err(e) => {
+                println("mkdir tree failed: " + e)
+                return 1
+            }
+        }
+        match os.mkdir(tree + "/sub") {
+            ok(v) => {}
+            err(e) => {
+                println("mkdir sub failed: " + e)
+                return 1
+            }
+        }
+        match os.mkdir(tree + "/empty") {
+            ok(v) => {}
+            err(e) => {
+                println("mkdir empty failed: " + e)
+                return 1
+            }
+        }
+        match write_file(tree + "/a.txt", "alpha") {
+            ok(n) => {}
+            err(e) => { return 1 }
+        }
+        match write_file(tree + "/sub/b.txt", "beta") {
+            ok(n) => {}
+            err(e) => { return 1 }
+        }
+        match os.copy_tree(tree, treec) {
+            ok(v) => {}
+            err(e) => {
+                println("copy_tree failed: " + e)
+                return 1
+            }
+        }
+        self.check("copy_tree keeps empty dirs", os.is_dir(treec + "/empty"))
+        match read_file(treec + "/sub/b.txt") {
+            ok(s) => { self.check("copy_tree copied content", s == "beta") }
+            err(e) => { self.check("copy_tree copied content", false) }
+        }
+        match os.remove_tree(treec) {
+            ok(v) => {}
+            err(e) => {
+                println("remove_tree failed: " + e)
+                return 1
+            }
+        }
+        self.check("remove_tree removed the copy", !os.is_dir(treec))
+        match os.remove_tree(tree) {
+            ok(v) => {}
+            err(e) => {
+                println("remove_tree failed: " + e)
+                return 1
+            }
+        }
+        self.check("remove_tree removed the tree", !os.is_dir(tree))
+        match os.remove_tree(tree) {
+            ok(v) => { self.check("remove_tree on a missing path errors", false) }
+            err(e) => { self.check("remove_tree on a missing path errors", true) }
+        }
+
         match os.rmdir(dir) {
             ok(v) => {}
             err(e) => {
