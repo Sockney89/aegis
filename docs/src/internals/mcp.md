@@ -235,7 +235,7 @@ tools apply the same containment as the read path:
   `inherit_env: true` opts back into full inheritance.
 - **Audit trail.** Every `run_object` appends one JSONL record to
   `<workspace>/.aegis/audit.log` (timestamp, session, exe, args, pid, exit,
-  timed_out, truncated, duration_ms).
+  timed_out, truncated, duration_ms and the policy in force).
 - **Lifecycle.** Children run in their own job object (Windows) or process
   group (POSIX): a timeout or `kill_object` kills the whole tree, background
   children are tracked and drained at server exit, and their stdio is null so
@@ -269,6 +269,9 @@ enforces. A request that cannot be enforced (`network: "deny"` and
 than execute unrestricted - **fail closed, never fail open**.
 
 What this does **not** do: the launched program itself still has the user's
-filesystem and network access once running. OS-level network/filesystem
-isolation is future work - treat `run_object` as "runs code you would run in a
-shell", not as a jail.
+filesystem and network access once running. On Windows only the job-object
+limits are enforceable today - network and filesystem isolation there need an
+AppContainer, i.e. a custom `CreateProcessW` path with `STARTUPINFOEX` security
+capabilities plus ACL grants, so `network: "deny"` and `fs: "workspace"` are
+refused rather than approximated. Treat `run_object` as "runs code you would
+run in a shell", not as a jail.

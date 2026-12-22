@@ -1191,7 +1191,7 @@ fn mcp_run_object_audit_log() {
         return;
     }
     let ws = temp_dir("audit");
-    let mut m = Mcp::spawn(&ws, compiler_exe());
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"limits\":{\"memory_mb\":256}}")]);
 
     m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
     m.notify("notifications/initialized", json!({}));
@@ -1219,6 +1219,7 @@ fn mcp_run_object_audit_log() {
     assert!(log.contains("\"session\":\"mcp-1\""), "{}", log);
     assert!(log.contains("\"exit\":0"), "{}", log);
     assert!(log.contains("\"duration_ms\":"), "{}", log);
+    assert!(log.contains("\"memory_mb\":256"), "the policy is recorded: {}", log);
     assert_eq!(log.lines().count(), 1, "one record per run: {}", log);
 
     m.shutdown();

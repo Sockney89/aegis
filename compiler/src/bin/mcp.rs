@@ -1803,6 +1803,7 @@ impl Tools {
             "timed_out": out.map(|o| o.timed_out).unwrap_or(false),
             "truncated": out.map(|o| o.truncated).unwrap_or(false),
             "duration_ms": out.map(|o| o.duration.as_millis() as u64),
+            "policy": self.policy.to_json(),
         })
         .to_string();
         let path = dir.join("audit.log");
