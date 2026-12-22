@@ -360,10 +360,21 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Captured result of a bounded subprocess run.
 struct RunOut {
-    text: String,
+    stdout: String,
+    stderr: String,
     code: Option<i32>,
     timed_out: bool,
     truncated: bool,
+    duration: Duration,
+}
+
+impl RunOut {
+    /// stdout followed by stderr - what the text format renders.
+    fn combined(&self) -> String {
+        let mut text = self.stdout.clone();
+        text.push_str(&self.stderr);
+        text
+    }
 }
 
 /// Run a command with a wall-clock timeout and a per-stream output cap. Output
@@ -400,19 +411,18 @@ fn run_capped(mut cmd: process::Command, timeout: Duration, cap: usize) -> io::R
 
     let (out, out_trunc) = h_out.join().unwrap_or_default();
     let (err, err_trunc) = h_err.join().unwrap_or_default();
-    let mut text = String::new();
-    text.push_str(&String::from_utf8_lossy(&out));
-    text.push_str(&String::from_utf8_lossy(&err));
     Ok(RunOut {
-        text,
+        stdout: String::from_utf8_lossy(&out).into_owned(),
+        stderr: String::from_utf8_lossy(&err).into_owned(),
         code: status.code(),
         timed_out,
         truncated: out_trunc || err_trunc,
+        duration: start.elapsed(),
     })
 }
 
 fn format_run(out: &RunOut) -> String {
-    let mut text = out.text.clone();
+    let mut text = out.combined();
     if out.truncated {
         text.push_str("\n[output truncated]");
     }
@@ -424,6 +434,20 @@ fn format_run(out: &RunOut) -> String {
     }
     text.push_str(&format!("exit {}", out.code.unwrap_or(-1)));
     text
+}
+
+/// Machine-readable form of a run: streams kept apart, plus exit status and
+/// wall-clock duration.
+fn run_json(out: &RunOut) -> String {
+    serde_json::json!({
+        "stdout": out.stdout,
+        "stderr": out.stderr,
+        "exit": out.code.unwrap_or(-1),
+        "timed_out": out.timed_out,
+        "truncated": out.truncated,
+        "duration_ms": out.duration.as_millis() as u64,
+    })
+    .to_string()
 }
 
 fn read_capped<R: Read>(mut r: R, cap: usize) -> (Vec<u8>, bool) {
@@ -884,7 +908,7 @@ impl Tools {
         };
         let mut text = format_run(&out);
         if out.code.unwrap_or(-1) != 0
-            && out.text.to_lowercase().contains("permission denied")
+            && out.combined().to_lowercase().contains("permission denied")
         {
             text.push_str(
                 "\nHint: a running executable or loaded module cannot be overwritten on Windows; \
@@ -963,7 +987,7 @@ impl Tools {
         };
         let mut text = format_run(&out);
         if out.code.unwrap_or(-1) != 0
-            && out.text.to_lowercase().contains("permission denied")
+            && out.combined().to_lowercase().contains("permission denied")
         {
             text.push_str(
                 "\nHint: a running executable or loaded module cannot be overwritten on Windows; \
@@ -996,6 +1020,10 @@ impl Tools {
             .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
             .unwrap_or_default();
         let background = a.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+        let format = a.get("format").and_then(|v| v.as_str()).unwrap_or("text");
+        if format != "text" && format != "json" {
+            return (err_text("'format' must be \"text\" or \"json\""), true);
+        }
         if background {
             let mut cmd = process::Command::new(&exe);
             cmd.args(&args);
@@ -1019,7 +1047,8 @@ impl Tools {
                 Ok(o) => o,
                 Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             };
-            (format_run(&out), out.timed_out || out.code.unwrap_or(-1) != 0)
+            let body = if format == "json" { run_json(&out) } else { format_run(&out) };
+            (body, out.timed_out || out.code.unwrap_or(-1) != 0)
         }
     }
 
@@ -1506,8 +1535,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "run_object",
-            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line. Set `background: true` to spawn it without waiting (returns a pid) for long-running apps.",
-            &[("exe", "string"), ("args", "string"), ("background", "boolean")],
+            "Run a linked executable and capture its output. `args` is an optional space-separated argument string; stdin is closed (a program that reads a line sees EOF). Returns stdout+stderr followed by an `exit N` line. `format: \"json\"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. Set `background: true` to spawn it without waiting (returns a pid) for long-running apps.",
+            &[("exe", "string"), ("args", "string"), ("background", "boolean"), ("format", "string")],
             &["exe"],
         ),
         tool(

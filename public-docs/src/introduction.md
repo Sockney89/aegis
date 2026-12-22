@@ -30,6 +30,10 @@ both humans and models can hold the entire language in one context window.
   opt-in; plain containers are not automatically thread-safe.
 - **Composition, not inheritance.** Data lives in `struct`, behavior in
   `impl`. No `class`, no `extends`.
+- **The standard library is the whole world.** There is no package manager or
+  registry: the stdlib ships with the toolchain, and third-party code arrives
+  as ordinary source files you compile yourself (or as C libraries linked
+  through `extern`). See [Standard library](stdlib/index.md).
 
 ## Status
 

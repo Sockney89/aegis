@@ -11,6 +11,9 @@ The Aegis standard library has two layers:
    available without listing files. Use `--no-prelude` to disable or `--stdlib DIR`
    to override the directory. The MCP pipeline mirrors this via `stdlib "all"`.
 
+There is no package manager or registry. This corpus plus your own sources is
+the entire dependency surface; C libraries can be linked through `extern`.
+
 The compiler also exposes value-level builtins: `print(...)`, `println(...)`,
 `str(v)` (stringify), and `argc` / `arg(i)` for program arguments.
 

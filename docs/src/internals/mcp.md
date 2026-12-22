@@ -84,7 +84,7 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |
 | `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
-| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed); with `session_id`, a relative `exe` resolves against the workspace and runs there |
+| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed), ending with an `exit N` line. `format: "json"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` with the streams kept apart. `background: true` spawns without waiting and returns `{ok, pid}` instead (no capture). With `session_id`, a relative `exe` resolves against the workspace and runs there. Bounded by the server timeout and a per-stream output cap |
 | `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
 | `close_session` | drop the session |
 

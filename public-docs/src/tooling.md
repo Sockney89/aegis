@@ -186,9 +186,12 @@ a session that already contains it produces duplicate-definition errors.
 On Windows a running executable or a loaded DLL cannot be overwritten:
 `link_object` then fails with `permission denied`. Link test builds to a new
 path (`app_v2.exe`, `module_v2.dll`) or stop the running process first.
-`run_object` waits for the process to exit; pass `background: true` (or launch
-out of band) for a long-running app. It returns a pid and does not capture
-output.
+`run_object` waits for the process to exit (bounded by the server timeout) and
+captures stdout+stderr, ending with an `exit N` line; `format: "json"` returns
+`{stdout, stderr, exit, timed_out, truncated, duration_ms}` instead. For a
+long-running app pass `background: true` (or launch out of band): that mode
+spawns without waiting and returns a pid, with no output capture. The full tool
+contract is in the MCP reference.
 
 ## Manual registration
 

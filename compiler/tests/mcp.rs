@@ -1001,3 +1001,59 @@ fn mcp_run_object_times_out_and_caps_output() {
     let _ = m.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+// ---------------------------------------------------------------------------
+// run_object in JSON mode keeps the streams apart and reports exit/duration
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_json_result() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("runjson");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": {
+            "workspace": ws.to_str().unwrap(),
+            "emit_obj": "app.o",
+            "main": "App::main"
+        }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let src = "impl App {\n    fn main(self) -> Result[Empty, Int] {\n        println(\"to-out\")\n        return err(3)\n    }\n}";
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": src}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe", "format": "json"}));
+    assert!(err, "a nonzero exit is an error result: {}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("json run result parses");
+    assert_eq!(v["exit"], 3, "{}", v);
+    assert_eq!(v["timed_out"], false, "{}", v);
+    assert_eq!(v["truncated"], false, "{}", v);
+    assert!(v["duration_ms"].is_u64(), "duration is reported: {}", v);
+    assert!(v["stdout"].as_str().unwrap().contains("to-out"), "stdout kept: {}", v);
+    assert!(v["stderr"].as_str().unwrap().contains("AEGIS MAIN ERROR"), "stderr kept: {}", v);
+    assert!(!v["stdout"].as_str().unwrap().contains("AEGIS MAIN ERROR"), "streams stay separate: {}", v);
+
+    // an unknown format is rejected rather than silently defaulting
+    let (r, err) = m.tool(8, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe", "format": "xml"}));
+    assert!(err && r.contains("format"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
