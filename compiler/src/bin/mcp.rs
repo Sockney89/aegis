@@ -396,7 +396,16 @@ fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usiz
         Some(p) => Some(ChildGuard::prepare(&mut cmd, p)?),
         None => None,
     };
-    let mut child = cmd.spawn()?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) if policy.map(|p| p.network_deny).unwrap_or(false) => {
+            return Err(io::Error::other(format!(
+                "{} (network isolation failed - unprivileged user namespaces may be disabled)",
+                e
+            )))
+        }
+        Err(e) => return Err(e),
+    };
     if let Some(g) = guard.as_mut() {
         if let Err(e) = g.after_spawn(&child) {
             let _ = child.kill();
@@ -743,19 +752,45 @@ mod unix_child {
         fn kill(pid: i32, sig: i32) -> i32;
         #[cfg(target_os = "linux")]
         fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+        #[cfg(target_os = "linux")]
+        fn unshare(flags: i32) -> i32;
+    }
+
+    #[cfg(target_os = "linux")]
+    const CLONE_NEWUSER: i32 = 0x1000_0000;
+    #[cfg(target_os = "linux")]
+    const CLONE_NEWNET: i32 = 0x4000_0000;
+
+    /// Enter a fresh user+network namespace. Needs no privileges where
+    /// unprivileged user namespaces are allowed; a kernel that refuses makes
+    /// the spawn fail (the policy never silently degrades). The uid is left
+    /// unmapped - the child sees `nobody` - which is enough for isolation and
+    /// avoids the parent-side uid_map dance.
+    #[cfg(target_os = "linux")]
+    fn isolate_network() -> io::Result<()> {
+        if unsafe { unshare(CLONE_NEWUSER | CLONE_NEWNET) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// Put the child in its own process group (always, so the whole tree can
-    /// be signalled) and apply the configured rlimits before exec.
+    /// be signalled) and apply the configured rlimits and network isolation
+    /// before exec.
     pub fn install(cmd: &mut process::Command, policy: &Policy) {
         use std::os::unix::process::CommandExt;
         let memory = policy.memory_mb;
         let cpu = policy.cpu_secs;
         let procs = policy.processes;
+        let isolate_net = policy.network_deny;
         unsafe {
             cmd.pre_exec(move || {
                 if setpgid(0, 0) != 0 {
                     return Err(io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                if isolate_net {
+                    isolate_network()?;
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -780,7 +815,7 @@ mod unix_child {
                     }
                 }
                 #[cfg(not(target_os = "linux"))]
-                let _ = (memory, cpu, procs);
+                let _ = (memory, cpu, procs, isolate_net);
                 Ok(())
             });
         }
@@ -1003,7 +1038,7 @@ fn capabilities() -> Capabilities {
         cpu_limit: cfg!(any(windows, target_os = "linux")),
         process_limit: cfg!(any(windows, target_os = "linux")),
         tree_kill: cfg!(any(windows, unix)),
-        network_deny: false,
+        network_deny: cfg!(target_os = "linux"),
         fs_confine: false,
     }
 }

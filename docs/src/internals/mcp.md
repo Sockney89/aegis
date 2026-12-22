@@ -256,9 +256,13 @@ policy; a malformed policy is fatal:
 Limits are enforced per child: on Windows through a job object
 (`ProcessMemoryLimit`, per-process user time, active process limit,
 kill-on-close), on Linux through `setrlimit` in the child before exec
-(`RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NPROC`). `sandbox_status` reports the
-active policy and what the platform actually enforces. A request that cannot
-be enforced (`network: "deny"` or `fs: "workspace"` today) makes runs refuse
+(`RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NPROC`). On Linux `network: "deny"` runs the
+child in a fresh user+network namespace (only its own loopback exists; the uid
+is unmapped, so the program sees `nobody`) - if the kernel refuses
+unprivileged user namespaces the spawn fails with an explicit error rather
+than running with network access. `sandbox_status` reports the active policy
+and what the platform actually enforces. A request that cannot be enforced
+(`fs: "workspace"` today, and `network: "deny"` on Windows) makes runs refuse
 with an error rather than execute unrestricted - **fail closed, never fail
 open**.
 

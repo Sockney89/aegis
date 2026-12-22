@@ -1322,8 +1322,10 @@ fn mcp_sandbox_status_reports_policy() {
 
 #[test]
 fn mcp_policy_unenforceable_is_refused() {
+    // Filesystem confinement is not enforceable on any platform yet: the
+    // request must refuse runs instead of running unrestricted.
     let ws = temp_dir("sandboxrefuse");
-    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"network\":\"deny\"}")]);
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"fs\":\"workspace\"}")]);
 
     m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
     m.notify("notifications/initialized", json!({}));
@@ -1332,7 +1334,7 @@ fn mcp_policy_unenforceable_is_refused() {
     assert!(!err, "{}", r);
     let v: serde_json::Value = serde_json::from_str(&r).expect("status is JSON");
     assert_eq!(v["refused"], true, "{}", v);
-    assert!(v["unavailable"].to_string().contains("network_deny"), "{}", v);
+    assert!(v["unavailable"].to_string().contains("fs_confine"), "{}", v);
 
     // fail closed: the run is refused instead of running unrestricted
     let (r, err) = m.tool(3, "run_object", json!({"exe": "app.exe"}));
@@ -1438,6 +1440,73 @@ fn mcp_run_object_cpu_limit() {
     assert!(
         started.elapsed() < std::time::Duration::from_secs(30),
         "the cpu limit must fire before the timeout: {}",
+        r
+    );
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// network isolation: a denied run sees only its own loopback interface
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_network_deny() {
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipping: network namespaces are Linux-only");
+        return;
+    }
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    // sanity: the host must have more than loopback or the check proves nothing
+    let host_dev = std::fs::read_to_string("/proc/net/dev").unwrap_or_default();
+    let host_ifaces = host_dev.lines().filter(|l| l.contains(':')).count();
+    if host_ifaces <= 1 {
+        eprintln!("skipping: host has only loopback");
+        return;
+    }
+    let ws = temp_dir("netdeny");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"network\":\"deny\"}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let items = [
+        "struct App { }",
+        "extern \"C\" fn aegis_file_open(path: Str, mode: Int) -> Int",
+        "extern \"C\" fn aegis_file_read_chunk(handle: Int, max: Int) -> Str",
+        "extern \"C\" fn aegis_file_close_handle(handle: Int) -> Int",
+        "impl App { fn main(self) {\n let h = aegis_file_open(\"/proc/net/dev\", 0)\n let text = aegis_file_read_chunk(h, 65536)\n aegis_file_close_handle(h)\n let mut count = 0\n loop line in text.split(\"\\n\") {\n let mut colon = false\n let mut i = 0\n while i < line.length() {\n if line.byte_at(i) == 58 { colon = true }\n i = i + 1\n }\n if colon { count = count + 1 }\n }\n println(\"ifcount=\" + str(count)) } }",
+    ];
+    let mut id: u64 = 3;
+    for it in items {
+        let (r, err) = m.tool(id, "stream_source", json!({"session_id": "mcp-1", "source": it}));
+        assert!(!err, "{}: {}", it, r);
+        id += 1;
+    }
+    let (r, err) = m.tool(id, "eos", json!({"session_id": "mcp-1"}));
+    id += 1;
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(id, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    id += 1;
+    assert!(!err, "link: {}", r);
+
+    let (r, err) = m.tool(id, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(!err, "run: {}", r);
+    assert!(
+        r.contains("ifcount=1"),
+        "a denied run sees only loopback (host has {} interfaces): {}",
+        host_ifaces,
         r
     );
 
