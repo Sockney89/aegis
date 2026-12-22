@@ -22,3 +22,13 @@ present. `jwt_sign` creates an HS256 token from the supplied JSON payload text;
 `jwt_verify` returns the payload text or `""` when the token has the wrong shape
 or signature. The caller is responsible for validating payload claims such as
 expiry and issuer.
+
+## Hashing
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `sha1_hex(s)` | `Str` | legacy SHA-1 hex - interop only, not collision resistant |
+| `blake2b_hex(s)` | `Str` | BLAKE2b-256 hex |
+
+Both hash by byte length, so binary strings (embedded NUL bytes) are hashed
+in full.

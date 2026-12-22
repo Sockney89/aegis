@@ -1,0 +1,33 @@
+// Crypto stdlib suites: hash vectors first, then JWT and platform crypto.
+// Self-checked: "crypto suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let a = Auth {}
+
+        // SHA-1 (legacy) and BLAKE2b-256 against reference vectors
+        self.expect(a.sha1_hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+        self.expect(a.sha1_hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d")
+        self.expect(a.blake2b_hex("") == "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8")
+        self.expect(a.blake2b_hex("abc") == "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319")
+
+        // binary input is hashed by length, not up to a NUL
+        let bin = "a" + chr(0) + "b"
+        self.expect(a.sha1_hex(bin).length() == 40)
+        self.expect(a.blake2b_hex(bin) != a.blake2b_hex("a"))
+
+        // deterministic and length-stable on a large input
+        let big = "abcdefghij".repeat(100000)
+        self.expect(a.blake2b_hex(big) == a.blake2b_hex(big))
+        self.expect(a.blake2b_hex(big).length() == 64)
+
+        println("crypto suite OK")
+        return 0
+    }
+}

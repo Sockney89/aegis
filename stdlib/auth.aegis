@@ -1,8 +1,20 @@
 // auth: basic auth and cookie helpers.
 
+extern "C" fn aegis_sha1_hex(data: Str, len: Int) -> Str
+extern "C" fn aegis_blake2b_hex(data: Str, len: Int) -> Str
+
 struct Auth { }
 
 impl Auth {
+// Legacy SHA-1 hex digest (interop only - not collision resistant).
+    fn sha1_hex(self, s: Str) -> Str {
+        return aegis_sha1_hex(s, s.length())
+    }
+
+// BLAKE2b-256 hex digest.
+    fn blake2b_hex(self, s: Str) -> Str {
+        return aegis_blake2b_hex(s, s.length())
+    }
 // Encode `user:pass` as base64 for an `Authorization: Basic ...` header.
     fn basic_encode(self, user: Str, pass: Str) -> Str {
         let enc = Encoding {}

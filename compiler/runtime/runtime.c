@@ -6929,6 +6929,140 @@ static void aegis_sha1_final(aegis_sha1_ctx *c, unsigned char digest[20]) {
     }
 }
 
+/* Public hex digests. Length-based, so binary data is fine; the Aegis side
+   passes the byte length explicitly. */
+
+/* Legacy SHA-1 (interop only - not collision resistant). */
+aegis_str *aegis_sha1_hex(const char *data, int64_t len) {
+    aegis_sha1_ctx c;
+    aegis_sha1_init(&c);
+    aegis_sha1_update(&c, (const unsigned char *)(data ? data : ""), (size_t)len);
+    unsigned char digest[20];
+    aegis_sha1_final(&c, digest);
+    char out[41];
+    for (int i = 0; i < 20; i++) snprintf(out + i * 2, 3, "%02x", digest[i]);
+    out[40] = '\0';
+    return aegis_str_from_bytes(out, 40);
+}
+
+/* BLAKE2b (RFC 7693), 32-byte digest, unkeyed. */
+typedef struct {
+    uint64_t h[8];
+    uint64_t t[2];
+    unsigned char buf[128];
+    size_t buflen;
+    size_t outlen;
+} aegis_blake2b_ctx;
+
+static const uint64_t aegis_blake2b_iv[8] = {
+    0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+    0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL, 0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL,
+};
+
+static const unsigned char aegis_blake2b_sigma[12][16] = {
+    {  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15 },
+    { 14, 10,  4,  8,  9, 15, 13,  6,  1, 12,  0,  2, 11,  7,  5,  3 },
+    { 11,  8, 12,  0,  5,  2, 15, 13, 10, 14,  3,  6,  7,  1,  9,  4 },
+    {  7,  9,  3,  1, 13, 12, 11, 14,  2,  6,  5, 10,  4,  0, 15,  8 },
+    {  9,  0,  5,  7,  2,  4, 10, 15, 14,  1, 11, 12,  6,  8,  3, 13 },
+    {  2, 12,  6, 10,  0, 11,  8,  3,  4, 13,  7,  5, 15, 14,  1,  9 },
+    { 12,  5,  1, 15, 14, 13,  4, 10,  0,  7,  6,  3,  9,  2,  8, 11 },
+    { 13, 11,  7, 14, 12,  1,  3,  9,  5,  0, 15,  4,  8,  6,  2, 10 },
+    {  6, 15, 14,  9, 11,  3,  0,  8, 12,  2, 13,  7,  1,  4, 10,  5 },
+    { 10,  2,  8,  4,  7,  6,  1,  5, 15, 11,  9, 14,  3, 12, 13,  0 },
+    {  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15 },
+    { 14, 10,  4,  8,  9, 15, 13,  6,  1, 12,  0,  2, 11,  7,  5,  3 },
+};
+
+static uint64_t aegis_rotr64(uint64_t x, int n) {
+    return (x >> n) | (x << (64 - n));
+}
+
+static void aegis_blake2b_compress(aegis_blake2b_ctx *c, const unsigned char *block, int last) {
+    uint64_t m[16];
+    uint64_t v[16];
+    for (int i = 0; i < 16; i++) {
+        m[i] = 0;
+        for (int j = 0; j < 8; j++) m[i] |= (uint64_t)block[i * 8 + j] << (8 * j);
+    }
+    for (int i = 0; i < 8; i++) {
+        v[i] = c->h[i];
+        v[i + 8] = aegis_blake2b_iv[i];
+    }
+    v[12] ^= c->t[0];
+    v[13] ^= c->t[1];
+    if (last) v[14] = ~v[14];
+    for (int r = 0; r < 12; r++) {
+        const unsigned char *s = aegis_blake2b_sigma[r];
+#define B2B_G(a, b, cc, d, x, y) \
+        v[a] = v[a] + v[b] + x; v[d] = aegis_rotr64(v[d] ^ v[a], 32); \
+        v[cc] = v[cc] + v[d]; v[b] = aegis_rotr64(v[b] ^ v[cc], 24); \
+        v[a] = v[a] + v[b] + y; v[d] = aegis_rotr64(v[d] ^ v[a], 16); \
+        v[cc] = v[cc] + v[d]; v[b] = aegis_rotr64(v[b] ^ v[cc], 63);
+        B2B_G(0, 4, 8, 12, m[s[0]], m[s[1]]);
+        B2B_G(1, 5, 9, 13, m[s[2]], m[s[3]]);
+        B2B_G(2, 6, 10, 14, m[s[4]], m[s[5]]);
+        B2B_G(3, 7, 11, 15, m[s[6]], m[s[7]]);
+        B2B_G(0, 5, 10, 15, m[s[8]], m[s[9]]);
+        B2B_G(1, 6, 11, 12, m[s[10]], m[s[11]]);
+        B2B_G(2, 7, 8, 13, m[s[12]], m[s[13]]);
+        B2B_G(3, 4, 9, 14, m[s[14]], m[s[15]]);
+#undef B2B_G
+    }
+    for (int i = 0; i < 8; i++) c->h[i] ^= v[i] ^ v[i + 8];
+}
+
+static void aegis_blake2b_init(aegis_blake2b_ctx *c, size_t outlen) {
+    memset(c, 0, sizeof(*c));
+    c->outlen = outlen;
+    for (int i = 0; i < 8; i++) c->h[i] = aegis_blake2b_iv[i];
+    /* parameter block: digest length, key length 0, fanout 1, depth 1 */
+    c->h[0] ^= 0x01010000ULL ^ (uint64_t)outlen;
+}
+
+static void aegis_blake2b_update(aegis_blake2b_ctx *c, const unsigned char *in, size_t len) {
+    while (len > 0) {
+        if (c->buflen == 128) {
+            c->t[0] += 128;
+            if (c->t[0] < 128) c->t[1]++;
+            aegis_blake2b_compress(c, c->buf, 0);
+            c->buflen = 0;
+        }
+        size_t take = 128 - c->buflen;
+        if (take > len) take = len;
+        memcpy(c->buf + c->buflen, in, take);
+        c->buflen += take;
+        in += take;
+        len -= take;
+    }
+}
+
+static void aegis_blake2b_final(aegis_blake2b_ctx *c, unsigned char *out) {
+    c->t[0] += c->buflen;
+    if (c->t[0] < c->buflen) c->t[1]++;
+    memset(c->buf + c->buflen, 0, 128 - c->buflen);
+    aegis_blake2b_compress(c, c->buf, 1);
+    unsigned char full[64];
+    for (int i = 0; i < 8; i++) {
+        for (int j = 0; j < 8; j++) {
+            full[i * 8 + j] = (unsigned char)(c->h[i] >> (8 * j));
+        }
+    }
+    memcpy(out, full, c->outlen);
+}
+
+aegis_str *aegis_blake2b_hex(const char *data, int64_t len) {
+    aegis_blake2b_ctx c;
+    aegis_blake2b_init(&c, 32);
+    aegis_blake2b_update(&c, (const unsigned char *)(data ? data : ""), (size_t)len);
+    unsigned char digest[32];
+    aegis_blake2b_final(&c, digest);
+    char out[65];
+    for (int i = 0; i < 32; i++) snprintf(out + i * 2, 3, "%02x", digest[i]);
+    out[64] = '\0';
+    return aegis_str_from_bytes(out, 64);
+}
+
 static const char *aegis_b64enc(const unsigned char *in, size_t len) {
     static const char t[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t outlen = ((len+2)/3)*4;
