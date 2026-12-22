@@ -3,26 +3,26 @@
 // stores the struct inline - the field must be loaded first.
 // Regression: LLVM "Invalid InsertValueInst operands".
 
-struct Canvas {
+struct FCanvas {
     handle: Int,
     width: Int,
     height: Int,
 }
 
-struct Ui {
-    mut canvas: Canvas,
+struct FUi {
+    mut canvas: FCanvas,
     mut mouse_x: Int,
 }
 
-struct Widgets { }
+struct FWidgets { }
 
-impl Widgets {
-    fn ui(self, canvas: Canvas) -> Ui {
-        return Ui { canvas: canvas, mouse_x: 0 }
+impl FWidgets {
+    fn ui(self, canvas: FCanvas) -> FUi {
+        return FUi { canvas: canvas, mouse_x: 0 }
     }
 
-    fn resize(self, ui: Ui, x: Int) -> Ui {
-        return Ui { canvas: ui.canvas, mouse_x: x }
+    fn resize(self, ui: FUi, x: Int) -> FUi {
+        return FUi { canvas: ui.canvas, mouse_x: x }
     }
 }
 
@@ -34,11 +34,11 @@ impl Suite {
     }
 
     fn run(self) -> Int {
-        let c = Canvas { handle: 1, width: 2, height: 3 }
-        let u = Widgets { }.ui(c)
+        let c = FCanvas { handle: 1, width: 2, height: 3 }
+        let u = FWidgets { }.ui(c)
         self.expect(u.canvas.width == 2)
         self.expect(u.mouse_x == 0)
-        let u2 = Widgets { }.resize(u, 7)
+        let u2 = FWidgets { }.resize(u, 7)
         self.expect(u2.mouse_x == 7)
         self.expect(u2.canvas.handle == 1)
         println("struct field suite OK")

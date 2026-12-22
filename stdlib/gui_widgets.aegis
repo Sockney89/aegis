@@ -1,0 +1,246 @@
+// gui_widgets: immediate-mode widgets over a Canvas, with a per-frame
+// element report for introspection.
+//
+// Each widget draws itself and appends an `Element` (id, kind, rect, label,
+// value, status) to the frame's display list. `Ui.end()` returns that list as
+// JSON - the frame's widget tree - together with the canvas hash and layout
+// warnings. Input is a list of `Event`s, so the same code runs headless
+// (scripted events) or under a window backend.
+
+struct Element {
+    id: Str,
+    kind: Str,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    label: Str,
+    value: Str,
+    status: Str,
+}
+
+struct Ui {
+    mut canvas: Canvas,
+    // Element reports as JSON text. Structs in boxed slots currently store a
+    // pointer to a stack temporary (use-after-free), so the display list
+    // keeps serialized strings instead - strings in slots are always safe.
+    mut elements: List[Str],
+    // Ids parallel to `elements` - find scans these instead of re-parsing JSON.
+    mut element_ids: List[Str],
+    mut warnings: List[Str],
+    mut mouse_x: Int,
+    mut mouse_y: Int,
+    mut clicked: Bool,
+    mut typed: Str,
+}
+
+// Widget factory (Aegis has no free functions).
+struct Widgets { }
+
+impl Widgets {
+// A widget context drawing on `canvas`.
+    fn ui(self, canvas: Canvas) -> Ui {
+        return Ui {
+            canvas: canvas,
+            elements: [],
+            element_ids: [],
+            warnings: [],
+            mouse_x: 0,
+            mouse_y: 0,
+            clicked: false,
+            typed: "",
+        }
+    }
+}
+
+// Default colors.
+struct Theme { }
+
+impl Theme {
+    fn background(self) -> Int { return Gui { }.rgb(30, 30, 46) }
+    fn foreground(self) -> Int { return Gui { }.rgb(205, 214, 244) }
+    fn button(self) -> Int { return Gui { }.rgb(69, 71, 90) }
+    fn button_hover(self) -> Int { return Gui { }.rgb(88, 91, 112) }
+    fn button_active(self) -> Int { return Gui { }.rgb(49, 50, 68) }
+    fn accent(self) -> Int { return Gui { }.rgb(137, 180, 250) }
+    fn border(self) -> Int { return Gui { }.rgb(108, 112, 134) }
+    fn track(self) -> Int { return Gui { }.rgb(49, 50, 68) }
+}
+
+impl Ui {
+// Apply one input event to this frame (a window backend calls this from its
+// message pump; a test calls it directly). Applied immediately - the event is
+// never stored, which keeps struct elements out of containers.
+    fn handle(mut self, ev: Event) {
+        if ev.kind == "click" {
+            self.mouse_x = ev.x
+            self.mouse_y = ev.y
+            self.clicked = true
+        } else if ev.kind == "move" {
+            self.mouse_x = ev.x
+            self.mouse_y = ev.y
+        } else if ev.kind == "text" {
+            self.typed = self.typed + ev.text
+        }
+    }
+
+// Start a frame: empty the display list and reset per-frame input. The lists
+// are cleared in place with pop(): `xs = []` would leak the old list (the
+// documented assignment-overwrite residual).
+    fn begin(mut self) {
+        while self.elements.length() > 0 {
+            let gone = self.elements.pop()
+        }
+        while self.element_ids.length() > 0 {
+            let gone = self.element_ids.pop()
+        }
+        while self.warnings.length() > 0 {
+            let gone = self.warnings.pop()
+        }
+        self.clicked = false
+        self.typed = ""
+    }
+
+// The mouse is inside the rect.
+    fn hit(self, x: Int, y: Int, w: Int, h: Int) -> Bool {
+        return self.mouse_x >= x && self.mouse_x < x + w && self.mouse_y >= y && self.mouse_y < y + h
+    }
+
+    fn hover_state(self, hovered: Bool) -> Str {
+        if hovered {
+            return "hover"
+        }
+        return "normal"
+    }
+
+// A push button; true on the frame it is clicked.
+    fn button(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int) -> Bool {
+        let hovered = self.hit(x, y, w, h)
+        let pressed = hovered && self.clicked
+        let mut status = self.hover_state(hovered)
+        let mut bg = Theme { }.button()
+        if hovered {
+            bg = Theme { }.button_hover()
+        }
+        if pressed {
+            status = "active"
+            bg = Theme { }.button_active()
+        }
+        self.canvas.fill_rect(x, y, w, h, bg)
+        self.canvas.rect_outline(x, y, w, h, Theme { }.border())
+        let tw = self.canvas.text_width(label)
+        self.canvas.text(x + (w - tw) / 2, y + (h - 7) / 2, label, Theme { }.foreground())
+        self.push(Element { id: id, kind: "button", x: x, y: y, w: w, h: h, label: label, value: "", status: status })
+        return pressed
+    }
+
+// A checkbox; returns the (possibly toggled) checked state.
+    fn checkbox(mut self, id: Str, label: Str, x: Int, y: Int, checked: Bool) -> Bool {
+        let hovered = self.hit(x, y, 14, 14)
+        let pressed = hovered && self.clicked
+        let next = if pressed { !checked } else { checked }
+        let mut status = self.hover_state(hovered)
+        if pressed {
+            status = "active"
+        }
+        self.canvas.fill_rect(x, y, 14, 14, Theme { }.button())
+        self.canvas.rect_outline(x, y, 14, 14, Theme { }.border())
+        if next {
+            self.canvas.fill_rect(x + 3, y + 3, 8, 8, Theme { }.accent())
+        }
+        self.canvas.text(x + 18, y + 4, label, Theme { }.foreground())
+        let value = if next { "true" } else { "false" }
+        self.push(Element { id: id, kind: "checkbox", x: x, y: y, w: 14, h: 14, label: label, value: value, status: status })
+        return next
+    }
+
+// A horizontal slider; returns the (possibly updated) value.
+    fn slider(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, lo: Int, hi: Int) -> Int {
+        let hovered = self.hit(x, y, w, 12)
+        let mut v = value
+        let mut status = self.hover_state(hovered)
+        if hovered && self.clicked {
+            status = "active"
+            if hi > lo && w > 0 {
+                v = lo + (self.mouse_x - x) * (hi - lo) / w
+            }
+            if v < lo {
+                v = lo
+            }
+            if v > hi {
+                v = hi
+            }
+        }
+        self.canvas.fill_rect(x, y + 4, w, 4, Theme { }.track())
+        let frac = if hi > lo { (v - lo) * w / (hi - lo) } else { 0 }
+        self.canvas.fill_rect(x, y + 4, frac, 4, Theme { }.accent())
+        self.canvas.fill_rect(x + frac - 2, y, 4, 12, Theme { }.foreground())
+        self.push(Element { id: id, kind: "slider", x: x, y: y, w: w, h: 12, label: "", value: str(v), status: status })
+        return v
+    }
+
+    fn label(mut self, id: Str, text: Str, x: Int, y: Int) {
+        self.canvas.text(x, y, text, Theme { }.foreground())
+        self.push(Element { id: id, kind: "label", x: x, y: y, w: self.canvas.text_width(text), h: 7, label: text, value: "", status: "normal" })
+    }
+
+    fn panel(mut self, id: Str, x: Int, y: Int, w: Int, h: Int) {
+        self.canvas.fill_rect(x, y, w, h, Theme { }.background())
+        self.canvas.rect_outline(x, y, w, h, Theme { }.border())
+        self.push(Element { id: id, kind: "panel", x: x, y: y, w: w, h: h, label: "", value: "", status: "normal" })
+    }
+
+    fn push(mut self, el: Element) {
+        if el.w <= 0 || el.h <= 0 {
+            self.warnings.append("zero-size element: " + el.id)
+        }
+        if el.x < 0 || el.y < 0 || el.x + el.w > self.canvas.width() || el.y + el.h > self.canvas.height() {
+            self.warnings.append("out of bounds: " + el.id)
+        }
+        let mut i = 0
+        while i < self.element_ids.length() {
+            if self.element_ids[i] == el.id {
+                self.warnings.append("duplicate id: " + el.id)
+            }
+            i = i + 1
+        }
+        self.elements.append(self.element_json(el))
+        self.element_ids.append(el.id)
+    }
+
+// The serialized element with `id` from this frame, or "".
+    fn find(self, id: Str) -> Str {
+        let mut i = 0
+        while i < self.element_ids.length() {
+            if self.element_ids[i] == id {
+                return self.elements[i]
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+// Finish the frame: the element report as JSON.
+    fn end(self) -> Str {
+        let jp = JsonParser {}
+        let mut wparts: List[Str] = []
+        let mut k = 0
+        while k < self.warnings.length() {
+            wparts.append(jp.quote(self.warnings[k]))
+            k = k + 1
+        }
+        return "\{\"elements\":[" + self.elements.join(",") + "],\"warnings\":[" + wparts.join(",") + "],\"hash\":" + str(self.canvas.hash()) + "\}"
+    }
+
+    fn element_json(self, el: Element) -> Str {
+        let jp = JsonParser {}
+        let mut s = "\{\"id\":" + jp.quote(el.id)
+        s = s + ",\"kind\":" + jp.quote(el.kind)
+        s = s + ",\"x\":" + str(el.x) + ",\"y\":" + str(el.y)
+        s = s + ",\"w\":" + str(el.w) + ",\"h\":" + str(el.h)
+        s = s + ",\"label\":" + jp.quote(el.label)
+        s = s + ",\"value\":" + jp.quote(el.value)
+        s = s + ",\"status\":" + jp.quote(el.status) + "\}"
+        return s
+    }
+}

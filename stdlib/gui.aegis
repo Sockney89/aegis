@@ -475,6 +475,11 @@ impl Gui {
         return Event { kind: "click", x: x, y: y, key: "", text: "" }
     }
 
+// A mouse move to (x, y) without a click.
+    fn mouse_move(self, x: Int, y: Int) -> Event {
+        return Event { kind: "move", x: x, y: y, key: "", text: "" }
+    }
+
 // A key press by name ("enter", "tab", "a").
     fn key(self, k: Str) -> Event {
         return Event { kind: "key", x: 0, y: 0, key: k, text: "" }

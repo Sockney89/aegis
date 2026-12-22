@@ -26,6 +26,7 @@ c.free()
 | `rgb(r, g, b)` | `Int` | opaque color (components 0-255) |
 | `rgba(r, g, b, a)` | `Int` | color packed as `0xRRGGBBAA` |
 | `click(x, y)` | `Event` | a mouse click at `(x, y)` |
+| `mouse_move(x, y)` | `Event` | a mouse move without a click |
 | `key(name)` | `Event` | a key press by name (`"enter"`, `"tab"`, `"a"`) |
 | `typed(text)` | `Event` | typed text |
 
@@ -84,3 +85,44 @@ compose its own formats.
 Buffers passed to these helpers must already have a valid handle (append once
 directly before handing the buffer to a helper): a `StrBuf` lazily creates its
 buffer inside the callee's copy otherwise.
+
+## Widgets
+
+`gui_widgets.aegis` adds immediate-mode widgets over a canvas. Each widget
+draws itself and records an `Element`; `Ui.end()` returns the frame report as
+JSON (`{"elements":[...], "warnings":[...], "hash":N}`).
+
+```aegis
+let mut ui = Widgets { }.ui(canvas)
+ui.begin()
+ui.handle(Gui { }.click(20, 20))
+if ui.button("submit", "Submit", 10, 10, 80, 24) {
+    println("pressed")
+}
+let report = ui.end()
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Widgets.ui(canvas)` | `Ui` | a widget context on `canvas` |
+| `Ui.handle(ev)` | `Empty` | apply one input event to this frame |
+| `Ui.begin()` | `Empty` | start a frame: empty the report, reset per-frame input |
+| `Ui.end()` | `Str` | finish the frame: the element report as JSON |
+| `Ui.button(id, label, x, y, w, h)` | `Bool` | true on the frame it is clicked |
+| `Ui.checkbox(id, label, x, y, checked)` | `Bool` | the (possibly toggled) state |
+| `Ui.slider(id, x, y, w, value, lo, hi)` | `Int` | the (possibly updated, clamped) value |
+| `Ui.label(id, text, x, y)` | `Empty` | static text element |
+| `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
+| `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |
+| `Ui.hover_state(hovered)` | `Str` | `"hover"` or `"normal"` |
+| `Ui.push(el)` | `Empty` | record an element and check layout warnings |
+| `Ui.find(id)` | `Str` | the element report for `id`, or `""` |
+| `Ui.element_json(el)` | `Str` | serialize one element |
+
+`Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value` and
+`status` (`normal` / `hover` / `active`). Layout warnings cover zero-size
+elements, elements outside the canvas and duplicate ids. The element list is
+kept as serialized strings (a struct in a boxed slot is not safe today).
+
+`Theme` supplies the default colors: `background`, `foreground`, `button`,
+`button_hover`, `button_active`, `accent`, `border`, `track` (all `Int`).
