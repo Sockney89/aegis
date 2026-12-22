@@ -4681,7 +4681,11 @@ captures stdout+stderr, ending with an `exit N` line; `format: "json"` returns
 gets a minimal environment (server secrets are not inherited) - `env` adds
 `K=V` pairs and `inherit_env: true` restores full inheritance - and every run
 is appended to `<workspace>/.aegis/audit.log`. Executables outside the session
-workspace / server working directory are refused. For a long-running app pass
+workspace / server working directory are refused. Hosts can set an execution
+policy with `AEGIS_MCP_POLICY` (inline JSON or a file path) for memory, CPU and
+process limits; `sandbox_status` reports what the platform actually enforces,
+and a request it cannot enforce fails runs closed instead of running
+unrestricted. For a long-running app pass
 `background: true` (or launch out of band): that mode spawns without waiting
 and returns a pid, with no output capture; `kill_object` stops it. The full
 tool contract is in the MCP reference.

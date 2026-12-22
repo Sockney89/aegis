@@ -382,11 +382,28 @@ impl RunOut {
 /// child that outlives `timeout` is killed. This keeps `link_object` and
 /// `run_object` from wedging the server on a hang or exhausting memory on a
 /// firehose.
-fn run_capped(mut cmd: process::Command, timeout: Duration, cap: usize) -> io::Result<RunOut> {
+fn run_capped(cmd: process::Command, timeout: Duration, cap: usize) -> io::Result<RunOut> {
+    run_capped_supervised(cmd, timeout, cap, None)
+}
+
+/// `run_capped` with optional OS supervision (job object / process group and
+/// policy limits) around the child.
+fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usize, policy: Option<&Policy>) -> io::Result<RunOut> {
     cmd.stdin(process::Stdio::null());
     cmd.stdout(process::Stdio::piped());
     cmd.stderr(process::Stdio::piped());
+    let mut guard = match policy {
+        Some(p) => Some(ChildGuard::prepare(&mut cmd, p)?),
+        None => None,
+    };
     let mut child = cmd.spawn()?;
+    if let Some(g) = guard.as_mut() {
+        if let Err(e) = g.after_spawn(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other(e));
+        }
+    }
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let h_out = std::thread::spawn(move || read_capped(stdout, cap));
@@ -399,7 +416,12 @@ fn run_capped(mut cmd: process::Command, timeout: Duration, cap: usize) -> io::R
             Some(s) => break s,
             None => {
                 if start.elapsed() >= timeout {
-                    let _ = child.kill();
+                    match &guard {
+                        Some(g) => g.kill_tree(&mut child),
+                        None => {
+                            let _ = child.kill();
+                        }
+                    }
                     let s = child.wait()?;
                     timed_out = true;
                     break s;
@@ -437,8 +459,9 @@ fn format_run(out: &RunOut) -> String {
 }
 
 /// Machine-readable form of a run: streams kept apart, plus exit status and
-/// wall-clock duration. `audit_error` appears only when the audit write failed.
-fn run_json(out: &RunOut, audit_error: Option<&str>) -> String {
+/// wall-clock duration. `audit_error` appears only when the audit write failed;
+/// `limits` echoes the policy limits that were in force.
+fn run_json(out: &RunOut, audit_error: Option<&str>, limits: Option<&Policy>) -> String {
     let mut v = serde_json::json!({
         "stdout": out.stdout,
         "stderr": out.stderr,
@@ -449,6 +472,9 @@ fn run_json(out: &RunOut, audit_error: Option<&str>) -> String {
     });
     if let Some(e) = audit_error {
         v["audit_error"] = serde_json::Value::String(e.to_string());
+    }
+    if let Some(p) = limits {
+        v["limits"] = p.to_json()["limits"].clone();
     }
     v.to_string()
 }
@@ -479,6 +505,290 @@ fn configure_env(cmd: &mut process::Command, inherit: bool, extra: &str) {
         }
         if let Some(eq) = line.find('=') {
             cmd.env(&line[..eq], &line[eq + 1..]);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-child OS supervision: job objects on Windows, process groups and
+// rlimits on Linux. Raw FFI only - no extra crates.
+// ---------------------------------------------------------------------------
+
+/// Supervision attached to one spawned child. Prepared before spawn (so Unix
+/// limits are in place at exec), bound right after.
+struct ChildGuard {
+    #[cfg(windows)]
+    job: Option<windows_job::Job>,
+    /// Process-group id (= child pid) on Unix, used for tree kill.
+    #[cfg(unix)]
+    pgid: Option<u32>,
+    /// Limits were requested: an unarmed guard must fail the run, not run
+    /// unrestricted.
+    limits_requested: bool,
+}
+
+impl ChildGuard {
+    fn prepare(cmd: &mut process::Command, policy: &Policy) -> io::Result<ChildGuard> {
+        #[cfg(windows)]
+        {
+            let _ = cmd;
+            let job = windows_job::Job::create(policy);
+            if job.is_none() && policy.has_limits() {
+                return Err(io::Error::other(
+                    "cannot create a job object for the requested limits",
+                ));
+            }
+            Ok(ChildGuard { job, limits_requested: policy.has_limits() })
+        }
+        #[cfg(unix)]
+        {
+            unix_child::install(cmd, policy);
+            Ok(ChildGuard { pgid: None, limits_requested: policy.has_limits() })
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = (cmd, policy);
+            Ok(ChildGuard { limits_requested: false })
+        }
+    }
+
+    /// Bind to the spawned child. An error means requested limits could not
+    /// be armed, so the caller must kill the child instead of running it.
+    fn after_spawn(&mut self, child: &process::Child) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let assigned = match &self.job {
+                Some(job) => job.assign(child),
+                None => false,
+            };
+            if !assigned {
+                self.job = None;
+                if self.limits_requested {
+                    return Err("cannot assign the child to its job object".to_string());
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            self.pgid = Some(child.id());
+        }
+        #[cfg(not(any(windows, unix)))]
+        let _ = child;
+        Ok(())
+    }
+
+    /// Kill the child and everything it spawned.
+    fn kill_tree(&self, child: &mut process::Child) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            unix_child::kill_group(pgid);
+            return;
+        }
+        let _ = child.kill();
+    }
+}
+
+#[cfg(windows)]
+mod windows_job {
+    use super::Policy;
+    use std::os::windows::io::AsRawHandle;
+    use std::process;
+
+    type Handle = *mut std::ffi::c_void;
+    type Bool = i32;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const JOB_OBJECT_LIMIT_PROCESS_TIME: u32 = 0x0000_0002;
+    const JOB_OBJECT_LIMIT_ACTIVE_PROCESS: u32 = 0x0000_0008;
+    const JOB_OBJECT_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attrs: *mut std::ffi::c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32, info: *mut std::ffi::c_void, len: u32) -> Bool;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> Bool;
+        fn TerminateJobObject(job: Handle, code: u32) -> Bool;
+        fn CloseHandle(h: Handle) -> Bool;
+    }
+
+    pub struct Job {
+        handle: Handle,
+    }
+
+    impl Job {
+        /// A job that is always killed when its last handle closes (so no
+        /// child outlives the server), with the policy limits applied.
+        pub fn create(policy: &Policy) -> Option<Job> {
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let mut info = ExtendedLimits::default();
+                info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if policy.memory_mb > 0 {
+                    info.basic.limit_flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+                    info.process_memory_limit =
+                        (policy.memory_mb as usize).saturating_mul(1024 * 1024);
+                }
+                if policy.cpu_secs > 0 {
+                    info.basic.limit_flags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
+                    info.basic.per_process_user_time_limit =
+                        (policy.cpu_secs as i64).saturating_mul(10_000_000);
+                }
+                if policy.processes > 0 {
+                    info.basic.limit_flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+                    info.basic.active_process_limit = policy.processes as u32;
+                }
+                let ok = SetInformationJobObject(
+                    handle,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                    &mut info as *mut _ as *mut std::ffi::c_void,
+                    std::mem::size_of::<ExtendedLimits>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(handle);
+                    return None;
+                }
+                Some(Job { handle })
+            }
+        }
+
+        pub fn assign(&self, child: &process::Child) -> bool {
+            unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle() as Handle) != 0 }
+        }
+
+        pub fn terminate(&self) {
+            unsafe {
+                TerminateJobObject(self.handle, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+mod unix_child {
+    use super::Policy;
+    use std::io;
+    use std::process;
+
+    const SIGKILL: i32 = 9;
+
+    #[cfg(target_os = "linux")]
+    #[repr(C)]
+    struct Rlimit {
+        cur: u64,
+        max: u64,
+    }
+
+    #[cfg(target_os = "linux")]
+    const RLIMIT_CPU: i32 = 0;
+    #[cfg(target_os = "linux")]
+    const RLIMIT_NPROC: i32 = 6;
+    #[cfg(target_os = "linux")]
+    const RLIMIT_AS: i32 = 9;
+
+    unsafe extern "C" {
+        fn setpgid(pid: i32, pgid: i32) -> i32;
+        fn kill(pid: i32, sig: i32) -> i32;
+        #[cfg(target_os = "linux")]
+        fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+    }
+
+    /// Put the child in its own process group (always, so the whole tree can
+    /// be signalled) and apply the configured rlimits before exec.
+    pub fn install(cmd: &mut process::Command, policy: &Policy) {
+        use std::os::unix::process::CommandExt;
+        let memory = policy.memory_mb;
+        let cpu = policy.cpu_secs;
+        let procs = policy.processes;
+        unsafe {
+            cmd.pre_exec(move || {
+                if setpgid(0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if memory > 0 {
+                        let bytes = memory.saturating_mul(1024 * 1024);
+                        let lim = Rlimit { cur: bytes, max: bytes };
+                        if setrlimit(RLIMIT_AS, &lim) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                    if cpu > 0 {
+                        let lim = Rlimit { cur: cpu, max: cpu };
+                        if setrlimit(RLIMIT_CPU, &lim) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                    if procs > 0 {
+                        let lim = Rlimit { cur: procs, max: procs };
+                        if setrlimit(RLIMIT_NPROC, &lim) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = (memory, cpu, procs);
+                Ok(())
+            });
+        }
+    }
+
+    pub fn kill_group(pgid: u32) {
+        unsafe {
+            kill(-(pgid as i32), SIGKILL);
         }
     }
 }
@@ -579,9 +889,106 @@ struct Tools {
     stdlib_dir: PathBuf,
     max_sessions: usize,
     timeout: Duration,
+    policy: Policy,
     /// Background processes spawned by run_object, keyed by pid, so they can
     /// be killed explicitly or when the server exits.
-    children: HashMap<u32, process::Child>,
+    children: HashMap<u32, (process::Child, ChildGuard)>,
+}
+
+/// Execution policy for children launched by `run_object`: capability
+/// requests plus resource limits. Loaded from `AEGIS_MCP_POLICY` (inline JSON
+/// or a file path) and refused when a request cannot be enforced.
+#[derive(Clone, Debug, Default)]
+struct Policy {
+    network_deny: bool,
+    fs_workspace: bool,
+    memory_mb: u64,
+    cpu_secs: u64,
+    processes: u64,
+}
+
+impl Policy {
+    /// Parse a policy document. Unknown keys are errors so a typo cannot
+    /// silently disable a limit.
+    fn parse(text: &str) -> Result<Policy, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("invalid policy JSON: {}", e))?;
+        let obj = v.as_object().ok_or("policy must be a JSON object")?;
+        let mut p = Policy::default();
+        for (k, val) in obj {
+            match k.as_str() {
+                "network" => {
+                    p.network_deny = match val.as_str() {
+                        Some("inherit") => false,
+                        Some("deny") => true,
+                        _ => return Err("policy 'network' must be \"inherit\" or \"deny\"".into()),
+                    }
+                }
+                "fs" => {
+                    p.fs_workspace = match val.as_str() {
+                        Some("inherit") => false,
+                        Some("workspace") => true,
+                        _ => return Err("policy 'fs' must be \"inherit\" or \"workspace\"".into()),
+                    }
+                }
+                "limits" => {
+                    let l = val.as_object().ok_or("policy 'limits' must be an object")?;
+                    for (lk, lv) in l {
+                        let n = lv.as_u64().ok_or_else(|| {
+                            format!("policy limit '{}' must be a non-negative integer", lk)
+                        })?;
+                        match lk.as_str() {
+                            "memory_mb" => p.memory_mb = n,
+                            "cpu_secs" => p.cpu_secs = n,
+                            "processes" => p.processes = n,
+                            other => return Err(format!("unknown policy limit '{}'", other)),
+                        }
+                    }
+                }
+                other => return Err(format!("unknown policy key '{}'", other)),
+            }
+        }
+        Ok(p)
+    }
+
+    fn has_limits(&self) -> bool {
+        self.memory_mb > 0 || self.cpu_secs > 0 || self.processes > 0
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "network": if self.network_deny { "deny" } else { "inherit" },
+            "fs": if self.fs_workspace { "workspace" } else { "inherit" },
+            "limits": {
+                "memory_mb": self.memory_mb,
+                "cpu_secs": self.cpu_secs,
+                "processes": self.processes,
+            },
+        })
+    }
+}
+
+/// What this build can actually enforce. A policy requesting anything in
+/// `unavailable` makes runs fail closed instead of silently running
+/// unrestricted.
+struct Capabilities {
+    memory_limit: bool,
+    cpu_limit: bool,
+    process_limit: bool,
+    tree_kill: bool,
+    network_deny: bool,
+    fs_confine: bool,
+}
+
+fn capabilities() -> Capabilities {
+    Capabilities {
+        memory_limit: cfg!(any(windows, target_os = "linux")),
+        cpu_limit: cfg!(any(windows, target_os = "linux")),
+        process_limit: cfg!(any(windows, target_os = "linux")),
+        tree_kill: cfg!(any(windows, unix)),
+        network_deny: false,
+        fs_confine: false,
+    }
 }
 
 impl Tools {
@@ -600,6 +1007,7 @@ impl Tools {
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
             "kill_object" => self.kill_object(args),
+            "sandbox_status" => self.sandbox_status(),
             "sessions" => self.sessions_list(),
             other => (err_text(&format!("unknown tool '{}'", other)), true),
         }
@@ -1055,7 +1463,53 @@ impl Tools {
 
     /// Reap background children that have already exited.
     fn reap_children(&mut self) {
-        self.children.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_))));
+        self.children
+            .retain(|_, (child, _)| !matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    /// Refuse a run when the policy asks for something this build cannot
+    /// enforce - fail closed instead of running unrestricted.
+    fn policy_gate(&self) -> Option<String> {
+        let caps = capabilities();
+        if self.policy.network_deny && !caps.network_deny {
+            return Some(
+                "policy requests network isolation, which is not enforceable on this platform yet; refusing to run"
+                    .to_string(),
+            );
+        }
+        if self.policy.fs_workspace && !caps.fs_confine {
+            return Some(
+                "policy requests filesystem confinement, which is not enforceable on this platform yet; refusing to run"
+                    .to_string(),
+            );
+        }
+        None
+    }
+
+    /// Report the active policy and what is actually enforced here.
+    fn sandbox_status(&self) -> (String, bool) {
+        let caps = capabilities();
+        let mut enforced: Vec<&str> = vec!["path_containment", "env_scrub", "audit_log"];
+        if caps.memory_limit { enforced.push("memory_limit"); }
+        if caps.cpu_limit { enforced.push("cpu_limit"); }
+        if caps.process_limit { enforced.push("process_limit"); }
+        if caps.tree_kill { enforced.push("tree_kill"); }
+        if caps.network_deny { enforced.push("network_deny"); }
+        if caps.fs_confine { enforced.push("fs_confine"); }
+        let mut unavailable: Vec<&str> = Vec::new();
+        if !caps.network_deny { unavailable.push("network_deny"); }
+        if !caps.fs_confine { unavailable.push("fs_confine"); }
+        (
+            serde_json::json!({
+                "platform": std::env::consts::OS,
+                "enforced": enforced,
+                "unavailable": unavailable,
+                "policy": self.policy.to_json(),
+                "refused": self.policy_gate().is_some(),
+            })
+            .to_string(),
+            false,
+        )
     }
 
     /// Append a JSONL audit line for a run to `<workspace>/.aegis/audit.log`
@@ -1116,8 +1570,8 @@ impl Tools {
         };
         let pid = pid as u32;
         match self.children.remove(&pid) {
-            Some(mut child) => {
-                let _ = child.kill();
+            Some((mut child, guard)) => {
+                guard.kill_tree(&mut child);
                 let exit = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
                 (
                     serde_json::json!({ "ok": true, "pid": pid, "exit": exit }).to_string(),
@@ -1136,6 +1590,9 @@ impl Tools {
     /// of blocking. This keeps the compile -> link -> run loop inside MCP, so a
     /// confined agent never needs a shell to execute what it built.
     fn run_object(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        if let Some(msg) = self.policy_gate() {
+            return (err_text(&msg), true);
+        }
         let Some(exe) = self.resolve_path(a, "exe") else {
             return (err_text("requires 'exe' (path to a linked executable)"), true);
         };
@@ -1180,11 +1637,20 @@ impl Tools {
             cmd.stdin(process::Stdio::null());
             cmd.stdout(process::Stdio::null());
             cmd.stderr(process::Stdio::null());
+            let mut guard = match ChildGuard::prepare(&mut cmd, &self.policy) {
+                Ok(g) => g,
+                Err(e) => return (err_text(&format!("prepare sandbox: {}", e)), true),
+            };
             match cmd.spawn() {
-                Ok(child) => {
+                Ok(mut child) => {
+                    if let Err(e) = guard.after_spawn(&child) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return (err_text(&format!("prepare sandbox: {}", e)), true);
+                    }
                     let pid = child.id();
                     self.reap_children();
-                    self.children.insert(pid, child);
+                    self.children.insert(pid, (child, guard));
                     let mut reply = serde_json::json!({ "ok": true, "pid": pid });
                     if let Some(note) = self.audit(a, &exe, &args, None, Some(pid)) {
                         reply["audit_error"] = serde_json::Value::String(note);
@@ -1194,13 +1660,14 @@ impl Tools {
                 Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             }
         } else {
-            let out = match run_capped(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP) {
+            let out = match run_capped_supervised(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP, Some(&self.policy)) {
                 Ok(o) => o,
                 Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             };
             let note = self.audit(a, &exe, &args, Some(&out), None);
+            let limits = if self.policy.has_limits() { Some(&self.policy) } else { None };
             let body = if format == "json" {
-                run_json(&out, note.as_deref())
+                run_json(&out, note.as_deref(), limits)
             } else {
                 let mut text = format_run(&out);
                 if let Some(n) = note {
@@ -1744,6 +2211,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             &["pid"],
         ),
         tool(
+            "sandbox_status",
+            "Report the active execution policy and what this platform actually enforces (limits, tree kill, network/filesystem isolation). A policy request that is not enforceable makes runs fail closed.",
+            &[],
+            &[],
+        ),
+        tool(
             "close_session",
             "Drop a session and free its state.",
             &[("session_id", "string")],
@@ -1822,6 +2295,32 @@ fn main() {
             .unwrap_or_else(|| PathBuf::from("compiler"))
     });
 
+    // Execution policy: AEGIS_MCP_POLICY is inline JSON or a file path. A
+    // malformed policy is fatal - it must never silently mean "no limits".
+    let policy = match std::env::var("AEGIS_MCP_POLICY") {
+        Ok(spec) if !spec.trim().is_empty() => {
+            let text = if spec.trim_start().starts_with('{') {
+                spec
+            } else {
+                match std::fs::read_to_string(&spec) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("aegis-mcp: policy {}: {}", spec, e);
+                        std::process::exit(2);
+                    }
+                }
+            };
+            match Policy::parse(&text) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("aegis-mcp: {}", e);
+                    std::process::exit(2);
+                }
+            }
+        }
+        _ => Policy::default(),
+    };
+
     let mut server = Server {
         tools: Tools {
             sessions: HashMap::new(),
@@ -1830,6 +2329,7 @@ fn main() {
             stdlib_dir: stdlib.clone(),
             max_sessions: env_usize("AEGIS_MCP_MAX_SESSIONS", DEFAULT_MAX_SESSIONS),
             timeout: Duration::from_secs(env_u64("AEGIS_MCP_TIMEOUT_SECS", DEFAULT_SUBPROCESS_TIMEOUT_SECS)),
+            policy,
             children: HashMap::new(),
         },
         resources: Resources {
@@ -1912,8 +2412,8 @@ fn main() {
     }
 
     // Do not leave background children running after the server is gone.
-    for (_, mut child) in server.tools.children.drain() {
-        let _ = child.kill();
+    for (_, (mut child, guard)) in server.tools.children.drain() {
+        guard.kill_tree(&mut child);
         let _ = child.wait();
     }
 }

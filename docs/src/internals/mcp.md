@@ -84,8 +84,9 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |
 | `link_object` | `compiler <object> [extra C sources] --emit-exe <exe>`; with `session_id`, relative `object`/`exe` resolve against the session workspace. Optional `sources` (array of `.c` paths, an FFI helper) are compiled by clang alongside the object and runtime |
-| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed), ending with an `exit N` line. `format: "json"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` with the streams kept apart. The child gets a minimal environment by default (`env` adds newline-separated `K=V` pairs, `inherit_env: true` restores full inheritance); every run appends a JSONL record to `<workspace>/.aegis/audit.log`. `background: true` spawns without waiting (stdio to null) and returns `{ok, pid}`. The executable must resolve inside the allowed roots (session workspace / server cwd, or `AEGIS_MCP_ROOT` when set). With `session_id`, a relative `exe` resolves against the workspace and runs there. Bounded by the server timeout and a per-stream output cap |
-| `kill_object` | kill a background process started by `run_object`, returning `{ok, pid, exit}`; an untracked pid is an error |
+| `run_object` | run a linked executable, capture stdout+stderr (`args` is a space-separated string; stdin is closed), ending with an `exit N` line. `format: "json"` returns `{stdout, stderr, exit, timed_out, truncated, duration_ms}` with the streams kept apart. The child gets a minimal environment by default (`env` adds newline-separated `K=V` pairs, `inherit_env: true` restores full inheritance); every run appends a JSONL record to `<workspace>/.aegis/audit.log`. `background: true` spawns without waiting (stdio to null) and returns `{ok, pid}`. The executable must resolve inside the allowed roots (session workspace / server cwd, or `AEGIS_MCP_ROOT` when set). With `session_id`, a relative `exe` resolves against the workspace and runs there. Bounded by the server timeout and a per-stream output cap; policy limits (memory, CPU, processes) apply when configured - see Execution trust boundary |
+| `kill_object` | kill a background process started by `run_object` (its whole tree), returning `{ok, pid, exit}`; an untracked pid is an error |
+| `sandbox_status` | report the active execution policy and what the platform actually enforces (`enforced`, `unavailable`, `policy`, `refused`) |
 | `read_corpus` | read a byte window of a corpus resource (`uri`, optional `offset`/`length`) to page a large document |
 | `close_session` | drop the session |
 
@@ -234,12 +235,33 @@ tools apply the same containment as the read path:
 - **Audit trail.** Every `run_object` appends one JSONL record to
   `<workspace>/.aegis/audit.log` (timestamp, session, exe, args, pid, exit,
   timed_out, truncated, duration_ms).
-- **Lifecycle.** Background children are tracked, killable with `kill_object`
-  and killed when the server exits; their stdio is null, so they can never
-  write into the JSON-RPC channel.
-- **Limits.** A wall-clock timeout and a per-stream output cap bound every run.
+- **Lifecycle.** Children run in their own job object (Windows) or process
+  group (POSIX): a timeout or `kill_object` kills the whole tree, background
+  children are tracked and drained at server exit, and their stdio is null so
+  they can never write into the JSON-RPC channel.
+- **Limits.** A wall-clock timeout and a per-stream output cap bound every
+  run; policy limits add memory, CPU and process caps (below).
+
+### Policy
+
+`AEGIS_MCP_POLICY` (inline JSON or a file path) configures the execution
+policy; a malformed policy is fatal:
+
+```json
+{ "network": "inherit", "fs": "inherit",
+  "limits": { "memory_mb": 512, "cpu_secs": 10, "processes": 16 } }
+```
+
+Limits are enforced per child: on Windows through a job object
+(`ProcessMemoryLimit`, per-process user time, active process limit,
+kill-on-close), on Linux through `setrlimit` in the child before exec
+(`RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NPROC`). `sandbox_status` reports the
+active policy and what the platform actually enforces. A request that cannot
+be enforced (`network: "deny"` or `fs: "workspace"` today) makes runs refuse
+with an error rather than execute unrestricted - **fail closed, never fail
+open**.
 
 What this does **not** do: the launched program itself still has the user's
-filesystem and network access once running. Real sandboxing (capability
-policy, resource quotas, network isolation) is future work - treat
-`run_object` as "runs code you would run in a shell", not as a jail.
+filesystem and network access once running. OS-level network/filesystem
+isolation is future work - treat `run_object` as "runs code you would run in a
+shell", not as a jail.

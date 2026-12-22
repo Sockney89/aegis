@@ -1276,3 +1276,154 @@ fn mcp_background_kill() {
     let _ = m.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+// ---------------------------------------------------------------------------
+// policy: status reporting and fail-closed refusal of unenforceable requests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_sandbox_status_reports_policy() {
+    let ws = temp_dir("sandbox");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"limits\":{\"memory_mb\":64}}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (r, err) = m.tool(2, "sandbox_status", json!({}));
+    assert!(!err, "{}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("status is JSON");
+    assert_eq!(v["policy"]["limits"]["memory_mb"], 64, "{}", v);
+    assert_eq!(v["policy"]["network"], "inherit", "{}", v);
+    assert!(v["enforced"].to_string().contains("memory_limit"), "{}", v);
+    assert_eq!(v["refused"], false, "{}", v);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mcp_policy_unenforceable_is_refused() {
+    let ws = temp_dir("sandboxrefuse");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"network\":\"deny\"}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let (r, err) = m.tool(2, "sandbox_status", json!({}));
+    assert!(!err, "{}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("status is JSON");
+    assert_eq!(v["refused"], true, "{}", v);
+    assert!(v["unavailable"].to_string().contains("network_deny"), "{}", v);
+
+    // fail closed: the run is refused instead of running unrestricted
+    let (r, err) = m.tool(3, "run_object", json!({"exe": "app.exe"}));
+    assert!(err && r.contains("not enforceable"), "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// policy limits: a memory hog dies at the cap, a normal run is unaffected
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_memory_limit() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("memlim");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"limits\":{\"memory_mb\":128}}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let blob = "0123456789abcdef".repeat(8);
+    let src = format!(
+        "impl App {{ fn main(self) {{ if arg(1) == \"hog\" {{ let mut xs: List[Str] = []\n loop {{ xs.append(\"{}\") }} }}\n println(\"normal run\") }} }}",
+        blob
+    );
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({"session_id": "mcp-1", "source": src}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    // a normal run under the same limits is unaffected
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(!err && r.contains("normal run"), "normal run under limits: {}", r);
+
+    // the hog is stopped at the cap, not by the timeout
+    let (r, err) = m.tool(8, "run_object", json!({
+        "session_id": "mcp-1", "exe": "app.exe", "args": "hog", "format": "json"
+    }));
+    assert!(err, "the hog must be stopped: {}", r);
+    let v: serde_json::Value = serde_json::from_str(&r).expect("json run result");
+    assert_eq!(v["timed_out"], false, "stopped by the limit, not the timeout: {}", v);
+    assert_ne!(v["exit"], 0, "{}", v);
+    assert_eq!(v["limits"]["memory_mb"], 128, "{}", v);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// policy limits: a CPU-bound program is stopped by the cpu_secs cap
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_run_object_cpu_limit() {
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("cpulim");
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"limits\":{\"cpu_secs\":1}}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let (r, err) = m.tool(3, "stream_source", json!({"session_id": "mcp-1", "source": "struct App { }"}));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(4, "stream_source", json!({
+        "session_id": "mcp-1",
+        "source": "impl App { fn main(self) { let mut i = 0\n loop { i = i + 1 } } }"
+    }));
+    assert!(!err, "{}", r);
+    let (r, err) = m.tool(5, "eos", json!({"session_id": "mcp-1"}));
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(6, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    assert!(!err, "link: {}", r);
+
+    let started = std::time::Instant::now();
+    let (r, err) = m.tool(7, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
+    assert!(err, "the CPU burner must be stopped: {}", r);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the cpu limit must fire before the timeout: {}",
+        r
+    );
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
