@@ -442,6 +442,16 @@ $ssOut = & $ssExe
 if ($LASTEXITCODE -ne 0) { throw "struct_slot_suite.exe failed with exit $LASTEXITCODE" }
 if (($ssOut -join ",") -notmatch "struct slot suite OK") { throw "struct_slot_suite.exe unexpected output: $ssOut" }
 
+# --- enum with struct payload in a slot (copy-glue regression) ---
+$esSuite = Join-Path $root "tests\e2e\enum_slot_suite.aegis"
+$esExe = Join-Path $tmp "enum_slot_suite.exe"
+Remove-Item $esExe -ErrorAction SilentlyContinue
+& $compiler $esSuite --main Suite::run --emit-exe $esExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (enum_slot_suite.aegis) failed" }
+$esOut = & $esExe
+if ($LASTEXITCODE -ne 0) { throw "enum_slot_suite.exe failed with exit $LASTEXITCODE" }
+if (($esOut -join ",") -notmatch "enum slot suite OK") { throw "enum_slot_suite.exe unexpected output: $esOut" }
+
 # --- gui window backend: the demo compiles (no window is opened) ---
 $guiDemo = Join-Path $root "examples\gui_demo.aegis"
 & $compiler $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null

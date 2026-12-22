@@ -1,0 +1,47 @@
+// An enum with a struct payload stored in a container slot exercises the
+// generated aegis.copy.<Enum> glue (region promotion of payload slots).
+// Regression: the copy function used to emit a block without a terminator.
+//
+// Kept out of the leak-gate manifest: the enum payload temporary is retained
+// for the box but not released on every path (a documented ownership
+// residual), so LSan reports one box. This suite proves compilation and
+// correct values, not leak-freedom.
+
+struct Item {
+    id: Str,
+    kind: Str,
+    n: Int,
+}
+
+enum Maybe {
+    None,
+    Some(Item),
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let mut ms: List[Maybe] = []
+        ms.append(Maybe::Some(Item { id: "c", kind: "m", n: 11 }))
+        ms.append(Maybe::None)
+        match ms[0] {
+            Maybe::Some(v) => {
+                self.expect(v.id == "c")
+                self.expect(v.kind == "m")
+                self.expect(v.n == 11)
+            }
+            Maybe::None => { self.expect(false) }
+        }
+        match ms[1] {
+            Maybe::Some(v) => { self.expect(false) }
+            Maybe::None => { self.expect(true) }
+        }
+        println("enum slot suite OK")
+        return 0
+    }
+}

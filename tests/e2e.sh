@@ -469,6 +469,16 @@ run_ok run-ss "$ssExe"
 out_of run-ss | grep -q "struct slot suite OK" || die "struct_slot_suite unexpected output: $(out_of run-ss)"
 echo "ok: struct slot suite"
 
+# --- enum with struct payload in a slot (copy-glue regression) ---
+
+esSuite="$root/tests/e2e/enum_slot_suite.aegis"
+esExe="$tmp/enum_slot_suite"
+rm -f "$esExe"
+run_ok compile-es "$compiler" "$esSuite" --main Suite::run --emit-exe "$esExe"
+run_ok run-es "$esExe"
+out_of run-es | grep -q "enum slot suite OK" || die "enum_slot_suite unexpected output: $(out_of run-es)"
+echo "ok: enum slot suite"
+
 # --- gui window backend: the demo compiles (no window is opened) ---
 
 guiDemo="$root/examples/gui_demo.aegis"

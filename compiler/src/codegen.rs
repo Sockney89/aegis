@@ -2678,7 +2678,7 @@ block_terminated: false,
                 .build_switch(disc, default, &cases)
                 .map_err(|e| e.to_string())?;
             for (i, vname) in variants.iter().enumerate() {
-                self.builder.position_at_end(cases[i].1);
+                self.move_to(cases[i].1);
                 let fields = self.enum_fields(name, vname)?;
                 for (fi, fty) in fields.iter().enumerate() {
                     let sp = self
@@ -2699,11 +2699,11 @@ block_terminated: false,
                     .build_unconditional_branch(merge)
                     .map_err(|e| e.to_string())?;
             }
-            self.builder.position_at_end(default);
+            self.move_to(default);
             self.builder
                 .build_unconditional_branch(merge)
                 .map_err(|e| e.to_string())?;
-            self.builder.position_at_end(merge);
+            self.move_to(merge);
             self.builder.build_return(None).map_err(|e| e.to_string())?;
         } else {
             let (sty, fields) = self
@@ -2848,7 +2848,7 @@ block_terminated: false,
                 .build_switch(disc, default, &cases)
                 .map_err(|e| e.to_string())?;
             for (i, vname) in variants.iter().enumerate() {
-                self.builder.position_at_end(cases[i].1);
+                self.move_to(cases[i].1);
                 let fields = self.enum_fields(name, vname)?;
                 for (fi, fty) in fields.iter().enumerate() {
                     let sp = self
@@ -2866,11 +2866,11 @@ block_terminated: false,
                     .build_unconditional_branch(merge)
                     .map_err(|e| e.to_string())?;
             }
-            self.builder.position_at_end(default);
+            self.move_to(default);
             self.builder
                 .build_unconditional_branch(merge)
                 .map_err(|e| e.to_string())?;
-            self.builder.position_at_end(merge);
+            self.move_to(merge);
             self.builder.build_return(None).map_err(|e| e.to_string())?;
         } else {
             let (sty, fields) = self
@@ -3031,7 +3031,7 @@ block_terminated: false,
                 .build_switch(disc, default, &cases)
                 .map_err(|e| e.to_string())?;
             for (i, vname) in variants.iter().enumerate() {
-                self.builder.position_at_end(cases[i].1);
+                self.move_to(cases[i].1);
                 let fields = self.enum_fields(name, vname)?;
                 for (fi, fty) in fields.iter().enumerate() {
                     let sp = self
@@ -3049,11 +3049,11 @@ block_terminated: false,
                     .build_unconditional_branch(merge)
                     .map_err(|e| e.to_string())?;
             }
-            self.builder.position_at_end(default);
+            self.move_to(default);
             self.builder
                 .build_unconditional_branch(merge)
                 .map_err(|e| e.to_string())?;
-            self.builder.position_at_end(merge);
+            self.move_to(merge);
             self.builder.build_return(None).map_err(|e| e.to_string())?;
         } else {
             let (sty, fields) = self

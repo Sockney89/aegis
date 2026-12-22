@@ -35,6 +35,7 @@ impl Suite {
         let it2 = xs[1]
         self.expect(it2.id == "b")
         self.expect(it2.n == 9)
+
         println("struct slot suite OK")
         return 0
     }
