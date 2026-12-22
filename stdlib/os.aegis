@@ -22,6 +22,11 @@ extern "C" fn aegis_os_rmdir(path: Str) -> Int
 extern "C" fn aegis_os_remove(path: Str) -> Int
 extern "C" fn aegis_os_rename(old_path: Str, new_path: Str) -> Int
 extern "C" fn aegis_os_sync_file(path: Str) -> Int
+extern "C" fn aegis_watch_open(path: Str) -> Int
+extern "C" fn aegis_watch_poll(handle: Int, timeout_ms: Int) -> Int
+extern "C" fn aegis_watch_path(i: Int) -> Str
+extern "C" fn aegis_watch_kind(i: Int) -> Str
+extern "C" fn aegis_watch_close(handle: Int) -> Int
 extern "C" fn aegis_os_copy_file(src: Str, dst: Str) -> Int
 extern "C" fn aegis_os_is_dir(path: Str) -> Int
 extern "C" fn aegis_os_is_file(path: Str) -> Int
@@ -244,5 +249,62 @@ impl Os {
             return a + b
         }
         return a + sep + b
+    }
+}
+
+// One filesystem change: the path (joined with the watched directory) and a
+// coarse kind: create, modify, delete, rename, or other.
+struct WatchEvent {
+    pub path: Str,
+    pub kind: Str
+}
+
+// Watches one directory for changes. Poll-based: poll waits up to
+// timeout_ms and returns the events seen in that batch. Windows coalesces
+// notifications more than Linux, so treat kinds as hints, not a log.
+struct Watcher {
+    mut handle: Int
+}
+
+impl Watcher {
+// Start watching `path` (a directory). Non-recursive.
+    fn open(mut self, path: Str) -> Result[Empty, Str] {
+        let h = aegis_watch_open(path)
+        if h == 0 {
+            return err("cannot watch " + path)
+        }
+        self.handle = h
+        return ok
+    }
+
+// Wait up to `timeout_ms` (negative = forever) and return the events.
+    fn poll(self, timeout_ms: Int) -> List[WatchEvent] {
+        let mut out: List[WatchEvent] = []
+        if self.handle == 0 {
+            return out
+        }
+        let n = aegis_watch_poll(self.handle, timeout_ms)
+        let mut i = 0
+        loop {
+            if i >= n {
+                break
+            }
+            out.append(WatchEvent { path: aegis_watch_path(i), kind: aegis_watch_kind(i) })
+            i = i + 1
+        }
+        return out
+    }
+
+// Stop watching (idempotent).
+    fn close(mut self) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return ok
+        }
+        let rc = aegis_watch_close(self.handle)
+        self.handle = 0
+        if rc != 0 {
+            return err("could not close watcher")
+        }
+        return ok
     }
 }

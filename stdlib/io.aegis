@@ -18,6 +18,8 @@ extern "C" fn aegis_file_tell(handle: Int) -> Int
 extern "C" fn aegis_file_eof(handle: Int) -> Int
 extern "C" fn aegis_file_close_handle(handle: Int) -> Int
 extern "C" fn aegis_file_error() -> Str
+extern "C" fn aegis_file_lock(handle: Int, mode: Int) -> Int
+extern "C" fn aegis_file_unlock(handle: Int) -> Int
 
 struct File {
     mut handle: Int
@@ -173,6 +175,46 @@ impl File {
         let rc = aegis_file_close_handle(self.handle)
         self.handle = 0
         if rc != 0 {
+            return err(aegis_file_error())
+        }
+        return ok
+    }
+
+// Take an advisory lock (shared or exclusive); blocks until available.
+// POSIX locks are advisory; Windows locks are mandatory on the range.
+    fn lock(self, shared: Bool) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let mode = if shared { 0 } else { 1 }
+        if aegis_file_lock(self.handle, mode) != 0 {
+            return err(aegis_file_error())
+        }
+        return ok
+    }
+
+// Try a lock without blocking: ok(true) acquired, ok(false) held elsewhere.
+    fn try_lock(self, shared: Bool) -> Result[Bool, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        let mode = if shared { 2 } else { 3 }
+        let rc = aegis_file_lock(self.handle, mode)
+        if rc == 0 {
+            return ok(true)
+        }
+        if rc == 1 {
+            return ok(false)
+        }
+        return err(aegis_file_error())
+    }
+
+// Release the lock.
+    fn unlock(self) -> Result[Empty, Str] {
+        if self.handle == 0 {
+            return err("file is not open")
+        }
+        if aegis_file_unlock(self.handle) != 0 {
             return err(aegis_file_error())
         }
         return ok

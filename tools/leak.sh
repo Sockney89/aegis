@@ -69,6 +69,8 @@ manifest=(
     "block_expr_suite|Suite::run|tests/e2e/block_expr_suite.aegis"
     "match_expr_suite|Suite::run|tests/e2e/match_expr_suite.aegis"
     "regex_suite|Suite::run|tests/e2e/regex_suite.aegis"
+    "file_io_suite|Suite::run|tests/e2e/file_io_suite.aegis"
+    "watch_suite|Suite::run|tests/e2e/watch_suite.aegis"
     "scope_suite|Suite::run|tests/e2e/scope_suite.aegis"
     "enum_suite|Suite::run|tests/e2e/enum_suite.aegis"
     "coll_suite|Suite::run|tests/e2e/coll_suite.aegis"

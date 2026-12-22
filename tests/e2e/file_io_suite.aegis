@@ -178,6 +178,63 @@ impl Suite {
             err(e) => { self.expect(e == "file is not open") }
         }
 
+        // --- advisory locks: two handles on one file ---
+        let mut l1 = File {}
+        match l1.open_rw(path) {
+            ok(_) => { }
+            err(e) => { return 37 }
+        }
+        let mut l2 = File {}
+        match l2.open_rw(path) {
+            ok(_) => { }
+            err(e) => { return 38 }
+        }
+        match l1.lock(false) {
+            ok(_) => { }
+            err(e) => { return 39 }
+        }
+        match l2.try_lock(false) {
+            ok(got) => { self.expect(!got) }
+            err(e) => { return 40 }
+        }
+        match l1.unlock() {
+            ok(_) => { }
+            err(e) => { return 41 }
+        }
+        match l2.try_lock(false) {
+            ok(got) => { self.expect(got) }
+            err(e) => { return 42 }
+        }
+        match l2.unlock() {
+            ok(_) => { }
+            err(e) => { return 43 }
+        }
+        // shared locks coexist
+        match l1.lock(true) {
+            ok(_) => { }
+            err(e) => { return 44 }
+        }
+        match l2.lock(true) {
+            ok(_) => { }
+            err(e) => { return 45 }
+        }
+        match l1.unlock() {
+            ok(_) => { }
+            err(e) => { return 46 }
+        }
+        match l2.unlock() {
+            ok(_) => { }
+            err(e) => { return 47 }
+        }
+        match l1.close() {
+            ok(_) => { }
+            err(e) => { return 48 }
+        }
+        match l2.close() {
+            ok(_) => { }
+            err(e) => { return 49 }
+        }
+
         // --- atomic write over an existing file (rename replaces) ---
         match os.atomic_write(path, "replaced") {
             ok(_) => { }

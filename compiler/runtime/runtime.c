@@ -44,6 +44,8 @@ static _Thread_local int ws_last_close_code = -1;
 #include <sys/wait.h>
 #include <poll.h>
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/inotify.h>
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -3968,6 +3970,278 @@ int64_t aegis_os_sync_file(const char *path) {
     fclose(f);
     return rc;
 }
+
+/* ------------------------------------------------------------------ */
+/* W6.3: advisory file locks on a handle. mode: 0 shared, 1 exclusive,*/
+/* 2 try-shared, 3 try-exclusive. 0 acquired, 1 would block, -1 error.*/
+/* POSIX locks are advisory; Windows locks are mandatory on the range.*/
+/* ------------------------------------------------------------------ */
+int64_t aegis_file_lock(int64_t h, int64_t mode) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+#ifdef _WIN32
+    HANDLE os_h = (HANDLE)_get_osfhandle(_fileno(f));
+    if (os_h == INVALID_HANDLE_VALUE) return -1;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof(ov));
+    DWORD flags = 0;
+    if (mode >= 2) flags |= LOCKFILE_FAIL_IMMEDIATELY;
+    if (mode == 1 || mode == 3) flags |= LOCKFILE_EXCLUSIVE_LOCK;
+    if (LockFileEx(os_h, flags, 0, MAXDWORD, MAXDWORD, &ov)) return 0;
+    return (mode >= 2) ? 1 : -1;
+#else
+    int op = (mode == 1 || mode == 3) ? LOCK_EX : LOCK_SH;
+    if (mode >= 2) op |= LOCK_NB;
+    if (flock(fileno(f), op) == 0) return 0;
+    if (errno == EWOULDBLOCK || errno == EAGAIN) return 1;
+    file_set_error("lock");
+    return -1;
+#endif
+}
+
+int64_t aegis_file_unlock(int64_t h) {
+    FILE *f = file_of(h);
+    if (f == NULL) return -1;
+#ifdef _WIN32
+    HANDLE os_h = (HANDLE)_get_osfhandle(_fileno(f));
+    if (os_h == INVALID_HANDLE_VALUE) return -1;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof(ov));
+    if (UnlockFileEx(os_h, 0, MAXDWORD, MAXDWORD, &ov)) return 0;
+    return -1;
+#else
+    if (flock(fileno(f), LOCK_UN) == 0) return 0;
+    file_set_error("unlock");
+    return -1;
+#endif
+}
+
+/* ------------------------------------------------------------------ */
+/* W6.3: filesystem watching. Poll-based: the OS queues changes and   */
+/* aegis_watch_poll drains one batch with a timeout. Non-recursive    */
+/* (one directory). Windows coalesces notifications more than Linux,  */
+/* so the event kinds are coarse by design.                            */
+/* ------------------------------------------------------------------ */
+
+#define WATCH_MAX_EVENTS 64
+
+typedef struct aegis_watch {
+#ifdef _WIN32
+    HANDLE dir;
+    HANDLE evt;
+    OVERLAPPED ov;
+    DWORD buf[2048];
+    int pending;
+#else
+    int fd;
+    int wd;
+#endif
+    char *dirpath;
+    int64_t count;
+    aegis_str *paths[WATCH_MAX_EVENTS];
+    int64_t kinds[WATCH_MAX_EVENTS];
+} aegis_watch;
+
+static _Thread_local aegis_watch *g_watch_current = NULL;
+
+static aegis_watch *watch_of(int64_t h) {
+    return (aegis_watch *)(intptr_t)h;
+}
+
+#ifdef _WIN32
+/* Queue the next change notification. The OS only buffers changes while a
+   read is pending, so this runs at open and again after every poll. */
+static int watch_issue(aegis_watch *w) {
+    if (w->pending) return 1;
+    ResetEvent(w->evt);
+    DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
+        | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE
+        | FILE_NOTIFY_CHANGE_CREATION;
+    if (!ReadDirectoryChangesW(
+            w->dir, w->buf, (DWORD)sizeof(w->buf), FALSE, filter, NULL, &w->ov, NULL)) {
+        return 0;
+    }
+    w->pending = 1;
+    return 1;
+}
+#endif
+
+static void watch_queue(aegis_watch *w, const char *path, int64_t kind) {
+    if (w->count >= WATCH_MAX_EVENTS) return;
+    w->paths[w->count] = aegis_str_from_cstr2(path);
+    w->kinds[w->count] = kind;
+    w->count++;
+}
+
+/* Open a watcher on directory `path`; 0 on failure. */
+int64_t aegis_watch_open(const char *path) {
+    if (path == NULL) return 0;
+    aegis_watch *w = (aegis_watch *)calloc(1, sizeof(*w));
+    if (w == NULL) return 0;
+#ifdef _WIN32
+    w->dir = CreateFileA(
+        path,
+        FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+        NULL
+    );
+    if (w->dir == INVALID_HANDLE_VALUE) {
+        free(w);
+        return 0;
+    }
+    w->evt = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (w->evt == NULL) {
+        CloseHandle(w->dir);
+        free(w);
+        return 0;
+    }
+    memset(&w->ov, 0, sizeof(w->ov));
+    w->ov.hEvent = w->evt;
+    if (!watch_issue(w)) {
+        CloseHandle(w->evt);
+        CloseHandle(w->dir);
+        free(w);
+        return 0;
+    }
+#else
+    w->fd = inotify_init1(IN_NONBLOCK);
+    if (w->fd < 0) {
+        free(w);
+        return 0;
+    }
+    w->wd = inotify_add_watch(
+        w->fd,
+        path,
+        IN_CREATE | IN_MODIFY | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO
+            | IN_ATTRIB | IN_CLOSE_WRITE
+    );
+    if (w->wd < 0) {
+        close(w->fd);
+        free(w);
+        return 0;
+    }
+#endif
+    w->dirpath = str_copy_n(path, strlen(path));
+    return (int64_t)(intptr_t)w;
+}
+
+/* Wait up to timeout_ms for changes; returns the number of events now
+   readable through aegis_watch_path/aegis_watch_kind (indices 0..n-1). */
+int64_t aegis_watch_poll(int64_t h, int64_t timeout_ms) {
+    aegis_watch *w = watch_of(h);
+    if (w == NULL) return 0;
+    g_watch_current = w;
+    w->count = 0;
+    int timeout = timeout_ms < 0 ? -1 : (int)timeout_ms;
+#ifdef _WIN32
+    if (!watch_issue(w)) return 0;
+    DWORD wait = WaitForSingleObject(w->evt, timeout < 0 ? INFINITE : (DWORD)timeout);
+    if (wait != WAIT_OBJECT_0) return 0;
+    DWORD got = 0;
+    if (!GetOverlappedResult(w->dir, &w->ov, &got, FALSE)) {
+        w->pending = 0;
+        return 0;
+    }
+    w->pending = 0;
+    DWORD off = 0;
+    while (off < got) {
+        FILE_NOTIFY_INFORMATION *info =
+            (FILE_NOTIFY_INFORMATION *)(void *)((char *)w->buf + off);
+        int wlen = (int)(info->FileNameLength / sizeof(WCHAR));
+        if (wlen > 500) wlen = 500;
+        WCHAR wname[512];
+        memcpy(wname, info->FileName, (size_t)wlen * sizeof(WCHAR));
+        wname[wlen] = 0;
+        char name[2048];
+        int mb = WideCharToMultiByte(CP_UTF8, 0, wname, -1, name, (int)sizeof(name) - 1, NULL, NULL);
+        if (mb < 0) mb = 0;
+        name[mb] = 0;
+        for (int i = 0; i < mb; i++) {
+            if (name[i] == '\\') name[i] = '/';
+        }
+        char full[4096];
+        snprintf(full, sizeof(full), "%s/%s", w->dirpath, name);
+        int64_t kind = 4;
+        if (info->Action == FILE_ACTION_ADDED) kind = 0;
+        else if (info->Action == FILE_ACTION_MODIFIED) kind = 1;
+        else if (info->Action == FILE_ACTION_REMOVED) kind = 2;
+        else if (info->Action == FILE_ACTION_RENAMED_OLD_NAME
+                 || info->Action == FILE_ACTION_RENAMED_NEW_NAME) kind = 3;
+        watch_queue(w, full, kind);
+        if (info->NextEntryOffset == 0) break;
+        off += info->NextEntryOffset;
+    }
+#else
+    struct pollfd pfd;
+    pfd.fd = w->fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    int pr = poll(&pfd, 1, timeout);
+    if (pr <= 0) return 0;
+    char buf[8192];
+    ssize_t got;
+    while ((got = read(w->fd, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < got) {
+            struct inotify_event *ev = (struct inotify_event *)(void *)(buf + off);
+            int64_t kind = 4;
+            if (ev->mask & IN_CREATE) kind = 0;
+            else if (ev->mask & IN_DELETE) kind = 2;
+            else if (ev->mask & (IN_MOVED_FROM | IN_MOVED_TO)) kind = 3;
+            else if (ev->mask & (IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB)) kind = 1;
+            if (ev->len > 0) {
+                char full[4096];
+                snprintf(full, sizeof(full), "%s/%s", w->dirpath, ev->name);
+                watch_queue(w, full, kind);
+            }
+            off += (ssize_t)(sizeof(struct inotify_event) + ev->len);
+        }
+    }
+#endif
+    return w->count;
+}
+
+/* Path of the i-th event of the last poll. */
+const char *aegis_watch_path(int64_t i) {
+    if (g_watch_current == NULL || i < 0 || i >= g_watch_current->count) return "";
+    return str_bytes(g_watch_current->paths[i]);
+}
+
+/* Coarse kind of the i-th event: create/modify/delete/rename/other. */
+const char *aegis_watch_kind(int64_t i) {
+    if (g_watch_current == NULL || i < 0 || i >= g_watch_current->count) return "other";
+    switch (g_watch_current->kinds[i]) {
+        case 0: return "create";
+        case 1: return "modify";
+        case 2: return "delete";
+        case 3: return "rename";
+        default: return "other";
+    }
+}
+
+int64_t aegis_watch_close(int64_t h) {
+    aegis_watch *w = watch_of(h);
+    if (w == NULL) return -1;
+    if (g_watch_current == w) g_watch_current = NULL;
+#ifdef _WIN32
+    if (w->pending) {
+        CancelIo(w->dir);
+        WaitForSingleObject(w->evt, 1000);
+    }
+    CloseHandle(w->evt);
+    CloseHandle(w->dir);
+#else
+    inotify_rm_watch(w->fd, w->wd);
+    close(w->fd);
+#endif
+    free(w->dirpath);
+    free(w);
+    return 0;
+}
+
 
 
 /* Reads one line from stdin (newline stripped). Returns 1 when a line was

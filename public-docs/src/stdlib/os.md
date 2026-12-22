@@ -162,3 +162,34 @@ exercises every method against a scratch directory, including the error paths.
 - atomic_write(path, content) - write via temp file + rename.
 - walk(dir) - recursively collect all file paths.
 - join_path(a, b) - path join.
+
+## Filesystem watching
+
+`Watcher` watches one directory (non-recursive) and polls for changes:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `open(path)` | `Result[Empty, Str]` | start watching a directory |
+| `poll(timeout_ms)` | `List[WatchEvent]` | waits up to the timeout; negative waits forever |
+| `close()` | `Result[Empty, Str]` | idempotent |
+
+A `WatchEvent` has `path` (joined with the watched directory) and a coarse
+`kind`: `create`, `modify`, `delete`, `rename`, or `other`. Notifications are
+asynchronous and platform-dependent - Windows coalesces more than Linux - so
+treat the kinds as hints and poll in a loop until the expected event appears:
+
+```aegis
+let mut w = Watcher {}
+match w.open("data") {
+    ok(_) => { }
+    err(why) => { println(why) }
+}
+let deadline = now_ms() + 2000
+loop {
+    if now_ms() > deadline { break }
+    loop e in w.poll(200) {
+        println(e.kind + " " + e.path)
+    }
+}
+match w.close() { ok(_) => { }, err(_) => { } }
+```

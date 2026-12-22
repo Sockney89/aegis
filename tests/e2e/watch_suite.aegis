@@ -1,0 +1,101 @@
+// W6.3: filesystem watching - one directory, polled with a timeout.
+// Watching is asynchronous, so events are awaited in a bounded retry loop.
+// Self-checked: "watch suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn has_path(self, evs: List[WatchEvent], needle: Str) -> Bool {
+        loop e in evs {
+            if e.path.contains(needle) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fn run(self) -> Int {
+        let os = Os {}
+        // Use a native temp filesystem: inotify does not deliver events on
+        // Windows-mounted filesystems (WSL /mnt/*), so /tmp wins when present.
+        let mut base = "/tmp"
+        if !os.is_dir(base) {
+            base = os.env("TEMP")
+        }
+        let dir = base + "/aegis_watch_fixture"
+        let fpath = dir + "/a.txt"
+        match os.mkdir(dir) {
+            ok(_) => { }
+            err(e) => { }
+        }
+        match os.remove(fpath) {
+            ok(_) => { }
+            err(e) => { }
+        }
+
+        let mut w = Watcher {}
+        match w.open(dir) {
+            ok(_) => { }
+            err(e) => { return 1 }
+        }
+
+        match write_file(fpath, "one") {
+            ok(n) => { }
+            err(e) => { return 2 }
+        }
+        let mut seen = false
+        let mut tries = 0
+        loop {
+            if seen || tries >= 25 {
+                break
+            }
+            let evs = w.poll(200)
+            if self.has_path(evs, "a.txt") {
+                seen = true
+            }
+            tries = tries + 1
+        }
+        self.expect(seen)
+
+        // a modification is reported too
+        match write_file(fpath, "two") {
+            ok(n) => { }
+            err(e) => { return 3 }
+        }
+        let mut seen_mod = false
+        tries = 0
+        loop {
+            if seen_mod || tries >= 25 {
+                break
+            }
+            let evs = w.poll(200)
+            loop e in evs {
+                if e.path.contains("a.txt") && (e.kind == "modify" || e.kind == "other") {
+                    seen_mod = true
+                }
+            }
+            tries = tries + 1
+        }
+        self.expect(seen_mod)
+
+        match w.close() {
+            ok(_) => { }
+            err(e) => { return 4 }
+        }
+        match os.remove(fpath) {
+            ok(_) => { }
+            err(e) => { }
+        }
+        match os.rmdir(dir) {
+            ok(_) => { }
+            err(e) => { }
+        }
+
+        println("watch suite OK")
+        return 0
+    }
+}

@@ -77,6 +77,8 @@ $manifest = @(
     @{ Name = "block_expr_suite"; Sources = @("tests\e2e\block_expr_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "match_expr_suite"; Sources = @("tests\e2e\match_expr_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "regex_suite";    Sources = @("tests\e2e\regex_suite.aegis");                          Main = "Suite::run" },
+    @{ Name = "file_io_suite";   Sources = @("tests\e2e\file_io_suite.aegis");                         Main = "Suite::run" },
+    @{ Name = "watch_suite";     Sources = @("tests\e2e\watch_suite.aegis");                           Main = "Suite::run" },
     @{ Name = "arc_temp_suite";  Sources = @("tests\e2e\arc_temp_suite.aegis");                     Main = "Suite::run" },
     @{ Name = "scope_suite";     Sources = @("tests\e2e\scope_suite.aegis");                          Main = "Suite::run" },
     @{ Name = "enum_suite";      Sources = @("tests\e2e\enum_suite.aegis");                           Main = "Suite::run" },

@@ -118,3 +118,15 @@ match js.finish() {
 }
 match f.close() { ok(_) => { }, err(_) => { } }
 ```
+
+### Advisory locks
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `lock(shared)` | `Result[Empty, Str]` | blocks until acquired |
+| `try_lock(shared)` | `Result[Bool, Str]` | `ok(false)` when held elsewhere |
+| `unlock()` | `Result[Empty, Str]` | |
+
+POSIX locks are advisory (only cooperating processes honor them); on Windows
+the locked range is mandatory. Locks belong to the open handle and are released
+by `close` (or process exit).
