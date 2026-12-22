@@ -1297,6 +1297,44 @@ fn mcp_background_kill() {
 }
 
 // ---------------------------------------------------------------------------
+// read_workspace_file: paged text reads of workspace artifacts, contained
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_read_workspace_file() {
+    let ws = temp_dir("wsfile");
+    std::fs::write(ws.join("frame.json"), "{\"elements\":[],\"hash\":42}").unwrap();
+    std::fs::write(ws.join("bin.dat"), [0u8, 159, 146, 150]).unwrap();
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    // whole file
+    let (r, err) = m.tool(2, "read_workspace_file", json!({"path": "frame.json"}));
+    assert!(!err && r.contains("\"hash\":42"), "{}", r);
+    // paged window
+    let (r, err) = m.tool(3, "read_workspace_file", json!({"path": "frame.json", "offset": 16, "length": 4}));
+    assert!(!err && r == "hash", "window: [{}]", r);
+    // binary windows are rejected instead of silently corrupted
+    let (r, err) = m.tool(4, "read_workspace_file", json!({"path": "bin.dat"}));
+    assert!(err && r.contains("UTF-8"), "{}", r);
+    // outside the allowed roots is refused
+    let outside = std::env::temp_dir().join(format!("aegis-outside-{}.txt", std::process::id()));
+    std::fs::write(&outside, "secret").unwrap();
+    let (r, err) = m.tool(5, "read_workspace_file", json!({"path": outside.to_str().unwrap()}));
+    assert!(err && r.contains("outside the allowed roots"), "{}", r);
+    let _ = std::fs::remove_file(&outside);
+    // missing file
+    let (r, err) = m.tool(6, "read_workspace_file", json!({"path": "nope.txt"}));
+    assert!(err, "{}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // policy: status reporting and fail-closed refusal of unenforceable requests
 // ---------------------------------------------------------------------------
 

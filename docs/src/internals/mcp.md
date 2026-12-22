@@ -80,6 +80,7 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 | `create_session` | open an isolated live session (`workspace`, `emit_obj`, `main S::m`, optional `stdlib`) → `session_id`. `emit_obj` resolves against `workspace` when relative. When the workspace has a project C-WAL (`<workspace>/.aegis/wal.log`), its recorded chunks replay first so an existing program is live immediately (`reopened from wal (N items)`) and only new changes need streaming. |
 | `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
 | `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
+| `read_workspace_file` | read a text file from the allowed roots with optional `offset`/`length` paging - how an agent reads back artifacts a run wrote (frame report, golden, ASCII preview). Binary windows are rejected, never silently corrupted |
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |

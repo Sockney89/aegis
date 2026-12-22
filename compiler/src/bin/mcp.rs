@@ -1237,6 +1237,7 @@ impl Tools {
             "sync" => self.tool_sync(args),
             "rollback" => self.tool_rollback(args),
             "chunk_source" => self.chunk_source(args),
+            "read_workspace_file" => self.read_workspace_file(args),
             "link_object" => self.link_object(args),
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
@@ -1493,6 +1494,57 @@ impl Tools {
         match self.sessions.get_mut(id) {
             Some(sess) => (sess.rollback(), false),
             None => (err_text(&format!("no such session '{}'", id)), true),
+        }
+    }
+
+    /// Read a text file from the workspace (or any allowed root), with
+    /// optional byte paging. This is how an agent reads back artifacts - the
+    /// frame report, a golden file, an ASCII preview - that a run wrote.
+    fn read_workspace_file(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        use std::io::{Read, Seek, SeekFrom};
+        let Some(path) = self.resolve_path(a, "path") else {
+            return (err_text("requires 'path'"), true);
+        };
+        let canonical = match std::fs::canonicalize(&path) {
+            Ok(p) => p,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+        };
+        if !self.path_allowed(&canonical) {
+            return (
+                err_text(&format!(
+                    "path outside the allowed roots (session workspace / server cwd): {}",
+                    path.display()
+                )),
+                true,
+            );
+        }
+        let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+        let length = a
+            .get("length")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(65536)
+            .min(1024 * 1024);
+        let mut f = match std::fs::File::open(&canonical) {
+            Ok(f) => f,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+        };
+        if f.seek(SeekFrom::Start(offset)).is_err() {
+            return (err_text("seek failed"), true);
+        }
+        let mut buf = vec![0u8; length as usize];
+        let n = match f.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+        };
+        buf.truncate(n);
+        match String::from_utf8(buf) {
+            Ok(t) => (t, false),
+            Err(_) => (
+                err_text(
+                    "file window is not valid UTF-8 (binary); read a text artifact such as the frame report",
+                ),
+                true,
+            ),
         }
     }
 
@@ -2446,6 +2498,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "chunk_source",
             "Split an entire .aegis source file into wire chunks (one JSON line per top-level item, same as `compiler --ast-json`). Returns the chunk lines so you can inspect or forward them item by item.",
             &[("path", "string")],
+            &["path"],
+        ),
+        tool(
+            "read_workspace_file",
+            "Read a text file from the session workspace (or another allowed root) - the frame report, a golden file, an ASCII preview - with optional byte paging. Binary windows are rejected: read text artifacts.",
+            &[("path", "string"), ("offset", "integer"), ("length", "integer")],
             &["path"],
         ),
         tool(
