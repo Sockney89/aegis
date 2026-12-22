@@ -30,3 +30,28 @@ let url = oauth.authorize_url("https://id.example/authorize", "client-1", "https
 Empty `scope`/`state` are omitted, and an endpoint that already has a query
 string keeps it. The redirect carries the authorization `code` and the same
 `state`; compare it before exchanging the code.
+
+## Token endpoint
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `token_request_code(code, redirect_uri, client_id, verifier)` | `Str` | authorization code exchange with the PKCE verifier |
+| `token_request_refresh(refresh_token, client_id)` | `Str` | refresh grant |
+| `token_request_client_credentials(client_id, client_secret, scope)` | `Str` | client credentials grant |
+| `parse_token_response(body)` | `Result[TokenResponse, Str]` | parses a token or error document |
+| `basic_header(client_id, client_secret)` | `Str` | `Authorization: Basic ...` |
+| `bearer_header(token)` | `Str` | `Authorization: Bearer ...` |
+
+The request builders return `application/x-www-form-urlencoded` bodies; post
+them to the token endpoint with that content type. `TokenResponse` carries
+`access_token`, `token_type`, `expires_in`, `refresh_token`, `scope` and
+`id_token` (missing optional members are `""` / `0`). An OAuth error document
+is returned as `err("code: description")`, and a response without
+`access_token` is an error too.
+
+## JSON field reads
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `json_str(j, key)` | `Str` | string member of a JSON object (`""` when absent or not a string) |
+| `json_int(j, key)` | `Int` | integer member (`0` when absent or not an integer) |

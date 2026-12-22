@@ -41,6 +41,49 @@ impl Suite {
         self.expect(url2.index_of("tenant=t1&response_type=code") > 0)
         self.expect(url2.index_of("scope=") < 0 && url2.index_of("state=") < 0)
 
+        // --- token requests ---
+        self.expect(o.token_request_code("c0de", "https://app/cb", "client-1", "v3r") == "grant_type=authorization_code&code=c0de&redirect_uri=https%3a%2f%2fapp%2fcb&client_id=client-1&code_verifier=v3r")
+        self.expect(o.token_request_refresh("r3f", "client-1") == "grant_type=refresh_token&refresh_token=r3f&client_id=client-1")
+        self.expect(o.token_request_client_credentials("id", "sec", "api") == "grant_type=client_credentials&client_id=id&client_secret=sec&scope=api")
+        self.expect(o.token_request_client_credentials("id", "sec", "") == "grant_type=client_credentials&client_id=id&client_secret=sec")
+        self.expect(o.bearer_header("tok") == "Bearer tok")
+        self.expect(o.basic_header("u", "p") == "Basic dTpw")
+
+        // --- token responses ---
+        match o.parse_token_response("\{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"rt\",\"scope\":\"openid\",\"id_token\":\"idt\"\}") {
+            ok(t) => {
+                self.expect(t.access_token == "at")
+                self.expect(t.token_type == "Bearer")
+                self.expect(t.expires_in == 3600)
+                self.expect(t.refresh_token == "rt")
+                self.expect(t.scope == "openid")
+                self.expect(t.id_token == "idt")
+            }
+            err(e) => { self.expect(false) }
+        }
+        match o.parse_token_response("\{\"access_token\":\"at\"\}") {
+            ok(t) => { self.expect(t.expires_in == 0 && t.refresh_token == "") }
+            err(e) => { self.expect(false) }
+        }
+        // an error document surfaces its code and description
+        match o.parse_token_response("\{\"error\":\"invalid_grant\",\"error_description\":\"code expired\"\}") {
+            ok(t) => { self.expect(false) }
+            err(e) => { self.expect(e == "invalid_grant: code expired") }
+        }
+        match o.parse_token_response("\{\"error\":\"invalid_client\"\}") {
+            ok(t) => { self.expect(false) }
+            err(e) => { self.expect(e == "invalid_client") }
+        }
+        // missing access token and malformed JSON are errors
+        match o.parse_token_response("\{\"token_type\":\"Bearer\"\}") {
+            ok(t) => { self.expect(false) }
+            err(e) => { self.expect(true) }
+        }
+        match o.parse_token_response("not json") {
+            ok(t) => { self.expect(false) }
+            err(e) => { self.expect(true) }
+        }
+
         println("oauth suite OK")
         return 0
     }

@@ -68,4 +68,119 @@ impl Oauth {
         url = url + "&code_challenge_method=S256"
         return url
     }
+
+// A string member of a JSON object ("" when absent or not a string).
+    fn json_str(self, j: Json, key: Str) -> Str {
+        let jp = JsonParser {}
+        match jp.get(j, key) {
+            some(v) => {
+                match jp.as_str(v) {
+                    some(s) => { return s }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return ""
+    }
+
+// An integer member of a JSON object (0 when absent or not an int).
+    fn json_int(self, j: Json, key: Str) -> Int {
+        let jp = JsonParser {}
+        match jp.get(j, key) {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(n) => { return n }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return 0
+    }
+
+// `application/x-www-form-urlencoded` body for exchanging an
+// authorization code (with the PKCE verifier).
+    fn token_request_code(self, code: Str, redirect_uri: Str, client_id: Str, verifier: Str) -> Str {
+        let enc = Encoding {}
+        let mut body = "grant_type=authorization_code"
+        body = body + "&code=" + enc.url_encode(code)
+        body = body + "&redirect_uri=" + enc.url_encode(redirect_uri)
+        body = body + "&client_id=" + enc.url_encode(client_id)
+        body = body + "&code_verifier=" + enc.url_encode(verifier)
+        return body
+    }
+
+// Form body for refreshing an access token.
+    fn token_request_refresh(self, refresh_token: Str, client_id: Str) -> Str {
+        let enc = Encoding {}
+        let mut body = "grant_type=refresh_token"
+        body = body + "&refresh_token=" + enc.url_encode(refresh_token)
+        body = body + "&client_id=" + enc.url_encode(client_id)
+        return body
+    }
+
+// Form body for the client credentials grant.
+    fn token_request_client_credentials(self, client_id: Str, client_secret: Str, scope: Str) -> Str {
+        let enc = Encoding {}
+        let mut body = "grant_type=client_credentials"
+        body = body + "&client_id=" + enc.url_encode(client_id)
+        body = body + "&client_secret=" + enc.url_encode(client_secret)
+        if scope != "" {
+            body = body + "&scope=" + enc.url_encode(scope)
+        }
+        return body
+    }
+
+// Parse a token endpoint response. An OAuth error document becomes an
+// `err` carrying its error code and description.
+    fn parse_token_response(self, body: Str) -> Result[TokenResponse, Str] {
+        let jp = JsonParser {}
+        let mut j = Json::Null
+        match jp.parse(body) {
+            ok(x) => { j = x }
+            err(e) => { return err("malformed token response: " + e) }
+        }
+        let ecode = self.json_str(j, "error")
+        if ecode != "" {
+            let desc = self.json_str(j, "error_description")
+            if desc != "" {
+                return err(ecode + ": " + desc)
+            }
+            return err(ecode)
+        }
+        let access = self.json_str(j, "access_token")
+        if access == "" {
+            return err("token response has no access_token")
+        }
+        return ok(TokenResponse {
+            access_token: access,
+            token_type: self.json_str(j, "token_type"),
+            expires_in: self.json_int(j, "expires_in"),
+            refresh_token: self.json_str(j, "refresh_token"),
+            scope: self.json_str(j, "scope"),
+            id_token: self.json_str(j, "id_token"),
+        })
+    }
+
+// `Authorization: Basic ...` value for client credentials.
+    fn basic_header(self, client_id: Str, client_secret: Str) -> Str {
+        let a = Auth {}
+        return "Basic " + a.basic_encode(client_id, client_secret)
+    }
+
+// `Authorization: Bearer ...` value.
+    fn bearer_header(self, token: Str) -> Str {
+        return "Bearer " + token
+    }
+}
+
+// A token endpoint response.
+struct TokenResponse {
+    access_token: Str,
+    token_type: Str,
+    expires_in: Int,
+    refresh_token: Str,
+    scope: Str,
+    id_token: Str,
 }
