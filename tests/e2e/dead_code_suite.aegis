@@ -1,0 +1,27 @@
+// Statements after a terminator (return/break/continue) are dead code. They
+// are lowered into an unreachable join block so the emitted IR stays valid.
+// Regression: LLVM "Terminator found in the middle of a basic block".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn pick(self, n: Int) -> Int {
+        if n > 0 {
+            return 1
+            println("unreachable branch")
+        }
+        return 0
+        println("unreachable")
+    }
+
+    fn run(self) -> Int {
+        self.expect(self.pick(5) == 1)
+        self.expect(self.pick(0) == 0)
+        println("dead code suite OK")
+        return 0
+    }
+}

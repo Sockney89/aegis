@@ -412,6 +412,26 @@ $guiOut = & $guiExe
 if ($LASTEXITCODE -ne 0) { throw "gui_suite.exe failed with exit $LASTEXITCODE" }
 if (($guiOut -join ",") -notmatch "gui suite OK") { throw "gui_suite.exe unexpected output: $guiOut" }
 
+# --- struct field of struct type from a parameter (insertvalue regression) ---
+$sfSuite = Join-Path $root "tests\e2e\struct_field_suite.aegis"
+$sfExe = Join-Path $tmp "struct_field_suite.exe"
+Remove-Item $sfExe -ErrorAction SilentlyContinue
+& $compiler $sfSuite --main Suite::run --emit-exe $sfExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (struct_field_suite.aegis) failed" }
+$sfOut = & $sfExe
+if ($LASTEXITCODE -ne 0) { throw "struct_field_suite.exe failed with exit $LASTEXITCODE" }
+if (($sfOut -join ",") -notmatch "struct field suite OK") { throw "struct_field_suite.exe unexpected output: $sfOut" }
+
+# --- dead code after a terminator (IR emission regression) ---
+$dcSuite = Join-Path $root "tests\e2e\dead_code_suite.aegis"
+$dcExe = Join-Path $tmp "dead_code_suite.exe"
+Remove-Item $dcExe -ErrorAction SilentlyContinue
+& $compiler $dcSuite --main Suite::run --emit-exe $dcExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (dead_code_suite.aegis) failed" }
+$dcOut = & $dcExe
+if ($LASTEXITCODE -ne 0) { throw "dead_code_suite.exe failed with exit $LASTEXITCODE" }
+if (($dcOut -join ",") -notmatch "dead code suite OK") { throw "dead_code_suite.exe unexpected output: $dcOut" }
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
 $regexExe = Join-Path $tmp "regex_suite.exe"

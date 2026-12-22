@@ -439,6 +439,26 @@ run_ok run-gui "$guiExe"
 out_of run-gui | grep -q "gui suite OK" || die "gui_suite unexpected output: $(out_of run-gui)"
 echo "ok: gui suite"
 
+# --- struct field of struct type from a parameter (insertvalue regression) ---
+
+sfSuite="$root/tests/e2e/struct_field_suite.aegis"
+sfExe="$tmp/struct_field_suite"
+rm -f "$sfExe"
+run_ok compile-sf "$compiler" "$sfSuite" --main Suite::run --emit-exe "$sfExe"
+run_ok run-sf "$sfExe"
+out_of run-sf | grep -q "struct field suite OK" || die "struct_field_suite unexpected output: $(out_of run-sf)"
+echo "ok: struct field suite"
+
+# --- dead code after a terminator (IR emission regression) ---
+
+dcSuite="$root/tests/e2e/dead_code_suite.aegis"
+dcExe="$tmp/dead_code_suite"
+rm -f "$dcExe"
+run_ok compile-dc "$compiler" "$dcSuite" --main Suite::run --emit-exe "$dcExe"
+run_ok run-dc "$dcExe"
+out_of run-dc | grep -q "dead code suite OK" || die "dead_code_suite unexpected output: $(out_of run-dc)"
+echo "ok: dead code suite"
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 
 regexSuite="$root/tests/e2e/regex_suite.aegis"

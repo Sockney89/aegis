@@ -1,0 +1,47 @@
+// A struct field whose type is another struct, initialized from a parameter.
+// The ABI passes Named values by reference (a pointer), while the aggregate
+// stores the struct inline - the field must be loaded first.
+// Regression: LLVM "Invalid InsertValueInst operands".
+
+struct Canvas {
+    handle: Int,
+    width: Int,
+    height: Int,
+}
+
+struct Ui {
+    mut canvas: Canvas,
+    mut mouse_x: Int,
+}
+
+struct Widgets { }
+
+impl Widgets {
+    fn ui(self, canvas: Canvas) -> Ui {
+        return Ui { canvas: canvas, mouse_x: 0 }
+    }
+
+    fn resize(self, ui: Ui, x: Int) -> Ui {
+        return Ui { canvas: ui.canvas, mouse_x: x }
+    }
+}
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let c = Canvas { handle: 1, width: 2, height: 3 }
+        let u = Widgets { }.ui(c)
+        self.expect(u.canvas.width == 2)
+        self.expect(u.mouse_x == 0)
+        let u2 = Widgets { }.resize(u, 7)
+        self.expect(u2.mouse_x == 7)
+        self.expect(u2.canvas.handle == 1)
+        println("struct field suite OK")
+        return 0
+    }
+}

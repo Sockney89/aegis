@@ -3690,6 +3690,13 @@ block_terminated: false,
             self.scopes.push(HashMap::new());
         }
         for (si, stmt) in stmts.iter().enumerate() {
+            // After a terminator (return/break/continue/...) later statements
+            // are dead: continue them in an unreachable join block, exactly
+            // like `if` and `loop` do, so the IR stays valid.
+            if self.block_terminated {
+                let join = self.append_block("dead.join");
+                self.move_to(join);
+            }
             match stmt {
                 Stmt::Let(ls) => {
                     let (val0, mut rt) = self.lower_expr(&ls.value)?;
@@ -10243,7 +10250,20 @@ block_terminated: false,
                 if matches!(f.ty, RType::Named(_)) && !fresh_struct {
                     self.retain_struct_value(v.0, &f.ty)?;
                 }
-                agg = self.insert_struct(agg, v.0, i as u32)?.into_struct_value();
+                // A Named value may be a reference (pointer) to the struct -
+                // e.g. a parameter, which the ABI passes by reference - but the
+                // aggregate stores the struct inline, so load it first.
+                let mut field_val = v.0;
+                if matches!(f.ty, RType::Named(_)) && field_val.is_pointer_value() {
+                    let want = sty.get_field_type_at_index(i as u32).ok_or_else(|| {
+                        format!("codegen: missing field #{} of '{}'", i, name)
+                    })?;
+                    field_val = self
+                        .builder
+                        .build_load(want, field_val.into_pointer_value(), "field")
+                        .map_err(|e| e.to_string())?;
+                }
+                agg = self.insert_struct(agg, field_val, i as u32)?.into_struct_value();
             }
         }
         if let Some(si) = state_idx {
