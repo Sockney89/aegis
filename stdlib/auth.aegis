@@ -52,15 +52,26 @@ impl Auth {
 
 // Sign `payload` as an HS256 JWT (`header.payload.signature`, base64url).
     fn jwt_sign(self, payload: Str, secret: Str) -> Str {
+        match self.jwt_sign_alg(payload, secret, "HS256") {
+            ok(t) => { return t }
+            err(e) => { return "" }
+        }
+    }
+
+// Sign with an explicit algorithm; only HS256 is supported today.
+    fn jwt_sign_alg(self, payload: Str, secret: Str, alg: Str) -> Result[Str, Str] {
+        if alg != "HS256" {
+            return err("unsupported JWT algorithm '" + alg + "'")
+        }
         let enc = Encoding {}
-        let header = `{"alg":"HS256","typ":"JWT"}`
+        let header = "\{\"alg\":\"" + alg + "\",\"typ\":\"JWT\"\}"
         let h = enc.base64url_encode(header)
         let p = enc.base64url_encode(payload)
         let signing_input = h + "." + p
         let sig_hex = hmac_sha256(secret, signing_input)
         let sig_bytes = enc.hex_decode(sig_hex)
         let sig_b64 = enc.base64url_encode(sig_bytes)
-        return signing_input + "." + sig_b64
+        return ok(signing_input + "." + sig_b64)
     }
 
     // Constant-time string equality (does not short-circuit on mismatch).
@@ -83,19 +94,109 @@ impl Auth {
 // Verify an HS256 JWT and return its decoded payload, or `""` when the
 // signature does not match.
     fn jwt_verify(self, token: Str, secret: Str) -> Str {
+        match self.jwt_verify_alg(token, secret, "HS256") {
+            ok(p) => { return p }
+            err(e) => { return "" }
+        }
+    }
+
+// Verify a JWT with an expected algorithm and return its payload. The
+// header's alg must match; `none` is always rejected.
+    fn jwt_verify_alg(self, token: Str, secret: Str, alg: Str) -> Result[Str, Str] {
         let parts = token.split(".")
         if parts.length() != 3 {
-            return ""
+            return err("malformed token")
         }
         let enc = Encoding {}
+        let jp = JsonParser {}
+        let mut got = ""
+        match jp.parse(enc.base64url_decode(parts[0])) {
+            ok(j) => {
+                match jp.get(j, "alg") {
+                    some(v) => {
+                        match jp.as_str(v) {
+                            some(s) => { got = s }
+                            none => { return err("token header has no alg") }
+                        }
+                    }
+                    none => { return err("token header has no alg") }
+                }
+            }
+            err(e) => { return err("malformed token header") }
+        }
+        if got == "none" {
+            return err("unsigned tokens ('none') are rejected")
+        }
+        if got != alg {
+            return err("token alg '" + got + "' does not match expected '" + alg + "'")
+        }
+        if alg != "HS256" {
+            return err("unsupported JWT algorithm '" + alg + "'")
+        }
         let signing_input = parts[0] + "." + parts[1]
         let expected_hex = hmac_sha256(secret, signing_input)
         let expected_bytes = enc.hex_decode(expected_hex)
         let expected_b64 = enc.base64url_encode(expected_bytes)
         let auth = Auth {}
         if !auth.const_time_eq(expected_b64, parts[2]) {
-            return ""
+            return err("signature mismatch")
         }
-        return enc.base64url_decode(parts[1])
+        return ok(enc.base64url_decode(parts[1]))
+    }
+
+// Verify an HS256 token and validate its time claims (`exp`, `nbf`, `iat`)
+// against `now` (Unix seconds) with `leeway` slack; returns the payload.
+    fn jwt_claims(self, token: Str, secret: Str, now: Int, leeway: Int) -> Result[Json, Str] {
+        let mut payload = ""
+        match self.jwt_verify_alg(token, secret, "HS256") {
+            ok(p) => { payload = p }
+            err(e) => { return err(e) }
+        }
+        let jp = JsonParser {}
+        let mut j = Json::Null
+        match jp.parse(payload) {
+            ok(x) => { j = x }
+            err(e) => { return err("malformed payload") }
+        }
+        match jp.get(j, "exp") {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(t) => {
+                        if now > t + leeway {
+                            return err("token expired")
+                        }
+                    }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        match jp.get(j, "nbf") {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(t) => {
+                        if now + leeway < t {
+                            return err("token not yet valid")
+                        }
+                    }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        match jp.get(j, "iat") {
+            some(v) => {
+                match jp.as_int(v) {
+                    some(t) => {
+                        if now + leeway < t {
+                            return err("token issued in the future")
+                        }
+                    }
+                    none => { }
+                }
+            }
+            none => { }
+        }
+        return ok(j)
     }
 }

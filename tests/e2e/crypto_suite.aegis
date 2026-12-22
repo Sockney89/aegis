@@ -27,6 +27,35 @@ impl Suite {
         self.expect(a.blake2b_hex(big) == a.blake2b_hex(big))
         self.expect(a.blake2b_hex(big).length() == 64)
 
+        // --- JWT: sign/verify, alg checks, claims ---
+        let enc = Encoding {}
+        let token = a.jwt_sign("\{\"sub\":\"u1\"\}", "s3cret")
+        self.expect(token.split(".").length() == 3)
+        self.expect(a.jwt_verify(token, "s3cret") == "\{\"sub\":\"u1\"\}")
+        self.expect(a.jwt_verify(token, "wrong") == "")
+        // a tampered payload no longer verifies
+        let parts = token.split(".")
+        let forged = parts[0] + "." + enc.base64url_encode("\{\"sub\":\"admin\"\}") + "." + parts[2]
+        self.expect(a.jwt_verify(forged, "s3cret") == "")
+        // alg none is rejected
+        let none_tok = enc.base64url_encode("\{\"alg\":\"none\"\}") + "." + enc.base64url_encode("\{\}") + "."
+        match a.jwt_verify_alg(none_tok, "s3cret", "HS256") {
+            ok(x) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("none")) }
+        }
+        // claims: exp in the past is rejected, future accepted
+        let now = 1000000
+        let old = a.jwt_sign("\{\"exp\": 999999\}", "s3cret")
+        match a.jwt_claims(old, "s3cret", now, 0) {
+            ok(j) => { self.expect(false) }
+            err(e) => { self.expect(e.contains("expired")) }
+        }
+        let good = a.jwt_sign("\{\"exp\": 1000001, \"sub\":\"u2\"\}", "s3cret")
+        match a.jwt_claims(good, "s3cret", now, 0) {
+            ok(j) => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+
         println("crypto suite OK")
         return 0
     }

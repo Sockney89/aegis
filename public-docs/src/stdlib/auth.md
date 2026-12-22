@@ -32,3 +32,16 @@ expiry and issuer.
 
 Both hash by byte length, so binary strings (embedded NUL bytes) are hashed
 in full.
+
+## JWT
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `jwt_sign(payload, secret)` | `Str` | HS256 token |
+| `jwt_sign_alg(payload, secret, alg)` | `Result[Str, Str]` | explicit algorithm (HS256 today) |
+| `jwt_verify(token, secret)` | `Str` | payload, or `""` on failure |
+| `jwt_verify_alg(token, secret, alg)` | `Result[Str, Str]` | header alg must match; `none` always rejected |
+| `jwt_claims(token, secret, now, leeway)` | `Result[Json, Str]` | verifies and checks `exp`/`nbf`/`iat` |
+
+Signatures are compared in constant time, and a token whose header says
+`alg: none` is rejected rather than trusted.
