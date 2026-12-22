@@ -147,6 +147,7 @@ impl Suite {
         c7.free()
 
         self.widgets()
+        self.scenarios()
 
         println("gui suite OK")
         return 0
@@ -220,6 +221,87 @@ impl Suite {
         self.expect(rep.contains("zero-size"))
         self.expect(rep.contains("out of bounds"))
         self.expect(rep.contains("duplicate id"))
+        c.free()
+    }
+
+    fn screen(self, mut ui: Ui) -> Empty {
+        let pressed = ui.button("submit", "Submit", 10, 10, 80, 24)
+        let checked = ui.checkbox("agree", "Agree", 10, 45, false)
+        let vol = ui.slider("vol", 10, 70, 100, 50, 0, 100)
+    }
+
+    fn scenarios(self) -> Empty {
+        let gui = Gui {}
+        let c = gui.canvas(200, 100)
+        let mut ui = Widgets { }.ui(c)
+        let script = "# drive the form\nmove 20 20\nexpect submit status hover\nclick 20 20\nexpect submit status active\nclick 12 50\nexpect agree value true\nmissing nope\nsnapshot frame1\ntext hi\nbogus line"
+        let lines = Scenario { }.parse(script)
+        self.expect(lines.length() == 10)
+        // tokenizing one line
+        let first = Scenario { }.step(lines[0])
+        self.expect(first.kind == "move")
+        self.expect(first.x == 20 && first.y == 20)
+        let second = Scenario { }.step(lines[1])
+        self.expect(second.kind == "expect")
+        self.expect(second.id == "submit" && second.key == "status" && second.value == "hover")
+        let last = Scenario { }.step(lines[9])
+        self.expect(last.kind == "bad")
+
+        let mut tr = Scenario { }.transcript()
+        let chk = Checker { }
+        loop line in lines {
+            let st = Scenario { }.step(line)
+            if st.kind == "move" {
+                ui.begin()
+                ui.handle(gui.mouse_move(st.x, st.y))
+                self.screen(ui)
+            } else if st.kind == "click" {
+                ui.begin()
+                ui.handle(gui.click(st.x, st.y))
+                self.screen(ui)
+            } else if st.kind == "text" {
+                tr.record(st.value == "hi", "text " + st.value)
+            } else if st.kind == "expect" {
+                tr.record(chk.expect_element(ui, st.id, st.key, st.value), "expect " + st.id + " " + st.key + "=" + st.value)
+            } else if st.kind == "missing" {
+                tr.record(chk.missing(ui, st.id), "missing " + st.id)
+            } else if st.kind == "snapshot" {
+                tr.record(ui.canvas.hash() != 0, "snapshot " + st.name)
+            } else {
+                tr.record(false, "bad step: " + st.value)
+            }
+        }
+        self.expect(tr.passed == 6)
+        self.expect(tr.failed == 1)
+        self.expect(!tr.all_passed())
+        let text = tr.text()
+        self.expect(text.contains("FAIL bad step"))
+        self.expect(text.contains("6 passed, 1 failed"))
+
+        // goldens: missing, written, matched, then mismatched
+        let gp = Platform {}.temp_dir() + "/aegis_gui_golden.txt"
+        let golden = Golden { }
+        match golden.check(gp, text) {
+            ok => { self.expect(false) }
+            err(e) => { self.expect(e.contains("no golden")) }
+        }
+        match golden.update(gp, text) {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match golden.check(gp, text) {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match golden.check(gp, text + " changed") {
+            ok => { self.expect(false) }
+            err(e) => { self.expect(e.contains("mismatch")) }
+        }
+        let os = Os {}
+        match os.remove(gp) {
+            ok(v) => { }
+            err(e) => { }
+        }
         c.free()
     }
 }

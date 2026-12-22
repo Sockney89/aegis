@@ -3447,6 +3447,43 @@ kept as serialized strings (a struct in a boxed slot is not safe today).
 `Theme` supplies the default colors: `background`, `foreground`, `button`,
 `button_hover`, `button_active`, `accent`, `border`, `track` (all `Int`).
 
+## Scenarios
+
+`gui_scenario.aegis` scripts UI interaction and golden checks. A script is
+plain lines:
+
+```
+# drive the form
+move 20 20
+expect submit status hover
+click 20 20
+expect submit status active
+missing nope
+snapshot frame1
+```
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Scenario.parse(script)` | `List[Str]` | normalized lines (trimmed, comments and blanks dropped) |
+| `Scenario.step(line)` | `Step` | tokenized command: `kind`, `x`, `y`, `id`, `key`, `value`, `name` |
+| `Scenario.int_of(s, fallback)` | `Int` | parse a token, else `fallback` |
+| `Scenario.rest(parts, from)` | `Str` | tokens from `from` on, rejoined |
+| `Scenario.transcript()` | `Transcript` | a fresh transcript |
+| `Checker.expect_element(ui, id, key, want)` | `Bool` | element exists and `key` equals `want` (quoted or scalar) |
+| `Checker.missing(ui, id)` | `Bool` | no such element |
+| `Transcript.record(good, what)` | `Empty` | one PASS/FAIL line |
+| `Transcript.all_passed()` | `Bool` | no failures |
+| `Transcript.text()` | `Str` | all lines plus `N passed, M failed` |
+| `Golden.check(path, actual)` | `Result[Empty, Str]` | compare (whitespace-insensitive) with a committed file |
+| `Golden.update(path, actual)` | `Result[Empty, Str]` | write the new golden |
+
+The caller owns the loop: it applies `move`/`click`/`text` steps to a `Ui`
+(redrawing its screen) and feeds `expect`/`missing`/`snapshot` to a `Checker`
+and `Transcript`. An unknown command is a `bad` step, which a transcript
+records as a failure. Steps are kept as text because a struct stored in a
+container slot is not safe today; `Scenario.step` returns a `Step` in the
+caller's frame instead.
+
 
 # stdlib/net
 

@@ -1,0 +1,204 @@
+// gui_scenario: scripted UI interaction and golden checks for headless GUI
+// tests.
+//
+// A scenario is a small line script:
+//
+//     move 20 20
+//     click 20 20
+//     expect submit status active
+//     missing nope
+//     snapshot frame1
+//
+// `Scenario.parse` normalizes it to a list of lines; `Scenario.step` turns a
+// line into a typed `Step`. The caller applies the input steps to a `Ui`
+// (redrawing its screen), then feeds the assertion steps to a `Checker` and a
+// `Transcript`. `Golden` compares a transcript against a committed file (or
+// updates it).
+//
+// Steps are kept as text because a struct stored in a container slot is not
+// safe today; a `Step` returned by `step()` lives in the caller's frame and is.
+
+struct Step {
+    mut kind: Str,
+    mut x: Int,
+    mut y: Int,
+    mut id: Str,
+    mut key: Str,
+    mut value: Str,
+    mut name: Str,
+}
+
+struct Scenario { }
+
+impl Scenario {
+// Split a script into normalized lines: trimmed, comments and blanks dropped.
+    fn parse(self, script: Str) -> List[Str] {
+        let mut out: List[Str] = []
+        loop raw in script.split("\n") {
+            let line = raw.trim()
+            if line == "" {
+                continue
+            }
+            if line.byte_at(0) == 35 {
+                continue
+            }
+            out.append(line)
+        }
+        return out
+    }
+
+// Tokenize one script line. An unknown or malformed command is a "bad" step
+// carrying the line in `value`, so a transcript can fail it.
+    fn step(self, line: Str) -> Step {
+        let parts = line.split(" ")
+        let cmd = parts[0]
+        let mut st = Step { kind: cmd, x: 0, y: 0, id: "", key: "", value: "", name: "" }
+        if cmd == "click" || cmd == "move" {
+            if parts.length() >= 3 {
+                st.x = self.int_of(parts[1], 0)
+                st.y = self.int_of(parts[2], 0)
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
+        } else if cmd == "text" {
+            st.value = self.rest(parts, 1)
+        } else if cmd == "expect" {
+            if parts.length() >= 3 {
+                st.id = parts[1]
+                st.key = parts[2]
+                st.value = self.rest(parts, 3)
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
+        } else if cmd == "missing" {
+            if parts.length() >= 2 {
+                st.id = parts[1]
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
+        } else if cmd == "snapshot" {
+            if parts.length() >= 2 {
+                st.name = parts[1]
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
+        } else {
+            st.kind = "bad"
+            st.value = line
+        }
+        return st
+    }
+
+    fn int_of(self, s: Str, fallback: Int) -> Int {
+        match s.to_int() {
+            ok(n) => { return n }
+            err(e) => { }
+        }
+        return fallback
+    }
+
+// Tokens from `from` on, rejoined with single spaces.
+    fn rest(self, parts: List[Str], from: Int) -> Str {
+        let mut out = ""
+        let mut i = from
+        while i < parts.length() {
+            if i > from {
+                out = out + " "
+            }
+            out = out + parts[i]
+            i = i + 1
+        }
+        return out
+    }
+
+// A fresh transcript.
+    fn transcript(self) -> Transcript {
+        return Transcript { lines: [], passed: 0, failed: 0 }
+    }
+}
+
+struct Checker { }
+
+impl Checker {
+// The element `id` exists and its `key` field equals `want` (a string value
+// is matched quoted, a scalar unquoted).
+    fn expect_element(self, ui: Ui, id: Str, key: Str, want: Str) -> Bool {
+        let el = ui.find(id)
+        if el == "" {
+            return false
+        }
+        return el.contains("\"" + key + "\":\"" + want + "\"") || el.contains("\"" + key + "\":" + want)
+    }
+
+// No element with `id` was drawn.
+    fn missing(self, ui: Ui, id: Str) -> Bool {
+        return ui.find(id) == ""
+    }
+}
+
+struct Transcript {
+    mut lines: List[Str],
+    mut passed: Int,
+    mut failed: Int,
+}
+
+impl Transcript {
+    fn record(mut self, good: Bool, what: Str) {
+        if good {
+            self.passed = self.passed + 1
+            self.lines.append("PASS " + what)
+        } else {
+            self.failed = self.failed + 1
+            self.lines.append("FAIL " + what)
+        }
+    }
+
+    fn all_passed(self) -> Bool {
+        return self.failed == 0
+    }
+
+    fn text(self) -> Str {
+        return self.lines.join("\n") + "\n" + str(self.passed) + " passed, " + str(self.failed) + " failed"
+    }
+}
+
+struct Golden { }
+
+impl Golden {
+// Compare `actual` with the file at `path` (surrounding whitespace ignored).
+    fn check(self, path: Str, actual: Str) -> Result[Empty, Str] {
+        let mut f = File { handle: 0 }
+        match f.open(path) {
+            ok => { }
+            err(e) => { return err("no golden at " + path) }
+        }
+        let mut want = ""
+        match f.read_all() {
+            ok(s) => { want = s }
+            err(e) => { return err(e) }
+        }
+        let closed = f.close()
+        if want.trim() != actual.trim() {
+            return err("golden mismatch at " + path)
+        }
+        return ok
+    }
+
+// Write `actual` as the new golden (use only when the change is intended).
+    fn update(self, path: Str, actual: Str) -> Result[Empty, Str] {
+        let mut f = File { handle: 0 }
+        match f.create(path) {
+            ok => { }
+            err(e) => { return err(e) }
+        }
+        match f.write(actual) {
+            ok(n) => { }
+            err(e) => { return err(e) }
+        }
+        return f.close()
+    }
+}

@@ -279,7 +279,7 @@ Developer-facing additions beyond the current seed modules. Prioritized by
 value vs. size of the Aegis runtime surface.
 
 ### P1 (high value, small surface)
-- [x] Seed modules shipped: mathstr (math+string builtins), stack, set, queue, deque, json, csv, table, http, net, os, auth, encoding, db, regex, log, channel, shared, module, metrics, test, time, toml, yaml, strbuf, path, platform, heap, sortedset, sortedmap, lru, trie, tracing, dotenv, sandbox, cli, jsonschema, oauth, gui, gui_widgets.
+- [x] Seed modules shipped: mathstr (math+string builtins), stack, set, queue, deque, json, csv, table, http, net, os, auth, encoding, db, regex, log, channel, shared, module, metrics, test, time, toml, yaml, strbuf, path, platform, heap, sortedset, sortedmap, lru, trie, tracing, dotenv, sandbox, cli, jsonschema, oauth, gui, gui_widgets, gui_scenario.
 - [x] Encoding: base64, hex, URL encode/decode (`stdlib/encoding.aegis`).
 - [x] Time: civil date/time formatting (`stdlib/time.aegis`, UTC ISO-8601).
 - [x] Logging: structured logger with levels, timestamps, file/stdout (`stdlib/log.aegis`).
