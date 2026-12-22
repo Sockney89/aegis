@@ -1322,7 +1322,13 @@ fn mcp_sandbox_status_reports_policy() {
 
 #[test]
 fn mcp_policy_unenforceable_is_refused() {
-    // Filesystem confinement is not enforceable on any platform yet: the
+    // On Linux both network and filesystem confinement are enforceable, so
+    // there is nothing left to refuse.
+    if cfg!(target_os = "linux") {
+        eprintln!("skipping: fs confinement is available on Linux");
+        return;
+    }
+    // Filesystem confinement is not enforceable on this platform: the
     // request must refuse runs instead of running unrestricted.
     let ws = temp_dir("sandboxrefuse");
     let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"fs\":\"workspace\"}")]);
@@ -1513,4 +1519,67 @@ fn mcp_network_deny() {
     m.shutdown();
     let _ = m.child.wait();
     let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
+// filesystem confinement: the workspace is writable, outside is not readable
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_fs_confine() {
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipping: Landlock is Linux-only");
+        return;
+    }
+    if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
+        eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
+        return;
+    }
+    let ws = temp_dir("fsconf");
+    let outside = std::env::temp_dir().join(format!("aegis-fs-outside-{}.txt", std::process::id()));
+    std::fs::write(&outside, "outside-secret").unwrap();
+    std::fs::write(ws.join("inside.txt"), "inside-ok").unwrap();
+    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"fs\":\"workspace\"}")]);
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let created = m.req(2, "tools/call", json!({
+        "name": "create_session",
+        "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
+    }));
+    assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
+
+    let items = [
+        "struct App { }",
+        "extern \"C\" fn aegis_file_open(path: Str, mode: Int) -> Int",
+        "extern \"C\" fn aegis_file_read_chunk(handle: Int, max: Int) -> Str",
+        "extern \"C\" fn aegis_file_close_handle(handle: Int) -> Int",
+        "impl App { fn main(self) {\n let hi = aegis_file_open(\"inside.txt\", 0)\n let inside = aegis_file_read_chunk(hi, 4096)\n aegis_file_close_handle(hi)\n let ho = aegis_file_open(arg(1), 0)\n println(\"outside_open=\" + str(ho))\n let hw = aegis_file_open(\"written.txt\", 1)\n println(\"write_open=\" + str(hw))\n aegis_file_close_handle(hw)\n println(\"inside=[\" + inside + \"]\") } }",
+    ];
+    let mut id: u64 = 3;
+    for it in items {
+        let (r, err) = m.tool(id, "stream_source", json!({"session_id": "mcp-1", "source": it}));
+        assert!(!err, "{}: {}", it, r);
+        id += 1;
+    }
+    let (r, err) = m.tool(id, "eos", json!({"session_id": "mcp-1"}));
+    id += 1;
+    assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
+    let (r, err) = m.tool(id, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
+    id += 1;
+    assert!(!err, "link: {}", r);
+
+    let (r, err) = m.tool(id, "run_object", json!({
+        "session_id": "mcp-1", "exe": "app.exe", "args": outside.to_str().unwrap()
+    }));
+    assert!(!err, "run: {}", r);
+    assert!(r.contains("inside=[inside-ok]"), "workspace reads work: {}", r);
+    assert!(r.contains("outside_open=0"), "reads outside the workspace are denied: {}", r);
+    assert!(ws.join("written.txt").exists(), "workspace writes work: {}", r);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_file(&outside);
 }

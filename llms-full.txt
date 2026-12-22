@@ -4683,8 +4683,8 @@ gets a minimal environment (server secrets are not inherited) - `env` adds
 is appended to `<workspace>/.aegis/audit.log`. Executables outside the session
 workspace / server working directory are refused. Hosts can set an execution
 policy with `AEGIS_MCP_POLICY` (inline JSON or a file path) for memory, CPU and
-process limits and network isolation (Linux); `sandbox_status` reports what the
-platform actually enforces,
+process limits and network/filesystem isolation (Linux); `sandbox_status`
+reports what the platform actually enforces,
 and a request it cannot enforce fails runs closed instead of running
 unrestricted. For a long-running app pass
 `background: true` (or launch out of band): that mode spawns without waiting

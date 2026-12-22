@@ -386,19 +386,19 @@ fn run_capped(cmd: process::Command, timeout: Duration, cap: usize) -> io::Resul
     run_capped_supervised(cmd, timeout, cap, None)
 }
 
-/// `run_capped` with optional OS supervision (job object / process group and
-/// policy limits) around the child.
-fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usize, policy: Option<&Policy>) -> io::Result<RunOut> {
+/// `run_capped` with optional OS supervision (job object / process group,
+/// limits, namespaces, Landlock) around the child.
+fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usize, sandbox: Option<&RunPolicy>) -> io::Result<RunOut> {
     cmd.stdin(process::Stdio::null());
     cmd.stdout(process::Stdio::piped());
     cmd.stderr(process::Stdio::piped());
-    let mut guard = match policy {
-        Some(p) => Some(ChildGuard::prepare(&mut cmd, p)?),
+    let mut guard = match sandbox {
+        Some(rp) => Some(ChildGuard::prepare(&mut cmd, rp)?),
         None => None,
     };
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) if policy.map(|p| p.network_deny).unwrap_or(false) => {
+        Err(e) if sandbox.map(|s| s.policy.network_deny).unwrap_or(false) => {
             return Err(io::Error::other(format!(
                 "{} (network isolation failed - unprivileged user namespaces may be disabled)",
                 e
@@ -537,26 +537,26 @@ struct ChildGuard {
 }
 
 impl ChildGuard {
-    fn prepare(cmd: &mut process::Command, policy: &Policy) -> io::Result<ChildGuard> {
+    fn prepare(cmd: &mut process::Command, rp: &RunPolicy) -> io::Result<ChildGuard> {
         #[cfg(windows)]
         {
             let _ = cmd;
-            let job = windows_job::Job::create(policy);
-            if job.is_none() && policy.has_limits() {
+            let job = windows_job::Job::create(&rp.policy);
+            if job.is_none() && rp.policy.has_limits() {
                 return Err(io::Error::other(
                     "cannot create a job object for the requested limits",
                 ));
             }
-            Ok(ChildGuard { job, limits_requested: policy.has_limits() })
+            Ok(ChildGuard { job, limits_requested: rp.policy.has_limits() })
         }
         #[cfg(unix)]
         {
-            unix_child::install(cmd, policy);
-            Ok(ChildGuard { pgid: None, limits_requested: policy.has_limits() })
+            unix_child::install(cmd, &rp.policy, &rp.root, &rp.exe_dir)?;
+            Ok(ChildGuard { pgid: None, limits_requested: rp.policy.has_limits() })
         }
         #[cfg(not(any(windows, unix)))]
         {
-            let _ = (cmd, policy);
+            let _ = (cmd, rp);
             Ok(ChildGuard { limits_requested: false })
         }
     }
@@ -729,6 +729,7 @@ mod windows_job {
 mod unix_child {
     use super::Policy;
     use std::io;
+    use std::path::Path;
     use std::process;
 
     const SIGKILL: i32 = 9;
@@ -761,6 +762,165 @@ mod unix_child {
     #[cfg(target_os = "linux")]
     const CLONE_NEWNET: i32 = 0x4000_0000;
 
+    /// Filesystem confinement through Landlock (Linux 5.13+). The ruleset
+    /// allows read+exec on the exe directory and the system roots a dynamic
+    /// program needs, read/write on the workspace, and nothing else.
+    #[cfg(target_os = "linux")]
+    mod landlock {
+        use std::ffi::{c_char, CString};
+        use std::io;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
+
+        #[repr(C)]
+        struct RulesetAttr {
+            handled_access_fs: u64,
+        }
+
+        #[repr(C)]
+        struct PathBeneathAttr {
+            allowed_access: u64,
+            parent_fd: i32,
+        }
+
+        const CREATE_RULESET: i64 = 444;
+        const ADD_RULE: i64 = 445;
+        const RESTRICT_SELF: i64 = 446;
+        const RULE_PATH_BENEATH: i32 = 1;
+        const CREATE_RULESET_VERSION: usize = 1;
+        const PR_SET_NO_NEW_PRIVS: i32 = 38;
+        const O_PATH: i32 = 0o10000000;
+        const O_CLOEXEC: i32 = 0o2000000;
+
+        const EXECUTE: u64 = 1 << 0;
+        const WRITE_FILE: u64 = 1 << 1;
+        const READ_FILE: u64 = 1 << 2;
+        const READ_DIR: u64 = 1 << 3;
+        const REMOVE_DIR: u64 = 1 << 4;
+        const REMOVE_FILE: u64 = 1 << 5;
+        const MAKE_CHAR: u64 = 1 << 6;
+        const MAKE_DIR: u64 = 1 << 7;
+        const MAKE_REG: u64 = 1 << 8;
+        const MAKE_SOCK: u64 = 1 << 9;
+        const MAKE_FIFO: u64 = 1 << 10;
+        const MAKE_BLOCK: u64 = 1 << 11;
+        const MAKE_SYM: u64 = 1 << 12;
+        const REFER: u64 = 1 << 13;
+        const TRUNCATE: u64 = 1 << 14;
+
+        const READ_EXEC: u64 = EXECUTE | READ_FILE | READ_DIR;
+        const FULL: u64 = EXECUTE | WRITE_FILE | READ_FILE | READ_DIR | REMOVE_DIR | REMOVE_FILE
+            | MAKE_CHAR | MAKE_DIR | MAKE_REG | MAKE_SOCK | MAKE_FIFO | MAKE_BLOCK | MAKE_SYM;
+
+        unsafe extern "C" {
+            fn syscall(num: i64, ...) -> i64;
+            fn open(path: *const c_char, flags: i32, ...) -> i32;
+            fn close(fd: i32) -> i32;
+            fn prctl(option: i32, ...) -> i32;
+        }
+
+        fn open_path(p: &Path) -> Option<i32> {
+            let c = CString::new(p.as_os_str().as_bytes()).ok()?;
+            let fd = unsafe { open(c.as_ptr(), O_PATH | O_CLOEXEC) };
+            if fd < 0 { None } else { Some(fd) }
+        }
+
+        fn abi_version() -> i64 {
+            unsafe { syscall(CREATE_RULESET, std::ptr::null::<RulesetAttr>(), 0usize, CREATE_RULESET_VERSION) }
+        }
+
+        /// Path fds (opened before the fork) and the access each grants.
+        pub struct Prepared {
+            abi: i64,
+            fds: Vec<(i32, u64)>,
+        }
+
+        impl Drop for Prepared {
+            fn drop(&mut self) {
+                for (fd, _) in self.fds.drain(..) {
+                    unsafe {
+                        close(fd);
+                    }
+                }
+            }
+        }
+
+        /// Open the rule paths now (allocating is fine in the server) so the
+        /// post-fork child only issues syscalls. Errors when Landlock is not
+        /// available - the policy must fail closed.
+        pub fn prepare(root: &Path, exe_dir: &Path) -> io::Result<Prepared> {
+            let abi = abi_version();
+            if abi < 1 {
+                return Err(io::Error::other(
+                    "Landlock is not available on this kernel (Linux 5.13+ is required)",
+                ));
+            }
+            let mut fds: Vec<(i32, u64)> = Vec::new();
+            match open_path(root) {
+                Some(fd) => fds.push((fd, FULL)),
+                None => return Err(io::Error::other(format!("cannot open workspace {}", root.display()))),
+            }
+            for p in [exe_dir, Path::new("/usr"), Path::new("/lib"), Path::new("/lib64"), Path::new("/etc")] {
+                if let Some(fd) = open_path(p) {
+                    fds.push((fd, READ_EXEC));
+                }
+            }
+            if let Some(fd) = open_path(Path::new("/dev/null")) {
+                fds.push((fd, READ_FILE | WRITE_FILE));
+            }
+            Ok(Prepared { abi, fds })
+        }
+
+        /// Create the ruleset and restrict the current process. Runs in the
+        /// post-fork child: syscalls only, no allocation.
+        pub fn restrict(mut prep: Prepared) -> io::Result<()> {
+            unsafe {
+                let mut handled = FULL;
+                if prep.abi >= 2 {
+                    handled |= REFER;
+                }
+                if prep.abi >= 3 {
+                    handled |= TRUNCATE;
+                }
+                let attr = RulesetAttr { handled_access_fs: handled };
+                let rfd = syscall(
+                    CREATE_RULESET,
+                    &attr as *const RulesetAttr,
+                    std::mem::size_of::<RulesetAttr>(),
+                    0usize,
+                ) as i32;
+                if rfd < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                for (fd, access) in prep.fds.drain(..) {
+                    let rule = PathBeneathAttr { allowed_access: access & handled, parent_fd: fd };
+                    let r = syscall(
+                        ADD_RULE,
+                        rfd as i64,
+                        RULE_PATH_BENEATH as i64,
+                        &rule as *const PathBeneathAttr,
+                        0usize,
+                    ) as i32;
+                    close(fd);
+                    if r != 0 {
+                        close(rfd);
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                if prctl(PR_SET_NO_NEW_PRIVS, 1usize, 0usize, 0usize, 0usize) != 0 {
+                    close(rfd);
+                    return Err(io::Error::last_os_error());
+                }
+                let rr = syscall(RESTRICT_SELF, rfd as i64, 0usize) as i32;
+                close(rfd);
+                if rr != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        }
+    }
+
     /// Enter a fresh user+network namespace. Needs no privileges where
     /// unprivileged user namespaces are allowed; a kernel that refuses makes
     /// the spawn fail (the policy never silently degrades). The uid is left
@@ -775,14 +935,22 @@ mod unix_child {
     }
 
     /// Put the child in its own process group (always, so the whole tree can
-    /// be signalled) and apply the configured rlimits and network isolation
-    /// before exec.
-    pub fn install(cmd: &mut process::Command, policy: &Policy) {
+    /// be signalled) and apply the configured rlimits, network isolation and
+    /// filesystem confinement before exec.
+    pub fn install(cmd: &mut process::Command, policy: &Policy, root: &Path, exe_dir: &Path) -> io::Result<()> {
         use std::os::unix::process::CommandExt;
         let memory = policy.memory_mb;
         let cpu = policy.cpu_secs;
         let procs = policy.processes;
         let isolate_net = policy.network_deny;
+        #[cfg(target_os = "linux")]
+        let mut fs_prep = if policy.fs_workspace {
+            Some(landlock::prepare(root, exe_dir)?)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = (root, exe_dir);
         unsafe {
             cmd.pre_exec(move || {
                 if setpgid(0, 0) != 0 {
@@ -791,6 +959,10 @@ mod unix_child {
                 #[cfg(target_os = "linux")]
                 if isolate_net {
                     isolate_network()?;
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(p) = fs_prep.take() {
+                    landlock::restrict(p)?;
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -819,6 +991,7 @@ mod unix_child {
                 Ok(())
             });
         }
+        Ok(())
     }
 
     pub fn kill_group(pgid: u32) {
@@ -939,6 +1112,15 @@ struct BgChild {
     started_ms: u64,
 }
 
+/// A policy bound to one run's paths: the workspace root is where the child
+/// runs and what `fs: "workspace"` confines it to, the exe directory must stay
+/// readable/executable.
+struct RunPolicy {
+    policy: Policy,
+    root: PathBuf,
+    exe_dir: PathBuf,
+}
+
 /// Wall-clock milliseconds since the Unix epoch (0 if the clock is before it).
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1039,7 +1221,7 @@ fn capabilities() -> Capabilities {
         process_limit: cfg!(any(windows, target_os = "linux")),
         tree_kill: cfg!(any(windows, unix)),
         network_deny: cfg!(target_os = "linux"),
-        fs_confine: false,
+        fs_confine: cfg!(target_os = "linux"),
     }
 }
 
@@ -1583,6 +1765,16 @@ impl Tools {
         )
     }
 
+    /// Directory a run belongs to: the session workspace, else the server cwd.
+    fn run_root(&self, a: &serde_json::Map<String, serde_json::Value>) -> PathBuf {
+        a.get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(|sid| self.sessions.get(sid))
+            .and_then(|s| s.workspace.clone())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
     /// Append a JSONL audit line for a run to `<workspace>/.aegis/audit.log`
     /// (server cwd when there is no session workspace). Best effort: returns a
     /// note on failure, never fails the run.
@@ -1594,12 +1786,7 @@ impl Tools {
         out: Option<&RunOut>,
         pid: Option<u32>,
     ) -> Option<String> {
-        let root = a
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .and_then(|sid| self.sessions.get(sid))
-            .and_then(|s| s.workspace.clone())
-            .or_else(|| std::env::current_dir().ok())?;
+        let root = self.run_root(a);
         let dir = root.join(".aegis");
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return Some(format!("audit: {}: {}", dir.display(), e));
@@ -1718,13 +1905,18 @@ impl Tools {
             cmd.current_dir(dir);
         }
         configure_env(&mut cmd, inherit_env, extra_env);
+        let rp = RunPolicy {
+            policy: self.policy.clone(),
+            root: self.run_root(a),
+            exe_dir: exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")),
+        };
         if background {
             // The server's own stdout is the JSON-RPC channel: never let a
             // background child inherit it. Background runs have no capture.
             cmd.stdin(process::Stdio::null());
             cmd.stdout(process::Stdio::null());
             cmd.stderr(process::Stdio::null());
-            let mut guard = match ChildGuard::prepare(&mut cmd, &self.policy) {
+            let mut guard = match ChildGuard::prepare(&mut cmd, &rp) {
                 Ok(g) => g,
                 Err(e) => return (err_text(&format!("prepare sandbox: {}", e)), true),
             };
@@ -1753,12 +1945,12 @@ impl Tools {
                 Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             }
         } else {
-            let out = match run_capped_supervised(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP, Some(&self.policy)) {
+            let out = match run_capped_supervised(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP, Some(&rp)) {
                 Ok(o) => o,
                 Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             };
             let note = self.audit(a, &exe, &args, Some(&out), None);
-            let limits = if self.policy.has_limits() { Some(&self.policy) } else { None };
+            let limits = if rp.policy.has_limits() { Some(&rp.policy) } else { None };
             let body = if format == "json" {
                 run_json(&out, note.as_deref(), limits)
             } else {

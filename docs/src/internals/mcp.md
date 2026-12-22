@@ -258,13 +258,15 @@ Limits are enforced per child: on Windows through a job object
 kill-on-close), on Linux through `setrlimit` in the child before exec
 (`RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NPROC`). On Linux `network: "deny"` runs the
 child in a fresh user+network namespace (only its own loopback exists; the uid
-is unmapped, so the program sees `nobody`) - if the kernel refuses
-unprivileged user namespaces the spawn fails with an explicit error rather
-than running with network access. `sandbox_status` reports the active policy
-and what the platform actually enforces. A request that cannot be enforced
-(`fs: "workspace"` today, and `network: "deny"` on Windows) makes runs refuse
-with an error rather than execute unrestricted - **fail closed, never fail
-open**.
+is unmapped, so the program sees `nobody`) and `fs: "workspace"` confines it
+with Landlock (Linux 5.13+): the workspace is readable and writable, the exe
+directory and the system library roots are read/exec-only, everything else is
+denied. If the kernel refuses (no unprivileged user namespaces, no Landlock)
+the spawn fails with an explicit error rather than running unrestricted.
+`sandbox_status` reports the active policy and what the platform actually
+enforces. A request that cannot be enforced (`network: "deny"` and
+`fs: "workspace"` on Windows today) makes runs refuse with an error rather
+than execute unrestricted - **fail closed, never fail open**.
 
 What this does **not** do: the launched program itself still has the user's
 filesystem and network access once running. OS-level network/filesystem
