@@ -3438,6 +3438,9 @@ let report = ui.end()
 | `Ui.hover_state(hovered)` | `Str` | `"hover"` or `"normal"` |
 | `Ui.push(el)` | `Empty` | record an element and check layout warnings |
 | `Ui.find(id)` | `Str` | the element report for `id`, or `""` |
+| `Ui.element(id)` | `Element` | typed view of the element (empty `Element` when absent) |
+| `Ui.field(rep, key)` | `Str` | one field of a serialized element |
+| `Ui.field_int(rep, key)` | `Int` | an integer field (`0` when absent) |
 | `Ui.element_json(el)` | `Str` | serialize one element |
 
 `Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value` and

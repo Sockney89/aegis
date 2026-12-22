@@ -164,35 +164,36 @@ impl Suite {
         self.expect(report.contains("\"elements\":["))
         self.expect(report.contains("\"hash\":"))
 
-        let el = ui.find("submit")
-        self.expect(el.contains("\"kind\":\"button\""))
-        self.expect(el.contains("\"x\":10") && el.contains("\"y\":10"))
-        self.expect(el.contains("\"w\":80") && el.contains("\"h\":24"))
-        self.expect(el.contains("\"status\":\"normal\""))
+        let el = ui.element("submit")
+        self.expect(el.kind == "button")
+        self.expect(el.x == 10 && el.y == 10)
+        self.expect(el.w == 80 && el.h == 24)
+        self.expect(el.status == "normal")
+        self.expect(ui.element("nope").id == "")
 
         // hover follows the mouse
         ui.begin()
         ui.handle(gui.mouse_move(20, 20))
         let hoveredBtn = ui.button("submit", "Submit", 10, 10, 80, 24)
-        self.expect(ui.find("submit").contains("\"status\":\"hover\""))
+        self.expect(ui.element("submit").status == "hover")
 
         // a click inside presses and marks the element active
         ui.begin()
         ui.handle(gui.click(20, 20))
         self.expect(ui.button("submit", "Submit", 10, 10, 80, 24))
-        self.expect(ui.find("submit").contains("\"status\":\"active\""))
+        self.expect(ui.element("submit").status == "active")
 
         // a click elsewhere does not press
         ui.begin()
         ui.handle(gui.click(150, 80))
         self.expect(!ui.button("submit", "Submit", 10, 10, 80, 24))
-        self.expect(ui.find("submit") != "")
+        self.expect(ui.element("submit").id == "submit")
 
         // checkbox toggles and reports the new value
         ui.begin()
         ui.handle(gui.click(12, 50))
         self.expect(ui.checkbox("agree", "Agree", 10, 45, false))
-        self.expect(ui.find("agree").contains("\"value\":\"true\""))
+        self.expect(ui.element("agree").value == "true")
 
         // slider maps the click position and clamps
         ui.begin()
@@ -239,7 +240,7 @@ impl Suite {
         ui.panel("body", 0, 0, 200, 100)
         ui.label("title", "Hello", 4, 4)
         self.expect(ui.elements.length() == 2)
-        self.expect(ui.find("title").contains("\"w\":" + str(c.text_width("Hello"))))
+        self.expect(ui.element("title").w == c.text_width("Hello"))
 
         // layout warnings: zero size, out of bounds, duplicate id
         ui.begin()
