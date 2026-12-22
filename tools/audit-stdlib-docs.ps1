@@ -132,5 +132,5 @@ if ($Strict -and ($missing.Count -gt 0 -or $stale.Count -gt 0)) {
     Write-Host "STDLIB DOCS DRIFT: $($missing.Count) missing, $($stale.Count) stale"
     exit 1
 }
-Write-Host "STDLIB DOCS OK ($($known.Count) functions checked)"
+Write-Host "STDLIB DOCS OK ($($known.Keys.Count) functions checked)"
 exit 0

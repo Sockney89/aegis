@@ -3958,6 +3958,37 @@ match app.parse_env() {
 }
 ```
 
+### Version, aliases, subcommand specs
+
+| Method | Notes |
+| --- | --- |
+| `app.version(v)` | adds `-V`/`--version`; read it with `args.want_version()` |
+| `app.epilogue(text)` | footer under the help text |
+| `app.alias(command, alt)` | alternate name for a command |
+| `app.cmd_command(parent, name, help)` | nested command (path becomes `"parent name"`) |
+| `app.cmd_flag(path, name, short, help)` | flag on a command |
+| `app.cmd_option(path, name, short, help, kind)` | typed option on a command |
+| `app.cmd_required_option(path, name, short, help, kind)` | required option on a command |
+| `app.cmd_required(path, name)` | required positional on a command |
+| `app.cmd_positional(path, name)` | optional positional on a command |
+| `app.command_help(path)` | usage/options/children of one command |
+
+Values merge flat across the command path: a `--port` declared on `serve` is
+read with `args.int("port")` no matter which level declared it. A command
+with no `cmd_*` declarations keeps the old behavior - its arguments are
+forwarded through `args.rest()`.
+
+### Fallbacks and completions
+
+| Method | Notes |
+| --- | --- |
+| `app.default_value(name, value)` | used when the option is absent from argv |
+| `app.env_prefix(prefix)` | else fall back to `<PREFIX><UPPER_NAME>` env vars |
+| `app.completions(shell)` | script for `bash`, `zsh`, `fish` or `powershell` |
+
+Precedence is argv, then env, then default. `args.all(name)` returns every
+occurrence of an option and `args.count(name)` counts them (repeated `-v -v`).
+
 
 # stdlib/platform
 

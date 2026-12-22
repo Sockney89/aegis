@@ -2,6 +2,8 @@
 //
 // Instantiate once: `let cli = Cli {}`.
 
+extern "C" fn aegis_os_env_get(name: Str) -> Str
+
 struct Cli {}
 
 impl Cli {
@@ -109,29 +111,40 @@ struct OptSpec {
     pub required: Bool
 }
 
-// One declared subcommand (its own parsing is the caller's job via rest()).
+// One declared subcommand. Commands are flat by path ("serve", "serve tls"):
+// each entry carries its own options and positionals.
 struct CmdSpec {
-    pub name: Str,
-    pub help: Str
+    pub path: Str,
+    pub help: Str,
+    pub aliases: List[Str],
+    pub opts: List[OptSpec],
+    pub positionals: List[Str],
+    pub required_pos: Int
 }
 
-// The parsed command line.
+// The parsed command line. Values merge across the command path (flat).
 struct CliArgs {
     values: Map[Str, Str],
+    lists: Map[Str, List[Str]],
     positionals: List[Str],
     command: Str,
     rest: List[Str],
-    want_help: Bool
+    want_help: Bool,
+    want_version: Bool
 }
 
 // The declarative spec of one command line.
 struct CliSpec {
     mut name: Str,
     mut about: Str,
+    mut ver: Str,
+    mut epi: Str,
     mut opts: List[OptSpec],
     mut positionals: List[Str],
     mut required_pos: Int,
-    mut commands: List[CmdSpec]
+    mut commands: List[CmdSpec],
+    mut defaults: Map[Str, Str],
+    mut env_prefix: Str
 }
 
 impl CliSpec {
@@ -139,10 +152,14 @@ impl CliSpec {
     fn init(mut self, name: Str, about: Str) {
         self.name = name
         self.about = about
+        self.ver = ""
+        self.epi = ""
         self.opts = []
         self.positionals = []
         self.required_pos = 0
         self.commands = []
+        self.defaults = {}
+        self.env_prefix = ""
     }
 
 // A boolean flag: --name or -short.
@@ -172,15 +189,23 @@ impl CliSpec {
     }
 
 // A subcommand name; the first positional that matches selects it and
-// every later argument goes to `rest()` for the command's own parser.
+// every later argument goes to `rest()` for the command's own parser
+// unless the command has its own spec (see cmd_*).
     fn command(mut self, name: Str, help: Str) {
-        self.commands.append(CmdSpec { name: name, help: help })
+        self.commands.append(CmdSpec {
+            path: name,
+            help: help,
+            aliases: [],
+            opts: [],
+            positionals: [],
+            required_pos: 0
+        })
     }
 
-    fn find_opt(self, key: Str) -> Int {
+    fn find_opt_in(self, active: List[OptSpec], key: Str) -> Int {
         let mut i = 0
-        while i < self.opts.length() {
-            let o = self.opts[i]
+        while i < active.length() {
+            let o = active[i]
             if key == ("--" + o.name) || key == o.name {
                 return i
             }
@@ -192,15 +217,51 @@ impl CliSpec {
         return -1
     }
 
-    fn is_command(self, name: Str) -> Bool {
-        let mut i = 0
-        while i < self.commands.length() {
-            if self.commands[i].name == name {
-                return true
+    fn record(self, mut values: Map[Str, Str], mut lists: Map[Str, List[Str]], name: Str, v: Str) {
+        values.insert(name, v)
+        match lists.get(name) {
+            some(xs) => {
+                let mut ys = xs
+                ys.append(v)
             }
-            i = i + 1
+            none => {
+                let mut xs: List[Str] = []
+                xs.append(v)
+                lists.insert(name, xs)
+            }
         }
-        return false
+    }
+
+    fn check_typed(self, o: OptSpec, key: Str, v: Str) -> Result[Empty, Str] {
+        if o.kind == "int" {
+            match v.to_int() {
+                ok(x) => { }
+                err(e) => { return err(key + ": expected Int, got '" + v + "'") }
+            }
+        } else if o.kind == "float" {
+            match v.to_float() {
+                ok(x) => { }
+                err(e) => { return err(key + ": expected Float, got '" + v + "'") }
+            }
+        }
+        return ok
+    }
+
+    fn cluster(self, active: List[OptSpec], mut values: Map[Str, Str], mut lists: Map[Str, List[Str]], a: Str) -> Result[Empty, Str] {
+        let mut k = 1
+        while k < a.length() {
+            let ci = self.find_opt_in(active, "-" + a.substring(k, k + 1))
+            if ci < 0 || active[ci].kind != "flag" {
+                return err("unknown option " + a)
+            }
+            self.record(values, lists, active[ci].name, "true")
+            k = k + 1
+        }
+        return ok
+    }
+
+    fn is_command(self, name: Str) -> Bool {
+        return self.find_cmd(name) >= 0
     }
 
 // Parse the process arguments.
@@ -218,24 +279,33 @@ impl CliSpec {
 // Parse an explicit argv list (no program name).
     fn parse(self, argv: List[Str]) -> Result[CliArgs, Str] {
         let mut values: Map[Str, Str] = {}
+        let mut lists: Map[Str, List[Str]] = {}
         let mut positionals: List[Str] = []
         let mut command = ""
         let mut rest: List[Str] = []
         let mut want_help = false
+        let mut want_version = false
         let mut no_more_opts = false
+        let mut cmd_pos_base = 0
+        let mut active = self.opts_for("")
         let mut i = 0
         let n = argv.length()
         while i < n {
             let a = argv[i]
-            if command != "" {
+            let cmd_known = command != "" && self.cmd_has_spec(command)
+            if command != "" && !cmd_known {
+                // No spec for this command: forward everything.
                 rest.append(a)
                 i = i + 1
             } else if !no_more_opts && a == "--" {
                 no_more_opts = true
                 i = i + 1
-            } else if !no_more_opts && a.length() > 1 && a[0] == "-" {
+            } else if !no_more_opts && a.length() > 1 && a[0] == "-" && !self.is_negative_number(a) {
                 if a == "-h" || a == "--help" {
                     want_help = true
+                    i = i + 1
+                } else if self.ver != "" && (a == "-V" || a == "--version") {
+                    want_version = true
                     i = i + 1
                 } else {
                     let eq = a.index_of("=")
@@ -247,14 +317,14 @@ impl CliSpec {
                         inline_val = a.substring(eq + 1, a.length())
                         has_inline = true
                     }
-                    let oi = self.find_opt(key)
+                    let oi = self.find_opt_in(active, key)
                     if oi >= 0 {
-                        let o = self.opts[oi]
+                        let o = active[oi]
                         if o.kind == "flag" {
                             if has_inline {
                                 return err("option " + key + " takes no value")
                             }
-                            values.insert(o.name, "true")
+                            self.record(values, lists, o.name, "true")
                         } else {
                             let mut v = inline_val
                             if !has_inline {
@@ -264,59 +334,69 @@ impl CliSpec {
                                 v = argv[i + 1]
                                 i = i + 1
                             }
-                            if o.kind == "int" {
-                                match v.to_int() {
-                                    ok(x) => { }
-                                    err(e) => { return err(key + ": expected Int, got '" + v + "'") }
-                                }
-                            } else if o.kind == "float" {
-                                match v.to_float() {
-                                    ok(x) => { }
-                                    err(e) => { return err(key + ": expected Float, got '" + v + "'") }
-                                }
+                            match self.check_typed(o, key, v) {
+                                ok(_) => { }
+                                err(m) => { return err(m) }
                             }
-                            values.insert(o.name, v)
+                            self.record(values, lists, o.name, v)
                         }
                         i = i + 1
                     } else if a.length() > 2 && a[1] != "-" {
-                        // clustered short flags: -abc
-                        let mut k = 1
-                        let mut all_flags = true
-                        while k < a.length() {
-                            let ci = self.find_opt("-" + a.substring(k, k + 1))
-                            if ci < 0 || self.opts[ci].kind != "flag" {
-                                all_flags = false
-                            } else {
-                                values.insert(self.opts[ci].name, "true")
+                        // attached short value (-p8080) or clustered flags (-abc)
+                        let sci = self.find_opt_in(active, "-" + a.substring(1, 2))
+                        if sci >= 0 && active[sci].kind != "flag" {
+                            let skey = "-" + a.substring(1, 2)
+                            let v = a.substring(2, a.length())
+                            match self.check_typed(active[sci], skey, v) {
+                                ok(_) => { }
+                                err(m) => { return err(m) }
                             }
-                            k = k + 1
+                            self.record(values, lists, active[sci].name, v)
+                            i = i + 1
+                        } else {
+                            match self.cluster(active, values, lists, a) {
+                                ok(_) => { i = i + 1 }
+                                err(m) => { return err(m) }
+                            }
                         }
-                        if !all_flags {
-                            return err("unknown option " + a)
-                        }
-                        i = i + 1
                     } else {
                         return err("unknown option " + key)
                     }
                 }
-            } else if positionals.length() == 0 && self.is_command(a) {
-                command = a
+            } else if command == "" && positionals.length() == 0 && self.is_command(a) {
+                command = self.cmd_canonical(a)
+                cmd_pos_base = positionals.length()
+                active = self.opts_for(command)
+                i = i + 1
+            } else if cmd_known && self.is_child_command(command, a) {
+                command = command + " " + self.child_canonical(command, a)
+                cmd_pos_base = positionals.length()
+                active = self.opts_for(command)
                 i = i + 1
             } else {
                 positionals.append(a)
                 i = i + 1
             }
         }
-        // Help wins over validation: print it instead of complaining.
-        if want_help {
-            return ok(CliArgs { values: values, positionals: positionals, command: command, rest: rest, want_help: true })
+        self.apply_fallbacks(values, active)
+        if want_help || want_version {
+            return ok(CliArgs {
+                values: values,
+                lists: lists,
+                positionals: positionals,
+                command: command,
+                rest: rest,
+                want_help: want_help,
+                want_version: want_version
+            })
         }
+        // Required options: every option active along the command path.
         let mut j = 0
-        while j < self.opts.length() {
-            if self.opts[j].required {
-                match values.get(self.opts[j].name) {
+        while j < active.length() {
+            if active[j].required {
+                match values.get(active[j].name) {
                     some(v) => { }
-                    none => { return err("missing required option --" + self.opts[j].name) }
+                    none => { return err("missing required option --" + active[j].name) }
                 }
             }
             j = j + 1
@@ -328,8 +408,381 @@ impl CliSpec {
             if positionals.length() > self.positionals.length() {
                 return err("unexpected argument '" + positionals[self.positionals.length()] + "'")
             }
+        } else {
+            let ci = self.find_cmd(command)
+            if ci >= 0 {
+                let spec = self.commands[ci]
+                let seen = positionals.length() - cmd_pos_base
+                if seen < spec.required_pos {
+                    return err("missing required argument <" + spec.positionals[seen] + ">")
+                }
+                if seen > spec.positionals.length() {
+                    return err("unexpected argument '" + positionals[cmd_pos_base + spec.positionals.length()] + "'")
+                }
+            }
         }
-        return ok(CliArgs { values: values, positionals: positionals, command: command, rest: rest, want_help: want_help })
+        return ok(CliArgs {
+            values: values,
+            lists: lists,
+            positionals: positionals,
+            command: command,
+            rest: rest,
+            want_help: want_help,
+            want_version: want_version
+        })
+    }
+
+// Add -V/--version (only when a version is set).
+    fn version(mut self, v: Str) {
+        self.ver = v
+    }
+
+// Footer lines printed under the help text.
+    fn epilogue(mut self, text: Str) {
+        self.epi = text
+    }
+
+// Default value for an option absent from argv.
+    fn default_value(mut self, name: Str, value: Str) {
+        self.defaults.insert(name, value)
+    }
+
+// Fall back to <PREFIX><UPPER_NAME> environment variables for absent
+// options (non-empty values only).
+    fn env_prefix(mut self, prefix: Str) {
+        self.env_prefix = prefix
+    }
+
+// The options active for a command path: top-level plus every command
+// prefix ("serve", then "serve tls").
+    fn opts_for(self, command: Str) -> List[OptSpec] {
+        let mut out: List[OptSpec] = []
+        let mut i = 0
+        while i < self.opts.length() {
+            out.append(self.opts[i])
+            i = i + 1
+        }
+        if command != "" {
+            let parts = command.split(" ")
+            let mut prefix = ""
+            let mut k = 0
+            while k < parts.length() {
+                if k == 0 {
+                    prefix = parts[0]
+                } else {
+                    prefix = prefix + " " + parts[k]
+                }
+                let ci = self.find_cmd(prefix)
+                if ci >= 0 {
+                    let spec = self.commands[ci]
+                    let mut j = 0
+                    while j < spec.opts.length() {
+                        out.append(spec.opts[j])
+                        j = j + 1
+                    }
+                }
+                k = k + 1
+            }
+        }
+        return out
+    }
+
+// Env then defaults for options not given on the command line.
+    fn apply_fallbacks(self, mut values: Map[Str, Str], active: List[OptSpec]) {
+        let mut i = 0
+        while i < active.length() {
+            let name = active[i].name
+            match values.get(name) {
+                some(v) => { }
+                none => {
+                    let mut filled = false
+                    if self.env_prefix != "" {
+                        let ev = aegis_os_env_get(self.env_prefix + name.to_upper())
+                        if ev != "" {
+                            values.insert(name, ev)
+                            filled = true
+                        }
+                    }
+                    if !filled {
+                        match self.defaults.get(name) {
+                            some(d) => { values.insert(name, d) }
+                            none => { }
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+
+// A `-5` / `-.5` token is a positional, not an option.
+    fn is_negative_number(self, a: Str) -> Bool {
+        if a.length() < 2 || a[0] != "-" {
+            return false
+        }
+        let b = a.byte_at(1)
+        if b >= 48 && b <= 57 {
+            return true
+        }
+        if b == 46 && a.length() > 2 {
+            let d = a.byte_at(2)
+            return d >= 48 && d <= 57
+        }
+        return false
+    }
+
+// Index of the command entry whose path or alias is `path`, or -1.
+    fn find_cmd(self, path: Str) -> Int {
+        let mut i = 0
+        while i < self.commands.length() {
+            if self.commands[i].path == path {
+                return i
+            }
+            let mut j = 0
+            while j < self.commands[i].aliases.length() {
+                if self.commands[i].aliases[j] == path {
+                    return i
+                }
+                j = j + 1
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+// The stored path for a (possibly aliased) command name.
+    fn cmd_canonical(self, name: Str) -> Str {
+        let ci = self.find_cmd(name)
+        if ci < 0 {
+            return name
+        }
+        return self.commands[ci].path
+    }
+
+// Whether a command declares its own surface (options, positionals or
+// children); a bare command forwards its arguments through rest().
+    fn cmd_has_spec(self, command: Str) -> Bool {
+        let ci = self.find_cmd(command)
+        if ci < 0 {
+            return false
+        }
+        let spec = self.commands[ci]
+        if spec.opts.length() > 0 || spec.positionals.length() > 0 || spec.required_pos > 0 {
+            return true
+        }
+        let mut i = 0
+        while i < self.commands.length() {
+            let p = self.commands[i].path
+            if p.length() > spec.path.length() + 1 && p.index_of(spec.path + " ") == 0 {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+// Whether `name` is a child of command `parent`.
+    fn is_child_command(self, parent: Str, name: Str) -> Bool {
+        return self.find_cmd(parent + " " + name) >= 0
+    }
+
+// Canonical child name under `parent` (alias resolved, parent stripped).
+    fn child_canonical(self, parent: Str, name: Str) -> Str {
+        let ci = self.find_cmd(parent + " " + name)
+        if ci < 0 {
+            return name
+        }
+        let full = self.commands[ci].path
+        if full.length() > parent.length() + 1 {
+            return full.substring(parent.length() + 1, full.length())
+        }
+        return name
+    }
+
+// Declare a command nested under `parent` (its path becomes "parent name").
+    fn cmd_command(mut self, parent: Str, name: Str, help: Str) {
+        let base = self.cmd_path(parent)
+        self.commands.append(CmdSpec {
+            path: base + " " + name,
+            help: help,
+            aliases: [],
+            opts: [],
+            positionals: [],
+            required_pos: 0
+        })
+    }
+
+// The stored path for a command path (aliases resolved).
+    fn cmd_path(self, path: Str) -> Str {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return path
+        }
+        return self.commands[ci].path
+    }
+
+// Add a flag to command `path`.
+    fn cmd_flag(mut self, path: Str, name: Str, short: Str, help: Str) {
+        self.cmd_add_opt(path, name, short, "flag", help, false)
+    }
+
+// Add a typed value option to command `path`.
+    fn cmd_option(mut self, path: Str, name: Str, short: Str, help: Str, kind: Str) {
+        self.cmd_add_opt(path, name, short, kind, help, false)
+    }
+
+// Add a required value option to command `path`.
+    fn cmd_required_option(mut self, path: Str, name: Str, short: Str, help: Str, kind: Str) {
+        self.cmd_add_opt(path, name, short, kind, help, true)
+    }
+
+    fn cmd_add_opt(mut self, path: Str, name: Str, short: Str, kind: Str, help: Str, req: Bool) {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return
+        }
+        let mut opts = self.commands[ci].opts
+        opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: req })
+    }
+
+// Add a required positional to command `path`.
+    fn cmd_required(mut self, path: Str, name: Str) {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return
+        }
+        let old = self.commands[ci]
+        let mut pos = old.positionals
+        pos.append(name)
+        self.commands[ci] = CmdSpec {
+            path: old.path,
+            help: old.help,
+            aliases: old.aliases,
+            opts: old.opts,
+            positionals: pos,
+            required_pos: old.required_pos + 1
+        }
+    }
+
+// Add an optional positional to command `path`.
+    fn cmd_positional(mut self, path: Str, name: Str) {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return
+        }
+        let mut pos = self.commands[ci].positionals
+        pos.append(name)
+    }
+
+// Register an alias for command `path`.
+    fn alias(mut self, path: Str, alt: Str) {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return
+        }
+        let mut al = self.commands[ci].aliases
+        al.append(alt)
+    }
+
+// Help for one command path ("serve" or "serve tls").
+    fn command_help(self, path: Str) -> Str {
+        let ci = self.find_cmd(path)
+        if ci < 0 {
+            return self.help()
+        }
+        let spec = self.commands[ci]
+        let mut b = StrBuf {}
+        b.append("usage: " + self.name + " " + spec.path)
+        if spec.opts.length() > 0 {
+            b.append(" [options]")
+        }
+        let mut i = 0
+        while i < spec.positionals.length() {
+            if i < spec.required_pos {
+                b.append(" <" + spec.positionals[i] + ">")
+            } else {
+                b.append(" [" + spec.positionals[i] + "]")
+            }
+            i = i + 1
+        }
+        b.append("\n")
+        if spec.help != "" {
+            b.append("\n" + spec.help + "\n")
+        }
+        let mut children: List[CmdSpec] = []
+        i = 0
+        while i < self.commands.length() {
+            let p = self.commands[i].path
+            if p.length() > spec.path.length() + 1 && p.index_of(spec.path + " ") == 0 {
+                children.append(self.commands[i])
+            }
+            i = i + 1
+        }
+        if spec.opts.length() > 0 {
+            b.append("\noptions:\n")
+            b.append(self.opts_text(spec.opts))
+        }
+        if children.length() > 0 {
+            b.append("\ncommands:\n")
+            let mut width = 0
+            i = 0
+            while i < children.length() {
+                let leaf = children[i].path.substring(spec.path.length() + 1, children[i].path.length())
+                if leaf.length() > width {
+                    width = leaf.length()
+                }
+                i = i + 1
+            }
+            i = 0
+            while i < children.length() {
+                let leaf = children[i].path.substring(spec.path.length() + 1, children[i].path.length())
+                b.append("  " + self.pad(leaf, width) + "  " + children[i].help + "\n")
+                i = i + 1
+            }
+        }
+        let out = b.to_string()
+        b.free()
+        return out
+    }
+
+// Completion script for "bash", "zsh", "fish" or "powershell" ("" when
+// the shell is unknown).
+    fn completions(self, shell: Str) -> Str {
+        let mut words: List[Str] = []
+        let mut i = 0
+        while i < self.opts.length() {
+            let o = self.opts[i]
+            words.append("--" + o.name)
+            if o.short != "" {
+                words.append("-" + o.short)
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < self.commands.length() {
+            words.append(self.commands[i].path)
+            i = i + 1
+        }
+        let joined = words.join(" ")
+        if shell == "bash" {
+            return "_" + self.name + "() \{\n    COMPREPLY=( $(compgen -W \"" + joined + "\" -- \"$\{COMP_WORDS[COMP_CWORD]\}\") )\n\}\ncomplete -F _" + self.name + " " + self.name + "\n"
+        }
+        if shell == "zsh" {
+            return "#compdef " + self.name + "\n_" + self.name + "() \{\n    local -a opts\n    opts=(" + joined + ")\n    _describe 'values' opts\n\}\ncompdef _" + self.name + " " + self.name + "\n"
+        }
+        if shell == "fish" {
+            let mut out = ""
+            let mut k = 0
+            while k < words.length() {
+                out = out + "complete -c " + self.name + " -a '" + words[k] + "'\n"
+                k = k + 1
+            }
+            return out
+        }
+        if shell == "powershell" {
+            return "Register-ArgumentCompleter -Native -CommandName " + self.name + " -ScriptBlock \{\n    param($wordToComplete)\n    @('" + words.join("', '") + "') | Where-Object \{ $_ -like \"$wordToComplete*\" \}\n\}\n"
+        }
+        return ""
     }
 
 // Left-pad `s` with spaces to `width`.
@@ -396,22 +849,64 @@ impl CliSpec {
                 b.append("  " + self.pad(labels[i], width) + "  " + self.opts[i].help + "\n")
                 i = i + 1
             }
+            if self.ver != "" {
+                b.append("  " + self.pad("-V, --version", width) + "  print the version\n")
+            }
         }
         if self.commands.length() > 0 {
             b.append("\ncommands:\n")
             let mut width = 0
             i = 0
             while i < self.commands.length() {
-                if self.commands[i].name.length() > width {
-                    width = self.commands[i].name.length()
+                if self.commands[i].path.length() > width {
+                    width = self.commands[i].path.length()
                 }
                 i = i + 1
             }
             i = 0
             while i < self.commands.length() {
-                b.append("  " + self.pad(self.commands[i].name, width) + "  " + self.commands[i].help + "\n")
+                b.append("  " + self.pad(self.commands[i].path, width) + "  " + self.commands[i].help + "\n")
                 i = i + 1
             }
+        }
+        if self.epi != "" {
+            b.append("\n" + self.epi + "\n")
+        }
+        let out = b.to_string()
+        b.free()
+        return out
+    }
+
+// The options table shared by help and command_help.
+    fn opts_text(self, opts: List[OptSpec]) -> Str {
+        let mut labels: List[Str] = []
+        let mut i = 0
+        while i < opts.length() {
+            let o = opts[i]
+            let mut lab = "    "
+            if o.short != "" {
+                lab = "-" + o.short + ", "
+            }
+            lab = lab + "--" + o.name
+            if o.kind != "flag" {
+                lab = lab + " <" + o.kind + ">"
+            }
+            labels.append(lab)
+            i = i + 1
+        }
+        let mut width = 0
+        i = 0
+        while i < labels.length() {
+            if labels[i].length() > width {
+                width = labels[i].length()
+            }
+            i = i + 1
+        }
+        let mut b = StrBuf {}
+        i = 0
+        while i < opts.length() {
+            b.append("  " + self.pad(labels[i], width) + "  " + opts[i].help + "\n")
+            i = i + 1
         }
         let out = b.to_string()
         b.free()
@@ -488,5 +983,26 @@ impl CliArgs {
 // Arguments after the subcommand, for its own parser.
     fn rest(self) -> List[Str] {
         return self.rest
+    }
+
+// Every occurrence of an option or flag, in order.
+    fn all(self, name: Str) -> List[Str] {
+        match self.lists.get(name) {
+            some(xs) => { return xs }
+            none => { return [] }
+        }
+    }
+
+// How many times an option or flag occurred.
+    fn count(self, name: Str) -> Int {
+        match self.lists.get(name) {
+            some(xs) => { return xs.length() }
+            none => { return 0 }
+        }
+    }
+
+// Whether -V/--version was passed (only when a version is declared).
+    fn want_version(self) -> Bool {
+        return self.want_version
     }
 }

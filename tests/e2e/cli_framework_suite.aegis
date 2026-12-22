@@ -131,6 +131,127 @@ impl Suite {
             err(m) => { self.expect(m.contains("expected Float")) }
         }
 
+        // --- v2: attached values, negative numbers, repeats ---
+        match app.parse(["-p8080", "in.txt"]) {
+            ok(args) => {
+                match args.int("port") {
+                    some(p) => { self.expect(p == 8080) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(m) => { self.expect(false) }
+        }
+        match app.parse(["-5"]) {
+            ok(args) => { self.expect(args.pos(0) == "-5") }
+            err(m) => { self.expect(false) }
+        }
+        match app.parse(["-v", "-v", "--output", "a", "--output", "b", "x"]) {
+            ok(args) => {
+                self.expect(args.count("verbose") == 2)
+                self.expect(args.all("output").length() == 2)
+                self.expect(args.str("output") == "b")
+                self.expect(args.all("output")[0] == "a")
+            }
+            err(m) => { self.expect(false) }
+        }
+
+        // --- v2: version and command aliases ---
+        let mut va = CliSpec {}
+        va.init("vt", "versioned")
+        va.version("1.2.3")
+        va.command("serve", "run")
+        va.alias("serve", "srv")
+        match va.parse(["--version"]) {
+            ok(args) => { self.expect(args.want_version()) }
+            err(m) => { self.expect(false) }
+        }
+        match va.parse(["srv"]) {
+            ok(args) => { self.expect(args.command() == "serve") }
+            err(m) => { self.expect(false) }
+        }
+
+        // --- v2: subcommand specs with flat merged values ---
+        let mut sa = CliSpec {}
+        sa.init("srv", "server")
+        sa.flag("verbose", "v", "loud")
+        sa.command("serve", "run the server")
+        sa.cmd_option("serve", "port", "p", "listen port", "int")
+        sa.cmd_flag("serve", "watch", "w", "reload")
+        sa.cmd_required("serve", "root")
+        sa.cmd_command("serve", "tls", "with TLS")
+        sa.cmd_flag("serve tls", "strict", "", "strict mode")
+        match sa.parse(["serve", "-p", "9000", "--watch", "site"]) {
+            ok(args) => {
+                self.expect(args.command() == "serve")
+                match args.int("port") {
+                    some(p) => { self.expect(p == 9000) }
+                    none => { self.expect(false) }
+                }
+                self.expect(args.flag("watch"))
+                self.expect(args.pos(0) == "site")
+            }
+            err(m) => { self.expect(false) }
+        }
+        match sa.parse(["serve", "tls", "--strict", "-p", "1"]) {
+            ok(args) => {
+                self.expect(args.command() == "serve tls")
+                self.expect(args.flag("strict"))
+                match args.int("port") {
+                    some(p) => { self.expect(p == 1) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(m) => { self.expect(false) }
+        }
+        match sa.parse(["serve"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("missing required argument")) }
+        }
+        let ch = sa.command_help("serve")
+        self.expect(ch.contains("usage: srv serve"))
+        self.expect(ch.contains("--port"))
+        self.expect(ch.contains("tls"))
+
+        // --- v2: env and default fallbacks ---
+        let os = Os {}
+        match os.set_env("AEGIS_CLI_PORT", "7000") {
+            ok(_) => { }
+            err(_) => { }
+        }
+        let mut fa = CliSpec {}
+        fa.init("fb", "")
+        fa.option("port", "", "port", "int")
+        fa.option("mode", "", "mode", "str")
+        fa.default_value("mode", "fast")
+        fa.env_prefix("AEGIS_CLI_")
+        match fa.parse(no_args) {
+            ok(args) => {
+                match args.int("port") {
+                    some(p) => { self.expect(p == 7000) }
+                    none => { self.expect(false) }
+                }
+                self.expect(args.str("mode") == "fast")
+            }
+            err(m) => { self.expect(false) }
+        }
+        match fa.parse(["--port", "1", "--mode", "slow"]) {
+            ok(args) => { self.expect(args.str("mode") == "slow") }
+            err(m) => { self.expect(false) }
+        }
+        match os.unset_env("AEGIS_CLI_PORT") {
+            ok(_) => { }
+            err(_) => { }
+        }
+
+        // --- v2: completion scripts ---
+        let bash = app.completions("bash")
+        self.expect(bash.contains("complete -F _tool tool"))
+        self.expect(bash.contains("--verbose"))
+        self.expect(app.completions("fish").contains("complete -c tool"))
+        self.expect(app.completions("zsh").contains("#compdef tool"))
+        self.expect(app.completions("powershell").contains("Register-ArgumentCompleter"))
+        self.expect(app.completions("nope") == "")
+
         println("cli framework suite OK")
         return 0
     }
