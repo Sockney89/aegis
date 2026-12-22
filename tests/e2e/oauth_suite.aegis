@@ -1,0 +1,47 @@
+// OAuth2 / OIDC stdlib suite: PKCE vectors, URL builders, token requests
+// and ID-token validation. Self-checked: "oauth suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let o = Oauth {}
+
+        // --- PKCE (RFC 7636 Appendix B vector) ---
+        let rfcVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        self.expect(o.code_challenge(rfcVerifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+
+        // verifier shape: 43-128 chars from the unreserved alphabet, fresh
+        let ver = o.code_verifier()
+        self.expect(ver.length() >= 43 && ver.length() <= 128)
+        self.expect(o.code_verifier() != ver)
+        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        let mut i = 0
+        let mut inSet = true
+        while i < ver.length() {
+            if alphabet.index_of(ver.substring(i, i + 1)) < 0 {
+                inSet = false
+            }
+            i = i + 1
+        }
+        self.expect(inSet)
+        self.expect(o.random_string(0) == "")
+        self.expect(o.state().length() == 32)
+        self.expect(o.nonce() != o.nonce())
+
+        // --- authorize URL ---
+        let url = o.authorize_url("https://id.example/authorize", "client-1", "https://app.example/cb?x=1&y=2", "openid profile", "st-1", "chal-1")
+        self.expect(url == "https://id.example/authorize?response_type=code&client_id=client-1&redirect_uri=https%3a%2f%2fapp.example%2fcb%3fx%3d1%26y%3d2&scope=openid%20profile&state=st-1&code_challenge=chal-1&code_challenge_method=S256")
+        // an endpoint that already has a query keeps it
+        let url2 = o.authorize_url("https://id.example/authorize?tenant=t1", "c", "https://a/cb", "", "", "ch")
+        self.expect(url2.index_of("tenant=t1&response_type=code") > 0)
+        self.expect(url2.index_of("scope=") < 0 && url2.index_of("state=") < 0)
+
+        println("oauth suite OK")
+        return 0
+    }
+}

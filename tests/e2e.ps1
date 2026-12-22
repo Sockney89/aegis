@@ -392,6 +392,16 @@ $cryptoOut = & $cryptoExe
 if ($LASTEXITCODE -ne 0) { throw "crypto_suite.exe failed with exit $LASTEXITCODE" }
 if (($cryptoOut -join ",") -notmatch "crypto suite OK") { throw "crypto_suite.exe unexpected output: $cryptoOut" }
 
+# --- oauth: PKCE, URL/form builders, OIDC ---
+$oauthSuite = Join-Path $root "tests\e2e\oauth_suite.aegis"
+$oauthExe = Join-Path $tmp "oauth_suite.exe"
+Remove-Item $oauthExe -ErrorAction SilentlyContinue
+& $compiler $oauthSuite --main Suite::run --emit-exe $oauthExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (oauth_suite.aegis) failed" }
+$oauthOut = & $oauthExe
+if ($LASTEXITCODE -ne 0) { throw "oauth_suite.exe failed with exit $LASTEXITCODE" }
+if (($oauthOut -join ",") -notmatch "oauth suite OK") { throw "oauth_suite.exe unexpected output: $oauthOut" }
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
 $regexExe = Join-Path $tmp "regex_suite.exe"

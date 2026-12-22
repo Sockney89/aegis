@@ -419,6 +419,16 @@ run_ok run-crypto "$cryptoExe"
 out_of run-crypto | grep -q "crypto suite OK" || die "crypto_suite unexpected output: $(out_of run-crypto)"
 echo "ok: crypto suite"
 
+# --- oauth: PKCE, URL/form builders, OIDC ---
+
+oauthSuite="$root/tests/e2e/oauth_suite.aegis"
+oauthExe="$tmp/oauth_suite"
+rm -f "$oauthExe"
+run_ok compile-oauth "$compiler" "$oauthSuite" --main Suite::run --emit-exe "$oauthExe"
+run_ok run-oauth "$oauthExe"
+out_of run-oauth | grep -q "oauth suite OK" || die "oauth_suite unexpected output: $(out_of run-oauth)"
+echo "ok: oauth suite"
+
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 
 regexSuite="$root/tests/e2e/regex_suite.aegis"

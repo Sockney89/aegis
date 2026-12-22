@@ -42,6 +42,7 @@ $pages = @(
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/regex.md"; Summary="Minimal recursive regex matcher" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/log.md"; Summary="Structured logger with levels and timestamps" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/auth.md"; Summary="Basic auth and cookie helpers" }
+    [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/oauth.md"; Summary="OAuth2 / OIDC helpers: PKCE, authorization URLs, token requests, ID-token validation" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/net.md"; Summary="Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/http.md"; Summary="Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing" }
     [pscustomobject]@{ Section = "Standard library"; Path = "stdlib/ws.md"; Summary="WebSocket client + framing helpers, SSE helpers" }

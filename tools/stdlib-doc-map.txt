@@ -14,6 +14,7 @@ lru.aegis=collections.md
 mathstr.aegis=math.md
 metrics.aegis=metrics.md
 net.aegis=net.md
+oauth.aegis=oauth.md
 os.aegis=os.md
 path.aegis=path.md
 platform.aegis=platform.md

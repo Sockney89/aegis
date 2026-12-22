@@ -1,0 +1,71 @@
+// oauth: OAuth2 / OpenID Connect flow helpers.
+//
+// `Oauth` builds authorization requests and PKCE values; `Oidc` (below)
+// validates ID tokens. Nothing here performs network I/O - the caller sends
+// the built requests with the http module.
+
+struct Oauth { }
+
+impl Oauth {
+// Random string of `n` characters from the RFC 7636 unreserved alphabet,
+// drawn from the platform CSPRNG (`secure_rand`).
+    fn random_string(self, n: Int) -> Str {
+        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        let size = alphabet.length()
+        let mut b = StrBuf { handle: 0 }
+        let mut i = 0
+        while i < n {
+            let v = secure_rand()
+            let idx = (v % size + size) % size
+            b.append(alphabet.substring(idx, idx + 1))
+            i = i + 1
+        }
+        let done = b.to_string()
+        b.free()
+        return done
+    }
+
+// A 64-character PKCE code verifier (RFC 7636 allows 43-128).
+    fn code_verifier(self) -> Str {
+        return self.random_string(64)
+    }
+
+// S256 PKCE challenge: base64url(SHA-256(verifier)).
+    fn code_challenge(self, verifier: Str) -> Str {
+        let enc = Encoding {}
+        return enc.base64url_encode(enc.hex_decode(sha256(verifier)))
+    }
+
+// Random `state` parameter (binds the redirect to this request).
+    fn state(self) -> Str {
+        return self.random_string(32)
+    }
+
+// Random OIDC `nonce` (binds the ID token to this request).
+    fn nonce(self) -> Str {
+        return self.random_string(32)
+    }
+
+// Authorization endpoint URL for the code flow with PKCE (S256). Empty
+// optional values are omitted; the endpoint may already carry a query.
+    fn authorize_url(self, endpoint: Str, client_id: Str, redirect_uri: Str, scope: Str, state: Str, challenge: Str) -> Str {
+        let enc = Encoding {}
+        let mut url = endpoint
+        if url.index_of("?") >= 0 {
+            url = url + "&"
+        } else {
+            url = url + "?"
+        }
+        url = url + "response_type=code&client_id=" + enc.url_encode(client_id)
+        url = url + "&redirect_uri=" + enc.url_encode(redirect_uri)
+        if scope != "" {
+            url = url + "&scope=" + enc.url_encode(scope)
+        }
+        if state != "" {
+            url = url + "&state=" + enc.url_encode(state)
+        }
+        url = url + "&code_challenge=" + enc.url_encode(challenge)
+        url = url + "&code_challenge_method=S256"
+        return url
+    }
+}

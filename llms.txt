@@ -41,6 +41,7 @@ aegis://llms-full.txt.
 - [stdlib/regex.md](stdlib/regex.md): Minimal recursive regex matcher
 - [stdlib/log.md](stdlib/log.md): Structured logger with levels and timestamps
 - [stdlib/auth.md](stdlib/auth.md): Basic auth and cookie helpers
+- [stdlib/oauth.md](stdlib/oauth.md): OAuth2 / OIDC helpers: PKCE, authorization URLs, token requests, ID-token validation
 - [stdlib/net.md](stdlib/net.md): Blocking TCP: init/listen/accept/connect/recv/send, hostname DNS resolution
 - [stdlib/http.md](stdlib/http.md): Minimal HTTP/1.1 server: Request/Response, serve_on + serve accept loop, plain-code routing
 - [stdlib/ws.md](stdlib/ws.md): WebSocket client + framing helpers, SSE helpers

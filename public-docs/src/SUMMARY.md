@@ -29,6 +29,7 @@
   - [Regex](stdlib/regex.md)
   - [Logging](stdlib/log.md)
   - [Auth](stdlib/auth.md)
+  - [OAuth2 / OIDC](stdlib/oauth.md)
   - [Net](stdlib/net.md)
   - [HTTP](stdlib/http.md)
   - [WebSocket](stdlib/ws.md)
