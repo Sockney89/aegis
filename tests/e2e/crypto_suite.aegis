@@ -56,6 +56,12 @@ impl Suite {
             err(e) => { self.expect(false) }
         }
 
+        // AES-GCM round trip (BCrypt on Windows, OpenSSL EVP on POSIX)
+        let ct = aes_encrypt("k", "hello gcm")
+        self.expect(ct.length() > 0)
+        self.expect(aes_decrypt("k", ct) == "hello gcm")
+        self.expect(aes_decrypt("wrong", ct) == "")
+
         println("crypto suite OK")
         return 0
     }

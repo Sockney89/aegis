@@ -1361,6 +1361,76 @@ aegis_str *aegis_hmac_sha256_hex(const aegis_str *key, const aegis_str *data) {
     return hex_str32(mac);
 }
 
+/* AES-GCM: BCrypt on Windows, OpenSSL EVP (dlopen'd) on POSIX. */
+#ifndef _WIN32
+#include <dlfcn.h>
+
+/* Defined later in the file; the POSIX GCM path needs random nonces. */
+int64_t aegis_secure_rand(void);
+
+static void *g_gcm_lib = NULL;
+static void *(*g_EVP_CIPHER_CTX_new)(void) = NULL;
+static void (*g_EVP_CIPHER_CTX_free)(void *) = NULL;
+static const void *(*g_EVP_aes_256_gcm)(void) = NULL;
+static int (*g_EVP_EncryptInit_ex)(void *, const void *, void *, const unsigned char *, const unsigned char *) = NULL;
+static int (*g_EVP_EncryptUpdate)(void *, unsigned char *, int *, const unsigned char *, int) = NULL;
+static int (*g_EVP_EncryptFinal_ex)(void *, unsigned char *, int *) = NULL;
+static int (*g_EVP_DecryptInit_ex)(void *, const void *, void *, const unsigned char *, const unsigned char *) = NULL;
+static int (*g_EVP_DecryptUpdate)(void *, unsigned char *, int *, const unsigned char *, int) = NULL;
+static int (*g_EVP_DecryptFinal_ex)(void *, unsigned char *, int *) = NULL;
+static int (*g_EVP_CIPHER_CTX_ctrl)(void *, int, int, void *) = NULL;
+
+#define EVP_CTRL_GCM_SET_IVLEN 0x9
+#define EVP_CTRL_GCM_GET_TAG 0x10
+#define EVP_CTRL_GCM_SET_TAG 0x11
+
+/* Resolve the EVP entry points once; 0 when libcrypto is unavailable. */
+static int gcm_ready(void) {
+    if (g_gcm_lib == (void *)-1) return 0;
+    if (g_gcm_lib != NULL) return 1;
+    g_gcm_lib = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (g_gcm_lib == NULL) g_gcm_lib = dlopen("libcrypto.so.1.1", RTLD_NOW | RTLD_LOCAL);
+    if (g_gcm_lib == NULL) g_gcm_lib = dlopen("libcrypto.so", RTLD_NOW | RTLD_LOCAL);
+    if (g_gcm_lib == NULL) {
+        g_gcm_lib = (void *)-1;
+        return 0;
+    }
+    g_EVP_CIPHER_CTX_new = (void *(*)(void))dlsym(g_gcm_lib, "EVP_CIPHER_CTX_new");
+    g_EVP_CIPHER_CTX_free = (void (*)(void *))dlsym(g_gcm_lib, "EVP_CIPHER_CTX_free");
+    g_EVP_aes_256_gcm = (const void *(*)(void))dlsym(g_gcm_lib, "EVP_aes_256_gcm");
+    g_EVP_EncryptInit_ex = (int (*)(void *, const void *, void *, const unsigned char *, const unsigned char *))dlsym(g_gcm_lib, "EVP_EncryptInit_ex");
+    g_EVP_EncryptUpdate = (int (*)(void *, unsigned char *, int *, const unsigned char *, int))dlsym(g_gcm_lib, "EVP_EncryptUpdate");
+    g_EVP_EncryptFinal_ex = (int (*)(void *, unsigned char *, int *))dlsym(g_gcm_lib, "EVP_EncryptFinal_ex");
+    g_EVP_DecryptInit_ex = (int (*)(void *, const void *, void *, const unsigned char *, const unsigned char *))dlsym(g_gcm_lib, "EVP_DecryptInit_ex");
+    g_EVP_DecryptUpdate = (int (*)(void *, unsigned char *, int *, const unsigned char *, int))dlsym(g_gcm_lib, "EVP_DecryptUpdate");
+    g_EVP_DecryptFinal_ex = (int (*)(void *, unsigned char *, int *))dlsym(g_gcm_lib, "EVP_DecryptFinal_ex");
+    g_EVP_CIPHER_CTX_ctrl = (int (*)(void *, int, int, void *))dlsym(g_gcm_lib, "EVP_CIPHER_CTX_ctrl");
+    if (g_EVP_CIPHER_CTX_new == NULL || g_EVP_CIPHER_CTX_free == NULL || g_EVP_aes_256_gcm == NULL
+        || g_EVP_EncryptInit_ex == NULL || g_EVP_EncryptUpdate == NULL || g_EVP_EncryptFinal_ex == NULL
+        || g_EVP_DecryptInit_ex == NULL || g_EVP_DecryptUpdate == NULL || g_EVP_DecryptFinal_ex == NULL
+        || g_EVP_CIPHER_CTX_ctrl == NULL) {
+        g_gcm_lib = (void *)-1;
+        return 0;
+    }
+    return 1;
+}
+
+/* 32-byte key from SHA-256(key) hex (same derivation as the Windows path). */
+static void gcm_key_bytes(const aegis_str *key, unsigned char out[32]) {
+    aegis_str *kh = aegis_sha256_hex(key);
+    const char *khd = str_bytes(kh);
+    for (int i = 0; i < 32; i++) {
+        unsigned int b = 0;
+        sscanf(khd + i * 2, "%2x", &b);
+        out[i] = (unsigned char)b;
+    }
+}
+
+static void gcm_hex(const unsigned char *p, size_t n, char *out, size_t *pos) {
+    for (size_t i = 0; i < n; i++) *pos += (size_t)sprintf(out + *pos, "%02x", p[i]);
+}
+#endif
+
 /* AES-GCM (Windows BCrypt) */
 aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintext) {
     const char *ptd = str_bytes(plaintext);
@@ -1403,9 +1473,37 @@ aegis_str *aegis_aes_gcm_encrypt(const aegis_str *key, const aegis_str *plaintex
     free(out);
     return res;
 #else
-    (void)ptd;
-    (void)ptlen;
-    return NULL; /* AES-GCM is Windows-only (BCrypt) for now */
+    if (!gcm_ready()) return NULL;
+    unsigned char keybytes[32];
+    gcm_key_bytes(key, keybytes);
+    unsigned char nonce[12];
+    int64_t r1 = aegis_secure_rand();
+    int64_t r2 = aegis_secure_rand();
+    memcpy(nonce, &r1, 8);
+    memcpy(nonce + 8, &r2, 4);
+    unsigned char *ct = (unsigned char *)malloc(ptlen ? ptlen : 1);
+    unsigned char tag[16];
+    void *ctx = g_EVP_CIPHER_CTX_new();
+    if (ctx == NULL) { free(ct); return NULL; }
+    int outl = 0, tmpl = 0;
+    g_EVP_EncryptInit_ex(ctx, g_EVP_aes_256_gcm(), NULL, NULL, NULL);
+    g_EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL);
+    g_EVP_EncryptInit_ex(ctx, NULL, NULL, keybytes, nonce);
+    if (ptlen > 0) g_EVP_EncryptUpdate(ctx, ct, &outl, (const unsigned char *)ptd, (int)ptlen);
+    g_EVP_EncryptFinal_ex(ctx, ct + outl, &tmpl);
+    g_EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag);
+    g_EVP_CIPHER_CTX_free(ctx);
+    size_t total = 12 + ptlen + 16;
+    char *out = (char *)malloc(total * 2 + 1);
+    size_t pos = 0;
+    gcm_hex(nonce, 12, out, &pos);
+    gcm_hex(ct, ptlen, out, &pos);
+    gcm_hex(tag, 16, out, &pos);
+    out[pos] = '\0';
+    free(ct);
+    aegis_str *res = aegis_str_from_bytes(out, pos);
+    free(out);
+    return res;
 #endif
 }
 
@@ -1444,7 +1542,34 @@ aegis_str *aegis_aes_gcm_decrypt(const aegis_str *key, const aegis_str *hexciphe
     free(pt);
     return res;
 #else
-    return NULL;
+    if (!gcm_ready()) return NULL;
+    const char *hd = str_bytes(hexcipher);
+    size_t hexlen = hexcipher ? (size_t)hexcipher->len : 0;
+    if (hexlen < (12 + 16) * 2 || hexlen % 2 != 0) return NULL;
+    unsigned char keybytes[32];
+    gcm_key_bytes(key, keybytes);
+    size_t ptlen = (hexlen / 2) - 12 - 16;
+    unsigned char nonce[12], tag[16];
+    unsigned char *ct = (unsigned char *)malloc(ptlen ? ptlen : 1);
+    for (size_t i = 0; i < 12; i++) { unsigned int b; sscanf(hd + i*2, "%2x", &b); nonce[i] = (unsigned char)b; }
+    for (size_t i = 0; i < ptlen; i++) { unsigned int b; sscanf(hd + (12+i)*2, "%2x", &b); ct[i] = (unsigned char)b; }
+    for (size_t i = 0; i < 16; i++) { unsigned int b; sscanf(hd + (12+ptlen+i)*2, "%2x", &b); tag[i] = (unsigned char)b; }
+    unsigned char *pt = (unsigned char *)malloc(ptlen + 1);
+    void *ctx = g_EVP_CIPHER_CTX_new();
+    if (ctx == NULL) { free(ct); free(pt); return NULL; }
+    int outl = 0, tmpl = 0;
+    g_EVP_DecryptInit_ex(ctx, g_EVP_aes_256_gcm(), NULL, NULL, NULL);
+    g_EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL);
+    g_EVP_DecryptInit_ex(ctx, NULL, NULL, keybytes, nonce);
+    if (ptlen > 0) g_EVP_DecryptUpdate(ctx, pt, &outl, ct, (int)ptlen);
+    g_EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, tag);
+    int okv = g_EVP_DecryptFinal_ex(ctx, pt + outl, &tmpl);
+    g_EVP_CIPHER_CTX_free(ctx);
+    free(ct);
+    if (okv <= 0) { free(pt); return NULL; }
+    aegis_str *res = aegis_str_from_bytes((const char *)pt, ptlen);
+    free(pt);
+    return res;
 #endif
 }
 
