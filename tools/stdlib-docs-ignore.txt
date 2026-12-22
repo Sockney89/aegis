@@ -150,3 +150,6 @@ cli.aegis: cmd_path
 cli.aegis: cmd_add_opt
 cli.aegis: cmd_has_spec
 cli.aegis: opts_text
+cli.aegis: expand_resp
+cli.aegis: style
+cli.aegis: dim

@@ -129,3 +129,15 @@ forwarded through `args.rest()`.
 
 Precedence is argv, then env, then default. `args.all(name)` returns every
 occurrence of an option and `args.count(name)` counts them (repeated `-v -v`).
+
+### Help polish and response files
+
+| Method | Notes |
+| --- | --- |
+| `app.group(name)` | following options go under this help section (`""` ends it) |
+| `app.color(enabled)` | ANSI styling in help (pass the terminal check from the caller) |
+| `app.response_files()` | expand `@file` arguments (one argument per line, `#` comments, nested files up to depth 8) |
+
+Long options may be abbreviated to a unique prefix (`--verb` for `--verbose`);
+an ambiguous prefix is an error listing nothing but the fact, and an exact
+name always wins.

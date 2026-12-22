@@ -252,6 +252,74 @@ impl Suite {
         self.expect(app.completions("powershell").contains("Register-ArgumentCompleter"))
         self.expect(app.completions("nope") == "")
 
+        // --- v3: grouping, colors, abbreviations, response files ---
+        let mut ga = CliSpec {}
+        ga.init("gt", "grouped")
+        ga.positional("file")
+        ga.flag("verbose", "v", "loud")
+        ga.group("network")
+        ga.option("port", "p", "listen port", "int")
+        ga.option("proxy", "", "proxy url", "str")
+        ga.group("")
+        ga.flag("dry-run", "", "no writes")
+        let gh = ga.help()
+        self.expect(gh.contains("network:"))
+        self.expect(gh.contains("--port"))
+        self.expect(gh.contains("--dry-run"))
+
+        // colors are opt-in; the escape byte is chr(27)
+        self.expect(!gh.contains(chr(27)))
+        ga.color(true)
+        self.expect(ga.help().contains(chr(27)))
+        ga.color(false)
+
+        // long-option abbreviation: unique prefix resolves, exact wins,
+        // ambiguous is an error
+        match ga.parse(["--verb"]) {
+            ok(args) => { self.expect(args.flag("verbose")) }
+            err(m) => { self.expect(false) }
+        }
+        match ga.parse(["--por", "99"]) {
+            ok(args) => {
+                match args.int("port") {
+                    some(p) => { self.expect(p == 99) }
+                    none => { self.expect(false) }
+                }
+            }
+            err(m) => { self.expect(false) }
+        }
+        match ga.parse(["--p", "x"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("ambiguous")) }
+        }
+
+        // response files: one argument per line, comments skipped
+        let rf = "cli_resp_fixture.txt"
+        match write_file(rf, "# comment\n--port\n1234\n--verbose\n\nfile.txt\n") {
+            ok(n) => { }
+            err(e) => { return 1 }
+        }
+        ga.response_files()
+        match ga.parse(["@" + rf]) {
+            ok(args) => {
+                match args.int("port") {
+                    some(p) => { self.expect(p == 1234) }
+                    none => { self.expect(false) }
+                }
+                self.expect(args.flag("verbose"))
+                self.expect(args.pos(0) == "file.txt")
+            }
+            err(m) => { self.expect(false) }
+        }
+        match ga.parse(["@no_such_resp.txt"]) {
+            ok(args) => { self.expect(false) }
+            err(m) => { self.expect(m.contains("cannot read response file")) }
+        }
+        match os.remove(rf) {
+            ok(_) => { }
+            err(_) => { }
+        }
+
         println("cli framework suite OK")
         return 0
     }

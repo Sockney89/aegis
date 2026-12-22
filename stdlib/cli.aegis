@@ -108,7 +108,8 @@ struct OptSpec {
     pub short: Str,
     pub kind: Str,
     pub help: Str,
-    pub required: Bool
+    pub required: Bool,
+    pub group: Str
 }
 
 // One declared subcommand. Commands are flat by path ("serve", "serve tls"):
@@ -144,7 +145,10 @@ struct CliSpec {
     mut required_pos: Int,
     mut commands: List[CmdSpec],
     mut defaults: Map[Str, Str],
-    mut env_prefix: Str
+    mut env_prefix: Str,
+    mut cur_group: Str,
+    mut color_on: Bool,
+    mut resp_files: Bool
 }
 
 impl CliSpec {
@@ -160,21 +164,24 @@ impl CliSpec {
         self.commands = []
         self.defaults = {}
         self.env_prefix = ""
+        self.cur_group = ""
+        self.color_on = false
+        self.resp_files = false
     }
 
 // A boolean flag: --name or -short.
     fn flag(mut self, name: Str, short: Str, help: Str) {
-        self.opts.append(OptSpec { name: name, short: short, kind: "flag", help: help, required: false })
+        self.opts.append(OptSpec { name: name, short: short, kind: "flag", help: help, required: false, group: self.cur_group })
     }
 
 // A value option of kind "str", "int" or "float": --name value.
     fn option(mut self, name: Str, short: Str, help: Str, kind: Str) {
-        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: false })
+        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: false, group: self.cur_group })
     }
 
 // A value option that must be present.
     fn required_option(mut self, name: Str, short: Str, help: Str, kind: Str) {
-        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: true })
+        self.opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: true, group: self.cur_group })
     }
 
 // A positional argument that must be present.
@@ -213,6 +220,25 @@ impl CliSpec {
                 return i
             }
             i = i + 1
+        }
+        // Long options may be abbreviated to a unique prefix (-2 = ambiguous).
+        if key.length() > 2 && key[0] == "-" && key[1] == "-" {
+            let mut hit = -1
+            let mut count = 0
+            i = 0
+            while i < active.length() {
+                if ("--" + active[i].name).index_of(key) == 0 {
+                    hit = i
+                    count = count + 1
+                }
+                i = i + 1
+            }
+            if count == 1 {
+                return hit
+            }
+            if count > 1 {
+                return -2
+            }
         }
         return -1
     }
@@ -278,6 +304,13 @@ impl CliSpec {
 
 // Parse an explicit argv list (no program name).
     fn parse(self, argv: List[Str]) -> Result[CliArgs, Str] {
+        let mut input = argv
+        if self.resp_files {
+            match self.expand_resp(argv, 0) {
+                ok(xs) => { input = xs }
+                err(m) => { return err(m) }
+            }
+        }
         let mut values: Map[Str, Str] = {}
         let mut lists: Map[Str, List[Str]] = {}
         let mut positionals: List[Str] = []
@@ -289,9 +322,9 @@ impl CliSpec {
         let mut cmd_pos_base = 0
         let mut active = self.opts_for("")
         let mut i = 0
-        let n = argv.length()
+        let n = input.length()
         while i < n {
-            let a = argv[i]
+            let a = input[i]
             let cmd_known = command != "" && self.cmd_has_spec(command)
             if command != "" && !cmd_known {
                 // No spec for this command: forward everything.
@@ -318,6 +351,9 @@ impl CliSpec {
                         has_inline = true
                     }
                     let oi = self.find_opt_in(active, key)
+                    if oi == -2 {
+                        return err("ambiguous option " + key)
+                    }
                     if oi >= 0 {
                         let o = active[oi]
                         if o.kind == "flag" {
@@ -331,7 +367,7 @@ impl CliSpec {
                                 if i + 1 >= n {
                                     return err("option " + key + " needs a value")
                                 }
-                                v = argv[i + 1]
+                                v = input[i + 1]
                                 i = i + 1
                             }
                             match self.check_typed(o, key, v) {
@@ -451,6 +487,63 @@ impl CliSpec {
 // options (non-empty values only).
     fn env_prefix(mut self, prefix: Str) {
         self.env_prefix = prefix
+    }
+
+// Start a help section: following options belong to it ("" ends it).
+    fn group(mut self, name: Str) {
+        self.cur_group = name
+    }
+
+// ANSI styling in help output (pass the terminal check from the caller).
+    fn color(mut self, enabled: Bool) {
+        self.color_on = enabled
+    }
+
+// Expand @file arguments: one argument per line, blank lines and
+// #-comments skipped, nested files followed up to depth 8.
+    fn response_files(mut self) {
+        self.resp_files = true
+    }
+
+// Read @file arguments into one flat argv (depth-capped).
+    fn expand_resp(self, args: List[Str], depth: Int) -> Result[List[Str], Str] {
+        if depth > 8 {
+            return err("response files nested too deeply")
+        }
+        let mut out: List[Str] = []
+        let mut i = 0
+        while i < args.length() {
+            let a = args[i]
+            if a.length() > 1 && a[0] == "@" {
+                let path = a.substring(1, a.length())
+                match read_file(path) {
+                    ok(text) => {
+                        let mut inner: List[Str] = []
+                        loop line in text.split("\n") {
+                            let t = line.trim()
+                            if t.length() > 0 && t[0] != "#" {
+                                inner.append(t)
+                            }
+                        }
+                        match self.expand_resp(inner, depth + 1) {
+                            ok(xs) => {
+                                let mut j = 0
+                                while j < xs.length() {
+                                    out.append(xs[j])
+                                    j = j + 1
+                                }
+                            }
+                            err(m) => { return err(m) }
+                        }
+                    }
+                    err(e) => { return err("cannot read response file '" + path + "'") }
+                }
+            } else {
+                out.append(a)
+            }
+            i = i + 1
+        }
+        return ok(out)
     }
 
 // The options active for a command path: top-level plus every command
@@ -642,7 +735,7 @@ impl CliSpec {
             return
         }
         let mut opts = self.commands[ci].opts
-        opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: req })
+        opts.append(OptSpec { name: name, short: short, kind: kind, help: help, required: req, group: "" })
     }
 
 // Add a required positional to command `path`.
@@ -785,6 +878,22 @@ impl CliSpec {
         return ""
     }
 
+// ANSI-bold `s` when color is on.
+    fn style(self, s: Str) -> Str {
+        if !self.color_on {
+            return s
+        }
+        return chr(27) + "[1m" + s + chr(27) + "[0m"
+    }
+
+// ANSI-dim `s` when color is on.
+    fn dim(self, s: Str) -> Str {
+        if !self.color_on {
+            return s
+        }
+        return chr(27) + "[2m" + s + chr(27) + "[0m"
+    }
+
 // Left-pad `s` with spaces to `width`.
     fn pad(self, s: Str, width: Int) -> Str {
         if s.length() >= width {
@@ -820,41 +929,55 @@ impl CliSpec {
         }
         b.append("\n")
         if self.opts.length() > 0 {
-            b.append("\noptions:\n")
-            let mut labels: List[Str] = []
+            // Group the options in declaration order; "" is the default
+            // section (which also hosts the version row).
+            let mut groups: List[Str] = []
             i = 0
             while i < self.opts.length() {
-                let o = self.opts[i]
-                let mut lab = "    "
-                if o.short != "" {
-                    lab = "-" + o.short + ", "
-                }
-                lab = lab + "--" + o.name
-                if o.kind != "flag" {
-                    lab = lab + " <" + o.kind + ">"
-                }
-                labels.append(lab)
-                i = i + 1
-            }
-            let mut width = 0
-            i = 0
-            while i < labels.length() {
-                if labels[i].length() > width {
-                    width = labels[i].length()
+                let g = self.opts[i].group
+                if !groups.contains(g) {
+                    groups.append(g)
                 }
                 i = i + 1
             }
-            i = 0
-            while i < self.opts.length() {
-                b.append("  " + self.pad(labels[i], width) + "  " + self.opts[i].help + "\n")
-                i = i + 1
+            if self.ver != "" && !groups.contains("") {
+                groups.append("")
             }
-            if self.ver != "" {
-                b.append("  " + self.pad("-V, --version", width) + "  print the version\n")
+            let mut gi = 0
+            while gi < groups.length() {
+                let g = groups[gi]
+                if g == "" {
+                    b.append("\n" + self.style("options") + ":\n")
+                } else {
+                    b.append("\n" + self.style(g) + ":\n")
+                }
+                let mut members: List[OptSpec] = []
+                i = 0
+                while i < self.opts.length() {
+                    if self.opts[i].group == g {
+                        members.append(self.opts[i])
+                    }
+                    i = i + 1
+                }
+                if g == "" && self.ver != "" {
+                    members.append(OptSpec {
+                        name: "version",
+                        short: "V",
+                        kind: "flag",
+                        help: "print the version",
+                        required: false,
+                        group: ""
+                    })
+                }
+                b.append(self.opts_text(members))
+                gi = gi + 1
             }
+        } else if self.ver != "" {
+            b.append("\n" + self.style("options") + ":\n")
+            b.append("  -V, --version  print the version\n")
         }
         if self.commands.length() > 0 {
-            b.append("\ncommands:\n")
+            b.append("\n" + self.style("commands") + ":\n")
             let mut width = 0
             i = 0
             while i < self.commands.length() {
@@ -905,7 +1028,7 @@ impl CliSpec {
         let mut b = StrBuf {}
         i = 0
         while i < opts.length() {
-            b.append("  " + self.pad(labels[i], width) + "  " + opts[i].help + "\n")
+            b.append("  " + self.dim(self.pad(labels[i], width)) + "  " + opts[i].help + "\n")
             i = i + 1
         }
         let out = b.to_string()

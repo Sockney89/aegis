@@ -7696,6 +7696,16 @@ int64_t aegis_os_getpid(void) {
 #endif
 }
 
+/* Whether stdout is an interactive terminal (for colored output). */
+int64_t aegis_os_is_tty(void) {
+#ifdef _WIN32
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) ? 1 : 0;
+#else
+    return isatty(1) ? 1 : 0;
+#endif
+}
+
 int64_t aegis_os_unix_time(void) {
     return (int64_t)time(NULL);
 }

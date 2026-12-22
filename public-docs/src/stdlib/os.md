@@ -195,3 +195,4 @@ loop {
 }
 match w.close() { ok(_) => { }, err(_) => { } }
 ```
+| `os.is_tty()` | `Bool` | whether stdout is an interactive terminal |
