@@ -21,3 +21,15 @@ log.warn("low disk")
 
 - set_json(on) - emit JSON lines (properly escapes backslashes and control chars).
 - set_max_bytes(n) - size-based rotation (renames to .1).
+
+## Context fields and destinations
+
+| Method | Notes |
+| --- | --- |
+| `with(key, value)` | attach a context field to every following line (JSON member, or `key=value` in text mode) |
+| `set_stderr()` | write to stderr instead of stdout or a file |
+
+JSON lines carry the level as a name (`"level":"info"`) and every field from
+`with`, e.g. `{"ts":"...","level":"warn","msg":"slow","request":"abc"}`.
+File output appends through the file-handle API (no full reread per line), and
+rotation still moves the old file to `<path>.1`.

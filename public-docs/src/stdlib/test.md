@@ -34,3 +34,26 @@ impl App {
 
 Assertions print failure details and return `false`; they do not abort the
 program. This makes the helper suitable for accumulating several failures.
+
+## Property-based testing
+
+Deterministic generators (seeded, replayable) and `for_all` drivers:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `seed(s)` | `Empty` | reseeds the generators; printed on failure for replay |
+| `gen_int(lo, hi)` | `Int` | inclusive range |
+| `gen_str(max_len)` | `Str` | printable ASCII, length 0..max_len |
+| `gen_bool()` | `Bool` | |
+| `for_all_int(n, lo, hi, check, label)` | `Bool` | runs `n` cases; on failure prints input + seed |
+| `for_all_str(n, max_len, check, label)` | `Bool` | |
+| `for_all_bool(n, check, label)` | `Bool` | |
+
+```aegis
+let t = Test {}
+t.seed(42)
+let ok = t.for_all_int(200, -1000, 1000, |x: Int| x + 0 == x, "identity")
+```
+
+Annotate the closure's parameter type (`|x: Int|`): lambda parameter types
+are not yet inferred from the receiving `fn` type.

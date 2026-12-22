@@ -1,0 +1,36 @@
+// Property-based testing core: deterministic generators and for_all
+// helpers. Self-checked: "pbt suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let t = Test {}
+        t.seed(42)
+
+        // a passing property: every generated int is in range
+        self.expect(t.for_all_int(100, -50, 50, |x: Int| x >= -50 && x <= 50, "int range"))
+
+        // generated strings never exceed the requested length
+        self.expect(t.for_all_str(100, 8, |s: Str| s.length() <= 8, "str length"))
+
+        // every generated bool is a bool
+        self.expect(t.for_all_bool(50, |b: Bool| b || !b, "bool"))
+
+        // the same seed replays the same sequence
+        t.seed(7)
+        let first = t.gen_int(0, 1000000)
+        t.seed(7)
+        self.expect(first == t.gen_int(0, 1000000))
+
+        // a failing property is reported (input + seed printed) and false
+        self.expect(!t.for_all_int(10, 0, 100, |x: Int| x < 0, "always false"))
+
+        println("pbt suite OK")
+        return 0
+    }
+}

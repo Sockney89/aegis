@@ -196,3 +196,5 @@ loop {
 match w.close() { ok(_) => { }, err(_) => { } }
 ```
 | `os.is_tty()` | `Bool` | whether stdout is an interactive terminal |
+| `os.exe_path()` | `Str` | full path of the running executable (`""` when unknown) |
+| `os.arch()` | `Str` | CPU architecture of the build target (`x86_64`, `aarch64`, ...) |

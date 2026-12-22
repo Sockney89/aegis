@@ -153,3 +153,5 @@ cli.aegis: opts_text
 cli.aegis: expand_resp
 cli.aegis: style
 cli.aegis: dim
+log.aegis: level_name
+log.aegis: esc

@@ -16,6 +16,15 @@ impl Suite {
         print("temp=")
         println(pl.temp_dir())
         self.expect(pl.temp_dir() != "")
+        self.expect(pl.arch() != "")
+        self.expect(pl.arch() != "unknown")
+        self.expect(pl.exe_path() != "")
+        self.expect(pl.data_dir() != "")
+        self.expect(pl.expand_home("~/x").length() >= 2)
+        self.expect(pl.expand_home("/abs").index_of("~") != 0)
+        self.expect(pl.normalize("a//b/./c/").index_of("..") < 0)
+        self.expect(pl.normalize("a//b/./c/").index_of("//") < 0)
+        self.expect(pl.normalize("") == ".")
         return 0
     }
 }

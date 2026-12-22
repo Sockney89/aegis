@@ -34,6 +34,8 @@ extern "C" fn aegis_os_file_size(path: Str) -> Int
 extern "C" fn aegis_os_file_mtime(path: Str) -> Int
 extern "C" fn aegis_os_getpid() -> Int
 extern "C" fn aegis_os_is_tty() -> Int
+extern "C" fn aegis_os_exe_path() -> Str
+extern "C" fn aegis_os_arch() -> Str
 extern "C" fn aegis_os_unix_time() -> Int
 extern "C" fn aegis_os_path_separator() -> Str
 extern "C" fn aegis_os_exec(program: Str, args: Str, capture: Int) -> Int
@@ -157,6 +159,14 @@ impl Os {
 // Whether stdout is an interactive terminal (for colored output).
     fn is_tty(self) -> Bool {
         return aegis_os_is_tty() != 0
+    }
+// Full path of the running executable ("": unknown).
+    fn exe_path(self) -> Str {
+        return aegis_os_exe_path()
+    }
+// CPU architecture of the build target (x86_64, aarch64, ...).
+    fn arch(self) -> Str {
+        return aegis_os_arch()
     }
 // Wall-clock seconds since the Unix epoch (1970-01-01T00:00:00Z).
     fn unix_time(self) -> Int {

@@ -28,3 +28,12 @@ println(p.config_dir())
 println(p.cache_dir())
 println(p.temp_dir())
 ```
+## More platform info
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `arch()` | `Str` | `x86_64`, `aarch64`, `x86`, `arm` |
+| `exe_path()` | `Str` | full path of the running executable (`""` when unknown) |
+| `data_dir()` | `Str` | `XDG_DATA_HOME`, `LOCALAPPDATA` on Windows, else `<home>/.local/share` |
+| `expand_home(path)` | `Str` | expands a leading `~` / `~/` |
+| `normalize(path)` | `Str` | collapses `//` and `.` segments, drops a trailing separator (`..` is preserved) |

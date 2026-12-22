@@ -1,17 +1,31 @@
 // log: a small structured logger.
 
+extern "C" fn aegis_eprint(s: Str)
+
 struct Log {
     mut level: Int
     mut to_file: Bool
+    mut to_stderr: Bool
     mut path: Str
     mut json: Bool
     mut max_bytes: Int
+    mut fields: Map[Str, Str]
+    mut field_count: Int
 }
 
 impl Log {
 // Create a logger: level 1 (info), stdout, plain text, no rotation.
     fn new(self) -> Log {
-        return Log { level: 1, to_file: false, path: "", json: false, max_bytes: 0 }
+        return Log {
+            level: 1,
+            to_file: false,
+            to_stderr: false,
+            path: "",
+            json: false,
+            max_bytes: 0,
+            fields: {},
+            field_count: 0
+        }
     }
 
 // Set the minimum level: 0=debug, 1=info, 2=warn, 3=error.
@@ -25,6 +39,11 @@ impl Log {
         self.path = path
     }
 
+// Write to stderr instead of stdout or a file.
+    fn set_stderr(mut self) {
+        self.to_stderr = true
+    }
+
 // Emit JSON lines instead of `ts [level] msg`.
     fn set_json(mut self, enabled: Bool) {
         self.json = enabled
@@ -33,6 +52,29 @@ impl Log {
 // Rotate `path` to `path.1` once a line would exceed `n` bytes (0 = off).
     fn set_max_bytes(mut self, n: Int) {
         self.max_bytes = n
+    }
+
+// Attach a context field emitted with every following line.
+    fn with(mut self, key: Str, value: Str) {
+        if self.field_count == 0 {
+            self.fields = {}
+        }
+        self.fields.insert(key, value)
+        self.field_count = self.field_count + 1
+    }
+
+// The level's name, used by both output forms.
+    fn level_name(self, level: Int) -> Str {
+        if level == 0 { return "debug" }
+        if level == 1 { return "info" }
+        if level == 2 { return "warn" }
+        if level == 3 { return "error" }
+        return "log"
+    }
+
+// JSON-escape `s`.
+    fn esc(self, s: Str) -> Str {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
     }
 
 // Emit one line at `level`, skipped when below the configured level.
@@ -44,12 +86,21 @@ impl Log {
         let ts = t.format_utc(t.now_unix())
         let mut line = ""
         if self.json {
-            let esc = msg.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
-            line = "\{\"ts\":\"" + ts + "\",\"level\":" + str(level) + ",\"msg\":\"" + esc + "\"}\n"
+            line = "\{\"ts\":\"" + ts + "\",\"level\":\"" + self.level_name(level) + "\",\"msg\":\"" + self.esc(msg) + "\""
+            loop (k, v) in self.fields {
+                line = line + ",\"" + self.esc(k) + "\":\"" + self.esc(v) + "\""
+            }
+            line = line + "\}\n"
         } else {
-            line = ts + " [" + str(level) + "] " + msg + "\n"
+            line = ts + " [" + self.level_name(level) + "] " + msg
+            loop (k, v) in self.fields {
+                line = line + " " + k + "=" + v
+            }
+            line = line + "\n"
         }
-        if self.to_file {
+        if self.to_stderr {
+            aegis_eprint(line)
+        } else if self.to_file {
             if self.max_bytes > 0 {
                 let os = Os {}
                 match os.file_size(self.path) {
@@ -63,12 +114,20 @@ impl Log {
                     err(e) => { }
                 }
             }
-            let mut existing = ""
-            match read_file(self.path) {
-                ok(s) => { existing = s }
-                err(e) => { existing = "" }
+            let mut f = File {}
+            match f.append(self.path) {
+                ok(_) => {
+                    match f.write(line) {
+                        ok(n) => { }
+                        err(e) => { }
+                    }
+                    match f.close() {
+                        ok(_) => { }
+                        err(e) => { }
+                    }
+                }
+                err(e) => { }
             }
-            let ignored = write_file(self.path, existing + line)
         } else {
             print(line)
         }

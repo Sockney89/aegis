@@ -1,0 +1,70 @@
+// Log stdlib: level filtering, JSON shape with context fields, file
+// output, rotation and stderr mode. Self-checked: "log suite OK".
+
+struct Suite {}
+
+impl Suite {
+    requires cond
+    fn expect(self, cond: Bool) -> Empty {
+    }
+
+    fn run(self) -> Int {
+        let os = Os {}
+
+        // stdout text form with level filtering
+        let lg = Log {}
+        lg.set_level(2)
+        lg.warn("warned")
+        lg.info("hidden by the level")
+
+        // JSON lines with a context field, written to a file
+        let path = "log_fixture.jsonl"
+        let mut lf = Log {}
+        lf.set_level(0)
+        lf.set_json(true)
+        lf.set_file(path)
+        lf.with("request", "abc")
+        lf.info("hello")
+        lf.error("boom")
+        match read_file(path) {
+            ok(s) => {
+                self.expect(s.contains("\"level\":\"info\""))
+                self.expect(s.contains("\"level\":\"error\""))
+                self.expect(s.contains("\"request\":\"abc\""))
+                self.expect(s.contains("\"msg\":\"hello\""))
+            }
+            err(e) => { self.expect(false) }
+        }
+
+        // rotation: past max_bytes the previous file moves to .1
+        let rpath = "log_fixture_rot.log"
+        let mut lr = Log {}
+        lr.set_file(rpath)
+        lr.set_max_bytes(20)
+        lr.info("first line")
+        lr.info("second line")
+        lr.info("third line")
+        self.expect(os.is_file(rpath + ".1"))
+
+        // stderr mode does not touch the file
+        let mut le = Log {}
+        le.set_stderr()
+        le.error("to stderr")
+
+        match os.remove(path) {
+            ok(_) => { }
+            err(_) => { }
+        }
+        match os.remove(rpath) {
+            ok(_) => { }
+            err(_) => { }
+        }
+        match os.remove(rpath + ".1") {
+            ok(_) => { }
+            err(_) => { }
+        }
+
+        println("log suite OK")
+        return 0
+    }
+}

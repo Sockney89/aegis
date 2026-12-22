@@ -1,8 +1,85 @@
-// test: a tiny testing framework (assert helpers + suite runner).
+// test: a tiny testing framework (assert helpers + suite runner) and a
+// deterministic property-testing core with a fixed generator set.
 
-struct Test { }
+struct Test {
+    mut cur_seed: Int
+}
 
 impl Test {
+// Seed the generators for a replayable run (prints the seed on failure).
+    fn seed(mut self, s: Int) {
+        self.cur_seed = s
+        rand_seed(s)
+    }
+
+// A pseudo-random Int in [lo, hi].
+    fn gen_int(self, lo: Int, hi: Int) -> Int {
+        if hi < lo {
+            return lo
+        }
+        return rand_int(lo, hi + 1)
+    }
+
+// A pseudo-random printable Str of length 0..max_len.
+    fn gen_str(self, max_len: Int) -> Str {
+        let len = self.gen_int(0, max_len)
+        let mut out = ""
+        let mut i = 0
+        while i < len {
+            out = out + chr(self.gen_int(32, 126))
+            i = i + 1
+        }
+        return out
+    }
+
+// A pseudo-random Bool.
+    fn gen_bool(self) -> Bool {
+        return self.gen_int(0, 1) == 1
+    }
+
+// Run `n` generated Ints in [lo, hi] through `check`; a failure prints
+// the input and the seed that reproduces it.
+    fn for_all_int(self, n: Int, lo: Int, hi: Int, check: fn(Int) -> Bool, label: Str) -> Bool {
+        let mut i = 0
+        while i < n {
+            let x = self.gen_int(lo, hi)
+            if !check(x) {
+                println("FAIL: " + label + " (input " + str(x) + ", seed " + str(self.cur_seed) + ")")
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+// Same for generated strings of length 0..max_len.
+    fn for_all_str(self, n: Int, max_len: Int, check: fn(Str) -> Bool, label: Str) -> Bool {
+        let mut i = 0
+        while i < n {
+            let s = self.gen_str(max_len)
+            if !check(s) {
+                println("FAIL: " + label + " (input '" + s + "', seed " + str(self.cur_seed) + ")")
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+// Same for generated Bools.
+    fn for_all_bool(self, n: Int, check: fn(Bool) -> Bool, label: Str) -> Bool {
+        let mut i = 0
+        while i < n {
+            let b = self.gen_bool()
+            if !check(b) {
+                println("FAIL: " + label + " (input " + str(b) + ", seed " + str(self.cur_seed) + ")")
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+
 // Whether `cond` holds; prints `FAIL: msg` and returns false otherwise.
     fn assert_true(self, cond: Bool, msg: Str) -> Bool {
         if cond {

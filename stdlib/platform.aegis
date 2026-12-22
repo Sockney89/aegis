@@ -66,4 +66,78 @@ impl Platform {
         let p = Path {}
         return p.temp_dir()
     }
+
+// CPU architecture of the build target: "x86_64", "aarch64", ...
+    fn arch(self) -> Str {
+        let os = Os {}
+        return os.arch()
+    }
+
+// Full path of the running executable ("" when unknown).
+    fn exe_path(self) -> Str {
+        let os = Os {}
+        return os.exe_path()
+    }
+
+// `XDG_DATA_HOME`, `LOCALAPPDATA` on Windows, or `<home>/.local/share`.
+    fn data_dir(self) -> Str {
+        let os = Os {}
+        let xdg = os.env("XDG_DATA_HOME")
+        if xdg != "" { return xdg }
+        if self.is_windows() {
+            let d = os.env("LOCALAPPDATA")
+            if d != "" { return d }
+        }
+        let home = self.home_dir()
+        if home != "" {
+            let p = Path {}
+            return p.join(home, ".local/share")
+        }
+        return ""
+    }
+
+// Expand a leading `~` to the home directory.
+    fn expand_home(self, path: Str) -> Str {
+        if path == "~" {
+            return self.home_dir()
+        }
+        if path.length() > 1 && path.substring(0, 2) == "~/" {
+            let p = Path {}
+            return p.join(self.home_dir(), path.substring(2, path.length()))
+        }
+        return path
+    }
+
+// Collapse duplicate separators and "." segments and drop a trailing
+// separator; ".." is left alone and "" becomes ".". Accepts both
+// separators on input, emits the host one.
+    fn normalize(self, path: Str) -> Str {
+        let flat = path.replace("\\", "/")
+        let parts = flat.split("/")
+        let mut out = ""
+        let mut i = 0
+        while i < parts.length() {
+            let s = parts[i]
+            if s != "" && s != "." {
+                if out == "" {
+                    out = s
+                } else {
+                    out = out + "/" + s
+                }
+            }
+            i = i + 1
+        }
+        if path.length() > 0 {
+            if path[0] == "/" || path[0] == "\\" {
+                out = "/" + out
+            }
+        }
+        if out == "" {
+            return "."
+        }
+        if self.is_windows() {
+            return out.replace("/", "\\")
+        }
+        return out
+    }
 }

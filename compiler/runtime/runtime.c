@@ -7706,6 +7706,43 @@ int64_t aegis_os_is_tty(void) {
 #endif
 }
 
+/* Full path of the running executable ("" when unknown). */
+const char *aegis_os_exe_path(void) {
+    static _Thread_local char buf[4096];
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, buf, (DWORD)sizeof(buf));
+    if (n == 0 || n >= (DWORD)sizeof(buf)) return "";
+    buf[n] = '\0';
+    for (DWORD i = 0; i < n; i++) if (buf[i] == '\\') buf[i] = '/';
+#else
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return "";
+    buf[n] = '\0';
+#endif
+    return buf;
+}
+
+/* CPU architecture name of the build target. */
+const char *aegis_os_arch(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__arm__) || defined(_M_ARM)
+    return "arm";
+#else
+    return "unknown";
+#endif
+}
+
+/* Write a string to stderr (diagnostics that must not pollute stdout). */
+void aegis_eprint(const char *s) {
+    if (s != NULL) fputs(s, stderr);
+    fflush(stderr);
+}
+
 int64_t aegis_os_unix_time(void) {
     return (int64_t)time(NULL);
 }
