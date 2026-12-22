@@ -62,6 +62,13 @@ impl Suite {
         self.expect(aes_decrypt("k", ct) == "hello gcm")
         self.expect(aes_decrypt("wrong", ct) == "")
 
+        // --- RSA PKCS#1 v1.5 SHA-256 verify (PEM key, hex signature) ---
+        let pub_pem = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxKUaA5MrvViTdeEqoCOu\n4LTUjbrH+LtNNXosMOZru3zANXgusIBttj4MYHrISqHemGrjZo2piPsNsP++YDrs\nL37WilayVc7iL5Jg8hTXseNMFTvyA2RzpfoEvcg4wfHxpT7CN9MAXAHFCQqwjCWf\n83HoZ4RgK4ISMrI5fmUeDxdt6eNe4+44mfqnZ+xCoew7ldRS8j7z5HP5WD7P/tfa\n+d3qhJl3sOlbtiYQgL6SX4oD6EYtixw+XAymz9sl+Gt3tiyA3tTKF0qFYT3JqjL3\ndhlaf4UYEFSw7PPWeXx4N/pR98WbJa8ffOskYybCGHZkXEVDiH7YwuJTQ/QQt3tT\nOwIDAQAB\n-----END PUBLIC KEY-----\n"
+        let rsig = "8ff652b608551c6e014bee1e529dae4ce6bb98439d06d117a2063056ff40d8a7b006d0f50e06621a829ce99b1144e592f692f3354e03b6de7400f7df1f9d2600965dc55f4e80d82a39d538b40d506d7838edc154885c3612db627d96784c64b24b506569d046b972234e81b31a1666c5418b3a3c761b2555c602bdbec0808168c1089e1a7957fc39cec00e6d7e14d01f49a25a1a06622cfdbbc301441a4f73fec460c0f9bbfbc99c7c65d36845ea979a1b6db3f179dc2600d69aa8d62740a98c55785b1345ebe08d350a4a943fc8d8d900e313ef5d060bde506efdbc301889ed15bcc89f142ecebfd3dafdce08aeaab88d6472bb5a80b05ee8c3adcdf45d18ad"
+        self.expect(a.rsa_verify_sha256(pub_pem, "hello rsa", rsig))
+        self.expect(!a.rsa_verify_sha256(pub_pem, "hello rsa!", rsig))
+        self.expect(!a.rsa_verify_sha256(pub_pem, "hello rsa", rsig.substring(0, 10)))
+
         println("crypto suite OK")
         return 0
     }

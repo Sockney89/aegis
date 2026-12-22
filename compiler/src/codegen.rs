@@ -12148,6 +12148,7 @@ fn is_str_marshal_intrinsic(name: &str) -> bool {
         "aegis_str_cstr" | "aegis_str_from_cstr" | "aegis_proc_read_out" | "aegis_proc_read_err"
             | "aegis_file_read_chunk" | "aegis_file_read_line"
             | "aegis_sha1_hex" | "aegis_blake2b_hex"
+            | "aegis_buf_to_aegis_str"
     )
 }
 

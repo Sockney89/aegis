@@ -3190,6 +3190,17 @@ in full.
 Signatures are compared in constant time, and a token whose header says
 `alg: none` is rejected rather than trusted.
 
+## RSA
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `rsa_verify_sha256(pem, msg, sig_hex)` | `Bool` | PKCS#1 v1.5 SHA-256 signature check against a PEM public key |
+| `pem_body(pem)` | `Str` | the base64 body of a PEM blob (armor lines dropped) |
+
+Verification works with both `BEGIN PUBLIC KEY` (SubjectPublicKeyInfo) and
+`BEGIN RSA PUBLIC KEY` (PKCS#1) keys. It is a pure check - no private key ever
+enters the process - and returns `false` when the platform has no RSA support.
+
 
 # stdlib/net
 

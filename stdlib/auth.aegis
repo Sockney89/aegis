@@ -2,6 +2,7 @@
 
 extern "C" fn aegis_sha1_hex(data: Str, len: Int) -> Str
 extern "C" fn aegis_blake2b_hex(data: Str, len: Int) -> Str
+extern "C" fn aegis_rsa_verify(pub_der: Str, der_len: Int, msg: Str, msg_len: Int, sig: Str, sig_len: Int) -> Int
 
 struct Auth { }
 
@@ -14,6 +15,31 @@ impl Auth {
 // BLAKE2b-256 hex digest.
     fn blake2b_hex(self, s: Str) -> Str {
         return aegis_blake2b_hex(s, s.length())
+    }
+
+// The base64 body of a PEM blob (armor lines dropped).
+    fn pem_body(self, pem: Str) -> Str {
+        let mut parts: List[Str] = []
+        loop line in pem.split("\n") {
+            let t = line.trim()
+            if t != "" && t.index_of("-----") != 0 {
+                parts.append(t)
+            }
+        }
+        return parts.join("")
+    }
+
+// Verify an RSA PKCS#1 v1.5 SHA-256 signature (`sig_hex`) over `msg`
+// with a PEM public key ("BEGIN PUBLIC KEY" or "BEGIN RSA PUBLIC KEY").
+// False when the platform has no RSA support.
+    fn rsa_verify_sha256(self, pub_pem: Str, msg: Str, sig_hex: Str) -> Bool {
+        let enc = Encoding {}
+        let der = enc.base64_decode(self.pem_body(pub_pem))
+        let sig = enc.hex_decode(sig_hex)
+        if der.length() == 0 || sig.length() == 0 {
+            return false
+        }
+        return aegis_rsa_verify(der, der.length(), msg, msg.length(), sig, sig.length()) == 1
     }
 // Encode `user:pass` as base64 for an `Authorization: Basic ...` header.
     fn basic_encode(self, user: Str, pass: Str) -> Str {

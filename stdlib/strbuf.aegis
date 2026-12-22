@@ -11,7 +11,7 @@ extern "C" fn aegis_buf_append_int(buf: Int, n: Int)
 extern "C" fn aegis_buf_append_float(buf: Int, f: Float)
 extern "C" fn aegis_buf_len(buf: Int) -> Int
 extern "C" fn aegis_buf_clear(buf: Int)
-extern "C" fn aegis_buf_to_str(buf: Int) -> Str
+extern "C" fn aegis_buf_to_aegis_str(buf: Int) -> Str
 extern "C" fn aegis_buf_write_file(buf: Int, path: Str) -> Int
 
 struct StrBuf { mut handle: Int }
@@ -63,7 +63,7 @@ impl StrBuf {
 // Copy the contents into a `Str`.
     fn to_string(self) -> Str {
         if self.handle == 0 { return "" }
-        return aegis_buf_to_str(self.handle)
+        return aegis_buf_to_aegis_str(self.handle)
     }
 // Release the backing buffer. The handle is cleared, so a later append
 // starts fresh and a second `free` is a no-op.

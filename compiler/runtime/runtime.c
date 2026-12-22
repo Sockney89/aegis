@@ -4572,6 +4572,16 @@ char *aegis_buf_to_str(int64_t h) {
     return str_copy_n(b->data, b->len);
 }
 
+/* Binary-safe variant: the buffer may hold NUL bytes, so build an
+   aegis_str by length instead of letting the C boundary stop at a NUL. */
+aegis_str *aegis_buf_to_aegis_str(int64_t h) {
+    aegis_buf *b = buf_of(h);
+    if (b == NULL || b->data == NULL || b->len == 0) {
+        return aegis_str_from_bytes("", 0);
+    }
+    return aegis_str_from_bytes(b->data, b->len);
+}
+
 int64_t aegis_buf_write_file(int64_t h, const char *path) {
     aegis_buf *b = buf_of(h);
     if (b == NULL || path == NULL) return -1;
@@ -7186,6 +7196,220 @@ aegis_str *aegis_blake2b_hex(const char *data, int64_t len) {
     for (int i = 0; i < 32; i++) snprintf(out + i * 2, 3, "%02x", digest[i]);
     out[64] = '\0';
     return aegis_str_from_bytes(out, 64);
+}
+
+/* RSA PKCS#1 v1.5 SHA-256 verification. The DER public key is parsed
+   portably (PKCS#1 or SubjectPublicKeyInfo); the modular exponentiation
+   uses BCrypt on Windows and BN_mod_exp (dlopen'd OpenSSL) elsewhere.
+   Returns 1 valid, 0 invalid, -1 unavailable/error. */
+
+static int der_next(const unsigned char **p, const unsigned char *end, int *tag,
+                    const unsigned char **val, size_t *len) {
+    if (*p + 2 > end) return -1;
+    int t = **p;
+    (*p)++;
+    size_t l = **p;
+    (*p)++;
+    if (l & 0x80) {
+        int nb = (int)(l & 0x7f);
+        if (nb <= 0 || nb > 4 || *p + nb > end) return -1;
+        l = 0;
+        for (int i = 0; i < nb; i++) {
+            l = (l << 8) | **p;
+            (*p)++;
+        }
+    }
+    if (*p + l > end) return -1;
+    *tag = t;
+    *val = *p;
+    *len = l;
+    *p += l;
+    return 0;
+}
+
+/* RSAPublicKey ::= SEQUENCE { modulus INTEGER, exponent INTEGER } */
+static int rsa_parse_pkcs1(const unsigned char *der, size_t len,
+                          const unsigned char **mod, size_t *modlen,
+                          const unsigned char **exp, size_t *explen) {
+    const unsigned char *p = der, *end = der + len;
+    int tag;
+    const unsigned char *val;
+    size_t vlen;
+    if (der_next(&p, end, &tag, &val, &vlen) != 0 || tag != 0x30) return -1;
+    const unsigned char *q = val, *qend = val + vlen;
+    const unsigned char *nv, *ev;
+    size_t nl, el;
+    if (der_next(&q, qend, &tag, &nv, &nl) != 0 || tag != 0x02) return -1;
+    if (der_next(&q, qend, &tag, &ev, &el) != 0 || tag != 0x02) return -1;
+    while (nl > 0 && *nv == 0) { nv++; nl--; }
+    while (el > 0 && *ev == 0) { ev++; el--; }
+    if (nl == 0 || el == 0 || nl > 512 || el > 16) return -1;
+    *mod = nv;
+    *modlen = nl;
+    *exp = ev;
+    *explen = el;
+    return 0;
+}
+
+/* Accept either a bare PKCS#1 RSAPublicKey or a SubjectPublicKeyInfo. */
+static int rsa_parse_pubkey(const unsigned char *der, size_t len,
+                           const unsigned char **mod, size_t *modlen,
+                           const unsigned char **exp, size_t *explen) {
+    const unsigned char *p = der, *end = der + len;
+    int tag;
+    const unsigned char *val;
+    size_t vlen;
+    if (der_next(&p, end, &tag, &val, &vlen) != 0 || tag != 0x30) return -1;
+    const unsigned char *q = val, *qend = val + vlen;
+    int tag2;
+    const unsigned char *v2;
+    size_t l2;
+    if (der_next(&q, qend, &tag2, &v2, &l2) != 0) return -1;
+    if (tag2 == 0x30) {
+        int tag3;
+        const unsigned char *v3;
+        size_t l3;
+        if (der_next(&q, qend, &tag3, &v3, &l3) != 0 || tag3 != 0x03 || l3 < 2) return -1;
+        return rsa_parse_pkcs1(v3 + 1, l3 - 1, mod, modlen, exp, explen);
+    }
+    return rsa_parse_pkcs1(val, vlen, mod, modlen, exp, explen);
+}
+
+/* EM = 00 01 FF..FF 00 || DigestInfo(SHA-256) || hash */
+static int rsa_pkcs1_sha256_check(const unsigned char *em, size_t modlen,
+                                 const unsigned char hash[32]) {
+    static const unsigned char di[19] = {
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
+    };
+    if (modlen < 11 + 51) return 0;
+    if (em[0] != 0x00 || em[1] != 0x01) return 0;
+    size_t sep = modlen - 51 - 1;
+    for (size_t i = 2; i < sep; i++) {
+        if (em[i] != 0xFF) return 0;
+    }
+    if (em[sep] != 0x00) return 0;
+    if (memcmp(em + sep + 1, di, 19) != 0) return 0;
+    return memcmp(em + sep + 20, hash, 32) == 0;
+}
+
+#ifndef _WIN32
+/* Minimal OpenSSL BIGNUM shim for RSA verification (libcrypto dlopen'd). */
+typedef struct bignum_st BIGNUM;
+typedef struct bignum_ctx BN_CTX;
+static void *g_bn_lib = NULL;
+static BIGNUM *(*g_BN_new)(void) = NULL;
+static BIGNUM *(*g_BN_bin2bn)(const unsigned char *, int, BIGNUM *) = NULL;
+static void (*g_BN_free)(BIGNUM *) = NULL;
+static int (*g_BN_num_bits)(const BIGNUM *) = NULL;
+static int (*g_BN_bn2bin)(const BIGNUM *, unsigned char *) = NULL;
+static BN_CTX *(*g_BN_CTX_new)(void) = NULL;
+static void (*g_BN_CTX_free)(BN_CTX *) = NULL;
+static int (*g_BN_mod_exp)(BIGNUM *, const BIGNUM *, const BIGNUM *, const BIGNUM *, BN_CTX *) = NULL;
+
+static int bn_ready(void) {
+    if (g_bn_lib == (void *)-1) return 0;
+    if (g_bn_lib != NULL) return 1;
+    g_bn_lib = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (g_bn_lib == NULL) g_bn_lib = dlopen("libcrypto.so.1.1", RTLD_NOW | RTLD_LOCAL);
+    if (g_bn_lib == NULL) g_bn_lib = dlopen("libcrypto.so", RTLD_NOW | RTLD_LOCAL);
+    if (g_bn_lib == NULL) {
+        g_bn_lib = (void *)-1;
+        return 0;
+    }
+    g_BN_new = (BIGNUM *(*)(void))dlsym(g_bn_lib, "BN_new");
+    g_BN_bin2bn = (BIGNUM *(*)(const unsigned char *, int, BIGNUM *))dlsym(g_bn_lib, "BN_bin2bn");
+    g_BN_free = (void (*)(BIGNUM *))dlsym(g_bn_lib, "BN_free");
+    g_BN_num_bits = (int (*)(const BIGNUM *))dlsym(g_bn_lib, "BN_num_bits");
+    g_BN_bn2bin = (int (*)(const BIGNUM *, unsigned char *))dlsym(g_bn_lib, "BN_bn2bin");
+    g_BN_CTX_new = (BN_CTX *(*)(void))dlsym(g_bn_lib, "BN_CTX_new");
+    g_BN_CTX_free = (void (*)(BN_CTX *))dlsym(g_bn_lib, "BN_CTX_free");
+    g_BN_mod_exp = (int (*)(BIGNUM *, const BIGNUM *, const BIGNUM *, const BIGNUM *, BN_CTX *))dlsym(g_bn_lib, "BN_mod_exp");
+    if (g_BN_new == NULL || g_BN_bin2bn == NULL || g_BN_free == NULL || g_BN_num_bits == NULL
+        || g_BN_bn2bin == NULL || g_BN_CTX_new == NULL || g_BN_CTX_free == NULL
+        || g_BN_mod_exp == NULL) {
+        g_bn_lib = (void *)-1;
+        return 0;
+    }
+    return 1;
+}
+#endif
+
+/* Verify a PKCS#1 v1.5 SHA-256 signature over msg with an RSA public key
+   in DER form (PKCS#1 or SubjectPublicKeyInfo). */
+int64_t aegis_rsa_verify(const char *pub_der, int64_t der_len, const char *msg, int64_t msg_len,
+                        const char *sig, int64_t sig_len) {
+    if (pub_der == NULL || msg == NULL || sig == NULL || der_len <= 0 || sig_len <= 0) return -1;
+    const unsigned char *mod = NULL, *exp = NULL;
+    size_t modlen = 0, explen = 0;
+    if (rsa_parse_pubkey((const unsigned char *)pub_der, (size_t)der_len,
+                         &mod, &modlen, &exp, &explen) != 0) {
+        return -1;
+    }
+    unsigned char hash[32];
+    if (aegis_sha256_bytes(msg, (size_t)msg_len, hash) != 0) return -1;
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RSA_ALGORITHM, NULL, 0) != 0) return -1;
+    size_t blob_len = sizeof(BCRYPT_RSAKEY_BLOB) + explen + modlen;
+    unsigned char *blob = (unsigned char *)calloc(1, blob_len);
+    if (blob == NULL) {
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+        return -1;
+    }
+    BCRYPT_RSAKEY_BLOB *hdr = (BCRYPT_RSAKEY_BLOB *)(void *)blob;
+    hdr->Magic = BCRYPT_RSAPUBLIC_MAGIC;
+    hdr->BitLength = (ULONG)(modlen * 8);
+    hdr->cbPublicExp = (ULONG)explen;
+    hdr->cbModulus = (ULONG)modlen;
+    memcpy(blob + sizeof(BCRYPT_RSAKEY_BLOB), exp, explen);
+    memcpy(blob + sizeof(BCRYPT_RSAKEY_BLOB) + explen, mod, modlen);
+    NTSTATUS st = BCryptImportKeyPair(hAlg, NULL, BCRYPT_RSAPUBLIC_BLOB, &hKey, blob, (ULONG)blob_len, 0);
+    free(blob);
+    if (st != 0) {
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+        return -1;
+    }
+    BCRYPT_PKCS1_PADDING_INFO pad;
+    pad.pszAlgId = BCRYPT_SHA256_ALGORITHM;
+    NTSTATUS v = BCryptVerifySignature(hKey, &pad, hash, 32, (PUCHAR)sig, (ULONG)sig_len, BCRYPT_PAD_PKCS1);
+    BCryptDestroyKey(hKey);
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return v == 0 ? 1 : 0;
+#else
+    if (!bn_ready()) return -1;
+    if ((size_t)sig_len > modlen) return 0;
+    unsigned char *sigbuf = (unsigned char *)malloc(modlen);
+    if (sigbuf == NULL) return -1;
+    memset(sigbuf, 0, modlen);
+    memcpy(sigbuf + (modlen - (size_t)sig_len), sig, (size_t)sig_len);
+    BIGNUM *n = g_BN_bin2bn(mod, (int)modlen, NULL);
+    BIGNUM *e = g_BN_bin2bn(exp, (int)explen, NULL);
+    BIGNUM *sv = g_BN_bin2bn(sigbuf, (int)modlen, NULL);
+    free(sigbuf);
+    BIGNUM *m = g_BN_new();
+    BN_CTX *ctx = g_BN_CTX_new();
+    int64_t res = -1;
+    if (n != NULL && e != NULL && sv != NULL && m != NULL && ctx != NULL
+        && g_BN_mod_exp(m, sv, e, n, ctx) == 1) {
+        int bytes = (g_BN_num_bits(m) + 7) / 8;
+        if (bytes > 0 && (size_t)bytes <= modlen) {
+            unsigned char *em = (unsigned char *)calloc(modlen, 1);
+            if (em != NULL) {
+                g_BN_bn2bin(m, em + (modlen - (size_t)bytes));
+                res = rsa_pkcs1_sha256_check(em, modlen, hash) ? 1 : 0;
+                free(em);
+            }
+        }
+    }
+    if (n != NULL) g_BN_free(n);
+    if (e != NULL) g_BN_free(e);
+    if (sv != NULL) g_BN_free(sv);
+    if (m != NULL) g_BN_free(m);
+    if (ctx != NULL) g_BN_CTX_free(ctx);
+    return res;
+#endif
 }
 
 static const char *aegis_b64enc(const unsigned char *in, size_t len) {
