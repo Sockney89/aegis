@@ -452,6 +452,36 @@ fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usiz
     })
 }
 
+/// Standard base64 with padding - embeds image bytes in MCP replies.
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut i = 0;
+    while i + 2 < data.len() {
+        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | data[i + 2] as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(T[(n >> 6) as usize & 63] as char);
+        out.push(T[n as usize & 63] as char);
+        i += 3;
+    }
+    let rem = data.len() - i;
+    if rem == 1 {
+        let n = (data[i] as u32) << 16;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push('=');
+        out.push('=');
+    } else if rem == 2 {
+        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8);
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(T[(n >> 6) as usize & 63] as char);
+        out.push('=');
+    }
+    out
+}
+
 fn format_run(out: &RunOut) -> String {
     let mut text = out.combined();
     if out.truncated {
@@ -1238,6 +1268,7 @@ impl Tools {
             "rollback" => self.tool_rollback(args),
             "chunk_source" => self.chunk_source(args),
             "read_workspace_file" => self.read_workspace_file(args),
+            "read_workspace_image" => self.read_workspace_image(args),
             "link_object" => self.link_object(args),
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
@@ -1545,6 +1576,31 @@ impl Tools {
                 ),
                 true,
             ),
+        }
+    }
+
+    /// Read an image file from the allowed roots and return its base64 data.
+    /// The tools/call handler wraps this as an MCP image content block.
+    fn read_workspace_image(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+        let Some(path) = self.resolve_path(a, "path") else {
+            return (err_text("requires 'path'"), true);
+        };
+        let canonical = match std::fs::canonicalize(&path) {
+            Ok(p) => p,
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+        };
+        if !self.path_allowed(&canonical) {
+            return (
+                err_text(&format!(
+                    "path outside the allowed roots (session workspace / server cwd): {}",
+                    path.display()
+                )),
+                true,
+            );
+        }
+        match std::fs::read(&canonical) {
+            Ok(bytes) => (base64_encode(&bytes), false),
+            Err(e) => (err_text(&format!("read {}: {}", path.display(), e)), true),
         }
     }
 
@@ -2361,8 +2417,19 @@ impl Server {
                 } else {
                     self.tools.call(&name, &args)
                 };
+                // The image reader returns base64 data, which becomes a real
+                // MCP image content block; every other tool returns text.
+                let content = if name == "read_workspace_image" && !is_error {
+                    let mime = match args.get("path").and_then(|v| v.as_str()) {
+                        Some(p) if p.ends_with(".png") => "image/png",
+                        _ => "application/octet-stream",
+                    };
+                    serde_json::json!([{ "type": "image", "data": text, "mimeType": mime }])
+                } else {
+                    serde_json::json!([{ "type": "text", "text": text }])
+                };
                 Ok(serde_json::json!({
-                    "content": [{ "type": "text", "text": text }],
+                    "content": content,
                     "isError": is_error
                 }))
             }
@@ -2504,6 +2571,12 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "read_workspace_file",
             "Read a text file from the session workspace (or another allowed root) - the frame report, a golden file, an ASCII preview - with optional byte paging. Binary windows are rejected: read text artifacts.",
             &[("path", "string"), ("offset", "integer"), ("length", "integer")],
+            &["path"],
+        ),
+        tool(
+            "read_workspace_image",
+            "Read an image file from the allowed roots and return it as an MCP image content block (base64 data + mime type) - e.g. a frame PNG written by a GUI run. Binary-safe, unlike read_workspace_file.",
+            &[("path", "string")],
             &["path"],
         ),
         tool(

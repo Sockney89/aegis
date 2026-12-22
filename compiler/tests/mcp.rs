@@ -1335,6 +1335,50 @@ fn mcp_read_workspace_file() {
 }
 
 // ---------------------------------------------------------------------------
+// read_workspace_image: binary-safe artifact reads as MCP image content
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_read_workspace_image() {
+    let ws = temp_dir("wsimage");
+    std::fs::write(ws.join("frame.png"), [137u8, 80, 78, 71]).unwrap();
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+
+    m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    m.notify("notifications/initialized", json!({}));
+
+    let r = m.req(2, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": "frame.png" }
+    }));
+    let item = &r["result"]["content"][0];
+    assert_eq!(item["type"], "image", "{}", r);
+    assert_eq!(item["mimeType"], "image/png", "{}", r);
+    // 89 50 4E 47 encodes to iVBORw==
+    assert_eq!(item["data"], "iVBORw==", "{}", r);
+    assert_eq!(r["result"]["isError"], false, "{}", r);
+
+    // outside the allowed roots is refused
+    let outside = std::env::temp_dir().join(format!("aegis-img-outside-{}.png", std::process::id()));
+    std::fs::write(&outside, [1u8, 2, 3]).unwrap();
+    let r = m.req(3, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": outside.to_str().unwrap() }
+    }));
+    assert_eq!(r["result"]["isError"], true, "{}", r);
+    assert!(
+        r["result"]["content"][0]["text"].as_str().unwrap().contains("outside the allowed roots"),
+        "{}",
+        r
+    );
+    let _ = std::fs::remove_file(&outside);
+
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+// ---------------------------------------------------------------------------
 // policy: status reporting and fail-closed refusal of unenforceable requests
 // ---------------------------------------------------------------------------
 
