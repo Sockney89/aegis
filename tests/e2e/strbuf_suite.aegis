@@ -24,16 +24,21 @@ impl Suite {
         c.append_char("!")
         self.expect(c.to_string() == "2.5!")
 
-        // file write
-        let w = c.write_file("strbuf_tmp.txt")
+        // file write (in the temp dir, removed afterwards)
+        let tmp = Platform { }.temp_dir() + "/aegis_strbuf_tmp.txt"
+        let w = c.write_file(tmp)
         match w {
             ok(x) => { self.expect(true) }
             err(e) => { self.expect(false) }
         }
-        let r = read_file("strbuf_tmp.txt")
+        let r = read_file(tmp)
         match r {
             ok(s) => { self.expect(s == "2.5!") }
             err(e) => { self.expect(false) }
+        }
+        match Os { }.remove(tmp) {
+            ok(v) => { }
+            err(e) => { }
         }
 
         // free releases the buffer; the handle is cleared so a later append
