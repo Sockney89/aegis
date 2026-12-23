@@ -119,13 +119,21 @@ impl Widgets {
 struct Theme { }
 
 impl Theme {
+// Window background.
     fn background(self) -> Int { return Gui { }.rgb(30, 30, 46) }
+// Default text color.
     fn foreground(self) -> Int { return Gui { }.rgb(205, 214, 244) }
+// Button face.
     fn button(self) -> Int { return Gui { }.rgb(69, 71, 90) }
+// Button face under the mouse.
     fn button_hover(self) -> Int { return Gui { }.rgb(88, 91, 112) }
+// Button face while pressed.
     fn button_active(self) -> Int { return Gui { }.rgb(49, 50, 68) }
+// Highlight color (focus, selection, slider fill).
     fn accent(self) -> Int { return Gui { }.rgb(137, 180, 250) }
+// Widget outline.
     fn border(self) -> Int { return Gui { }.rgb(108, 112, 134) }
+// Slider/checkbox groove.
     fn track(self) -> Int { return Gui { }.rgb(49, 50, 68) }
 }
 
@@ -176,6 +184,7 @@ impl Ui {
         return self.mouse_x >= x && self.mouse_x < x + w && self.mouse_y >= y && self.mouse_y < y + h
     }
 
+// The status name for a hovered/unhovered widget.
     fn hover_state(self, hovered: Bool) -> Str {
         if hovered {
             return "hover"
@@ -298,11 +307,13 @@ impl Ui {
         return v
     }
 
+// Draw plain text and record it as a "label" element.
     fn label(mut self, id: Str, text: Str, x: Int, y: Int) {
         self.canvas.text(x, y, text, Theme { }.foreground())
         self.push(Element { id: id, kind: "label", x: x, y: y, w: self.canvas.text_width(text), h: 7, label: text, value: "", status: "normal" })
     }
 
+// Draw a filled, outlined panel and record it as a "panel" element.
     fn panel(mut self, id: Str, x: Int, y: Int, w: Int, h: Int) {
         self.canvas.fill_rect(x, y, w, h, Theme { }.background())
         self.canvas.rect_outline(x, y, w, h, Theme { }.border())
@@ -395,6 +406,8 @@ impl Ui {
         return pressed
     }
 
+// Add an element to this frame's display list, warning on zero-size or
+// out-of-bounds geometry.
     fn push(mut self, el: Element) {
         if el.w <= 0 || el.h <= 0 {
             self.warnings.append("zero-size element: " + el.id)
@@ -491,6 +504,7 @@ impl Ui {
         return "\{\"elements\":[" + self.elements.join(",") + "],\"warnings\":[" + wparts.join(",") + "],\"hash\":" + str(self.canvas.hash()) + "\}"
     }
 
+// One element as a JSON object (hand-quoted, so strings are escaped).
     fn element_json(self, el: Element) -> Str {
         let jp = JsonParser {}
         let mut s = "\{\"id\":" + jp.quote(el.id)

@@ -147,6 +147,7 @@ struct Transcript {
 }
 
 impl Transcript {
+// Record one check result: PASS/FAIL line plus the running counts.
     fn record(mut self, good: Bool, what: Str) {
         if good {
             self.passed = self.passed + 1
@@ -157,10 +158,12 @@ impl Transcript {
         }
     }
 
+// True when nothing failed.
     fn all_passed(self) -> Bool {
         return self.failed == 0
     }
 
+// The transcript as text: one line per check, then a summary.
     fn text(self) -> Str {
         return self.lines.join("\n") + "\n" + str(self.passed) + " passed, " + str(self.failed) + " failed"
     }

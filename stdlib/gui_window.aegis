@@ -31,6 +31,7 @@ impl Screens {
 }
 
 impl Window {
+// True while the window has a live handle.
     fn is_open(self) -> Bool {
         return self.handle != 0
     }
@@ -62,22 +63,27 @@ impl Window {
         return "text"
     }
 
+// X of the last click/move event.
     fn event_x(self) -> Int {
         return aegis_gui_event_x()
     }
 
+// Y of the last click/move event.
     fn event_y(self) -> Int {
         return aegis_gui_event_y()
     }
 
+// Key name of the last "key" event.
     fn event_key(self) -> Str {
         return aegis_gui_event_key()
     }
 
+// Typed text of the last "text" event.
     fn event_text(self) -> Str {
         return aegis_gui_event_text()
     }
 
+// Close the window (the next poll reports "quit").
     fn close(self) -> Empty {
         aegis_gui_close(self.handle)
     }

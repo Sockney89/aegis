@@ -54,14 +54,17 @@ impl Canvas {
         self.fill_rect(x + w - 1, y, 1, h, color)
     }
 
+// A straight line from (x0,y0) to (x1,y1).
     fn line(self, x0: Int, y0: Int, x1: Int, y1: Int, color: Int) {
         aegis_canvas_line(self.handle, x0, y0, x1, y1, color)
     }
 
+// One pixel.
     fn set(self, x: Int, y: Int, color: Int) {
         aegis_canvas_set_pixel(self.handle, x, y, color)
     }
 
+// The pixel at (x,y) as 0xRRGGBBAA (0 outside the canvas).
     fn get(self, x: Int, y: Int) -> Int {
         return aegis_canvas_get_pixel(self.handle, x, y)
     }
@@ -76,10 +79,12 @@ impl Canvas {
         return aegis_canvas_bytes(self.handle)
     }
 
+// Canvas width in pixels.
     fn width(self) -> Int {
         return self.width
     }
 
+// Canvas height in pixels.
     fn height(self) -> Int {
         return self.height
     }
@@ -89,6 +94,7 @@ impl Canvas {
         return s.length() * 6
     }
 
+// Draw `s` at (x,y) in the 6x8 cell font.
     fn text(self, x: Int, y: Int, s: Str, color: Int) {
         let mut i = 0
         while i < s.length() {
@@ -447,6 +453,7 @@ impl Canvas {
         return crc ^ 4294967295
     }
 
+// Release the backing pixels.
     fn free(self) {
         aegis_canvas_free(self.handle)
     }
@@ -466,6 +473,7 @@ impl Gui {
         return self.rgba(r, g, b, 255)
     }
 
+// Opaque color from components (0-255), as 0xRRGGBBAA.
     fn rgba(self, r: Int, g: Int, b: Int, a: Int) -> Int {
         return (r % 256) * 16777216 + (g % 256) * 65536 + (b % 256) * 256 + a % 256
     }

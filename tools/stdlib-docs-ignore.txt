@@ -155,3 +155,15 @@ cli.aegis: style
 cli.aegis: dim
 log.aegis: level_name
 log.aegis: esc
+# GUI internals: PNG encoder plumbing and pixel/font helpers.
+gui.aegis: glyph_at
+gui.aegis: png_chunk
+gui.aegis: put_u16
+gui.aegis: put_u32
+gui.aegis: put_le16
+gui.aegis: put_le32
+gui.aegis: write_bytes
+gui.aegis: adler32
+gui.aegis: crc32
+# Scenario script parsing helper.
+gui_scenario.aegis: int_of

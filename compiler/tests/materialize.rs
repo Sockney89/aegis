@@ -39,6 +39,7 @@ fn struct_item(name: &str) -> ast::Item {
         visibility: ast::Visibility::Private,
         is_actor: false,
         repr_c: false,
+        derives: vec![],
     })
 }
 
