@@ -61,9 +61,11 @@ Slots are `i64`. The tag stored alongside a slot says what it holds:
   (`if`/match arm/`region` expressions) hand their tail out as an owned
   reference: a block-local owner transfers it, a borrowed value is retained,
   and a region tail is promoted at its own site before the block releases.
-  Remaining gaps: assignment overwrite releases the final value only (the
-  replaced payload leaks), struct values returned by calls are treated as
-  borrowed (leak, never a double free), and `expr_fresh_container` still uses
+  Remaining gaps: assignment overwrite releases the old value only for
+  tracked container locals and struct fields (other targets still leak the
+  replaced payload), struct values read out of a container slot are treated as
+  borrowed (pop transfers the slot's box but the binding never releases it -
+  leak, never a double free), and `expr_fresh_container` still uses
   name matching for free-standing functions (receiver-type-aware freshness is
   the follow-up). Match-expression arms hand out owned references too (a
   borrowed arm value is retained, a block arm transfers), so a match result is

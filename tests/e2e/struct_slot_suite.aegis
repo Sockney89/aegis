@@ -16,6 +16,14 @@ impl Widgets {
     }
 }
 
+struct Holder {
+    mut xs: List[Str],
+}
+
+struct ItemHolder {
+    mut xs: List[Item],
+}
+
 struct Suite {}
 
 impl Suite {
@@ -35,6 +43,21 @@ impl Suite {
         let it2 = xs[1]
         self.expect(it2.id == "b")
         self.expect(it2.n == 9)
+
+        // overwriting a struct field releases the old container (no leak)
+        let mut h = Holder { xs: [] }
+        h.xs.append("a")
+        h.xs = []
+        h.xs.append("b")
+        self.expect(h.xs.length() == 1)
+
+        // an empty literal stored in a field is tagged with its element kind,
+        // so freeing the list releases boxed elements (no leak)
+        let mut ih = ItemHolder { xs: [] }
+        ih.xs.append(Item { id: "x", kind: "k", n: 1 })
+        ih.xs = []
+        ih.xs.append(Item { id: "y", kind: "j", n: 2 })
+        self.expect(ih.xs.length() == 1)
 
         println("struct slot suite OK")
         return 0

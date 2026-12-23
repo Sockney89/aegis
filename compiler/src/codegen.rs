@@ -251,6 +251,7 @@ struct FnState<'ctx, 'p> {
     owned_containers: Vec<(PointerValue<'ctx>, RType)>,
     /// Struct locals whose heap fields the current function owns (R7b).
     owned_structs: Vec<(PointerValue<'ctx>, RType)>,
+    /// Popped boxed elements whose box the current function owns.
     /// compile_stmts nesting depth: 0 inside a function/closure body, >0 in a
     /// block whose declarations must leave the release set at block exit.
     stmt_depth: usize,
@@ -326,6 +327,7 @@ struct Backend<'ctx, 'p> {
     promoted_args: HashSet<usize>,
     // R7b: struct locals whose heap fields this block owns and releases.
     owned_structs: Vec<(PointerValue<'ctx>, RType)>,
+    // Popped boxed elements whose box reference this block owns.
     // per-function state
     cur_fn: Option<FunctionValue<'ctx>>,
     entry_block: Option<BasicBlock<'ctx>>,
@@ -3701,6 +3703,23 @@ block_terminated: false,
                 Stmt::Let(ls) => {
                     let (val0, mut rt) = self.lower_expr(&ls.value)?;
                     let val = self.value_expr(val0, &rt)?;
+                    // `pop` removes the slot and transfers its box to us, but
+                    // this binding holds an inline copy of the payload: take
+                    // the copy's own field references and let the box die.
+                    if matches!(rt, RType::Named(_))
+                        && matches!(&ls.value, Expr::MethodCall(_, n, _) if n == "pop")
+                        && val0.is_pointer_value()
+                    {
+                        self.retain_struct_value(val, &rt)?;
+                        let f = self.ensure_function(
+                            "aegis_box_release",
+                            vec![self.ctx.ptr_type(AddressSpace::default()).into()],
+                            None,
+                        )?;
+                        self.builder
+                            .build_call(f, &[val0.into()], "")
+                            .map_err(|e| e.to_string())?;
+                    }
                     // An empty literal carries no element type; the annotation
                     // does. Record the annotation's type for shape-sensitive
                     // methods (append/contains/insert/...).
@@ -3856,7 +3875,7 @@ block_terminated: false,
                         }
                         continue;
                     }
-                    let (ptr, _t) = self.lower_lvalue(&a.target)?;
+                    let (ptr, target_ty) = self.lower_lvalue(&a.target)?;
                     if let Some(owned_rt) = self
                         .owned_containers
                         .iter()
@@ -3895,10 +3914,37 @@ block_terminated: false,
                         let (v0, vt) = self.lower_expr(&a.value)?;
                         let mut v = (self.value_expr(v0, &vt)?, vt);
                         v.0 = self.promote_stmt_value(a.value.addr(), v.0, &v.1)?;
-                        if Self::container_ty(&v.1) {
+                        // A struct field owns its old value: overwriting it
+                        // without releasing leaks one container per store.
+                        // (Locals are handled above through owned_containers.)
+                        let field_target = matches!(&a.target, Expr::Field(_, _));
+                        if field_target && Self::container_ty(&target_ty) && self.expr_fresh_or_promoted(&a.value) {
+                            if !self.expr_fresh_or_promoted(&a.value) {
+                                self.arc_retain_value(v.0, &v.1)?;
+                            }
+                            let old = self
+                                .builder
+                                .build_load(
+                                    match &target_ty {
+                                        RType::List(_) => self.arc_list_ty()?,
+                                        other => self.basic_ty(other)?,
+                                    },
+                                    ptr,
+                                    "fld.old",
+                                )
+                                .map_err(|e| e.to_string())?;
+                            let f = self.container_release_fn(&target_ty)?;
+                            let handle = self.container_handle(old, &target_ty)?;
+                            self.builder
+                                .build_call(f, &[handle.into()], "")
+                                .map_err(|e| e.to_string())?;
+                        } else if Self::container_ty(&v.1) {
                             self.arc_retain_value(v.0, &v.1)?;
                         }
                         self.builder.build_store(ptr, v.0).map_err(|e| e.to_string())?;
+                        if field_target {
+                            self.set_literal_kinds(v.0, &target_ty, &a.value)?;
+                        }
                     }
                 }
                 Stmt::Return(Some(e), _, ..) => {
@@ -3949,7 +3995,23 @@ block_terminated: false,
                         None
                     };
                     self.arc_release_all(skip)?;
+                    // The returned struct transfers to the caller: it must not
+                    // be dropped here. The entry is kept so sibling paths
+                    // still emit their own drops.
+                    let mut transferred: Option<(PointerValue<'ctx>, RType)> = None;
+                    if let Expr::Ident(name) = e {
+                        if let Some(cv) = self.lookup_var(name) {
+                            if let Some(pos) =
+                                self.owned_structs.iter().position(|(p, _)| *p == cv.ptr)
+                            {
+                                transferred = Some(self.owned_structs.remove(pos));
+                            }
+                        }
+                    }
                     self.release_struct_range(0)?;
+                    if let Some(t) = transferred {
+                        self.owned_structs.push(t);
+                    }
                     self.emit_ret(Some(v.0))?;
                 }
                 Stmt::Return(None, ..) => {
@@ -10263,6 +10325,7 @@ block_terminated: false,
                         .build_load(want, field_val.into_pointer_value(), "field")
                         .map_err(|e| e.to_string())?;
                 }
+                self.set_literal_kinds(v.0, &f.ty, e)?;
                 agg = self.insert_struct(agg, field_val, i as u32)?.into_struct_value();
             }
         }
