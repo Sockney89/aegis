@@ -57,6 +57,33 @@ struct Rect {
     h: Int,
 }
 
+impl Rect {
+// A rect from its parts (handy at a call site).
+    fn of(self, x: Int, y: Int, w: Int, h: Int) -> Rect {
+        return Rect { x: x, y: y, w: w, h: h }
+    }
+
+// Shrunk by `n` on every side.
+    fn inset(self, n: Int) -> Rect {
+        return Rect { x: self.x + n, y: self.y + n, w: self.w - 2 * n, h: self.h - 2 * n }
+    }
+
+// The rightmost `w` columns.
+    fn right(self, w: Int) -> Rect {
+        return Rect { x: self.x + self.w - w, y: self.y, w: w, h: self.h }
+    }
+
+// A `h`-tall strip directly below.
+    fn below(self, h: Int) -> Rect {
+        return Rect { x: self.x, y: self.y + self.h, w: self.w, h: h }
+    }
+
+// The top `h` rows (a list slice).
+    fn slice_y(self, h: Int) -> Rect {
+        return Rect { x: self.x, y: self.y, w: self.w, h: h }
+    }
+}
+
 // A scrolling viewport (from scroll_begin).
 struct Scroll {
     id: Str,
@@ -120,6 +147,15 @@ impl Layout {
         self.y = self.y + size + self.gap
         self.used = self.used + 1
         return r
+    }
+
+// Advance the cursor without producing a slot.
+    fn space(mut self, size: Int) -> Empty {
+        if self.horizontal {
+            self.x = self.x + size
+        } else {
+            self.y = self.y + size
+        }
     }
 }
 
@@ -815,6 +851,53 @@ impl Ui {
             i = i + 1
         }
         return n
+    }
+
+// A 2x title.
+    fn heading(mut self, id: Str, text: Str, x: Int, y: Int) {
+        self.canvas.text_scaled(x, y, text, self.theme.fg, 2)
+        self.push(Element { id: id, kind: "heading", x: x, y: y, w: self.canvas.text_width_scaled(text, 2), h: 14, label: text, value: "", status: "normal" })
+    }
+
+// A muted secondary line.
+    fn hint(mut self, id: Str, text: Str, x: Int, y: Int) {
+        self.canvas.text(x, y, text, self.theme.muted)
+        self.push(Element { id: id, kind: "hint", x: x, y: y, w: self.canvas.text_width(text), h: 7, label: text, value: "", status: "normal" })
+    }
+
+// A button placed by a Rect (pair with Layout.next).
+    fn button_r(mut self, id: Str, label: Str, r: Rect, enabled: Bool) -> Bool {
+        return self.button(id, label, r.x, r.y, r.w, r.h, enabled)
+    }
+
+// A checkbox placed by a Rect.
+    fn checkbox_r(mut self, id: Str, label: Str, r: Rect, checked: Bool, enabled: Bool) -> Bool {
+        return self.checkbox(id, label, r.x, r.y, checked, enabled)
+    }
+
+// A slider placed by a Rect.
+    fn slider_r(mut self, id: Str, r: Rect, value: Int, lo: Int, hi: Int, enabled: Bool) -> Int {
+        return self.slider(id, r.x, r.y, r.w, value, lo, hi, enabled)
+    }
+
+// A text field placed by a Rect.
+    fn text_field_r(mut self, id: Str, r: Rect, value: Str, enabled: Bool) -> Str {
+        return self.text_field(id, r.x, r.y, r.w, value, enabled)
+    }
+
+// A label placed by a Rect.
+    fn label_r(mut self, id: Str, text: Str, r: Rect) {
+        self.label(id, text, r.x, r.y)
+    }
+
+// A panel placed by a Rect.
+    fn panel_r(mut self, id: Str, r: Rect) {
+        self.panel(id, r.x, r.y, r.w, r.h)
+    }
+
+// A list row placed by a Rect.
+    fn list_item_r(mut self, id: Str, label: Str, r: Rect, selected: Bool, enabled: Bool) -> Bool {
+        return self.list_item(id, label, r.x, r.y, r.w, r.h, selected, enabled)
     }
 
 // Add an element to this frame's display list, warning on zero-size or

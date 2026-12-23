@@ -157,6 +157,7 @@ log.aegis: level_name
 log.aegis: esc
 # GUI internals: PNG encoder plumbing and pixel/font helpers.
 gui.aegis: glyph_at
+gui.aegis: glyph_scaled
 gui.aegis: png_chunk
 gui.aegis: put_u16
 gui.aegis: put_u32

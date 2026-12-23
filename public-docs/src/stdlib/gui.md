@@ -64,7 +64,9 @@ outside the font render as `?`.
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `text(x, y, s, color)` | `Empty` | draw `s` |
+| `text_scaled(x, y, s, color, scale)` | `Empty` | draw `s` with `scale`x blocks (titles) |
 | `text_width(s)` | `Int` | pixel width (`6` per character) |
+| `text_width_scaled(s, scale)` | `Int` | pixel width at `scale` |
 | `glyph(c)` | `Str` | 7 rows of 5 characters, '/' separated |
 | `glyph_at(x, y, c, color)` | `Empty` | draw one character |
 | `font_data()` | `Str` | the whole font, 41 characters per glyph |
@@ -125,6 +127,8 @@ let report = ui.end()
 | `Ui.dropdown(id, x, y, w, items, selected, enabled)` | `Int` | the selected index; opens/closes on click, arrows + enter while open |
 | `Ui.text_area(id, x, y, w, h, text, cursor, enabled)` | `TextArea` | multi-line editor state (`text`, `cursor`) |
 | `Ui.label(id, text, x, y)` | `Empty` | static text element |
+| `Ui.heading(id, text, x, y)` | `Empty` | 2x scaled title |
+| `Ui.hint(id, text, x, y)` | `Empty` | muted secondary line |
 | `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
 | `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |
 | `Ui.hover_state(hovered)` | `Str` | `"hover"` or `"normal"` |
@@ -166,13 +170,26 @@ A stacking cursor for placing widgets without manual coordinates.
 | `Layouts.column(x, y, w, gap)` | `Layout` | vertical stack at `(x, y)`, children `w` wide |
 | `Layouts.row(x, y, h, gap)` | `Layout` | horizontal row at `(x, y)`, children `h` tall |
 | `Layout.next(size)` | `Rect` | the next slot (`size` tall in a column, wide in a row), advancing the cursor |
+| `Layout.space(size)` | `Empty` | advance the cursor without producing a slot |
 
-`Rect` carries `x`, `y`, `w`, `h`:
+`Rect` carries `x`, `y`, `w`, `h` and has helpers for composing slots:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Rect.of(x, y, w, h)` | `Rect` | a rect from its parts |
+| `Rect.inset(n)` | `Rect` | shrunk by `n` on every side |
+| `Rect.right(w)` | `Rect` | the rightmost `w` columns |
+| `Rect.below(h)` | `Rect` | a `h`-tall strip directly below |
+| `Rect.slice_y(h)` | `Rect` | the top `h` rows (a list slice) |
+
+Widgets that take a rect have `_r` companions (`button_r`, `checkbox_r`,
+`slider_r`, `text_field_r`, `label_r`, `panel_r`, `list_item_r`), so a layout
+drives them directly:
 
 ```aegis
 let mut col = Layouts { }.column(10, 10, 160, 4)
-let r = col.next(24)
-if ui.button("ok", "OK", r.x, r.y, r.w, r.h) { }
+if ui.button_r("ok", "OK", col.next(24), true) { }
+ui.label_r("title", "Hello", col.next(7))
 ```
 
 ## Scenarios

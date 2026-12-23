@@ -116,6 +116,41 @@ impl Canvas {
         }
     }
 
+// Draw `s` at (x,y) with every font pixel scaled to a `scale` x `scale` block.
+    fn text_scaled(self, x: Int, y: Int, s: Str, color: Int, scale: Int) {
+        if scale <= 1 {
+            self.text(x, y, s, color)
+            return
+        }
+        let mut i = 0
+        while i < s.length() {
+            self.glyph_scaled(x + i * 6 * scale, y, s.byte_at(i), color, scale)
+            i = i + 1
+        }
+    }
+
+// Pixel width of `s` at `scale`.
+    fn text_width_scaled(self, s: Str, scale: Int) -> Int {
+        return s.length() * 6 * scale
+    }
+
+// One scaled glyph.
+    fn glyph_scaled(self, x: Int, y: Int, c: Int, color: Int, scale: Int) {
+        let rows = self.glyph(c).split("/")
+        let mut row = 0
+        while row < 7 && row < rows.length() {
+            let line = rows[row]
+            let mut col = 0
+            while col < 5 && col < line.length() {
+                if line.byte_at(col) == 35 {
+                    self.fill_rect(x + col * scale, y + row * scale, scale, scale, color)
+                }
+                col = col + 1
+            }
+            row = row + 1
+        }
+    }
+
     fn glyph_at(self, x: Int, y: Int, c: Int, color: Int) {
         let rows = self.glyph(c).split("/")
         let mut row = 0
