@@ -4604,10 +4604,21 @@ typedef struct {
     int32_t w;
     int32_t h;
     uint8_t *px;
+    /* clip rect (x0,y0,x1,y1) and a small save stack for nested clips */
+    int32_t clip[4];
+    int32_t clip_stack[8][4];
+    int32_t clip_depth;
 } aegis_canvas;
 
 static aegis_canvas *canvas_of(int64_t h) {
     return (aegis_canvas *)(intptr_t)h;
+}
+
+static void canvas_clip_full(aegis_canvas *c) {
+    c->clip[0] = 0;
+    c->clip[1] = 0;
+    c->clip[2] = c->w;
+    c->clip[3] = c->h;
 }
 
 int64_t aegis_canvas_new(int64_t w, int64_t h) {
@@ -4621,6 +4632,8 @@ int64_t aegis_canvas_new(int64_t w, int64_t h) {
         free(c);
         return 0;
     }
+    c->clip_depth = 0;
+    canvas_clip_full(c);
     return (int64_t)(intptr_t)c;
 }
 
@@ -4643,7 +4656,7 @@ int64_t aegis_canvas_h(int64_t h) {
 
 void aegis_canvas_set_pixel(int64_t h, int64_t x, int64_t y, int64_t color) {
     aegis_canvas *c = canvas_of(h);
-    if (c == NULL || x < 0 || y < 0 || x >= c->w || y >= c->h) return;
+    if (c == NULL || x < c->clip[0] || y < c->clip[1] || x >= c->clip[2] || y >= c->clip[3]) return;
     uint8_t *p = c->px + ((size_t)y * (size_t)c->w + (size_t)x) * 4;
     p[0] = (uint8_t)((color >> 24) & 0xFF);
     p[1] = (uint8_t)((color >> 16) & 0xFF);
@@ -4661,12 +4674,12 @@ int64_t aegis_canvas_get_pixel(int64_t h, int64_t x, int64_t y) {
 void aegis_canvas_fill_rect(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t color) {
     aegis_canvas *c = canvas_of(h);
     if (c == NULL || w <= 0 || hh <= 0) return;
-    int64_t x0 = x < 0 ? 0 : x;
-    int64_t y0 = y < 0 ? 0 : y;
+    int64_t x0 = x < c->clip[0] ? c->clip[0] : x;
+    int64_t y0 = y < c->clip[1] ? c->clip[1] : y;
     int64_t x1 = x + w;
     int64_t y1 = y + hh;
-    if (x1 > c->w) x1 = c->w;
-    if (y1 > c->h) y1 = c->h;
+    if (x1 > c->clip[2]) x1 = c->clip[2];
+    if (y1 > c->clip[3]) y1 = c->clip[3];
     uint8_t r = (uint8_t)((color >> 24) & 0xFF);
     uint8_t g = (uint8_t)((color >> 16) & 0xFF);
     uint8_t b = (uint8_t)((color >> 8) & 0xFF);
@@ -4681,6 +4694,34 @@ void aegis_canvas_fill_rect(int64_t h, int64_t x, int64_t y, int64_t w, int64_t 
             p[3] = a;
         }
     }
+}
+
+/* Push an intersection clip; pop restores the previous one. The stack is
+   small and fixed (8 deep) - nesting deeper than that is ignored. */
+void aegis_canvas_clip_push(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL || c->clip_depth >= 8) return;
+    memcpy(c->clip_stack[c->clip_depth], c->clip, sizeof(c->clip));
+    c->clip_depth++;
+    int64_t x0 = x < c->clip[0] ? c->clip[0] : x;
+    int64_t y0 = y < c->clip[1] ? c->clip[1] : y;
+    int64_t x1 = x + w;
+    int64_t y1 = y + hh;
+    if (x1 > c->clip[2]) x1 = c->clip[2];
+    if (y1 > c->clip[3]) y1 = c->clip[3];
+    if (x1 < x0) x1 = x0;
+    if (y1 < y0) y1 = y0;
+    c->clip[0] = (int32_t)x0;
+    c->clip[1] = (int32_t)y0;
+    c->clip[2] = (int32_t)x1;
+    c->clip[3] = (int32_t)y1;
+}
+
+void aegis_canvas_clip_pop(int64_t h) {
+    aegis_canvas *c = canvas_of(h);
+    if (c == NULL || c->clip_depth <= 0) return;
+    c->clip_depth--;
+    memcpy(c->clip, c->clip_stack[c->clip_depth], sizeof(c->clip));
 }
 
 void aegis_canvas_line(int64_t h, int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t color) {
@@ -4723,7 +4764,7 @@ aegis_str *aegis_canvas_bytes(int64_t h) {
 /* same on every platform; this is the platform layer (Win32 today,  */
 /* X11/Cocoa later implementing the same externs). Single window,     */
 /* main thread only. Event kinds: 0 none, 1 quit, 2 click, 3 move,   */
-/* 4 key, 5 text.                                                    */
+/* 4 key, 5 text, 6 scroll (wheel delta in ev_delta, positive = up).  */
 /* ------------------------------------------------------------------ */
 #ifdef _WIN32
 #pragma comment(lib, "user32.lib")
@@ -4736,6 +4777,7 @@ typedef struct {
     int ev_kind;
     int ev_x;
     int ev_y;
+    int ev_delta;
     char ev_key[32];
     char ev_text[32];
 } aegis_gui_window;
@@ -4783,10 +4825,43 @@ static LRESULT CALLBACK aegis_gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 }
             }
             return 0;
+        case WM_MOUSEWHEEL:
+            if (w != NULL) {
+                POINT pt;
+                pt.x = (LONG)(int16_t)LOWORD(lp);
+                pt.y = (LONG)(int16_t)HIWORD(lp);
+                ScreenToClient(hwnd, &pt);
+                w->ev_kind = 6;
+                w->ev_delta = (int)((int16_t)HIWORD(wp)) / 120;
+                if (w->ev_delta == 0) w->ev_delta = ((int16_t)HIWORD(wp)) > 0 ? 1 : -1;
+                w->ev_x = (int)pt.x;
+                w->ev_y = (int)pt.y;
+            }
+            return 0;
         case WM_KEYDOWN:
-            if (w != NULL && wp == VK_ESCAPE) {
-                w->ev_kind = 4;
-                snprintf(w->ev_key, sizeof(w->ev_key), "escape");
+            if (w != NULL) {
+                if (wp == VK_ESCAPE) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "escape");
+                } else if (wp == VK_LEFT) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "left");
+                } else if (wp == VK_RIGHT) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "right");
+                } else if (wp == VK_UP) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "up");
+                } else if (wp == VK_DOWN) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "down");
+                } else if (wp == VK_HOME) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "home");
+                } else if (wp == VK_END) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "end");
+                }
             }
             return 0;
         case WM_PAINT: {
@@ -4900,6 +4975,7 @@ int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
 
 int64_t aegis_gui_event_x(void) { return g_gui_win != NULL ? g_gui_win->ev_x : 0; }
 int64_t aegis_gui_event_y(void) { return g_gui_win != NULL ? g_gui_win->ev_y : 0; }
+int64_t aegis_gui_event_delta(void) { return g_gui_win != NULL ? g_gui_win->ev_delta : 0; }
 const char *aegis_gui_event_key(void) { return g_gui_win != NULL ? g_gui_win->ev_key : ""; }
 const char *aegis_gui_event_text(void) { return g_gui_win != NULL ? g_gui_win->ev_text : ""; }
 
@@ -4928,6 +5004,25 @@ typedef union {
     int type;
     long pad[24];
 } XEvent;
+
+/* XButtonEvent prefix, enough to read x/y/button from a ButtonPress. */
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    Display *display;
+    XWindow window;
+    XWindow root;
+    XWindow subwindow;
+    unsigned long time;
+    int x;
+    int y;
+    int x_root;
+    int y_root;
+    unsigned int state;
+    unsigned int button;
+    int same_screen;
+} XButtonEvent;
 
 static void *g_x11 = NULL;
 static Display *(*x_open_display)(const char *);
@@ -5007,6 +5102,7 @@ typedef struct {
     int ev_kind;
     int ev_x;
     int ev_y;
+    int ev_delta;
     char ev_key[32];
     char ev_text[32];
     int prev_button1;
@@ -5051,7 +5147,7 @@ int64_t aegis_gui_open(const char *title, int64_t cw, int64_t ch) {
     w->gc = x_create_gc(dpy, win, 0, NULL);
     x_store_name(dpy, win, title != NULL ? title : "Aegis");
     /* Exposure | KeyPress | StructureNotify */
-    x_select_input(dpy, win, (1L << 15) | 1L | (1L << 17));
+    x_select_input(dpy, win, (1L << 15) | 1L | (1L << 17) | (1L << 2));
     if (x_intern_atom != NULL && x_set_wm_protocols != NULL) {
         XAtom del = x_intern_atom(dpy, "WM_DELETE_WINDOW", 0);
         x_set_wm_protocols(dpy, win, &del, 1);
@@ -5109,6 +5205,14 @@ int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
             w->ev_kind = 1;
         } else if (type == 17) { /* DestroyNotify */
             w->ev_kind = 1;
+        } else if (type == 4) { /* ButtonPress: the wheel is buttons 4/5 */
+            XButtonEvent *be = (XButtonEvent *)&ev;
+            if (be->button == 4 || be->button == 5) {
+                w->ev_kind = 6;
+                w->ev_delta = be->button == 4 ? 1 : -1;
+                w->ev_x = be->x;
+                w->ev_y = be->y;
+            }
         } else if (type == 2) { /* KeyPress */
             char text[32];
             memset(text, 0, sizeof text);
@@ -5126,6 +5230,24 @@ int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
             } else if (ks == 0xFF1B) {
                 w->ev_kind = 4;
                 snprintf(w->ev_key, sizeof w->ev_key, "escape");
+            } else if (ks == 0xFF51) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "left");
+            } else if (ks == 0xFF52) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "up");
+            } else if (ks == 0xFF53) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "right");
+            } else if (ks == 0xFF54) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "down");
+            } else if (ks == 0xFF50) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "home");
+            } else if (ks == 0xFF57) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "end");
             } else if (n > 0) {
                 w->ev_kind = 5;
                 memcpy(w->ev_text, text, (size_t)n);
@@ -5169,6 +5291,7 @@ int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
 
 int64_t aegis_gui_event_x(void) { return g_gui_win != NULL ? g_gui_win->ev_x : 0; }
 int64_t aegis_gui_event_y(void) { return g_gui_win != NULL ? g_gui_win->ev_y : 0; }
+int64_t aegis_gui_event_delta(void) { return g_gui_win != NULL ? g_gui_win->ev_delta : 0; }
 const char *aegis_gui_event_key(void) { return g_gui_win != NULL ? g_gui_win->ev_key : ""; }
 const char *aegis_gui_event_text(void) { return g_gui_win != NULL ? g_gui_win->ev_text : ""; }
 #endif

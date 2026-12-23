@@ -167,3 +167,7 @@ gui.aegis: adler32
 gui.aegis: crc32
 # Scenario script parsing helper.
 gui_scenario.aegis: int_of
+# Text-area cursor math.
+gui_widgets.aegis: line_start
+gui_widgets.aegis: line_end
+gui_widgets.aegis: line_of

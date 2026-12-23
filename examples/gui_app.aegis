@@ -15,11 +15,19 @@ struct DemoApp {
     mut agree: Bool,
     mut vol: Int,
     mut name: Str,
+    mut sel: Int,
+    mut note: Str,
+    mut note_cur: Int,
+    mut scroll_off: Int,
 }
 
 impl DemoApp {
     fn new(self, c: Canvas) -> DemoApp {
-        return DemoApp { ui: Widgets { }.ui(c), mx: 100, my: 100, clicks: 0, agree: true, vol: 40, name: "" }
+        return DemoApp {
+            ui: Widgets { }.ui(c),
+            mx: 100, my: 100, clicks: 0, agree: true, vol: 40, name: "",
+            sel: 0, note: "", note_cur: 0, scroll_off: 0,
+        }
     }
 
 // Start a frame (resets the per-frame input state).
@@ -48,6 +56,22 @@ impl DemoApp {
         self.name = self.ui.text_field("name", 10, 124, 160, self.name)
         self.ui.label("clicks", "clicks " + str(self.clicks), 10, 154)
         self.ui.label("volume", "volume " + str(self.vol), 10, 166)
+
+        let colors = ["red", "green", "blue"]
+        self.sel = self.ui.dropdown("color", 200, 10, 120, colors, self.sel)
+        let ta = self.ui.text_area("note", 200, 90, 180, 80, self.note, self.note_cur)
+        self.note = ta.text
+        self.note_cur = ta.cursor
+
+        let sc = self.ui.scroll_begin("list", 200, 180, 180, 110, 12 * 18, self.scroll_off)
+        self.scroll_off = sc.offset
+        let mut i = 0
+        while i < 12 {
+            self.ui.list_item("row" + str(i), "row " + str(i), 204, sc.y_of(i * 18), 160, 16, i == self.sel)
+            i = i + 1
+        }
+        self.ui.scroll_end(sc)
+
         self.ui.canvas.fill_rect(self.mx, self.my, 16, 16, Theme { }.accent())
     }
 }

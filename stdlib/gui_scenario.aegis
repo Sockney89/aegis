@@ -28,6 +28,7 @@ struct Step {
     mut key: Str,
     mut value: Str,
     mut name: Str,
+    mut delta: Int,
 }
 
 struct Scenario { }
@@ -54,7 +55,7 @@ impl Scenario {
     fn step(self, line: Str) -> Step {
         let parts = line.split(" ")
         let cmd = parts[0]
-        let mut st = Step { kind: cmd, x: 0, y: 0, id: "", key: "", value: "", name: "" }
+        let mut st = Step { kind: cmd, x: 0, y: 0, id: "", key: "", value: "", name: "", delta: 0 }
         if cmd == "click" || cmd == "move" {
             if parts.length() >= 3 {
                 st.x = self.int_of(parts[1], 0)
@@ -102,6 +103,13 @@ impl Scenario {
                 st.kind = "bad"
                 st.value = line
             }
+        } else if cmd == "scroll" {
+            if parts.length() >= 2 {
+                st.delta = self.int_of(parts[1], 0)
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
         } else {
             st.kind = "bad"
             st.value = line
@@ -111,24 +119,27 @@ impl Scenario {
 
 // True when `st` is an input step (something a `Ui` should handle).
     fn is_input(self, st: Step) -> Bool {
-        return st.kind == "click" || st.kind == "move" || st.kind == "text" || st.kind == "key"
+        return st.kind == "click" || st.kind == "move" || st.kind == "text" || st.kind == "key" || st.kind == "scroll"
     }
 
 // The input event for an input step (an empty event otherwise).
     fn event(self, st: Step) -> Event {
         if st.kind == "click" {
-            return Event { kind: "click", x: st.x, y: st.y, key: "", text: "" }
+            return Event { kind: "click", x: st.x, y: st.y, key: "", text: "", delta: 0 }
         }
         if st.kind == "move" {
-            return Event { kind: "move", x: st.x, y: st.y, key: "", text: "" }
+            return Event { kind: "move", x: st.x, y: st.y, key: "", text: "", delta: 0 }
         }
         if st.kind == "text" {
-            return Event { kind: "text", x: 0, y: 0, key: "", text: st.value }
+            return Event { kind: "text", x: 0, y: 0, key: "", text: st.value, delta: 0 }
         }
         if st.kind == "key" {
-            return Event { kind: "key", x: 0, y: 0, key: st.name, text: "" }
+            return Event { kind: "key", x: 0, y: 0, key: st.name, text: "", delta: 0 }
         }
-        return Event { kind: "", x: 0, y: 0, key: "", text: "" }
+        if st.kind == "scroll" {
+            return Event { kind: "scroll", x: 0, y: 0, key: "", text: "", delta: st.delta }
+        }
+        return Event { kind: "", x: 0, y: 0, key: "", text: "", delta: 0 }
     }
 
     fn int_of(self, s: Str, fallback: Int) -> Int {

@@ -41,6 +41,10 @@ struct Ui {
     mut backspaces: Int,
     mut enter_pressed: Bool,
     mut focus: Str,
+    mut wheel: Int,
+    mut last_key: Str,
+    // Id of the open dropdown, or "" (set by the next dropdown drawn).
+    mut open_id: Str,
 }
 
 // A widget rectangle.
@@ -49,6 +53,30 @@ struct Rect {
     y: Int,
     w: Int,
     h: Int,
+}
+
+// A scrolling viewport (from scroll_begin).
+struct Scroll {
+    id: Str,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    offset: Int,
+    content_h: Int,
+}
+
+impl Scroll {
+// The screen y for content at `cy`.
+    fn y_of(self, cy: Int) -> Int {
+        return self.y + cy - self.offset
+    }
+}
+
+// The edited state of a text area.
+struct TextArea {
+    text: Str,
+    cursor: Int,
 }
 
 // A one-dimensional stacking cursor (column or row).
@@ -111,6 +139,9 @@ impl Widgets {
             backspaces: 0,
             enter_pressed: false,
             focus: "",
+            wheel: 0,
+            last_key: "",
+            open_id: "",
         }
     }
 }
@@ -152,11 +183,14 @@ impl Ui {
         } else if ev.kind == "text" {
             self.typed = self.typed + ev.text
         } else if ev.kind == "key" {
+            self.last_key = ev.key
             if ev.key == "backspace" {
                 self.backspaces = self.backspaces + 1
             } else if ev.key == "enter" {
                 self.enter_pressed = true
             }
+        } else if ev.kind == "scroll" {
+            self.wheel = self.wheel + ev.delta
         }
     }
 
@@ -177,6 +211,8 @@ impl Ui {
         self.typed = ""
         self.backspaces = 0
         self.enter_pressed = false
+        self.wheel = 0
+        self.last_key = ""
     }
 
 // The mouse is inside the rect.
@@ -405,6 +441,296 @@ impl Ui {
         }
         self.push(Element { id: id, kind: "list_item", x: x, y: y, w: w, h: h, label: label, value: value, status: status })
         return pressed
+    }
+
+// A clipped scrolling viewport. Begins the clip and returns the state; draw
+// the children through it and finish with scroll_end. The app owns the
+// offset: pass it in, store the clamped value it returns.
+    fn scroll_begin(mut self, id: Str, x: Int, y: Int, w: Int, h: Int, content_h: Int, offset: Int) -> Scroll {
+        let hovered = self.hit(x, y, w, h)
+        let mut off = offset
+        if hovered && self.wheel != 0 {
+            off = off - self.wheel * 16
+            self.wheel = 0
+        }
+        let mut max_off = 0
+        if content_h > h {
+            max_off = content_h - h
+        }
+        if off < 0 {
+            off = 0
+        }
+        if off > max_off {
+            off = max_off
+        }
+        self.push(Element { id: id, kind: "scroll", x: x, y: y, w: w, h: h, label: "", value: str(off), status: self.hover_state(hovered) })
+        self.canvas.clip_push(x + 1, y + 1, w - 2, h - 2)
+        return Scroll { id: id, x: x, y: y, w: w, h: h, offset: off, content_h: content_h }
+    }
+
+// Ends the viewport: restores the clip, frames it and draws the scrollbar.
+    fn scroll_end(mut self, sc: Scroll) {
+        self.canvas.clip_pop()
+        self.canvas.rect_outline(sc.x, sc.y, sc.w, sc.h, Theme { }.border())
+        if sc.content_h > sc.h {
+            let track_h = sc.h - 4
+            let mut thumb_h = track_h * sc.h / sc.content_h
+            if thumb_h < 8 {
+                thumb_h = 8
+            }
+            if thumb_h > track_h {
+                thumb_h = track_h
+            }
+            let max_off = sc.content_h - sc.h
+            let mut pos = 0
+            if max_off > 0 {
+                pos = (track_h - thumb_h) * sc.offset / max_off
+            }
+            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2, 4, track_h, Theme { }.track())
+            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2 + pos, 4, thumb_h, Theme { }.accent())
+        }
+    }
+
+// A drop-down selector; returns the (possibly updated) selected index. The
+// open state lives in `Ui.open_id`; draw it last so the list overlays.
+    fn dropdown(mut self, id: Str, x: Int, y: Int, w: Int, items: List[Str], selected: Int) -> Int {
+        let hovered = self.hit(x, y, w, 20)
+        let is_open = self.open_id == id
+        if self.clicked && hovered {
+            if is_open {
+                self.open_id = ""
+            } else {
+                self.open_id = id
+            }
+        }
+        let mut sel = selected
+        if sel < 0 {
+            sel = 0
+        }
+        if items.length() > 0 && sel >= items.length() {
+            sel = items.length() - 1
+        }
+        let row_h = 16
+        let mut row = -1
+        let list_h = items.length() * row_h
+        let list_hover = self.hit(x, y + 20, w, list_h)
+        if is_open {
+            let mut i = 0
+            while i < items.length() {
+                if self.hit(x, y + 20 + i * row_h, w, row_h) && self.clicked {
+                    row = i
+                }
+                i = i + 1
+            }
+            if self.last_key == "down" {
+                sel = sel + 1
+            }
+            if self.last_key == "up" {
+                sel = sel - 1
+            }
+            if sel < 0 {
+                sel = 0
+            }
+            if items.length() > 0 && sel >= items.length() {
+                sel = items.length() - 1
+            }
+            if self.last_key == "enter" {
+                self.open_id = ""
+            }
+            if self.clicked && !hovered && !list_hover {
+                self.open_id = ""
+            }
+        }
+        let mut bg = Theme { }.button()
+        if hovered || is_open {
+            bg = Theme { }.button_hover()
+        }
+        self.canvas.fill_rect(x, y, w, 20, bg)
+        self.canvas.rect_outline(x, y, w, 20, Theme { }.border())
+        let mut label = ""
+        if items.length() > 0 {
+            label = items[sel]
+        }
+        self.canvas.text(x + 4, y + 6, label, Theme { }.foreground())
+        let mut arrow = "v"
+        if is_open {
+            arrow = "x"
+        }
+        self.canvas.text(x + w - 10, y + 6, arrow, Theme { }.foreground())
+        let mut status = self.hover_state(hovered)
+        if is_open {
+            status = "open"
+        }
+        self.push(Element { id: id, kind: "dropdown", x: x, y: y, w: w, h: 20, label: label, value: str(sel), status: status })
+        if is_open {
+            let mut i = 0
+            while i < items.length() {
+                let ry = y + 20 + i * row_h
+                let rhover = self.hit(x, ry, w, row_h)
+                let mut rbg = Theme { }.background()
+                if rhover {
+                    rbg = Theme { }.button_hover()
+                }
+                self.canvas.fill_rect(x, ry, w, row_h, rbg)
+                self.canvas.text(x + 4, ry + 4, items[i], Theme { }.foreground())
+                self.push(Element { id: id + "." + str(i), kind: "dropdown_item", x: x, y: ry, w: w, h: row_h, label: items[i], value: str(i), status: self.hover_state(rhover) })
+                i = i + 1
+            }
+        }
+        if row >= 0 {
+            sel = row
+            self.open_id = ""
+        }
+        return sel
+    }
+
+// A multi-line text editor. The app owns the text and the cursor (a byte
+// index); the returned state carries the updated pair.
+    fn text_area(mut self, id: Str, x: Int, y: Int, w: Int, h: Int, text: Str, cursor: Int) -> TextArea {
+        let hovered = self.hit(x, y, w, h)
+        if self.clicked {
+            if hovered {
+                self.focus = id
+            } else if self.focus == id {
+                self.focus = ""
+            }
+        }
+        let focused = self.focus == id
+        let mut t = text
+        let mut cur = cursor
+        if cur < 0 {
+            cur = 0
+        }
+        if cur > t.length() {
+            cur = t.length()
+        }
+        if focused {
+            if self.typed != "" {
+                t = t.substring(0, cur) + self.typed + t.substring(cur, t.length())
+                cur = cur + self.typed.length()
+                self.typed = ""
+            }
+            while self.backspaces > 0 {
+                self.backspaces = self.backspaces - 1
+                if cur > 0 {
+                    t = t.substring(0, cur - 1) + t.substring(cur, t.length())
+                    cur = cur - 1
+                }
+            }
+            if self.enter_pressed {
+                t = t.substring(0, cur) + "\n" + t.substring(cur, t.length())
+                cur = cur + 1
+            }
+            if self.last_key == "left" && cur > 0 {
+                cur = cur - 1
+            }
+            if self.last_key == "right" && cur < t.length() {
+                cur = cur + 1
+            }
+            if self.last_key == "home" {
+                cur = self.line_start(t, cur)
+            }
+            if self.last_key == "end" {
+                cur = self.line_end(t, cur)
+            }
+            if self.last_key == "up" {
+                let ls = self.line_start(t, cur)
+                if ls > 0 {
+                    let prev = self.line_start(t, ls - 1)
+                    let col = cur - ls
+                    let pmax = self.line_end(t, ls - 1) - prev
+                    let mut target = col
+                    if target > pmax {
+                        target = pmax
+                    }
+                    cur = prev + target
+                }
+            }
+            if self.last_key == "down" {
+                let le = self.line_end(t, cur)
+                if le < t.length() {
+                    let next = le + 1
+                    let col = cur - self.line_start(t, cur)
+                    let nmax = self.line_end(t, next) - next
+                    let mut target = col
+                    if target > nmax {
+                        target = nmax
+                    }
+                    cur = next + target
+                }
+            }
+        }
+        let line_h = 9
+        let mut rows = h / line_h
+        if rows < 1 {
+            rows = 1
+        }
+        let cur_line = self.line_of(t, cur)
+        let mut top = 0
+        if cur_line >= rows {
+            top = cur_line - rows + 1
+        }
+        let mut bg = Theme { }.button()
+        if hovered {
+            bg = Theme { }.button_hover()
+        }
+        self.canvas.fill_rect(x, y, w, h, bg)
+        let mut border = Theme { }.border()
+        if focused {
+            border = Theme { }.accent()
+        }
+        self.canvas.rect_outline(x, y, w, h, border)
+        self.canvas.clip_push(x + 2, y + 2, w - 4, h - 4)
+        let lines = t.split("\n")
+        let mut i = top
+        while i < lines.length() && i - top < rows {
+            self.canvas.text(x + 4, y + 3 + (i - top) * line_h, lines[i], Theme { }.foreground())
+            i = i + 1
+        }
+        if focused && cur_line >= top {
+            let ls = self.line_start(t, cur)
+            let cx = x + 4 + (cur - ls) * 6
+            let cy = y + 3 + (cur_line - top) * line_h
+            self.canvas.fill_rect(cx, cy, 1, 7, Theme { }.accent())
+        }
+        self.canvas.clip_pop()
+        let mut status = self.hover_state(hovered)
+        if focused {
+            status = "focused"
+        }
+        self.push(Element { id: id, kind: "text_area", x: x, y: y, w: w, h: h, label: "", value: t, status: status })
+        return TextArea { text: t, cursor: cur }
+    }
+
+// Index of the first character of the line containing `cur`.
+    fn line_start(self, t: Str, cur: Int) -> Int {
+        let mut i = cur
+        while i > 0 && t.byte_at(i - 1) != 10 {
+            i = i - 1
+        }
+        return i
+    }
+
+// Index one past the last character of the line containing `cur`.
+    fn line_end(self, t: Str, cur: Int) -> Int {
+        let mut i = cur
+        while i < t.length() && t.byte_at(i) != 10 {
+            i = i + 1
+        }
+        return i
+    }
+
+// Zero-based line number of `cur`.
+    fn line_of(self, t: Str, cur: Int) -> Int {
+        let mut n = 0
+        let mut i = 0
+        while i < cur && i < t.length() {
+            if t.byte_at(i) == 10 {
+                n = n + 1
+            }
+            i = i + 1
+        }
+        return n
     }
 
 // Add an element to this frame's display list, warning on zero-size or

@@ -10,6 +10,7 @@ extern "C" fn aegis_gui_present(win: Int, canvas: Int) -> Int
 extern "C" fn aegis_gui_poll(win: Int, timeout_ms: Int) -> Int
 extern "C" fn aegis_gui_event_x() -> Int
 extern "C" fn aegis_gui_event_y() -> Int
+extern "C" fn aegis_gui_event_delta() -> Int
 extern "C" fn aegis_gui_event_key() -> Str
 extern "C" fn aegis_gui_event_text() -> Str
 
@@ -41,8 +42,8 @@ impl Window {
         let presented = aegis_gui_present(self.handle, c.handle)
     }
 
-// The next input event kind ("quit", "click", "move", "key", "text"), or ""
-// when there is none. Field values are read with the event_* accessors.
+// The next input event kind ("quit", "click", "move", "key", "text", "scroll"),
+// or "" when there is none. Field values are read with the event_* accessors.
     fn poll(self, timeout_ms: Int) -> Str {
         let k = aegis_gui_poll(self.handle, timeout_ms)
         if k == 0 {
@@ -60,6 +61,9 @@ impl Window {
         if k == 4 {
             return "key"
         }
+        if k == 6 {
+            return "scroll"
+        }
         return "text"
     }
 
@@ -71,6 +75,11 @@ impl Window {
 // Y of the last click/move event.
     fn event_y(self) -> Int {
         return aegis_gui_event_y()
+    }
+
+// Wheel delta of the last "scroll" event (positive scrolls up).
+    fn event_delta(self) -> Int {
+        return aegis_gui_event_delta()
     }
 
 // Key name of the last "key" event.

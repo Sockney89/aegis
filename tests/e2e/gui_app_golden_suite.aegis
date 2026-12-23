@@ -7,7 +7,7 @@ struct Suite {}
 
 impl Suite {
     fn script(self) -> Str {
-        return "# drive the demo app\nmove 30 40\nframe hover-ok\nclick 30 40\nframe clicked-ok\nclick 15 70\nframe checkbox-off\nclick 70 100\nframe slider-50\nclick 20 134\ntext aegis\nframe typed\nkey enter\nframe after-enter"
+        return "# drive the demo app\nmove 30 40\nframe hover-ok\nclick 30 40\nframe clicked-ok\nclick 15 70\nframe checkbox-off\nclick 70 100\nframe slider-50\nclick 20 134\ntext aegis\nframe typed\nkey enter\nframe after-enter\n# dropdown: open then pick a row\nclick 250 18\nmove 251 19\nframe dd-open\nclick 250 52\nframe dd-picked\n# text area: two lines\nclick 220 100\ntext hello\nframe ta-typed\nkey enter\ntext world\nframe ta-two-lines\n# scroll list: wheel down, then far past the end\nmove 250 230\nscroll -2\nframe scrolled\nscroll -100\nframe scrolled-max"
     }
 
     fn run(self) -> Int {

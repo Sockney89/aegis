@@ -27,12 +27,13 @@ c.free()
 | `rgba(r, g, b, a)` | `Int` | color packed as `0xRRGGBBAA` |
 | `click(x, y)` | `Event` | a mouse click at `(x, y)` |
 | `mouse_move(x, y)` | `Event` | a mouse move without a click |
+| `scroll(dy)` | `Event` | a wheel scroll by `dy` lines (positive = up) |
 | `key(name)` | `Event` | a key press by name (`"enter"`, `"tab"`, `"a"`) |
 | `typed(text)` | `Event` | typed text |
 
-`Event` carries `kind` (`"click"`, `"key"`, `"text"`), `x`, `y`, `key` and
-`text`. The window backends produce exactly these values; headless runs feed
-them from a scenario.
+`Event` carries `kind` (`"click"`, `"move"`, `"key"`, `"text"`, `"scroll"`),
+`x`, `y`, `key`, `text` and `delta`. The window backends produce exactly these
+values; headless runs feed them from a scenario.
 
 ## Canvas
 
@@ -41,11 +42,12 @@ The canvas handle is owned - call `free()` when done. Colors are
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `fill_rect(x, y, w, h, color)` | `Empty` | clipped to the canvas |
+| `fill_rect(x, y, w, h, color)` | `Empty` | clipped to the canvas and the active clip |
 | `rect_outline(x, y, w, h, color)` | `Empty` | one-pixel outline |
 | `line(x0, y0, x1, y1, color)` | `Empty` | Bresenham |
 | `set(x, y, color)` | `Empty` | one pixel (out of bounds is a no-op) |
 | `get(x, y)` | `Int` | pixel color, `0` out of bounds |
+| `clip_push(x, y, w, h)` / `clip_pop()` | `Empty` | restrict drawing to a rect (nested, 8 deep) |
 | `hash()` | `Int` | FNV-1a fingerprint of the pixels |
 | `bytes()` | `Str` | raw RGBA bytes |
 | `width()` / `height()` | `Int` | canvas size |
@@ -117,6 +119,11 @@ let report = ui.end()
 | `Ui.radio(id, label, x, y, selected)` | `Bool` | true when clicked (the caller owns the group) |
 | `Ui.separator(id, x, y, w)` | `Empty` | horizontal rule |
 | `Ui.list_item(id, label, x, y, w, h, selected)` | `Bool` | selectable row, true when clicked |
+| `Ui.scroll_begin(id, x, y, w, h, content_h, offset)` | `Scroll` | clipped viewport; wheel scrolls while hovered, offset is clamped |
+| `Ui.scroll_end(sc)` | `Empty` | restore the clip, frame the viewport and draw the scrollbar |
+| `Scroll.y_of(cy)` | `Int` | the screen y for content at `cy` (applies the offset) |
+| `Ui.dropdown(id, x, y, w, items, selected)` | `Int` | the selected index; opens/closes on click, arrows + enter while open |
+| `Ui.text_area(id, x, y, w, h, text, cursor)` | `TextArea` | multi-line editor state (`text`, `cursor`) |
 | `Ui.label(id, text, x, y)` | `Empty` | static text element |
 | `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
 | `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |
@@ -174,7 +181,7 @@ frame after-enter
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `Scenario.parse(script)` | `List[Str]` | normalized lines (trimmed, comments and blanks dropped) |
-| `Scenario.step(line)` | `Step` | tokenized command: `kind`, `x`, `y`, `id`, `key`, `value`, `name` |
+| `Scenario.step(line)` | `Step` | tokenized command: `kind`, `x`, `y`, `id`, `key`, `value`, `name`, `delta` |
 | `Scenario.is_input(step)` | `Bool` | `click`, `move`, `text` or `key` |
 | `Scenario.event(step)` | `Event` | the input event for a step (empty event otherwise) |
 | `Scenario.int_of(s, fallback)` | `Int` | parse a token, else `fallback` |
@@ -218,8 +225,9 @@ fall back to headless output.
 | `Screens.open(title, w, h)` | `Window` | open the platform window |
 | `Window.is_open()` | `Bool` | false when the host has no backend |
 | `Window.present(c)` | `Empty` | blit a canvas into the window |
-| `Window.poll(timeout_ms)` | `Str` | next event kind (`quit`, `click`, `move`, `key`, `text`) or `""` |
+| `Window.poll(timeout_ms)` | `Str` | next event kind (`quit`, `click`, `move`, `key`, `text`, `scroll`) or `""` |
 | `Window.event_x()` / `Window.event_y()` | `Int` | pointer position of the last event |
+| `Window.event_delta()` | `Int` | wheel delta of the last scroll event (positive = up) |
 | `Window.event_key()` | `Str` | key name of the last key event |
 | `Window.event_text()` | `Str` | typed text of the last text event |
 | `Window.close()` | `Empty` | destroy the window |
