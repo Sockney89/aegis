@@ -175,3 +175,6 @@ gui_widgets.aegis: line_of
 # Disabled-state rendering helpers.
 gui_widgets.aegis: state_of
 gui_widgets.aegis: dim
+# Focus-ring bookkeeping.
+gui_widgets.aegis: next_focus
+gui_widgets.aegis: focusable
