@@ -36,7 +36,8 @@ impl Suite {
             ok(s) => { self.expect(s == "2.5!") }
             err(e) => { self.expect(false) }
         }
-        match Os { }.remove(tmp) {
+        let os = Os { }
+        match os.remove(tmp) {
             ok(v) => { }
             err(e) => { }
         }
