@@ -1341,27 +1341,45 @@ fn mcp_read_workspace_file() {
 #[test]
 fn mcp_read_workspace_image() {
     let ws = temp_dir("wsimage");
-    std::fs::write(ws.join("frame.png"), [137u8, 80, 78, 71]).unwrap();
+    // the full 8-byte PNG signature, in a file whose extension says nothing
+    std::fs::write(ws.join("frame.bin"), [137u8, 80, 78, 71, 13, 10, 26, 10]).unwrap();
+    std::fs::write(ws.join("pic.dat"), [66u8, 77, 0, 0]).unwrap();
     let mut m = Mcp::spawn(&ws, compiler_exe());
 
     m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
     m.notify("notifications/initialized", json!({}));
 
+    // the mime type is sniffed from the bytes, not the extension
     let r = m.req(2, "tools/call", json!({
         "name": "read_workspace_image",
-        "arguments": { "path": "frame.png" }
+        "arguments": { "path": "frame.bin" }
     }));
     let item = &r["result"]["content"][0];
     assert_eq!(item["type"], "image", "{}", r);
     assert_eq!(item["mimeType"], "image/png", "{}", r);
-    // 89 50 4E 47 encodes to iVBORw==
-    assert_eq!(item["data"], "iVBORw==", "{}", r);
+    // the 8-byte PNG signature encodes to iVBORw0KGgo=
+    assert_eq!(item["data"], "iVBORw0KGgo=", "{}", r);
     assert_eq!(r["result"]["isError"], false, "{}", r);
+
+    let r = m.req(3, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": "pic.dat" }
+    }));
+    assert_eq!(r["result"]["content"][0]["mimeType"], "image/bmp", "{}", r);
+
+    // format: "text" returns a data URI text block instead
+    let r = m.req(4, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": "frame.bin", "format": "text" }
+    }));
+    let item = &r["result"]["content"][0];
+    assert_eq!(item["type"], "text", "{}", r);
+    assert_eq!(item["text"], "data:image/png;base64,iVBORw0KGgo=", "{}", r);
 
     // outside the allowed roots is refused
     let outside = std::env::temp_dir().join(format!("aegis-img-outside-{}.png", std::process::id()));
     std::fs::write(&outside, [1u8, 2, 3]).unwrap();
-    let r = m.req(3, "tools/call", json!({
+    let r = m.req(5, "tools/call", json!({
         "name": "read_workspace_image",
         "arguments": { "path": outside.to_str().unwrap() }
     }));
@@ -1375,6 +1393,30 @@ fn mcp_read_workspace_image() {
 
     m.shutdown();
     let _ = m.child.wait();
+
+    // a client that declares it cannot display images gets text by default
+    let mut m2 = Mcp::spawn(&ws, compiler_exe());
+    m2.req(1, "initialize", json!({
+        "protocolVersion": "2025-06-18",
+        "capabilities": { "_meta": { "images": false } }
+    }));
+    m2.notify("notifications/initialized", json!({}));
+    let r = m2.req(2, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": "frame.bin" }
+    }));
+    let item = &r["result"]["content"][0];
+    assert_eq!(item["type"], "text", "{}", r);
+    assert_eq!(item["text"], "data:image/png;base64,iVBORw0KGgo=", "{}", r);
+    // an explicit format still wins over the hint
+    let r = m2.req(3, "tools/call", json!({
+        "name": "read_workspace_image",
+        "arguments": { "path": "frame.bin", "format": "image" }
+    }));
+    assert_eq!(r["result"]["content"][0]["type"], "image", "{}", r);
+    m2.shutdown();
+    let _ = m2.child.wait();
+
     let _ = std::fs::remove_dir_all(&ws);
 }
 

@@ -452,6 +452,23 @@ fn run_capped_supervised(mut cmd: process::Command, timeout: Duration, cap: usiz
     })
 }
 
+/// Image mime type from the leading bytes (extension-independent).
+fn sniff_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.starts_with(b"BM") {
+        "image/bmp"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 /// Standard base64 with padding - embeds image bytes in MCP replies.
 fn base64_encode(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1782,6 +1799,9 @@ struct Tools {
     /// The AppContainer SID used for confined runs (Windows), created once.
     #[cfg(windows)]
     container_sid: Option<win_container::Sid>,
+    /// Whether the client can display image content blocks (from the
+    /// initialize capabilities hint; true unless it says otherwise).
+    client_images: bool,
 }
 
 /// One supervised background child.
@@ -1919,7 +1939,6 @@ impl Tools {
             "rollback" => self.tool_rollback(args),
             "chunk_source" => self.chunk_source(args),
             "read_workspace_file" => self.read_workspace_file(args),
-            "read_workspace_image" => self.read_workspace_image(args),
             "link_object" => self.link_object(args),
             "link_dylib" => self.link_dylib(args),
             "run_object" => self.run_object(args),
@@ -2230,15 +2249,16 @@ impl Tools {
         }
     }
 
-    /// Read an image file from the allowed roots and return its base64 data.
-    /// The tools/call handler wraps this as an MCP image content block.
-    fn read_workspace_image(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, bool) {
+    /// Read an image file from the allowed roots: base64 data plus its
+    /// sniffed mime type. The tools/call handler wraps this as an MCP image
+    /// content block (or a data-URI text block when the client asked for text).
+    fn read_workspace_image(&mut self, a: &serde_json::Map<String, serde_json::Value>) -> (String, String, bool) {
         let Some(path) = self.resolve_path(a, "path") else {
-            return (err_text("requires 'path'"), true);
+            return (err_text("requires 'path'"), String::new(), true);
         };
         let canonical = match std::fs::canonicalize(&path) {
             Ok(p) => p,
-            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), true),
+            Err(e) => return (err_text(&format!("read {}: {}", path.display(), e)), String::new(), true),
         };
         if !self.path_allowed(&canonical) {
             return (
@@ -2246,12 +2266,13 @@ impl Tools {
                     "path outside the allowed roots (session workspace / server cwd): {}",
                     path.display()
                 )),
+                String::new(),
                 true,
             );
         }
         match std::fs::read(&canonical) {
-            Ok(bytes) => (base64_encode(&bytes), false),
-            Err(e) => (err_text(&format!("read {}: {}", path.display(), e)), true),
+            Ok(bytes) => (base64_encode(&bytes), sniff_mime(&bytes).to_string(), false),
+            Err(e) => (err_text(&format!("read {}: {}", path.display(), e)), String::new(), true),
         }
     }
 
@@ -3144,6 +3165,12 @@ impl Server {
                     .and_then(|v| v.as_str())
                     .unwrap_or(PROTOCOL_VERSION)
                     .to_string();
+                /* A client that cannot render images may say so in a _meta
+                   hint; text output (a data URI) is the fallback. */
+                self.tools.client_images = params
+                    .pointer("/capabilities/_meta/images")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
                 Ok(serde_json::json!({
                     "protocolVersion": client_ver,
                     "capabilities": { "tools": {}, "resources": {} },
@@ -3165,22 +3192,38 @@ impl Server {
                     .and_then(|v| v.as_object())
                     .cloned()
                     .unwrap_or_default();
-                let (text, is_error) = if name == "read_corpus" {
-                    self.read_corpus(&args)
+                let content;
+                let is_error;
+                if name == "read_workspace_image" {
+                    let (data, mime, err) = self.tools.read_workspace_image(&args);
+                    is_error = err;
+                    if err {
+                        content = serde_json::json!([{ "type": "text", "text": data }]);
+                    } else {
+                        /* image by default; text (a data URI) when the caller
+                           asks for it or the client said it cannot show images */
+                        let mut want = "image";
+                        if !self.tools.client_images {
+                            want = "text";
+                        }
+                        if let Some(f) = args.get("format").and_then(|v| v.as_str()) {
+                            want = f;
+                        }
+                        if want == "text" {
+                            content = serde_json::json!([{ "type": "text", "text": format!("data:{};base64,{}", mime, data) }]);
+                        } else {
+                            content = serde_json::json!([{ "type": "image", "data": data, "mimeType": mime }]);
+                        }
+                    }
                 } else {
-                    self.tools.call(&name, &args)
-                };
-                // The image reader returns base64 data, which becomes a real
-                // MCP image content block; every other tool returns text.
-                let content = if name == "read_workspace_image" && !is_error {
-                    let mime = match args.get("path").and_then(|v| v.as_str()) {
-                        Some(p) if p.ends_with(".png") => "image/png",
-                        _ => "application/octet-stream",
+                    let (text, err) = if name == "read_corpus" {
+                        self.read_corpus(&args)
+                    } else {
+                        self.tools.call(&name, &args)
                     };
-                    serde_json::json!([{ "type": "image", "data": text, "mimeType": mime }])
-                } else {
-                    serde_json::json!([{ "type": "text", "text": text }])
-                };
+                    is_error = err;
+                    content = serde_json::json!([{ "type": "text", "text": text }]);
+                }
                 Ok(serde_json::json!({
                     "content": content,
                     "isError": is_error
@@ -3328,8 +3371,8 @@ fn tool_definitions() -> Vec<serde_json::Value> {
         ),
         tool(
             "read_workspace_image",
-            "Read an image file from the allowed roots and return it as an MCP image content block (base64 data + mime type) - e.g. a frame PNG written by a GUI run. Binary-safe, unlike read_workspace_file.",
-            &[("path", "string")],
+            "Read an image file from the allowed roots and return it as an MCP image content block (base64 data + sniffed mime type) - e.g. a frame PNG written by a GUI run. `format: \"text\"` returns a data URI text block instead (for clients that cannot display images). Binary-safe, unlike read_workspace_file.",
+            &[("path", "string"), ("format", "string")],
             &["path"],
         ),
         tool(
@@ -3509,6 +3552,7 @@ fn main() {
             children: HashMap::new(),
             #[cfg(windows)]
             container_sid: None,
+            client_images: true,
         },
         resources: Resources {
             docs,

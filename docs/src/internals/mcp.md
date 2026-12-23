@@ -81,7 +81,7 @@ Hosts may namespace them under the server name: opencode, for instance, exposes
 | `stream_source` | stream **one** top-level item as Aegis source (parsed in the server); returns the live `stream` report |
 | `chunk_source` | split a `.aegis` file into wire chunks (one JSON line per top-level item) |
 | `read_workspace_file` | read a text file from the allowed roots with optional `offset`/`length` paging - how an agent reads back artifacts a run wrote (frame report, golden, ASCII preview). Binary windows are rejected, never silently corrupted |
-| `read_workspace_image` | read an image from the allowed roots and return it as an MCP image content block (`type: "image"`, base64 `data`, `mimeType`) - binary-safe, e.g. a frame PNG |
+| `read_workspace_image` | read an image from the allowed roots and return it as an MCP image content block (`type: "image"`, base64 `data`, `mimeType` sniffed from the magic bytes) - binary-safe, e.g. a frame PNG. `format: "text"` returns a `data:<mime>;base64,...` text block instead, and a client that declares `capabilities._meta.images: false` at initialize gets text by default (an explicit `format` still wins) |
 | `eos` | close the stream, run full analysis; on a gate failure the session **stays live** |
 | `sync` | freeze to `<workspace>/.aegis/snapshot.json` |
 | `rollback` | restore from the last snapshot; compacts the project C-WAL to the restored item set |
