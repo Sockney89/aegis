@@ -164,14 +164,16 @@ Keyboard: `tab` moves focus through every interactive widget in draw order, wrap
 | --- | --- | --- |
 | `Widgets.ui_with(canvas, theme)` | `Ui` | a widget context with an explicit palette |
 | `Ui.set_theme(theme)` | `Empty` | swap the palette (it persists across frames) |
-| `Theme.dark()` / `Theme.light()` | `Theme` | the built-in presets |
+| `Theme.dark()` / `Theme.light()` / `Theme.high_contrast()` | `Theme` | the built-in presets |
 | `Theme.blend(a, b, pct)` | `Int` | per-channel blend of two colors (0-100) |
+| `Theme.contrast(a, b)` | `Int` | WCAG contrast ratio x100 (white on black is 2100; AA body text is 450) |
 
 `Theme` fields are `bg`, `fg`, `muted`, `button`, `button_hover`,
 `button_active`, `accent`, `border`, `track`, `danger` (colors, `0xRRGGBBAA`),
-plus `pad` and `row_h` (metrics). An app can construct its own literal, e.g.
-`Theme { bg: 0, fg: 4294967295, ... }`, or start from a preset and override
-fields.
+plus `pad`, `row_h` and `min_target` (metrics). An app can construct its own
+literal, e.g. `Theme { bg: 0, fg: 4294967295, ... }`, or start from a preset and
+override fields. Small widgets (checkbox, radio, slider) extend their hit area
+to `min_target` pixels, so a click just outside their pixels still lands.
 
 ## Layout
 

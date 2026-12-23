@@ -403,6 +403,19 @@ impl Suite {
         ui.button("an", "Go", 10, 10, 60, 20, true)
         self.expect(ui.announcements_text().contains("pressed Go"))
 
+        // contrast: WCAG ratio math and AA for every preset
+        let th = Theme { }
+        let wc = th.contrast(4294967295, 0)
+        self.expect(wc >= 2095 && wc <= 2105)
+        self.expect(th.contrast(0, 4294967295) == wc)
+        self.expect(th.contrast(th.dark().fg, th.dark().bg) >= 450)
+        self.expect(th.contrast(th.light().fg, th.light().bg) >= 450)
+        self.expect(th.contrast(th.high_contrast().fg, th.high_contrast().bg) >= 700)
+        // a tiny widget still accepts a click just outside its pixels
+        ui.begin()
+        ui.handle(gui.click(6, 12))
+        self.expect(ui.checkbox("hp", "H", 10, 10, false, true))
+
         // theming: the palette is data on Ui and every widget reads it
         let tc = gui.canvas(60, 30)
         let mut tui = Widgets { }.ui_with(tc, Theme { }.dark())

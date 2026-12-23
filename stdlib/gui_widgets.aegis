@@ -222,6 +222,8 @@ struct Theme {
     danger: Int,
     pad: Int,
     row_h: Int,
+    // Smallest comfortable hit target (padding around tiny widgets).
+    min_target: Int,
 }
 
 impl Theme {
@@ -241,6 +243,7 @@ impl Theme {
             danger: gui.rgb(243, 139, 168),
             pad: 4,
             row_h: 18,
+            min_target: 24,
         }
     }
 
@@ -260,7 +263,58 @@ impl Theme {
             danger: gui.rgb(190, 70, 90),
             pad: 4,
             row_h: 18,
+            min_target: 24,
         }
+    }
+
+// A high-contrast palette (black background, white text, yellow accent).
+    fn high_contrast(self) -> Theme {
+        let gui = Gui { }
+        return Theme {
+            bg: gui.rgb(0, 0, 0),
+            fg: gui.rgb(255, 255, 255),
+            muted: gui.rgb(210, 210, 210),
+            button: gui.rgb(28, 28, 28),
+            button_hover: gui.rgb(72, 72, 72),
+            button_active: gui.rgb(16, 16, 16),
+            accent: gui.rgb(255, 220, 0),
+            border: gui.rgb(255, 255, 255),
+            track: gui.rgb(64, 64, 64),
+            danger: gui.rgb(255, 90, 90),
+            pad: 4,
+            row_h: 18,
+            min_target: 24,
+        }
+    }
+
+// WCAG relative luminance of a color (0.0 black .. 1.0 white).
+    fn luminance(self, color: Int) -> Float {
+        let r = self.linear((color / 16777216) % 256)
+        let g = self.linear((color / 65536) % 256)
+        let b = self.linear((color / 256) % 256)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+// One sRGB channel, linearized (the WCAG transfer function).
+    fn linear(self, c: Int) -> Float {
+        let s = c.to_float() / 255.0
+        if s <= 0.03928 {
+            return s / 12.92
+        }
+        return ((s + 0.055) / 1.055).pow(2.4)
+    }
+
+// WCAG contrast ratio x100: white on black is 2100, AA body text is 450.
+    fn contrast(self, a: Int, b: Int) -> Int {
+        let la = self.luminance(a)
+        let lb = self.luminance(b)
+        let mut hi = la
+        let mut lo = lb
+        if lb > la {
+            hi = lb
+            lo = la
+        }
+        return ((hi + 0.05) / (lo + 0.05) * 100.0).to_int()
     }
 
 // Blend `a` toward `b` by `pct` per channel (0-100) - muted/disabled colors.
@@ -469,7 +523,8 @@ impl Ui {
 
 // A checkbox; returns the (possibly toggled) checked state.
     fn checkbox(mut self, id: Str, label: Str, x: Int, y: Int, checked: Bool, enabled: Bool) -> Bool {
-        let hovered = enabled && self.hit(x, y, 14, 14)
+        let pad = (self.theme.min_target - 14) / 2
+        let hovered = enabled && self.hit(x - pad, y - pad, 14 + 2 * pad, 14 + 2 * pad)
         if enabled {
             self.focusable_at(id, hovered, x, y, 18 + self.canvas.text_width(label), 14)
         }
@@ -495,7 +550,8 @@ impl Ui {
 
 // A horizontal slider; returns the (possibly updated) value.
     fn slider(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, lo: Int, hi: Int, enabled: Bool) -> Int {
-        let hovered = enabled && self.hit(x, y, w, 12)
+        let pad = (self.theme.min_target - 12) / 2
+        let hovered = enabled && self.hit(x, y - pad, w, 12 + 2 * pad)
         if enabled {
             self.focusable_at(id, hovered, x, y, w, 12)
         }
@@ -659,7 +715,8 @@ impl Ui {
 
 // A radio dot; true when clicked (the caller owns the group selection).
     fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool, enabled: Bool) -> Bool {
-        let hovered = enabled && self.hit(x, y, 14, 14)
+        let pad = (self.theme.min_target - 14) / 2
+        let hovered = enabled && self.hit(x - pad, y - pad, 14 + 2 * pad, 14 + 2 * pad)
         if enabled {
             self.focusable_at(id, hovered, x, y, 18 + self.canvas.text_width(label), 14)
         }
