@@ -58,6 +58,8 @@ struct Ui {
     mut open_id: Str,
     // The active palette: widgets read every color from here.
     mut theme: Theme,
+    // Messages for a screen reader (or a test) about what just changed.
+    mut announcements: List[Str],
 }
 
 // A widget rectangle.
@@ -200,6 +202,7 @@ impl Widgets {
             last_key: "",
             open_id: "",
             theme: theme,
+            announcements: [],
         }
     }
 }
@@ -305,6 +308,7 @@ impl Ui {
                 self.typed = self.typed + " "
             } else if ev.key == "tab" {
                 self.focus = self.next_focus()
+                self.announce("focused " + self.focus)
             }
         } else if ev.kind == "scroll" {
             self.wheel = self.wheel + ev.delta
@@ -343,6 +347,19 @@ impl Ui {
         self.space_pressed = false
         self.wheel = 0
         self.last_key = ""
+        while self.announcements.length() > 0 {
+            let gone = self.announcements.pop()
+        }
+    }
+
+// Say what just changed (a screen reader reads these; a test asserts them).
+    fn announce(mut self, msg: Str) {
+        self.announcements.append(msg)
+    }
+
+// This frame's announcements, joined.
+    fn announcements_text(self) -> Str {
+        return self.announcements.join("; ")
     }
 
 // Swap the palette (it persists across frames, so this is app-wide theming).
@@ -384,8 +401,9 @@ impl Ui {
 // focused.
     fn focusable_at(mut self, id: Str, hovered: Bool, x: Int, y: Int, w: Int, h: Int) {
         self.focusables.append(id)
-        if self.clicked && hovered {
+        if self.clicked && hovered && self.focus != id {
             self.focus = id
+            self.announce("focused " + id)
         }
         if self.focus == id {
             self.canvas.rect_outline(x - 1, y - 1, w + 2, h + 2, self.theme.accent)
@@ -438,6 +456,9 @@ impl Ui {
             status = "active"
             bg = self.theme.button_active
         }
+        if pressed {
+            self.announce("pressed " + label)
+        }
         self.canvas.fill_rect(x, y, w, h, bg)
         self.canvas.rect_outline(x, y, w, h, self.dim(self.theme.border, enabled))
         let tw = self.canvas.text_width(label)
@@ -454,6 +475,9 @@ impl Ui {
         }
         let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let next = if pressed { !checked } else { checked }
+        if pressed {
+            self.announce(label + " " + str(next))
+        }
         let mut status = self.state_of(hovered, enabled)
         if pressed {
             status = "active"
@@ -528,7 +552,10 @@ impl Ui {
         let hovered = enabled && self.hit(x, y, w, 20)
         if self.clicked && enabled {
             if hovered {
-                self.focus = id
+                if self.focus != id {
+                    self.focus = id
+                    self.announce("focused " + id)
+                }
             } else if self.focus == id {
                 self.focus = ""
             }
@@ -609,6 +636,9 @@ impl Ui {
         }
         let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let next = if pressed { !active } else { active }
+        if pressed {
+            self.announce(label + " " + str(next))
+        }
         let mut bg = self.dim(self.theme.track, enabled)
         if next {
             bg = self.dim(self.theme.accent, enabled)
@@ -739,15 +769,19 @@ impl Ui {
         if self.clicked && hovered {
             if is_open {
                 self.open_id = ""
+                self.announce("collapsed")
             } else {
                 self.open_id = id
+                self.announce("expanded")
             }
         }
         if enabled && self.focus == id && (self.enter_pressed || self.space_pressed) {
             if is_open {
                 self.open_id = ""
+                self.announce("collapsed")
             } else {
                 self.open_id = id
+                self.announce("expanded")
             }
         }
         let mut sel = selected
@@ -827,6 +861,7 @@ impl Ui {
         if row >= 0 {
             sel = row
             self.open_id = ""
+            self.announce(items[sel] + " selected")
         }
         return sel
     }
@@ -841,7 +876,10 @@ impl Ui {
         let hovered = enabled && self.hit(x, y, w, h)
         if self.clicked && enabled {
             if hovered {
-                self.focus = id
+                if self.focus != id {
+                    self.focus = id
+                    self.announce("focused " + id)
+                }
             } else if self.focus == id {
                 self.focus = ""
             }
@@ -1193,7 +1231,13 @@ impl Ui {
             wparts.append(jp.quote(self.warnings[k]))
             k = k + 1
         }
-        return "\{\"elements\":[" + self.elements.join(",") + "],\"warnings\":[" + wparts.join(",") + "],\"hash\":" + str(self.canvas.hash()) + "\}"
+        let mut aparts: List[Str] = []
+        let mut j = 0
+        while j < self.announcements.length() {
+            aparts.append(jp.quote(self.announcements[j]))
+            j = j + 1
+        }
+        return "\{\"elements\":[" + self.elements.join(",") + "],\"announcements\":[" + aparts.join(",") + "],\"warnings\":[" + wparts.join(",") + "],\"hash\":" + str(self.canvas.hash()) + "\}"
     }
 
 // One element as a JSON object (hand-quoted, so strings are escaped).

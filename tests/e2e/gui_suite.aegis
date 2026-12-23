@@ -387,6 +387,22 @@ impl Suite {
         self.expect(tree.contains("button \"Go\""))
         self.expect(tree.contains("textbox \"at2\" =\"hi\""))
 
+        // announcements: what just changed, for a screen reader
+        ui.begin()
+        ui.button("an", "Go", 10, 10, 60, 20, true)
+        ui.announce("hello")
+        let rep2 = ui.end()
+        self.expect(rep2.contains("\"announcements\":[\"hello\"]"))
+        ui.begin()
+        self.expect(ui.announcements_text() == "")
+        ui.handle(gui.key("tab"))
+        ui.button("an", "Go", 10, 10, 60, 20, true)
+        self.expect(ui.announcements_text().contains("focused an"))
+        ui.begin()
+        ui.handle(gui.click(20, 15))
+        ui.button("an", "Go", 10, 10, 60, 20, true)
+        self.expect(ui.announcements_text().contains("pressed Go"))
+
         // theming: the palette is data on Ui and every widget reads it
         let tc = gui.canvas(60, 30)
         let mut tui = Widgets { }.ui_with(tc, Theme { }.dark())

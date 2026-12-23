@@ -3459,6 +3459,8 @@ let report = ui.end()
 | `Ui.field_int(rep, key)` | `Int` | an integer field (`0` when absent) |
 | `Ui.element_json(el)` | `Str` | serialize one element |
 | `Ui.a11y_tree()` | `Str` | the frame as accessibility outline lines |
+| `Ui.announce(msg)` | `Empty` | queue a screen-reader message (focus, activation, expansion) |
+| `Ui.announcements_text()` | `Str` | this frame's messages, joined |
 
 `Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value`,
 `status` (`normal` / `hover` / `active` / `focused` / `open` / `disabled`) and
@@ -3573,6 +3575,11 @@ capture a hash per `frame <name>` step, and gate the whole run against one
 committed text file. With `AEGIS_UPDATE_GOLDEN=1` the PNGs and `frames.txt` are
 rewritten for inspection - e.g. `tests/e2e/gui_app_golden_suite.aegis`, whose
 goldens live in `tests/gui/golden/app/`.
+
+Announcements are the live-region channel: widgets queue what just changed
+("focused name", "pressed OK", "expanded", "green selected") and
+`Ui.end()` includes them as the report's `announcements` array, so a test can
+assert them today and a screen-reader bridge can consume them later.
 
 ## Window backend
 
