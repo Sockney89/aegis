@@ -23,6 +23,11 @@ struct Element {
     label: Str,
     value: Str,
     status: Str,
+    // Accessibility view, normalized by `push`: the semantic role, the
+    // accessible name, and the comma-separated state flags.
+    mut role: Str,
+    mut name: Str,
+    mut states: Str,
 }
 
 struct Ui {
@@ -1027,7 +1032,8 @@ impl Ui {
     }
 
 // Add an element to this frame's display list, warning on zero-size or
-// out-of-bounds geometry.
+// out-of-bounds geometry. The accessibility view (role, name, state flags) is
+// normalized here, so widgets only report what they are.
     fn push(mut self, el: Element) {
         if el.w <= 0 || el.h <= 0 {
             self.warnings.append("zero-size element: " + el.id)
@@ -1042,8 +1048,71 @@ impl Ui {
             }
             i = i + 1
         }
-        self.elements.append(self.element_json(el))
+        let mut e = el
+        e.role = self.role_name(e.kind)
+        if e.name == "" {
+            if e.label != "" {
+                e.name = e.label
+            } else {
+                e.name = e.id
+            }
+        }
+        let mut states: List[Str] = []
+        if e.status == "disabled" {
+            states.append("disabled")
+        }
+        if e.status == "focused" {
+            states.append("focused")
+        }
+        if e.status == "open" {
+            states.append("expanded")
+        }
+        if e.value == "true" && (e.kind == "checkbox" || e.kind == "toggle" || e.kind == "radio") {
+            states.append("checked")
+        }
+        if e.value == "true" && e.kind == "list_item" {
+            states.append("selected")
+        }
+        e.states = states.join(",")
+        self.elements.append(self.element_json(e))
         self.element_ids.append(el.id)
+    }
+
+// The semantic role for an element kind (the a11y vocabulary).
+    fn role_name(self, kind: Str) -> Str {
+        if kind == "text_field" || kind == "text_area" {
+            return "textbox"
+        }
+        if kind == "dropdown_item" || kind == "list_item" {
+            return "option"
+        }
+        if kind == "toggle" {
+            return "switch"
+        }
+        return kind
+    }
+
+// The accessibility tree of this frame, one line per element:
+// `role "name" ="value" [state,flags]` (value for value-bearing roles).
+    fn a11y_tree(self) -> Str {
+        let mut out: List[Str] = []
+        let mut i = 0
+        while i < self.elements.length() {
+            let rep = self.elements[i]
+            let kind = self.field(rep, "kind")
+            let val = self.field(rep, "value")
+            let mut line = self.field(rep, "role") + " \"" + self.field(rep, "name") + "\""
+            if val != "" && (kind == "text_field" || kind == "text_area" || kind == "slider" || kind == "progress" || kind == "dropdown") {
+                line = line + " =\"" + val + "\""
+            }
+            let st = self.field(rep, "states")
+            if st != "" {
+                line = line + " [" + st + "]"
+            }
+            out.append(line)
+            i = i + 1
+        }
+        return out.join("\n")
     }
 
 // The serialized element with `id` from this frame, or "".
@@ -1109,6 +1178,9 @@ impl Ui {
             label: self.field(rep, "label"),
             value: self.field(rep, "value"),
             status: self.field(rep, "status"),
+            role: self.field(rep, "role"),
+            name: self.field(rep, "name"),
+            states: self.field(rep, "states"),
         }
     }
 
@@ -1133,7 +1205,10 @@ impl Ui {
         s = s + ",\"w\":" + str(el.w) + ",\"h\":" + str(el.h)
         s = s + ",\"label\":" + jp.quote(el.label)
         s = s + ",\"value\":" + jp.quote(el.value)
-        s = s + ",\"status\":" + jp.quote(el.status) + "\}"
+        s = s + ",\"status\":" + jp.quote(el.status)
+        s = s + ",\"role\":" + jp.quote(el.role)
+        s = s + ",\"name\":" + jp.quote(el.name)
+        s = s + ",\"states\":" + jp.quote(el.states) + "\}"
         return s
     }
 }

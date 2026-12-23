@@ -180,3 +180,5 @@ gui_widgets.aegis: next_focus
 gui_widgets.aegis: focusable
 gui_widgets.aegis: focusable_at
 gui_widgets.aegis: activated
+# Accessibility role mapping.
+gui_widgets.aegis: role_name

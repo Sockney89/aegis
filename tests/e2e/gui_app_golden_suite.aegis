@@ -49,6 +49,24 @@ impl Suite {
                 return 1
             }
         }
+        // the accessibility tree of the final frame is a text golden too
+        let tree = app.ui.a11y_tree()
+        let a11y_path = "tests/gui/golden/app/a11y.txt"
+        let golden = Golden { }
+        if updating {
+            match golden.update(a11y_path, tree + "\n") {
+                ok => { }
+                err(e) => { println("a11y update failed: " + e) }
+            }
+        }
+        match golden.check(a11y_path, tree) {
+            ok => { }
+            err(e) => {
+                println("a11y golden FAILED: " + e)
+                c.free()
+                return 1
+            }
+        }
         c.free()
         println("gui app golden suite OK")
         return 0

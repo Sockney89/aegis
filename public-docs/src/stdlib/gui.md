@@ -138,11 +138,19 @@ let report = ui.end()
 | `Ui.field(rep, key)` | `Str` | one field of a serialized element |
 | `Ui.field_int(rep, key)` | `Int` | an integer field (`0` when absent) |
 | `Ui.element_json(el)` | `Str` | serialize one element |
+| `Ui.a11y_tree()` | `Str` | the frame as accessibility outline lines |
 
-`Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value` and
-`status` (`normal` / `hover` / `active` / `focused` / `open` / `disabled`). Layout warnings cover zero-size
-elements, elements outside the canvas and duplicate ids. The element list is
-kept as serialized strings (a struct in a boxed slot is not safe today).
+`Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value`,
+`status` (`normal` / `hover` / `active` / `focused` / `open` / `disabled`) and
+the accessibility view normalized by `push`: `role` (the semantic role -
+`textbox` for text fields and areas, `option` for list rows and dropdown items,
+`switch` for toggles, otherwise the kind), `name` (the accessible name: the
+label, else the id) and `states` (comma-separated `disabled`, `focused`,
+`expanded`, `checked`, `selected`). `Ui.a11y_tree()` renders the frame as
+`role "name" ="value" [states]` lines - a screen-reader-style outline that can
+be gated as a text golden. Layout warnings cover zero-size elements, elements
+outside the canvas and duplicate ids. The element list is kept as serialized
+strings (a struct in a boxed slot is not safe today).
 
 Every interactive widget takes a final `enabled: Bool`: when false it is dimmed, never reacts, and reports status `disabled`.
 
