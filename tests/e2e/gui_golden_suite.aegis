@@ -9,12 +9,12 @@ impl Suite {
         ui.panel("body", 0, 0, 200, 100)
         let mut col = Layouts { }.column(8, 8, 120, 4)
         let r1 = col.next(24)
-        let pressed = ui.button("ok", "OK", r1.x, r1.y, r1.w, r1.h)
+        let pressed = ui.button("ok", "OK", r1.x, r1.y, r1.w, r1.h, true)
         let r2 = col.next(14)
-        let agreed = ui.checkbox("agree", "Agree", r2.x, r2.y, true)
+        let agreed = ui.checkbox("agree", "Agree", r2.x, r2.y, true, true)
         let r3 = col.next(12)
-        let vol = ui.slider("vol", r3.x, r3.y, r3.w, 40, 0, 100)
-        ui.text_field("name", 8, 80, 120, "aegis")
+        let vol = ui.slider("vol", r3.x, r3.y, r3.w, 40, 0, 100, true)
+        ui.text_field("name", 8, 80, 120, "aegis", true)
     }
 
     fn run(self) -> Int {

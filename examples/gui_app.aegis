@@ -49,10 +49,10 @@ impl DemoApp {
     fn draw(mut self) {
         self.ui.panel("body", 0, 0, 400, 300)
         self.ui.label("title", "Aegis GUI demo", 10, 10)
-        if self.ui.button("ok", "OK", 10, 30, 80, 24) {
+        if self.ui.button("ok", "OK", 10, 30, 80, 24, true) {
             self.clicks = self.clicks + 1
         }
-        if self.ui.button("theme", "Theme", 110, 30, 80, 24) {
+        if self.ui.button("theme", "Theme", 110, 30, 80, 24, true) {
             if self.light {
                 self.light = false
                 self.ui.set_theme(Theme { }.dark())
@@ -61,15 +61,15 @@ impl DemoApp {
                 self.ui.set_theme(Theme { }.light())
             }
         }
-        self.agree = self.ui.checkbox("agree", "Agree", 10, 64, self.agree)
-        self.vol = self.ui.slider("vol", 10, 94, 120, self.vol, 0, 100)
-        self.name = self.ui.text_field("name", 10, 124, 160, self.name)
+        self.agree = self.ui.checkbox("agree", "Agree", 10, 64, self.agree, true)
+        self.vol = self.ui.slider("vol", 10, 94, 120, self.vol, 0, 100, true)
+        self.name = self.ui.text_field("name", 10, 124, 160, self.name, true)
         self.ui.label("clicks", "clicks " + str(self.clicks), 10, 154)
         self.ui.label("volume", "volume " + str(self.vol), 10, 166)
 
         let colors = ["red", "green", "blue"]
-        self.sel = self.ui.dropdown("color", 200, 10, 120, colors, self.sel)
-        let ta = self.ui.text_area("note", 200, 90, 180, 80, self.note, self.note_cur)
+        self.sel = self.ui.dropdown("color", 200, 10, 120, colors, self.sel, true)
+        let ta = self.ui.text_area("note", 200, 90, 180, 80, self.note, self.note_cur, true)
         self.note = ta.text
         self.note_cur = ta.cursor
 
@@ -77,7 +77,7 @@ impl DemoApp {
         self.scroll_off = sc.offset
         let mut i = 0
         while i < 12 {
-            self.ui.list_item("row" + str(i), "row " + str(i), 204, sc.y_of(i * 18), 160, 16, i == self.sel)
+            self.ui.list_item("row" + str(i), "row " + str(i), 204, sc.y_of(i * 18), 160, 16, i == self.sel, true)
             i = i + 1
         }
         self.ui.scroll_end(sc)

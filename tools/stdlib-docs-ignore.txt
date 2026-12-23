@@ -171,3 +171,6 @@ gui_scenario.aegis: int_of
 gui_widgets.aegis: line_start
 gui_widgets.aegis: line_end
 gui_widgets.aegis: line_of
+# Disabled-state rendering helpers.
+gui_widgets.aegis: state_of
+gui_widgets.aegis: dim

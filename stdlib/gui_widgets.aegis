@@ -293,12 +293,29 @@ impl Ui {
         return "normal"
     }
 
-// A push button; true on the frame it is clicked.
-    fn button(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int) -> Bool {
-        let hovered = self.hit(x, y, w, h)
+// The status name honoring the disabled state.
+    fn state_of(self, hovered: Bool, enabled: Bool) -> Str {
+        if !enabled {
+            return "disabled"
+        }
+        return self.hover_state(hovered)
+    }
+
+// `color`, dimmed toward the background when disabled.
+    fn dim(self, color: Int, enabled: Bool) -> Int {
+        if enabled {
+            return color
+        }
+        return self.theme.blend(color, self.theme.bg, 55)
+    }
+
+// A push button; true on the frame it is clicked. A disabled button dims and
+// never reacts.
+    fn button(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, enabled: Bool) -> Bool {
+        let hovered = enabled && self.hit(x, y, w, h)
         let pressed = hovered && self.clicked
-        let mut status = self.hover_state(hovered)
-        let mut bg = self.theme.button
+        let mut status = self.state_of(hovered, enabled)
+        let mut bg = self.dim(self.theme.button, enabled)
         if hovered {
             bg = self.theme.button_hover
         }
@@ -307,38 +324,38 @@ impl Ui {
             bg = self.theme.button_active
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        self.canvas.rect_outline(x, y, w, h, self.theme.border)
+        self.canvas.rect_outline(x, y, w, h, self.dim(self.theme.border, enabled))
         let tw = self.canvas.text_width(label)
-        self.canvas.text(x + (w - tw) / 2, y + (h - 7) / 2, label, self.theme.fg)
+        self.canvas.text(x + (w - tw) / 2, y + (h - 7) / 2, label, self.dim(self.theme.fg, enabled))
         self.push(Element { id: id, kind: "button", x: x, y: y, w: w, h: h, label: label, value: "", status: status })
         return pressed
     }
 
 // A checkbox; returns the (possibly toggled) checked state.
-    fn checkbox(mut self, id: Str, label: Str, x: Int, y: Int, checked: Bool) -> Bool {
-        let hovered = self.hit(x, y, 14, 14)
+    fn checkbox(mut self, id: Str, label: Str, x: Int, y: Int, checked: Bool, enabled: Bool) -> Bool {
+        let hovered = enabled && self.hit(x, y, 14, 14)
         let pressed = hovered && self.clicked
         let next = if pressed { !checked } else { checked }
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if pressed {
             status = "active"
         }
-        self.canvas.fill_rect(x, y, 14, 14, self.theme.button)
-        self.canvas.rect_outline(x, y, 14, 14, self.theme.border)
+        self.canvas.fill_rect(x, y, 14, 14, self.dim(self.theme.button, enabled))
+        self.canvas.rect_outline(x, y, 14, 14, self.dim(self.theme.border, enabled))
         if next {
-            self.canvas.fill_rect(x + 3, y + 3, 8, 8, self.theme.accent)
+            self.canvas.fill_rect(x + 3, y + 3, 8, 8, self.dim(self.theme.accent, enabled))
         }
-        self.canvas.text(x + 18, y + 4, label, self.theme.fg)
+        self.canvas.text(x + 18, y + 4, label, self.dim(self.theme.fg, enabled))
         let value = if next { "true" } else { "false" }
         self.push(Element { id: id, kind: "checkbox", x: x, y: y, w: 14, h: 14, label: label, value: value, status: status })
         return next
     }
 
 // A horizontal slider; returns the (possibly updated) value.
-    fn slider(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, lo: Int, hi: Int) -> Int {
-        let hovered = self.hit(x, y, w, 12)
+    fn slider(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, lo: Int, hi: Int, enabled: Bool) -> Int {
+        let hovered = enabled && self.hit(x, y, w, 12)
         let mut v = value
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if hovered && self.clicked {
             status = "active"
             if hi > lo && w > 0 {
@@ -351,26 +368,27 @@ impl Ui {
                 v = hi
             }
         }
-        self.canvas.fill_rect(x, y + 4, w, 4, self.theme.track)
+        self.canvas.fill_rect(x, y + 4, w, 4, self.dim(self.theme.track, enabled))
         let frac = if hi > lo { (v - lo) * w / (hi - lo) } else { 0 }
-        self.canvas.fill_rect(x, y + 4, frac, 4, self.theme.accent)
-        self.canvas.fill_rect(x + frac - 2, y, 4, 12, self.theme.fg)
+        self.canvas.fill_rect(x, y + 4, frac, 4, self.dim(self.theme.accent, enabled))
+        self.canvas.fill_rect(x + frac - 2, y, 4, 12, self.dim(self.theme.fg, enabled))
         self.push(Element { id: id, kind: "slider", x: x, y: y, w: w, h: 12, label: "", value: str(v), status: status })
         return v
     }
 
 // A single-line text field; returns the (possibly edited) text. Click to
-// focus, type to append, backspace to delete, enter to unfocus.
-    fn text_field(mut self, id: Str, x: Int, y: Int, w: Int, value: Str) -> Str {
-        let hovered = self.hit(x, y, w, 20)
-        if self.clicked {
+// focus, type to append, backspace to delete, enter to unfocus. A disabled
+// field cannot be focused or edited.
+    fn text_field(mut self, id: Str, x: Int, y: Int, w: Int, value: Str, enabled: Bool) -> Str {
+        let hovered = enabled && self.hit(x, y, w, 20)
+        if self.clicked && enabled {
             if hovered {
                 self.focus = id
             } else if self.focus == id {
                 self.focus = ""
             }
         }
-        let mut focused = self.focus == id
+        let mut focused = enabled && self.focus == id
         let mut v = value
         if focused {
             v = v + self.typed
@@ -386,12 +404,12 @@ impl Ui {
                 focused = false
             }
         }
-        let mut bg = self.theme.button
+        let mut bg = self.dim(self.theme.button, enabled)
         if hovered {
             bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, 20, bg)
-        let mut border = self.theme.border
+        let mut border = self.dim(self.theme.border, enabled)
         if focused {
             border = self.theme.accent
         }
@@ -400,8 +418,8 @@ impl Ui {
         if focused {
             shown = v + "_"
         }
-        self.canvas.text(x + 4, y + 6, shown, self.theme.fg)
-        let mut status = self.hover_state(hovered)
+        self.canvas.text(x + 4, y + 6, shown, self.dim(self.theme.fg, enabled))
+        let mut status = self.state_of(hovered, enabled)
         if focused {
             status = "focused"
         }
@@ -439,21 +457,21 @@ impl Ui {
     }
 
 // An on/off switch; returns the (possibly toggled) state.
-    fn toggle(mut self, id: Str, label: Str, x: Int, y: Int, enabled: Bool) -> Bool {
-        let hovered = self.hit(x, y, 34, 16)
+    fn toggle(mut self, id: Str, label: Str, x: Int, y: Int, active: Bool, enabled: Bool) -> Bool {
+        let hovered = enabled && self.hit(x, y, 34, 16)
         let pressed = hovered && self.clicked
-        let next = if pressed { !enabled } else { enabled }
-        let mut bg = self.theme.track
+        let next = if pressed { !active } else { active }
+        let mut bg = self.dim(self.theme.track, enabled)
         if next {
-            bg = self.theme.accent
+            bg = self.dim(self.theme.accent, enabled)
         }
         self.canvas.fill_rect(x, y, 34, 16, bg)
-        self.canvas.rect_outline(x, y, 34, 16, self.theme.border)
+        self.canvas.rect_outline(x, y, 34, 16, self.dim(self.theme.border, enabled))
         let knob_x = if next { x + 20 } else { x + 2 }
-        self.canvas.fill_rect(knob_x, y + 2, 12, 12, self.theme.fg)
-        self.canvas.text(x + 40, y + 4, label, self.theme.fg)
+        self.canvas.fill_rect(knob_x, y + 2, 12, 12, self.dim(self.theme.fg, enabled))
+        self.canvas.text(x + 40, y + 4, label, self.dim(self.theme.fg, enabled))
         let value = if next { "true" } else { "false" }
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if pressed {
             status = "active"
         }
@@ -462,17 +480,17 @@ impl Ui {
     }
 
 // A radio dot; true when clicked (the caller owns the group selection).
-    fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool) -> Bool {
-        let hovered = self.hit(x, y, 14, 14)
+    fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool, enabled: Bool) -> Bool {
+        let hovered = enabled && self.hit(x, y, 14, 14)
         let pressed = hovered && self.clicked
-        self.canvas.fill_rect(x, y, 14, 14, self.theme.button)
-        self.canvas.rect_outline(x, y, 14, 14, self.theme.border)
+        self.canvas.fill_rect(x, y, 14, 14, self.dim(self.theme.button, enabled))
+        self.canvas.rect_outline(x, y, 14, 14, self.dim(self.theme.border, enabled))
         if selected {
-            self.canvas.fill_rect(x + 4, y + 4, 6, 6, self.theme.accent)
+            self.canvas.fill_rect(x + 4, y + 4, 6, 6, self.dim(self.theme.accent, enabled))
         }
-        self.canvas.text(x + 18, y + 4, label, self.theme.fg)
+        self.canvas.text(x + 18, y + 4, label, self.dim(self.theme.fg, enabled))
         let value = if selected { "true" } else { "false" }
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if pressed {
             status = "active"
         }
@@ -487,20 +505,20 @@ impl Ui {
     }
 
 // A selectable row; true when clicked.
-    fn list_item(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, selected: Bool) -> Bool {
-        let hovered = self.hit(x, y, w, h)
+    fn list_item(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, selected: Bool, enabled: Bool) -> Bool {
+        let hovered = enabled && self.hit(x, y, w, h)
         let pressed = hovered && self.clicked
-        let mut bg = self.theme.bg
+        let mut bg = self.dim(self.theme.bg, enabled)
         if hovered {
             bg = self.theme.button_hover
         }
         if selected {
-            bg = self.theme.button
+            bg = self.dim(self.theme.button, enabled)
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        self.canvas.text(x + 4, y + (h - 7) / 2, label, self.theme.fg)
+        self.canvas.text(x + 4, y + (h - 7) / 2, label, self.dim(self.theme.fg, enabled))
         let value = if selected { "true" } else { "false" }
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if pressed {
             status = "active"
         }
@@ -558,9 +576,9 @@ impl Ui {
 
 // A drop-down selector; returns the (possibly updated) selected index. The
 // open state lives in `Ui.open_id`; draw it last so the list overlays.
-    fn dropdown(mut self, id: Str, x: Int, y: Int, w: Int, items: List[Str], selected: Int) -> Int {
-        let hovered = self.hit(x, y, w, 20)
-        let is_open = self.open_id == id
+    fn dropdown(mut self, id: Str, x: Int, y: Int, w: Int, items: List[Str], selected: Int, enabled: Bool) -> Int {
+        let hovered = enabled && self.hit(x, y, w, 20)
+        let mut is_open = enabled && self.open_id == id
         if self.clicked && hovered {
             if is_open {
                 self.open_id = ""
@@ -606,23 +624,23 @@ impl Ui {
                 self.open_id = ""
             }
         }
-        let mut bg = self.theme.button
+        let mut bg = self.dim(self.theme.button, enabled)
         if hovered || is_open {
             bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, 20, bg)
-        self.canvas.rect_outline(x, y, w, 20, self.theme.border)
+        self.canvas.rect_outline(x, y, w, 20, self.dim(self.theme.border, enabled))
         let mut label = ""
         if items.length() > 0 {
             label = items[sel]
         }
-        self.canvas.text(x + 4, y + 6, label, self.theme.fg)
+        self.canvas.text(x + 4, y + 6, label, self.dim(self.theme.fg, enabled))
         let mut arrow = "v"
         if is_open {
             arrow = "x"
         }
-        self.canvas.text(x + w - 10, y + 6, arrow, self.theme.fg)
-        let mut status = self.hover_state(hovered)
+        self.canvas.text(x + w - 10, y + 6, arrow, self.dim(self.theme.fg, enabled))
+        let mut status = self.state_of(hovered, enabled)
         if is_open {
             status = "open"
         }
@@ -650,17 +668,18 @@ impl Ui {
     }
 
 // A multi-line text editor. The app owns the text and the cursor (a byte
-// index); the returned state carries the updated pair.
-    fn text_area(mut self, id: Str, x: Int, y: Int, w: Int, h: Int, text: Str, cursor: Int) -> TextArea {
-        let hovered = self.hit(x, y, w, h)
-        if self.clicked {
+// index); the returned state carries the updated pair. A disabled editor
+// cannot be focused or edited.
+    fn text_area(mut self, id: Str, x: Int, y: Int, w: Int, h: Int, text: Str, cursor: Int, enabled: Bool) -> TextArea {
+        let hovered = enabled && self.hit(x, y, w, h)
+        if self.clicked && enabled {
             if hovered {
                 self.focus = id
             } else if self.focus == id {
                 self.focus = ""
             }
         }
-        let focused = self.focus == id
+        let focused = enabled && self.focus == id
         let mut t = text
         let mut cur = cursor
         if cur < 0 {
@@ -735,12 +754,12 @@ impl Ui {
         if cur_line >= rows {
             top = cur_line - rows + 1
         }
-        let mut bg = self.theme.button
+        let mut bg = self.dim(self.theme.button, enabled)
         if hovered {
             bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        let mut border = self.theme.border
+        let mut border = self.dim(self.theme.border, enabled)
         if focused {
             border = self.theme.accent
         }
@@ -749,7 +768,7 @@ impl Ui {
         let lines = t.split("\n")
         let mut i = top
         while i < lines.length() && i - top < rows {
-            self.canvas.text(x + 4, y + 3 + (i - top) * line_h, lines[i], self.theme.fg)
+            self.canvas.text(x + 4, y + 3 + (i - top) * line_h, lines[i], self.dim(self.theme.fg, enabled))
             i = i + 1
         }
         if focused && cur_line >= top {
@@ -759,7 +778,7 @@ impl Ui {
             self.canvas.fill_rect(cx, cy, 1, 7, self.theme.accent)
         }
         self.canvas.clip_pop()
-        let mut status = self.hover_state(hovered)
+        let mut status = self.state_of(hovered, enabled)
         if focused {
             status = "focused"
         }

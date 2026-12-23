@@ -110,20 +110,20 @@ let report = ui.end()
 | `Ui.handle(ev)` | `Empty` | apply one input event to this frame |
 | `Ui.begin()` | `Empty` | start a frame: empty the report, reset per-frame input |
 | `Ui.end()` | `Str` | finish the frame: the element report as JSON |
-| `Ui.button(id, label, x, y, w, h)` | `Bool` | true on the frame it is clicked |
-| `Ui.checkbox(id, label, x, y, checked)` | `Bool` | the (possibly toggled) state |
-| `Ui.slider(id, x, y, w, value, lo, hi)` | `Int` | the (possibly updated, clamped) value |
-| `Ui.text_field(id, x, y, w, value)` | `Str` | the edited text: click focuses, typing appends, backspace deletes, enter unfocuses |
+| `Ui.button(id, label, x, y, w, h, enabled)` | `Bool` | true on the frame it is clicked |
+| `Ui.checkbox(id, label, x, y, checked, enabled)` | `Bool` | the (possibly toggled) state |
+| `Ui.slider(id, x, y, w, value, lo, hi, enabled)` | `Int` | the (possibly updated, clamped) value |
+| `Ui.text_field(id, x, y, w, value, enabled)` | `Str` | the edited text: click focuses, typing appends, backspace deletes, enter unfocuses |
 | `Ui.progress(id, x, y, w, value, max)` | `Empty` | filled bar, value clamped to `[0, max]` |
-| `Ui.toggle(id, label, x, y, enabled)` | `Bool` | on/off switch, the new state |
-| `Ui.radio(id, label, x, y, selected)` | `Bool` | true when clicked (the caller owns the group) |
+| `Ui.toggle(id, label, x, y, active, enabled)` | `Bool` | on/off switch, the new state |
+| `Ui.radio(id, label, x, y, selected, enabled)` | `Bool` | true when clicked (the caller owns the group) |
 | `Ui.separator(id, x, y, w)` | `Empty` | horizontal rule |
-| `Ui.list_item(id, label, x, y, w, h, selected)` | `Bool` | selectable row, true when clicked |
+| `Ui.list_item(id, label, x, y, w, h, selected, enabled)` | `Bool` | selectable row, true when clicked |
 | `Ui.scroll_begin(id, x, y, w, h, content_h, offset)` | `Scroll` | clipped viewport; wheel scrolls while hovered, offset is clamped |
 | `Ui.scroll_end(sc)` | `Empty` | restore the clip, frame the viewport and draw the scrollbar |
 | `Scroll.y_of(cy)` | `Int` | the screen y for content at `cy` (applies the offset) |
-| `Ui.dropdown(id, x, y, w, items, selected)` | `Int` | the selected index; opens/closes on click, arrows + enter while open |
-| `Ui.text_area(id, x, y, w, h, text, cursor)` | `TextArea` | multi-line editor state (`text`, `cursor`) |
+| `Ui.dropdown(id, x, y, w, items, selected, enabled)` | `Int` | the selected index; opens/closes on click, arrows + enter while open |
+| `Ui.text_area(id, x, y, w, h, text, cursor, enabled)` | `TextArea` | multi-line editor state (`text`, `cursor`) |
 | `Ui.label(id, text, x, y)` | `Empty` | static text element |
 | `Ui.panel(id, x, y, w, h)` | `Empty` | filled, outlined container |
 | `Ui.hit(x, y, w, h)` | `Bool` | the mouse is inside the rect |
@@ -136,9 +136,11 @@ let report = ui.end()
 | `Ui.element_json(el)` | `Str` | serialize one element |
 
 `Element` carries `id`, `kind`, `x`, `y`, `w`, `h`, `label`, `value` and
-`status` (`normal` / `hover` / `active`). Layout warnings cover zero-size
+`status` (`normal` / `hover` / `active` / `focused` / `open` / `disabled`). Layout warnings cover zero-size
 elements, elements outside the canvas and duplicate ids. The element list is
 kept as serialized strings (a struct in a boxed slot is not safe today).
+
+Every interactive widget takes a final `enabled: Bool`: when false it is dimmed, never reacts, and reports status `disabled`.
 
 `Theme` is the palette every widget reads - app-wide theming is one call:
 
