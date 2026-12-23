@@ -146,7 +146,7 @@ kept as serialized strings (a struct in a boxed slot is not safe today).
 
 Every interactive widget takes a final `enabled: Bool`: when false it is dimmed, never reacts, and reports status `disabled`.
 
-Keyboard: `tab` moves focus through the focusable widgets (text fields, text areas, dropdowns) in draw order, wrapping at the end. `enter` leaves a text field or text area and closes an open dropdown; `escape` closes one. Arrow keys move a text-area cursor and navigate an open dropdown.
+Keyboard: `tab` moves focus through every interactive widget in draw order, wrapping at the end. `enter` or `space` activates the focused widget (button, checkbox, toggle, radio, list row, dropdown) - and `space` still types a space into a focused text field. Left/right adjust a focused slider by a tenth of its range. `enter` leaves a text field or text area; `escape` closes a dropdown. Arrow keys move a text-area cursor and navigate an open dropdown. The focused non-text widget is ringed in the accent color.
 
 `Theme` is the palette every widget reads - app-wide theming is one call:
 

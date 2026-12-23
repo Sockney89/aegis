@@ -40,6 +40,7 @@ struct Ui {
     mut typed: Str,
     mut backspaces: Int,
     mut enter_pressed: Bool,
+    mut space_pressed: Bool,
     mut focus: Str,
     // Focusable ids in draw order this frame, and the previous frame's list -
     // tab traverses the latter because this frame's list is incomplete when
@@ -186,6 +187,7 @@ impl Widgets {
             typed: "",
             backspaces: 0,
             enter_pressed: false,
+            space_pressed: false,
             focus: "",
             focusables: [],
             prev_focusables: [],
@@ -291,6 +293,11 @@ impl Ui {
                 self.backspaces = self.backspaces + 1
             } else if ev.key == "enter" {
                 self.enter_pressed = true
+            } else if ev.key == "space" {
+                /* space is also a character: widgets can activate on it and
+                   text fields still receive it */
+                self.space_pressed = true
+                self.typed = self.typed + " "
             } else if ev.key == "tab" {
                 self.focus = self.next_focus()
             }
@@ -328,6 +335,7 @@ impl Ui {
         self.typed = ""
         self.backspaces = 0
         self.enter_pressed = false
+        self.space_pressed = false
         self.wheel = 0
         self.last_key = ""
     }
@@ -367,6 +375,23 @@ impl Ui {
         self.focusables.append(id)
     }
 
+// Register a non-text widget for tab, focus it on click, and ring it while
+// focused.
+    fn focusable_at(mut self, id: Str, hovered: Bool, x: Int, y: Int, w: Int, h: Int) {
+        self.focusables.append(id)
+        if self.clicked && hovered {
+            self.focus = id
+        }
+        if self.focus == id {
+            self.canvas.rect_outline(x - 1, y - 1, w + 2, h + 2, self.theme.accent)
+        }
+    }
+
+// True when `id` is focused and an activation key was pressed this frame.
+    fn activated(self, id: Str) -> Bool {
+        return self.focus == id && (self.enter_pressed || self.space_pressed)
+    }
+
 // The status name for a hovered/unhovered widget.
     fn hover_state(self, hovered: Bool) -> Str {
         if hovered {
@@ -395,7 +420,10 @@ impl Ui {
 // never reacts.
     fn button(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, enabled: Bool) -> Bool {
         let hovered = enabled && self.hit(x, y, w, h)
-        let pressed = hovered && self.clicked
+        if enabled {
+            self.focusable_at(id, hovered, x, y, w, h)
+        }
+        let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let mut status = self.state_of(hovered, enabled)
         let mut bg = self.dim(self.theme.button, enabled)
         if hovered {
@@ -416,7 +444,10 @@ impl Ui {
 // A checkbox; returns the (possibly toggled) checked state.
     fn checkbox(mut self, id: Str, label: Str, x: Int, y: Int, checked: Bool, enabled: Bool) -> Bool {
         let hovered = enabled && self.hit(x, y, 14, 14)
-        let pressed = hovered && self.clicked
+        if enabled {
+            self.focusable_at(id, hovered, x, y, 18 + self.canvas.text_width(label), 14)
+        }
+        let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let next = if pressed { !checked } else { checked }
         let mut status = self.state_of(hovered, enabled)
         if pressed {
@@ -436,12 +467,36 @@ impl Ui {
 // A horizontal slider; returns the (possibly updated) value.
     fn slider(mut self, id: Str, x: Int, y: Int, w: Int, value: Int, lo: Int, hi: Int, enabled: Bool) -> Int {
         let hovered = enabled && self.hit(x, y, w, 12)
+        if enabled {
+            self.focusable_at(id, hovered, x, y, w, 12)
+        }
         let mut v = value
         let mut status = self.state_of(hovered, enabled)
         if hovered && self.clicked {
             status = "active"
             if hi > lo && w > 0 {
                 v = lo + (self.mouse_x - x) * (hi - lo) / w
+            }
+            if v < lo {
+                v = lo
+            }
+            if v > hi {
+                v = hi
+            }
+        }
+        // arrows adjust the focused slider by a tenth of the range
+        if enabled && self.focus == id {
+            let mut step = (hi - lo) / 10
+            if step < 1 {
+                step = 1
+            }
+            if self.last_key == "left" {
+                v = v - step
+                status = "active"
+            }
+            if self.last_key == "right" {
+                v = v + step
+                status = "active"
             }
             if v < lo {
                 v = lo
@@ -544,7 +599,10 @@ impl Ui {
 // An on/off switch; returns the (possibly toggled) state.
     fn toggle(mut self, id: Str, label: Str, x: Int, y: Int, active: Bool, enabled: Bool) -> Bool {
         let hovered = enabled && self.hit(x, y, 34, 16)
-        let pressed = hovered && self.clicked
+        if enabled {
+            self.focusable_at(id, hovered, x, y, 40 + self.canvas.text_width(label), 16)
+        }
+        let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let next = if pressed { !active } else { active }
         let mut bg = self.dim(self.theme.track, enabled)
         if next {
@@ -567,7 +625,10 @@ impl Ui {
 // A radio dot; true when clicked (the caller owns the group selection).
     fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool, enabled: Bool) -> Bool {
         let hovered = enabled && self.hit(x, y, 14, 14)
-        let pressed = hovered && self.clicked
+        if enabled {
+            self.focusable_at(id, hovered, x, y, 18 + self.canvas.text_width(label), 14)
+        }
+        let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         self.canvas.fill_rect(x, y, 14, 14, self.dim(self.theme.button, enabled))
         self.canvas.rect_outline(x, y, 14, 14, self.dim(self.theme.border, enabled))
         if selected {
@@ -592,7 +653,10 @@ impl Ui {
 // A selectable row; true when clicked.
     fn list_item(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, selected: Bool, enabled: Bool) -> Bool {
         let hovered = enabled && self.hit(x, y, w, h)
-        let pressed = hovered && self.clicked
+        if enabled {
+            self.focusable_at(id, hovered, x, y, w, h)
+        }
+        let pressed = (hovered && self.clicked) || (enabled && self.activated(id))
         let mut bg = self.dim(self.theme.bg, enabled)
         if hovered {
             bg = self.theme.button_hover
@@ -663,11 +727,18 @@ impl Ui {
 // open state lives in `Ui.open_id`; draw it last so the list overlays.
     fn dropdown(mut self, id: Str, x: Int, y: Int, w: Int, items: List[Str], selected: Int, enabled: Bool) -> Int {
         if enabled {
-            self.focusable(id)
+            self.focusable_at(id, self.hit(x, y, w, 20), x, y, w, 20)
         }
         let hovered = enabled && self.hit(x, y, w, 20)
         let mut is_open = enabled && self.open_id == id
         if self.clicked && hovered {
+            if is_open {
+                self.open_id = ""
+            } else {
+                self.open_id = id
+            }
+        }
+        if enabled && self.focus == id && (self.enter_pressed || self.space_pressed) {
             if is_open {
                 self.open_id = ""
             } else {
@@ -704,9 +775,6 @@ impl Ui {
             }
             if items.length() > 0 && sel >= items.length() {
                 sel = items.length() - 1
-            }
-            if self.last_key == "enter" {
-                self.open_id = ""
             }
             if self.last_key == "escape" {
                 self.open_id = ""

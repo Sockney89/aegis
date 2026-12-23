@@ -4809,7 +4809,10 @@ static LRESULT CALLBACK aegis_gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         case WM_CHAR:
             if (w != NULL) {
-                if (wp >= 32 && wp < 127) {
+                if (wp == 32) {
+                    w->ev_kind = 4;
+                    snprintf(w->ev_key, sizeof(w->ev_key), "space");
+                } else if (wp >= 32 && wp < 127) {
                     w->ev_kind = 5;
                     w->ev_text[0] = (char)wp;
                     w->ev_text[1] = '\0';
@@ -5230,6 +5233,9 @@ int64_t aegis_gui_poll(int64_t h, int64_t timeout_ms) {
             } else if (ks == 0xFF1B) {
                 w->ev_kind = 4;
                 snprintf(w->ev_key, sizeof w->ev_key, "escape");
+            } else if (ks == 0x20) {
+                w->ev_kind = 4;
+                snprintf(w->ev_key, sizeof w->ev_key, "space");
             } else if (ks == 0xFF51) {
                 w->ev_kind = 4;
                 snprintf(w->ev_key, sizeof w->ev_key, "left");

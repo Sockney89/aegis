@@ -178,3 +178,5 @@ gui_widgets.aegis: dim
 # Focus-ring bookkeeping.
 gui_widgets.aegis: next_focus
 gui_widgets.aegis: focusable
+gui_widgets.aegis: focusable_at
+gui_widgets.aegis: activated
