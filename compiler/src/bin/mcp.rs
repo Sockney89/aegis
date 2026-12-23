@@ -518,22 +518,24 @@ fn run_json(out: &RunOut, audit_error: Option<&str>, limits: Option<&Policy>) ->
     v.to_string()
 }
 
-/// Launch environment for `run_object`: by default only what a program needs
-/// to function - the server's secrets are not inherited - plus explicit `K=V`
-/// lines from the caller. `inherit` restores full inheritance.
-fn configure_env(cmd: &mut process::Command, inherit: bool, extra: &str) {
-    if !inherit {
-        cmd.env_clear();
-        #[cfg(windows)]
-        for key in ["SystemRoot", "windir", "PATH", "PATHEXT", "TEMP", "TMP", "ComSpec"] {
-            if let Some(v) = std::env::var_os(key) {
-                cmd.env(key, v);
-            }
+/// The environment for a `run_object` child: by default only what a program
+/// needs to function - the server's secrets are not inherited - plus explicit
+/// `K=V` lines from the caller. `inherit` restores full inheritance.
+fn child_env(inherit: bool, extra: &str) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    use std::ffi::OsString;
+    let mut env: Vec<(OsString, OsString)> = Vec::new();
+    if inherit {
+        for (k, v) in std::env::vars_os() {
+            env.push((k, v));
         }
+    } else {
+        #[cfg(windows)]
+        let keys = ["SystemRoot", "windir", "PATH", "PATHEXT", "TEMP", "TMP", "ComSpec"];
         #[cfg(not(windows))]
-        for key in ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL"] {
+        let keys = ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL"];
+        for key in keys {
             if let Some(v) = std::env::var_os(key) {
-                cmd.env(key, v);
+                env.push((OsString::from(key), v));
             }
         }
     }
@@ -543,8 +545,18 @@ fn configure_env(cmd: &mut process::Command, inherit: bool, extra: &str) {
             continue;
         }
         if let Some(eq) = line.find('=') {
-            cmd.env(&line[..eq], &line[eq + 1..]);
+            let key = OsString::from(&line[..eq]);
+            env.retain(|(k, _)| *k != key);
+            env.push((key, OsString::from(&line[eq + 1..])));
         }
+    }
+    env
+}
+
+fn configure_env(cmd: &mut process::Command, env: &[(std::ffi::OsString, std::ffi::OsString)]) {
+    cmd.env_clear();
+    for (k, v) in env {
+        cmd.env(k, v);
     }
 }
 
@@ -739,6 +751,11 @@ mod windows_job {
             unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle() as Handle) != 0 }
         }
 
+        /// Raw job handle, for a custom spawn that assigns before resume.
+        pub fn raw(&self) -> *mut std::ffi::c_void {
+            self.handle
+        }
+
         pub fn terminate(&self) {
             unsafe {
                 TerminateJobObject(self.handle, 1);
@@ -752,6 +769,637 @@ mod windows_job {
                 CloseHandle(self.handle);
             }
         }
+    }
+}
+
+/// Spawn through CreateProcessW so a STARTUPINFOEX (AppContainer security
+/// capabilities) can be supplied - std::process::Command cannot express that.
+/// Pipes, job assignment and wait/kill mirror the std path.
+#[cfg(windows)]
+mod win_spawn {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::io::FromRawHandle;
+    use std::path::Path;
+
+    pub type Handle = *mut c_void;
+
+    /// PSECURITY_CAPABILITIES payload for the process attribute.
+    #[repr(C)]
+    pub struct SecurityCapabilities {
+        pub app_container_sid: *mut c_void,
+        pub capabilities: *mut c_void,
+        pub capability_count: u32,
+        pub reserved: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct StartupInfoW {
+        cb: u32,
+        reserved: *mut u16,
+        desktop: *mut u16,
+        title: *mut u16,
+        x: u32,
+        y: u32,
+        x_size: u32,
+        y_size: u32,
+        x_chars: u32,
+        y_chars: u32,
+        fill: u32,
+        flags: u32,
+        show: u16,
+        reserved2: u16,
+        reserved2_ptr: *mut u8,
+        std_in: Handle,
+        std_out: Handle,
+        std_err: Handle,
+    }
+
+    #[repr(C)]
+    struct StartupInfoExW {
+        info: StartupInfoW,
+        attr_list: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct ProcessInformation {
+        process: Handle,
+        thread: Handle,
+        pid: u32,
+        tid: u32,
+    }
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+
+    const STARTF_USESTDHANDLES: u32 = 0x100;
+    const CREATE_SUSPENDED: u32 = 0x4;
+    const CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+    const HANDLE_FLAG_INHERIT: u32 = 0x1;
+    const PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES: usize = 0x0002_0009;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    const WAIT_OBJECT_0: u32 = 0;
+    const STILL_ACTIVE: u32 = 259;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *mut SecurityAttributes, size: u32) -> i32;
+        fn SetHandleInformation(h: Handle, mask: u32, flags: u32) -> i32;
+        fn CreateProcessW(
+            app: *const u16,
+            cmdline: *mut u16,
+            proc_attrs: *mut c_void,
+            thread_attrs: *mut c_void,
+            inherit: i32,
+            flags: u32,
+            env: *const c_void,
+            cwd: *const u16,
+            start: *mut StartupInfoExW,
+            info: *mut ProcessInformation,
+        ) -> i32;
+        fn ResumeThread(thread: Handle) -> u32;
+        fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+        fn GetExitCodeProcess(h: Handle, code: *mut u32) -> i32;
+        fn TerminateProcess(h: Handle, code: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(h: Handle) -> i32;
+        fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, size: *mut usize) -> i32;
+        fn UpdateProcThreadAttribute(
+            list: *mut c_void,
+            flags: u32,
+            attr: usize,
+            value: *mut c_void,
+            size: usize,
+            prev: *mut c_void,
+            ret_size: *mut usize,
+        ) -> i32;
+        fn DeleteProcThreadAttributeList(list: *mut c_void);
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// MSVCRT-style argument quoting (the inverse of the C runtime's parser).
+    pub fn quote_arg(arg: &str) -> String {
+        if !arg.is_empty() && !arg.contains(' ') && !arg.contains('\t') && !arg.contains('"') {
+            return arg.to_string();
+        }
+        let mut out = String::from("\"");
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            match ch {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    out.push_str(&"\\".repeat(backslashes));
+                    backslashes = 0;
+                    out.push(ch);
+                }
+            }
+        }
+        out.push_str(&"\\".repeat(backslashes * 2));
+        out.push('"');
+        out
+    }
+
+    fn env_block(env: &[(std::ffi::OsString, std::ffi::OsString)]) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        // CreateProcess (and the AppContainer setup in particular) expects the
+        // block sorted case-insensitively; an unsorted block fails name lookups
+        // with ERROR_ENVVAR_NOT_FOUND.
+        let mut pairs: Vec<&(std::ffi::OsString, std::ffi::OsString)> = env.iter().collect();
+        pairs.sort_by(|a, b| {
+            let ka = a.0.to_string_lossy().to_uppercase();
+            let kb = b.0.to_string_lossy().to_uppercase();
+            ka.cmp(&kb)
+        });
+        let mut block: Vec<u16> = Vec::new();
+        for (k, v) in pairs {
+            block.extend(k.encode_wide());
+            block.push('=' as u16);
+            block.extend(v.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    /// A created process plus its captured streams.
+    pub struct Child {
+        process: Handle,
+        pub pid: u32,
+        stdout: Option<File>,
+        stderr: Option<File>,
+        code: Option<u32>,
+    }
+
+    pub struct Spec<'a> {
+        pub exe: &'a Path,
+        pub args: &'a [String],
+        pub cwd: &'a Path,
+        pub env: &'a [(std::ffi::OsString, std::ffi::OsString)],
+        pub container: Option<&'a SecurityCapabilities>,
+        /// Job object assigned before the process is resumed.
+        pub job: Option<Handle>,
+    }
+
+    pub fn spawn(spec: &Spec) -> io::Result<Child> {
+        unsafe {
+            let inherit = SecurityAttributes { length: std::mem::size_of::<SecurityAttributes>() as u32, descriptor: std::ptr::null_mut(), inherit: 1 };
+            let mut in_r: Handle = std::ptr::null_mut();
+            let mut in_w: Handle = std::ptr::null_mut();
+            let mut out_r: Handle = std::ptr::null_mut();
+            let mut out_w: Handle = std::ptr::null_mut();
+            let mut err_r: Handle = std::ptr::null_mut();
+            let mut err_w: Handle = std::ptr::null_mut();
+            let mut attrs = inherit;
+            if CreatePipe(&mut in_r, &mut in_w, &mut attrs, 0) == 0
+                || CreatePipe(&mut out_r, &mut out_w, &mut attrs, 0) == 0
+                || CreatePipe(&mut err_r, &mut err_w, &mut attrs, 0) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            /* stdin is closed: the child sees EOF. in_r stays inheritable so the
+               child's stdin handle is valid; the parent's copy is closed below. */
+            CloseHandle(in_w);
+            /* only the parent ends stay non-inheritable */
+            SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+            SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+
+            let mut cmdline: Vec<u16> = Vec::new();
+            for c in quote_arg(&spec.exe.to_string_lossy()).encode_utf16() {
+                cmdline.push(c);
+            }
+            for a in spec.args {
+                cmdline.push(' ' as u16);
+                for c in quote_arg(a).encode_utf16() {
+                    cmdline.push(c);
+                }
+            }
+            cmdline.push(0);
+            let app = wide(&spec.exe.to_string_lossy());
+            let cwd = wide(&spec.cwd.to_string_lossy());
+            let env = env_block(spec.env);
+
+            let mut si: StartupInfoExW = std::mem::zeroed();
+            si.info.cb = std::mem::size_of::<StartupInfoExW>() as u32;
+            si.info.flags = STARTF_USESTDHANDLES;
+            si.info.std_in = in_r;
+            si.info.std_out = out_w;
+            si.info.std_err = err_w;
+
+            /* attribute list must be pointer-aligned; the capabilities struct
+               must outlive CreateProcessW (the list stores a pointer to it) */
+            let mut attr_buf: Vec<usize> = Vec::new();
+            let mut caps_storage = SecurityCapabilities {
+                app_container_sid: std::ptr::null_mut(),
+                capabilities: std::ptr::null_mut(),
+                capability_count: 0,
+                reserved: 0,
+            };
+            if let Some(caps) = spec.container {
+                let mut size = 0usize;
+                InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size);
+                attr_buf = vec![0usize; (size + std::mem::size_of::<usize>() - 1) / std::mem::size_of::<usize>()];
+                let list = attr_buf.as_mut_ptr() as *mut c_void;
+                if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                caps_storage.app_container_sid = caps.app_container_sid;
+                caps_storage.capabilities = caps.capabilities;
+                caps_storage.capability_count = caps.capability_count;
+                caps_storage.reserved = caps.reserved;
+                let mut cap_ptr = caps_storage;
+                if UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                    &mut cap_ptr as *mut SecurityCapabilities as *mut c_void,
+                    std::mem::size_of::<SecurityCapabilities>(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                si.attr_list = list;
+            }
+
+            let mut pi = ProcessInformation { process: std::ptr::null_mut(), thread: std::ptr::null_mut(), pid: 0, tid: 0 };
+            let mut flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            if spec.container.is_some() {
+                /* a confined child gets no console: it could not access the
+                   parent's console object anyway, and loader init would fail */
+                flags |= CREATE_NO_WINDOW;
+            }
+            let created = CreateProcessW(
+                app.as_ptr(),
+                cmdline.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                1,
+                flags,
+                env.as_ptr() as *const c_void,
+                cwd.as_ptr(),
+                &mut si,
+                &mut pi,
+            );
+            /* parent copies of the child ends */
+            CloseHandle(in_r);
+            CloseHandle(out_w);
+            CloseHandle(err_w);
+            if !attr_buf.is_empty() {
+                DeleteProcThreadAttributeList(attr_buf.as_mut_ptr() as *mut c_void);
+            }
+            if created == 0 {
+                CloseHandle(out_r);
+                CloseHandle(err_r);
+                return Err(io::Error::last_os_error());
+            }
+            if let Some(job) = spec.job {
+                AssignProcessToJobObject(job, pi.process);
+            }
+            if ResumeThread(pi.thread) == u32::MAX {
+                TerminateProcess(pi.process, 1);
+                CloseHandle(pi.thread);
+                CloseHandle(pi.process);
+                CloseHandle(out_r);
+                CloseHandle(err_r);
+                return Err(io::Error::last_os_error());
+            }
+            CloseHandle(pi.thread);
+            Ok(Child {
+                process: pi.process,
+                pid: pi.pid,
+                stdout: Some(File::from_raw_handle(out_r as _)),
+                stderr: Some(File::from_raw_handle(err_r as _)),
+                code: None,
+            })
+        }
+    }
+
+    impl Child {
+        pub fn take_stdout(&mut self) -> Option<File> {
+            self.stdout.take()
+        }
+
+        pub fn take_stderr(&mut self) -> Option<File> {
+            self.stderr.take()
+        }
+        pub fn try_wait(&mut self) -> io::Result<Option<u32>> {
+            if let Some(c) = self.code {
+                return Ok(Some(c));
+            }
+            let r = unsafe { WaitForSingleObject(self.process, 0) };
+            if r == WAIT_OBJECT_0 {
+                let mut code: u32 = STILL_ACTIVE;
+                unsafe {
+                    GetExitCodeProcess(self.process, &mut code);
+                }
+                self.code = Some(code);
+                return Ok(Some(code));
+            }
+            Ok(None)
+        }
+
+        pub fn wait(&mut self) -> io::Result<u32> {
+            if let Some(c) = self.code {
+                return Ok(c);
+            }
+            unsafe {
+                WaitForSingleObject(self.process, INFINITE);
+            }
+            match self.try_wait()? {
+                Some(c) => Ok(c),
+                None => Ok(STILL_ACTIVE),
+            }
+        }
+
+        pub fn kill(&mut self) -> io::Result<()> {
+            unsafe {
+                TerminateProcess(self.process, 1);
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for Child {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.process);
+            }
+        }
+    }
+}
+
+/// Windows AppContainer confinement: a container SID with no capabilities has
+/// no network access, and it only sees files ACL-granted to its SID. This is
+/// what makes `network: "deny"` / `fs: "workspace"` enforceable on Windows.
+#[cfg(windows)]
+mod win_container {
+    use std::ffi::c_void;
+    use std::io;
+
+    pub type Sid = *mut c_void;
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: Sid,
+        attributes: u32,
+    }
+
+    #[repr(C)]
+    struct TrusteeW {
+        multiple_trustee: *mut TrusteeW,
+        multiple_operation: u32,
+        trustee_form: u32,
+        trustee_type: u32,
+        name: *mut u16,
+    }
+
+    #[repr(C)]
+    struct ExplicitAccessW {
+        access_permissions: u32,
+        access_mode: u32,
+        inheritance: u32,
+        trustee: TrusteeW,
+    }
+
+    const SE_FILE_OBJECT: u32 = 1;
+    const DACL_SECURITY_INFORMATION: u32 = 4;
+    const GRANT_ACCESS: u32 = 1;
+    const TRUSTEE_IS_SID: u32 = 0;
+    const TRUSTEE_IS_UNKNOWN: u32 = 0;
+    const SUB_CONTAINERS_AND_OBJECTS_INHERIT: u32 = 3;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const GENERIC_EXECUTE: u32 = 0x2000_0000;
+    const ERROR_ALREADY_EXISTS_HRESULT: i32 = 0x8007_00B7u32 as i32;
+    const SECURITY_APP_PACKAGE_AUTHORITY: u32 = 15;
+
+    #[link(name = "userenv")]
+    unsafe extern "system" {
+        fn CreateAppContainerProfile(
+            name: *const u16,
+            display: *const u16,
+            desc: *const u16,
+            capabilities: *mut SidAndAttributes,
+            count: u32,
+            sid: *mut Sid,
+        ) -> i32;
+        fn DeriveAppContainerSidFromAppContainerName(name: *const u16, sid: *mut Sid) -> i32;
+        fn GetAppContainerFolderPath(sid_string: *const u16, path: *mut *mut u16) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoTaskMemFree(p: *mut c_void);
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertSidToStringSidW(sid: Sid, out: *mut *mut u16) -> i32;
+        fn GetNamedSecurityInfoW(
+            object: *const u16,
+            object_type: u32,
+            info: u32,
+            owner: *mut Sid,
+            group: *mut Sid,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            descriptor: *mut *mut c_void,
+        ) -> u32;
+        fn SetEntriesInAclW(
+            count: u32,
+            entries: *const ExplicitAccessW,
+            old: *mut c_void,
+            new: *mut *mut c_void,
+        ) -> u32;
+        fn SetNamedSecurityInfoW(
+            object: *mut u16,
+            object_type: u32,
+            info: u32,
+            owner: Sid,
+            group: Sid,
+            dacl: *mut c_void,
+            sacl: *mut c_void,
+        ) -> u32;
+        fn FreeSid(sid: Sid) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(p: *mut c_void) -> *mut c_void;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The AppContainer SID for `name`, created on first use. The caller owns
+    /// it and must release it with `free_sid`.
+    pub fn container_sid(name: &str) -> io::Result<Sid> {
+        let wname = wide(name);
+        let wdisplay = wide("Aegis MCP sandbox");
+        let wdesc = wide("Confinement for agent-launched programs");
+        let mut sid: Sid = std::ptr::null_mut();
+        let hr = unsafe {
+            CreateAppContainerProfile(wname.as_ptr(), wdisplay.as_ptr(), wdesc.as_ptr(), std::ptr::null_mut(), 0, &mut sid)
+        };
+        if hr < 0 && hr != ERROR_ALREADY_EXISTS_HRESULT {
+            return Err(io::Error::other(format!("CreateAppContainerProfile failed: 0x{:08x}", hr as u32)));
+        }
+        if hr == ERROR_ALREADY_EXISTS_HRESULT as i32 || sid.is_null() {
+            let hr2 = unsafe { DeriveAppContainerSidFromAppContainerName(wname.as_ptr(), &mut sid) };
+            if hr2 < 0 || sid.is_null() {
+                return Err(io::Error::other(format!("DeriveAppContainerSid failed: 0x{:08x}", hr2 as u32)));
+            }
+        }
+        Ok(sid)
+    }
+
+    pub fn free_sid(sid: Sid) {
+        if !sid.is_null() {
+            unsafe {
+                FreeSid(sid);
+            }
+        }
+    }
+
+    /// The AppContainer profile folder (`...\Packages\<name>\AC`) for `sid`.
+    pub fn folder_path(sid: Sid) -> io::Result<std::path::PathBuf> {
+        let mut s: *mut u16 = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut s) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut out: *mut u16 = std::ptr::null_mut();
+        let hr = unsafe { GetAppContainerFolderPath(s, &mut out) };
+        unsafe {
+            LocalFree(s as *mut c_void);
+        }
+        if hr < 0 || out.is_null() {
+            return Err(io::Error::other(format!("GetAppContainerFolderPath failed: 0x{:08x}", hr as u32)));
+        }
+        let mut len = 0usize;
+        while unsafe { *out.add(len) } != 0 {
+            len += 1;
+        }
+        let path = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(out, len) });
+        unsafe {
+            CoTaskMemFree(out as *mut c_void);
+        }
+        Ok(std::path::PathBuf::from(path))
+    }
+
+    /// Grant the container SID access to `path` (a file or directory; directory
+    /// grants inherit to children created later, and existing entries are
+    /// granted explicitly because Windows does not propagate the new ACE).
+    pub fn grant(path: &std::path::Path, sid: Sid, write: bool) -> io::Result<()> {
+        grant_one(path, sid, write)?;
+        if path.is_dir() {
+            grant_children(path, sid, write, 0)?;
+        }
+        Ok(())
+    }
+
+    fn grant_children(dir: &std::path::Path, sid: Sid, write: bool, depth: usize) -> io::Result<()> {
+        if depth > 16 {
+            return Ok(());
+        }
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return Ok(()),
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            grant_one(&p, sid, write)?;
+            if p.is_dir() {
+                grant_children(&p, sid, write, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn grant_one(path: &std::path::Path, sid: Sid, write: bool) -> io::Result<()> {
+        let mut wpath = wide(&path.to_string_lossy());
+        let mut dacl: *mut c_void = std::ptr::null_mut();
+        let mut desc: *mut c_void = std::ptr::null_mut();
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                wpath.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut desc,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        let mut perms = GENERIC_READ | GENERIC_EXECUTE;
+        if write {
+            perms |= GENERIC_WRITE;
+        }
+        let entry = ExplicitAccessW {
+            access_permissions: perms,
+            access_mode: GRANT_ACCESS,
+            inheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+            trustee: TrusteeW {
+                multiple_trustee: std::ptr::null_mut(),
+                multiple_operation: 0,
+                trustee_form: TRUSTEE_IS_SID,
+                trustee_type: TRUSTEE_IS_UNKNOWN,
+                name: sid as *mut u16,
+            },
+        };
+        let mut new_dacl: *mut c_void = std::ptr::null_mut();
+        let rc2 = unsafe { SetEntriesInAclW(1, &entry, dacl, &mut new_dacl) };
+        let result = if rc2 != 0 {
+            Err(io::Error::from_raw_os_error(rc2 as i32))
+        } else {
+            let rc3 = unsafe {
+                SetNamedSecurityInfoW(
+                    wpath.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    new_dacl,
+                    std::ptr::null_mut(),
+                )
+            };
+            if rc3 != 0 {
+                Err(io::Error::from_raw_os_error(rc3 as i32))
+            } else {
+                Ok(())
+            }
+        };
+        unsafe {
+            if !new_dacl.is_null() {
+                LocalFree(new_dacl);
+            }
+            if !desc.is_null() {
+                LocalFree(desc);
+            }
+        }
+        let _ = SECURITY_APP_PACKAGE_AUTHORITY;
+        result
     }
 }
 
@@ -1131,6 +1779,9 @@ struct Tools {
     /// Background processes spawned by run_object, keyed by pid, so they can
     /// be listed, killed explicitly, or cleaned up with their session.
     children: HashMap<u32, BgChild>,
+    /// The AppContainer SID used for confined runs (Windows), created once.
+    #[cfg(windows)]
+    container_sid: Option<win_container::Sid>,
 }
 
 /// One supervised background child.
@@ -1250,8 +1901,8 @@ fn capabilities() -> Capabilities {
         cpu_limit: cfg!(any(windows, target_os = "linux")),
         process_limit: cfg!(any(windows, target_os = "linux")),
         tree_kill: cfg!(any(windows, unix)),
-        network_deny: cfg!(target_os = "linux"),
-        fs_confine: cfg!(target_os = "linux"),
+        network_deny: cfg!(any(windows, target_os = "linux")),
+        fs_confine: cfg!(any(windows, target_os = "linux")),
     }
 }
 
@@ -2008,12 +2659,13 @@ impl Tools {
         }
         let inherit_env = a.get("inherit_env").and_then(|v| v.as_bool()).unwrap_or(false);
         let extra_env = a.get("env").and_then(|v| v.as_str()).unwrap_or("");
+        let env = child_env(inherit_env, extra_env);
         let mut cmd = process::Command::new(&exe);
         cmd.args(&args);
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
-        configure_env(&mut cmd, inherit_env, extra_env);
+        configure_env(&mut cmd, &env);
         let rp = RunPolicy {
             policy: self.policy.clone(),
             root: self.run_root(a),
@@ -2054,23 +2706,124 @@ impl Tools {
                 Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             }
         } else {
+            #[cfg(windows)]
+            if rp.policy.network_deny || rp.policy.fs_workspace {
+                return match self.run_container(&exe, &args, &env, &rp) {
+                    Ok(out) => self.finish_run(a, &exe, &args, out, format),
+                    Err(e) => (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
+                };
+            }
             let out = match run_capped_supervised(cmd, self.timeout, SUBPROCESS_OUTPUT_CAP, Some(&rp)) {
                 Ok(o) => o,
                 Err(e) => return (err_text(&format!("spawn {}: {}", exe.display(), e)), true),
             };
-            let note = self.audit(a, &exe, &args, Some(&out), None);
-            let limits = if rp.policy.has_limits() { Some(&rp.policy) } else { None };
-            let body = if format == "json" {
-                run_json(&out, note.as_deref(), limits)
-            } else {
-                let mut text = format_run(&out);
-                if let Some(n) = note {
-                    text.push_str(&format!("\n[{}]", n));
-                }
-                text
-            };
-            (body, out.timed_out || out.code.unwrap_or(-1) != 0)
+            self.finish_run(a, &exe, &args, out, format)
         }
+    }
+
+    /// Audit a finished foreground run and render it in the requested format.
+    fn finish_run(
+        &self,
+        a: &serde_json::Map<String, serde_json::Value>,
+        exe: &Path,
+        args: &[String],
+        out: RunOut,
+        format: &str,
+    ) -> (String, bool) {
+        let note = self.audit(a, exe, args, Some(&out), None);
+        let limits = if self.policy.has_limits() { Some(&self.policy) } else { None };
+        let body = if format == "json" {
+            run_json(&out, note.as_deref(), limits)
+        } else {
+            let mut text = format_run(&out);
+            if let Some(n) = note {
+                text.push_str(&format!("\n[{}]", n));
+            }
+            text
+        };
+        (body, out.timed_out || out.code.unwrap_or(-1) != 0)
+    }
+
+    /// Run a program inside the AppContainer (Windows): no capabilities means
+    /// no network, and the container only sees files granted to its SID.
+    #[cfg(windows)]
+    fn run_container(
+        &mut self,
+        exe: &Path,
+        args: &[String],
+        env: &[(std::ffi::OsString, std::ffi::OsString)],
+        rp: &RunPolicy,
+    ) -> io::Result<RunOut> {
+        let sid = match self.container_sid {
+            Some(s) => s,
+            None => {
+                let s = win_container::container_sid("aegis-mcp-sandbox")?;
+                self.container_sid = Some(s);
+                s
+            }
+        };
+        win_container::grant(&rp.root, sid, true)?;
+        win_container::grant(exe, sid, false)?;
+        let caps = win_spawn::SecurityCapabilities {
+            app_container_sid: sid,
+            capabilities: std::ptr::null_mut(),
+            capability_count: 0,
+            reserved: 0,
+        };
+        let job = windows_job::Job::create(&rp.policy);
+        /* The AppContainer environment must carry LOCALAPPDATA - CreateProcess
+           fails with ERROR_ENVVAR_NOT_FOUND without it - and TEMP/TMP should
+           point inside the container profile so writes stay in the sandbox. */
+        let ac = win_container::folder_path(sid)?;
+        let ac_temp = ac.join("Temp");
+        let _ = std::fs::create_dir_all(&ac_temp);
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = env.to_vec();
+        for (k, v) in [
+            ("LOCALAPPDATA", ac.as_os_str()),
+            ("TEMP", ac_temp.as_os_str()),
+            ("TMP", ac_temp.as_os_str()),
+        ] {
+            env.retain(|(n, _)| !n.to_string_lossy().eq_ignore_ascii_case(k));
+            env.push((std::ffi::OsString::from(k), v.to_os_string()));
+        }
+        let cwd = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let mut child = win_spawn::spawn(&win_spawn::Spec {
+            exe,
+            args,
+            cwd: &cwd,
+            env: &env,
+            container: Some(&caps),
+            job: job.as_ref().map(|j| j.raw()),
+        })?;
+        let stdout = child.take_stdout().ok_or_else(|| io::Error::other("no stdout pipe"))?;
+        let stderr = child.take_stderr().ok_or_else(|| io::Error::other("no stderr pipe"))?;
+        let h_out = std::thread::spawn(move || read_capped(stdout, SUBPROCESS_OUTPUT_CAP));
+        let h_err = std::thread::spawn(move || read_capped(stderr, SUBPROCESS_OUTPUT_CAP));
+        let start = Instant::now();
+        let mut timed_out = false;
+        let code = loop {
+            match child.try_wait()? {
+                Some(c) => break c,
+                None => {
+                    if start.elapsed() >= self.timeout {
+                        let _ = child.kill();
+                        timed_out = true;
+                        break child.wait().unwrap_or(1);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        };
+        let (out, out_trunc) = h_out.join().unwrap_or_default();
+        let (err, err_trunc) = h_err.join().unwrap_or_default();
+        Ok(RunOut {
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+            code: Some(code as i32),
+            timed_out,
+            truncated: out_trunc || err_trunc,
+            duration: start.elapsed(),
+        })
     }
 
     fn sessions_list(&self) -> (String, bool) {
@@ -2754,6 +3507,8 @@ fn main() {
             timeout: Duration::from_secs(env_u64("AEGIS_MCP_TIMEOUT_SECS", DEFAULT_SUBPROCESS_TIMEOUT_SECS)),
             policy,
             children: HashMap::new(),
+            #[cfg(windows)]
+            container_sid: None,
         },
         resources: Resources {
             docs,
@@ -2838,5 +3593,60 @@ fn main() {
     for (_, mut c) in server.tools.children.drain() {
         c.guard.kill_tree(&mut c.child);
         let _ = c.child.wait();
+    }
+}
+#[cfg(all(test, windows))]
+mod win_spawn_tests {
+    use super::win_spawn;
+    use std::io::Read;
+
+    #[test]
+    fn spawns_captures_and_waits() {
+        let exe = std::path::PathBuf::from(std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string()));
+        let args = vec!["/c".to_string(), "echo hello-from-win-spawn".to_string()];
+        let cwd = std::env::temp_dir();
+        let env = vec![
+            (std::ffi::OsString::from("SystemRoot"), std::ffi::OsString::from("C:\\Windows")),
+            (std::ffi::OsString::from("PATH"), std::ffi::OsString::from("C:\\Windows\\System32")),
+        ];
+        let spec = win_spawn::Spec { exe: &exe, args: &args, cwd: &cwd, env: &env, container: None, job: None };
+        let mut child = win_spawn::spawn(&spec).expect("spawn");
+        let pid = child.pid;
+        assert!(pid > 0);
+        let code = child.wait().expect("wait");
+        assert_eq!(code, 0);
+        let mut out = String::new();
+        child.take_stdout().unwrap().read_to_string(&mut out).expect("read stdout");
+        assert!(out.contains("hello-from-win-spawn"), "stdout: {}", out);
+    }
+
+    #[test]
+    fn spawns_in_container() {
+        use std::ffi::OsString;
+        let sid = super::win_container::container_sid("aegis-mcp-sandbox-test").expect("sid");
+        let caps = win_spawn::SecurityCapabilities {
+            app_container_sid: sid,
+            capabilities: std::ptr::null_mut(),
+            capability_count: 0,
+            reserved: 0,
+        };
+        let exe = std::path::PathBuf::from(std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string()));
+        let args = vec!["/c".to_string(), "echo in-container".to_string()];
+        let cwd = std::env::temp_dir();
+        let mut env: Vec<(OsString, OsString)> = Vec::new();
+        for k in ["SystemRoot", "windir", "PATH", "PATHEXT", "TEMP", "TMP", "ComSpec", "LOCALAPPDATA"] {
+            if let Some(v) = std::env::var_os(k) {
+                env.push((OsString::from(k), v));
+            }
+        }
+        let spec = win_spawn::Spec { exe: &exe, args: &args, cwd: &cwd, env: &env, container: Some(&caps), job: None };
+        let result = win_spawn::spawn(&spec);
+        super::win_container::free_sid(sid);
+        let mut child = result.expect("spawn in container");
+        let code = child.wait().expect("wait");
+        let mut out = String::new();
+        child.take_stdout().unwrap().read_to_string(&mut out).expect("read");
+        assert_eq!(code, 0, "stdout: {}", out);
+        assert!(out.contains("in-container"), "stdout: {}", out);
     }
 }

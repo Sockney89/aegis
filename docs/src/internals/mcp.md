@@ -263,17 +263,21 @@ child in a fresh user+network namespace (only its own loopback exists; the uid
 is unmapped, so the program sees `nobody`) and `fs: "workspace"` confines it
 with Landlock (Linux 5.13+): the workspace is readable and writable, the exe
 directory and the system library roots are read/exec-only, everything else is
-denied. If the kernel refuses (no unprivileged user namespaces, no Landlock)
-the spawn fails with an explicit error rather than running unrestricted.
-`sandbox_status` reports the active policy and what the platform actually
-enforces. A request that cannot be enforced (`network: "deny"` and
-`fs: "workspace"` on Windows today) makes runs refuse with an error rather
-than execute unrestricted - **fail closed, never fail open**.
+denied. On Windows both are enforced with an AppContainer: the child is
+created through `CreateProcessW` with a `STARTUPINFOEX` security-capabilities
+attribute for a zero-capability container SID, which removes network access
+entirely (loopback included), while that SID is ACL-granted read/execute on
+the exe and read/write on the workspace - everything else is denied, and
+`LOCALAPPDATA`/`TEMP`/`TMP` are redirected into the container profile. If the
+kernel refuses (no unprivileged user namespaces, no Landlock, no AppContainer
+support) the spawn fails with an explicit error rather than running
+unrestricted. `sandbox_status` reports the active policy and what the
+platform actually enforces - **fail closed, never fail open**.
 
-What this does **not** do: the launched program itself still has the user's
-filesystem and network access once running. On Windows only the job-object
-limits are enforceable today - network and filesystem isolation there need an
-AppContainer, i.e. a custom `CreateProcessW` path with `STARTUPINFOEX` security
-capabilities plus ACL grants, so `network: "deny"` and `fs: "workspace"` are
-refused rather than approximated. Treat `run_object` as "runs code you would
-run in a shell", not as a jail.
+What this does **not** do: without a confinement policy (`inherit`), the
+launched program still has the user's filesystem and network access once
+running. Even confined, it is not a perfect jail: on Windows the AppContainer
+can still read what `ALL APPLICATION PACKAGES` exposes (system directories,
+some registry keys), and the workspace ACL is extended with an ACE for the
+container SID; on Linux Landlock confines paths, not network namespace peers.
+Treat `run_object` as "runs code you would run in a shell", not as a jail.

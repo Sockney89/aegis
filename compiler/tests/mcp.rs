@@ -1407,8 +1407,8 @@ fn mcp_sandbox_status_reports_policy() {
 fn mcp_policy_unenforceable_is_refused() {
     // On Linux both network and filesystem confinement are enforceable, so
     // there is nothing left to refuse.
-    if cfg!(target_os = "linux") {
-        eprintln!("skipping: fs confinement is available on Linux");
+    if cfg!(any(windows, target_os = "linux")) {
+        eprintln!("skipping: fs confinement is available here");
         return;
     }
     // Filesystem confinement is not enforceable on this platform: the
@@ -1543,39 +1543,59 @@ fn mcp_run_object_cpu_limit() {
 
 #[test]
 fn mcp_network_deny() {
-    if !cfg!(target_os = "linux") {
-        eprintln!("skipping: network namespaces are Linux-only");
+    if !cfg!(any(windows, target_os = "linux")) {
+        eprintln!("skipping: no network confinement on this platform");
         return;
     }
     if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
         eprintln!("skipping: set AEGIS_CC and AEGIS_RUNTIME to exercise link+run");
         return;
     }
-    // sanity: the host must have more than loopback or the check proves nothing
-    let host_dev = std::fs::read_to_string("/proc/net/dev").unwrap_or_default();
-    let host_ifaces = host_dev.lines().filter(|l| l.contains(':')).count();
-    if host_ifaces <= 1 {
-        eprintln!("skipping: host has only loopback");
-        return;
-    }
-    let ws = temp_dir("netdeny");
-    let mut m = Mcp::spawn_env(&ws, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"network\":\"deny\"}")]);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().unwrap().port();
 
+    // unconfined: the listener is reachable
+    let ws = temp_dir("netallow");
+    let mut m = Mcp::spawn(&ws, compiler_exe());
+    let allowed = connect_probe(&mut m, &ws, port);
+    assert!(
+        allowed.contains("connect=") && !allowed.contains("connect=0"),
+        "unconfined connect must succeed: {}",
+        allowed
+    );
+    m.shutdown();
+    let _ = m.child.wait();
+    let _ = std::fs::remove_dir_all(&ws);
+
+    // confined: it is not
+    let ws2 = temp_dir("netdeny");
+    let mut m2 = Mcp::spawn_env(&ws2, compiler_exe(), &[("AEGIS_MCP_POLICY", "{\"network\":\"deny\"}")]);
+    let denied = connect_probe(&mut m2, &ws2, port);
+    assert!(
+        denied.contains("connect=0"),
+        "a denied run must not reach the network: {}",
+        denied
+    );
+    m2.shutdown();
+    let _ = m2.child.wait();
+    let _ = std::fs::remove_dir_all(&ws2);
+}
+
+/// Build and run a TCP-connect probe, returning its output.
+fn connect_probe(m: &mut Mcp, ws: &std::path::Path, port: u16) -> String {
     m.req(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
     m.notify("notifications/initialized", json!({}));
-
     let created = m.req(2, "tools/call", json!({
         "name": "create_session",
         "arguments": { "workspace": ws.to_str().unwrap(), "emit_obj": "app.o", "main": "App::main" }
     }));
     assert!(created["result"]["content"][0]["text"].as_str().unwrap().contains("mcp-1"), "{}", created);
-
     let items = [
         "struct App { }",
-        "extern \"C\" fn aegis_file_open(path: Str, mode: Int) -> Int",
-        "extern \"C\" fn aegis_file_read_chunk(handle: Int, max: Int) -> Str",
-        "extern \"C\" fn aegis_file_close_handle(handle: Int) -> Int",
-        "impl App { fn main(self) {\n let h = aegis_file_open(\"/proc/net/dev\", 0)\n let text = aegis_file_read_chunk(h, 65536)\n aegis_file_close_handle(h)\n let mut count = 0\n loop line in text.split(\"\\n\") {\n let mut colon = false\n let mut i = 0\n while i < line.length() {\n if line.byte_at(i) == 58 { colon = true }\n i = i + 1\n }\n if colon { count = count + 1 }\n }\n println(\"ifcount=\" + str(count)) } }",
+        "extern \"C\" fn aegis_tcp_init() -> Int",
+        "extern \"C\" fn aegis_tcp_connect(host: Str, port: Int) -> Int",
+        "extern \"C\" fn aegis_tcp_close_conn(conn: Int)",
+        "impl App { fn main(self) {\n aegis_tcp_init()\n let a = arg(1)\n let mut port = 0\n let mut i = 0\n while i < a.length() {\n port = port * 10 + (a.byte_at(i) - 48)\n i = i + 1\n }\n let conn = aegis_tcp_connect(\"127.0.0.1\", port)\n println(\"connect=\" + str(conn))\n if conn != 0 { aegis_tcp_close_conn(conn) }\n } }",
     ];
     let mut id: u64 = 3;
     for it in items {
@@ -1584,24 +1604,13 @@ fn mcp_network_deny() {
         id += 1;
     }
     let (r, err) = m.tool(id, "eos", json!({"session_id": "mcp-1"}));
-    id += 1;
     assert!(!err && r.contains("\"ok\": true"), "EoS: {}", r);
-    let (r, err) = m.tool(id, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
     id += 1;
+    let (r, err) = m.tool(id, "link_object", json!({"session_id": "mcp-1", "object": "app.o", "exe": "app.exe"}));
     assert!(!err, "link: {}", r);
-
-    let (r, err) = m.tool(id, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe"}));
-    assert!(!err, "run: {}", r);
-    assert!(
-        r.contains("ifcount=1"),
-        "a denied run sees only loopback (host has {} interfaces): {}",
-        host_ifaces,
-        r
-    );
-
-    m.shutdown();
-    let _ = m.child.wait();
-    let _ = std::fs::remove_dir_all(&ws);
+    id += 1;
+    let (r, _err) = m.tool(id, "run_object", json!({"session_id": "mcp-1", "exe": "app.exe", "args": port.to_string()}));
+    r
 }
 
 // ---------------------------------------------------------------------------
@@ -1610,8 +1619,8 @@ fn mcp_network_deny() {
 
 #[test]
 fn mcp_fs_confine() {
-    if !cfg!(target_os = "linux") {
-        eprintln!("skipping: Landlock is Linux-only");
+    if !cfg!(any(windows, target_os = "linux")) {
+        eprintln!("skipping: no filesystem confinement on this platform");
         return;
     }
     if std::env::var("AEGIS_CC").is_err() || std::env::var("AEGIS_RUNTIME").is_err() {
