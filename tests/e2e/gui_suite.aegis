@@ -282,6 +282,24 @@ impl Suite {
         self.expect(rep.contains("out of bounds"))
         self.expect(rep.contains("duplicate id"))
 
+        // theming: the palette is data on Ui and every widget reads it
+        let tc = gui.canvas(60, 30)
+        let mut tui = Widgets { }.ui_with(tc, Theme { }.dark())
+        tui.begin()
+        tui.button("b", "B", 0, 0, 40, 20)
+        let dark_px = tc.get(2, 10)
+        tui.begin()
+        tui.set_theme(Theme { }.light())
+        tui.button("b", "B", 0, 0, 40, 20)
+        let light_px = tc.get(2, 10)
+        self.expect(dark_px != light_px)
+        self.expect(Theme { }.dark().accent != Theme { }.light().accent)
+        // blend: 0 and 100 are the ends, 50 is the per-channel midpoint
+        self.expect(Theme { }.dark().blend(0, 16777215, 0) == 0)
+        self.expect(Theme { }.dark().blend(0, 16777215, 100) == 16777215)
+        self.expect(Theme { }.dark().blend(0, 16777215, 50) == 8355711)
+        tc.free()
+
         // clipping: drawing outside the clip rect is dropped
         let cc = gui.canvas(16, 16)
         cc.clip_push(2, 2, 4, 3)

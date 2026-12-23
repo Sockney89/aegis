@@ -3460,8 +3460,20 @@ let report = ui.end()
 elements, elements outside the canvas and duplicate ids. The element list is
 kept as serialized strings (a struct in a boxed slot is not safe today).
 
-`Theme` supplies the default colors: `background`, `foreground`, `button`,
-`button_hover`, `button_active`, `accent`, `border`, `track` (all `Int`).
+`Theme` is the palette every widget reads - app-wide theming is one call:
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `Widgets.ui_with(canvas, theme)` | `Ui` | a widget context with an explicit palette |
+| `Ui.set_theme(theme)` | `Empty` | swap the palette (it persists across frames) |
+| `Theme.dark()` / `Theme.light()` | `Theme` | the built-in presets |
+| `Theme.blend(a, b, pct)` | `Int` | per-channel blend of two colors (0-100) |
+
+`Theme` fields are `bg`, `fg`, `muted`, `button`, `button_hover`,
+`button_active`, `accent`, `border`, `track`, `danger` (colors, `0xRRGGBBAA`),
+plus `pad` and `row_h` (metrics). An app can construct its own literal, e.g.
+`Theme { bg: 0, fg: 4294967295, ... }`, or start from a preset and override
+fields.
 
 ## Layout
 

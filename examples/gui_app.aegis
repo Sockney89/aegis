@@ -19,6 +19,7 @@ struct DemoApp {
     mut note: Str,
     mut note_cur: Int,
     mut scroll_off: Int,
+    mut light: Bool,
 }
 
 impl DemoApp {
@@ -26,7 +27,7 @@ impl DemoApp {
         return DemoApp {
             ui: Widgets { }.ui(c),
             mx: 100, my: 100, clicks: 0, agree: true, vol: 40, name: "",
-            sel: 0, note: "", note_cur: 0, scroll_off: 0,
+            sel: 0, note: "", note_cur: 0, scroll_off: 0, light: false,
         }
     }
 
@@ -51,6 +52,15 @@ impl DemoApp {
         if self.ui.button("ok", "OK", 10, 30, 80, 24) {
             self.clicks = self.clicks + 1
         }
+        if self.ui.button("theme", "Theme", 110, 30, 80, 24) {
+            if self.light {
+                self.light = false
+                self.ui.set_theme(Theme { }.dark())
+            } else {
+                self.light = true
+                self.ui.set_theme(Theme { }.light())
+            }
+        }
         self.agree = self.ui.checkbox("agree", "Agree", 10, 64, self.agree)
         self.vol = self.ui.slider("vol", 10, 94, 120, self.vol, 0, 100)
         self.name = self.ui.text_field("name", 10, 124, 160, self.name)
@@ -72,6 +82,6 @@ impl DemoApp {
         }
         self.ui.scroll_end(sc)
 
-        self.ui.canvas.fill_rect(self.mx, self.my, 16, 16, Theme { }.accent())
+        self.ui.canvas.fill_rect(self.mx, self.my, 16, 16, self.ui.theme.accent)
     }
 }

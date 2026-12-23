@@ -45,6 +45,8 @@ struct Ui {
     mut last_key: Str,
     // Id of the open dropdown, or "" (set by the next dropdown drawn).
     mut open_id: Str,
+    // The active palette: widgets read every color from here.
+    mut theme: Theme,
 }
 
 // A widget rectangle.
@@ -127,6 +129,11 @@ struct Widgets { }
 impl Widgets {
 // A widget context drawing on `canvas`.
     fn ui(self, canvas: Canvas) -> Ui {
+        return self.ui_with(canvas, Theme { }.dark())
+    }
+
+// A widget context drawing on `canvas` with an explicit theme.
+    fn ui_with(self, canvas: Canvas, theme: Theme) -> Ui {
         return Ui {
             canvas: canvas,
             elements: [],
@@ -142,30 +149,83 @@ impl Widgets {
             wheel: 0,
             last_key: "",
             open_id: "",
+            theme: theme,
         }
     }
 }
 
-// Default colors.
-struct Theme { }
+// The widget palette and metrics. Apps swap it through `Ui.set_theme`; every
+// widget reads colors from here, none hardcodes one.
+struct Theme {
+    bg: Int,
+    fg: Int,
+    muted: Int,
+    button: Int,
+    button_hover: Int,
+    button_active: Int,
+    accent: Int,
+    border: Int,
+    track: Int,
+    danger: Int,
+    pad: Int,
+    row_h: Int,
+}
 
 impl Theme {
-// Window background.
-    fn background(self) -> Int { return Gui { }.rgb(30, 30, 46) }
-// Default text color.
-    fn foreground(self) -> Int { return Gui { }.rgb(205, 214, 244) }
-// Button face.
-    fn button(self) -> Int { return Gui { }.rgb(69, 71, 90) }
-// Button face under the mouse.
-    fn button_hover(self) -> Int { return Gui { }.rgb(88, 91, 112) }
-// Button face while pressed.
-    fn button_active(self) -> Int { return Gui { }.rgb(49, 50, 68) }
-// Highlight color (focus, selection, slider fill).
-    fn accent(self) -> Int { return Gui { }.rgb(137, 180, 250) }
-// Widget outline.
-    fn border(self) -> Int { return Gui { }.rgb(108, 112, 134) }
-// Slider/checkbox groove.
-    fn track(self) -> Int { return Gui { }.rgb(49, 50, 68) }
+// The default dark palette.
+    fn dark(self) -> Theme {
+        let gui = Gui { }
+        return Theme {
+            bg: gui.rgb(30, 30, 46),
+            fg: gui.rgb(205, 214, 244),
+            muted: gui.rgb(127, 132, 156),
+            button: gui.rgb(69, 71, 90),
+            button_hover: gui.rgb(88, 91, 112),
+            button_active: gui.rgb(49, 50, 68),
+            accent: gui.rgb(137, 180, 250),
+            border: gui.rgb(108, 112, 134),
+            track: gui.rgb(49, 50, 68),
+            danger: gui.rgb(243, 139, 168),
+            pad: 4,
+            row_h: 18,
+        }
+    }
+
+// A light palette.
+    fn light(self) -> Theme {
+        let gui = Gui { }
+        return Theme {
+            bg: gui.rgb(246, 246, 249),
+            fg: gui.rgb(40, 42, 54),
+            muted: gui.rgb(120, 124, 140),
+            button: gui.rgb(224, 226, 233),
+            button_hover: gui.rgb(208, 212, 222),
+            button_active: gui.rgb(190, 195, 208),
+            accent: gui.rgb(52, 104, 196),
+            border: gui.rgb(150, 155, 170),
+            track: gui.rgb(212, 215, 224),
+            danger: gui.rgb(190, 70, 90),
+            pad: 4,
+            row_h: 18,
+        }
+    }
+
+// Blend `a` toward `b` by `pct` per channel (0-100) - muted/disabled colors.
+    fn blend(self, a: Int, b: Int, pct: Int) -> Int {
+        let ar = (a / 16777216) % 256
+        let ag = (a / 65536) % 256
+        let ab = (a / 256) % 256
+        let aa = a % 256
+        let br = (b / 16777216) % 256
+        let bg = (b / 65536) % 256
+        let bb = (b / 256) % 256
+        let ba = b % 256
+        let r = ar + (br - ar) * pct / 100
+        let g = ag + (bg - ag) * pct / 100
+        let bl = ab + (bb - ab) * pct / 100
+        let al = aa + (ba - aa) * pct / 100
+        return r * 16777216 + g * 65536 + bl * 256 + al
+    }
 }
 
 impl Ui {
@@ -215,6 +275,11 @@ impl Ui {
         self.last_key = ""
     }
 
+// Swap the palette (it persists across frames, so this is app-wide theming).
+    fn set_theme(mut self, theme: Theme) {
+        self.theme = theme
+    }
+
 // The mouse is inside the rect.
     fn hit(self, x: Int, y: Int, w: Int, h: Int) -> Bool {
         return self.mouse_x >= x && self.mouse_x < x + w && self.mouse_y >= y && self.mouse_y < y + h
@@ -233,18 +298,18 @@ impl Ui {
         let hovered = self.hit(x, y, w, h)
         let pressed = hovered && self.clicked
         let mut status = self.hover_state(hovered)
-        let mut bg = Theme { }.button()
+        let mut bg = self.theme.button
         if hovered {
-            bg = Theme { }.button_hover()
+            bg = self.theme.button_hover
         }
         if pressed {
             status = "active"
-            bg = Theme { }.button_active()
+            bg = self.theme.button_active
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        self.canvas.rect_outline(x, y, w, h, Theme { }.border())
+        self.canvas.rect_outline(x, y, w, h, self.theme.border)
         let tw = self.canvas.text_width(label)
-        self.canvas.text(x + (w - tw) / 2, y + (h - 7) / 2, label, Theme { }.foreground())
+        self.canvas.text(x + (w - tw) / 2, y + (h - 7) / 2, label, self.theme.fg)
         self.push(Element { id: id, kind: "button", x: x, y: y, w: w, h: h, label: label, value: "", status: status })
         return pressed
     }
@@ -258,12 +323,12 @@ impl Ui {
         if pressed {
             status = "active"
         }
-        self.canvas.fill_rect(x, y, 14, 14, Theme { }.button())
-        self.canvas.rect_outline(x, y, 14, 14, Theme { }.border())
+        self.canvas.fill_rect(x, y, 14, 14, self.theme.button)
+        self.canvas.rect_outline(x, y, 14, 14, self.theme.border)
         if next {
-            self.canvas.fill_rect(x + 3, y + 3, 8, 8, Theme { }.accent())
+            self.canvas.fill_rect(x + 3, y + 3, 8, 8, self.theme.accent)
         }
-        self.canvas.text(x + 18, y + 4, label, Theme { }.foreground())
+        self.canvas.text(x + 18, y + 4, label, self.theme.fg)
         let value = if next { "true" } else { "false" }
         self.push(Element { id: id, kind: "checkbox", x: x, y: y, w: 14, h: 14, label: label, value: value, status: status })
         return next
@@ -286,10 +351,10 @@ impl Ui {
                 v = hi
             }
         }
-        self.canvas.fill_rect(x, y + 4, w, 4, Theme { }.track())
+        self.canvas.fill_rect(x, y + 4, w, 4, self.theme.track)
         let frac = if hi > lo { (v - lo) * w / (hi - lo) } else { 0 }
-        self.canvas.fill_rect(x, y + 4, frac, 4, Theme { }.accent())
-        self.canvas.fill_rect(x + frac - 2, y, 4, 12, Theme { }.foreground())
+        self.canvas.fill_rect(x, y + 4, frac, 4, self.theme.accent)
+        self.canvas.fill_rect(x + frac - 2, y, 4, 12, self.theme.fg)
         self.push(Element { id: id, kind: "slider", x: x, y: y, w: w, h: 12, label: "", value: str(v), status: status })
         return v
     }
@@ -321,21 +386,21 @@ impl Ui {
                 focused = false
             }
         }
-        let mut bg = Theme { }.button()
+        let mut bg = self.theme.button
         if hovered {
-            bg = Theme { }.button_hover()
+            bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, 20, bg)
-        let mut border = Theme { }.border()
+        let mut border = self.theme.border
         if focused {
-            border = Theme { }.accent()
+            border = self.theme.accent
         }
         self.canvas.rect_outline(x, y, w, 20, border)
         let mut shown = v
         if focused {
             shown = v + "_"
         }
-        self.canvas.text(x + 4, y + 6, shown, Theme { }.foreground())
+        self.canvas.text(x + 4, y + 6, shown, self.theme.fg)
         let mut status = self.hover_state(hovered)
         if focused {
             status = "focused"
@@ -346,14 +411,14 @@ impl Ui {
 
 // Draw plain text and record it as a "label" element.
     fn label(mut self, id: Str, text: Str, x: Int, y: Int) {
-        self.canvas.text(x, y, text, Theme { }.foreground())
+        self.canvas.text(x, y, text, self.theme.fg)
         self.push(Element { id: id, kind: "label", x: x, y: y, w: self.canvas.text_width(text), h: 7, label: text, value: "", status: "normal" })
     }
 
 // Draw a filled, outlined panel and record it as a "panel" element.
     fn panel(mut self, id: Str, x: Int, y: Int, w: Int, h: Int) {
-        self.canvas.fill_rect(x, y, w, h, Theme { }.background())
-        self.canvas.rect_outline(x, y, w, h, Theme { }.border())
+        self.canvas.fill_rect(x, y, w, h, self.theme.bg)
+        self.canvas.rect_outline(x, y, w, h, self.theme.border)
         self.push(Element { id: id, kind: "panel", x: x, y: y, w: w, h: h, label: "", value: "", status: "normal" })
     }
 
@@ -367,9 +432,9 @@ impl Ui {
             v = max
         }
         let frac = if max > 0 { v * w / max } else { 0 }
-        self.canvas.fill_rect(x, y, w, 8, Theme { }.track())
-        self.canvas.fill_rect(x, y, frac, 8, Theme { }.accent())
-        self.canvas.rect_outline(x, y, w, 8, Theme { }.border())
+        self.canvas.fill_rect(x, y, w, 8, self.theme.track)
+        self.canvas.fill_rect(x, y, frac, 8, self.theme.accent)
+        self.canvas.rect_outline(x, y, w, 8, self.theme.border)
         self.push(Element { id: id, kind: "progress", x: x, y: y, w: w, h: 8, label: "", value: str(v), status: "normal" })
     }
 
@@ -378,15 +443,15 @@ impl Ui {
         let hovered = self.hit(x, y, 34, 16)
         let pressed = hovered && self.clicked
         let next = if pressed { !enabled } else { enabled }
-        let mut bg = Theme { }.track()
+        let mut bg = self.theme.track
         if next {
-            bg = Theme { }.accent()
+            bg = self.theme.accent
         }
         self.canvas.fill_rect(x, y, 34, 16, bg)
-        self.canvas.rect_outline(x, y, 34, 16, Theme { }.border())
+        self.canvas.rect_outline(x, y, 34, 16, self.theme.border)
         let knob_x = if next { x + 20 } else { x + 2 }
-        self.canvas.fill_rect(knob_x, y + 2, 12, 12, Theme { }.foreground())
-        self.canvas.text(x + 40, y + 4, label, Theme { }.foreground())
+        self.canvas.fill_rect(knob_x, y + 2, 12, 12, self.theme.fg)
+        self.canvas.text(x + 40, y + 4, label, self.theme.fg)
         let value = if next { "true" } else { "false" }
         let mut status = self.hover_state(hovered)
         if pressed {
@@ -400,12 +465,12 @@ impl Ui {
     fn radio(mut self, id: Str, label: Str, x: Int, y: Int, selected: Bool) -> Bool {
         let hovered = self.hit(x, y, 14, 14)
         let pressed = hovered && self.clicked
-        self.canvas.fill_rect(x, y, 14, 14, Theme { }.button())
-        self.canvas.rect_outline(x, y, 14, 14, Theme { }.border())
+        self.canvas.fill_rect(x, y, 14, 14, self.theme.button)
+        self.canvas.rect_outline(x, y, 14, 14, self.theme.border)
         if selected {
-            self.canvas.fill_rect(x + 4, y + 4, 6, 6, Theme { }.accent())
+            self.canvas.fill_rect(x + 4, y + 4, 6, 6, self.theme.accent)
         }
-        self.canvas.text(x + 18, y + 4, label, Theme { }.foreground())
+        self.canvas.text(x + 18, y + 4, label, self.theme.fg)
         let value = if selected { "true" } else { "false" }
         let mut status = self.hover_state(hovered)
         if pressed {
@@ -417,7 +482,7 @@ impl Ui {
 
 // A thin horizontal rule.
     fn separator(mut self, id: Str, x: Int, y: Int, w: Int) {
-        self.canvas.fill_rect(x, y, w, 1, Theme { }.border())
+        self.canvas.fill_rect(x, y, w, 1, self.theme.border)
         self.push(Element { id: id, kind: "separator", x: x, y: y, w: w, h: 1, label: "", value: "", status: "normal" })
     }
 
@@ -425,15 +490,15 @@ impl Ui {
     fn list_item(mut self, id: Str, label: Str, x: Int, y: Int, w: Int, h: Int, selected: Bool) -> Bool {
         let hovered = self.hit(x, y, w, h)
         let pressed = hovered && self.clicked
-        let mut bg = Theme { }.background()
+        let mut bg = self.theme.bg
         if hovered {
-            bg = Theme { }.button_hover()
+            bg = self.theme.button_hover
         }
         if selected {
-            bg = Theme { }.button()
+            bg = self.theme.button
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        self.canvas.text(x + 4, y + (h - 7) / 2, label, Theme { }.foreground())
+        self.canvas.text(x + 4, y + (h - 7) / 2, label, self.theme.fg)
         let value = if selected { "true" } else { "false" }
         let mut status = self.hover_state(hovered)
         if pressed {
@@ -471,7 +536,7 @@ impl Ui {
 // Ends the viewport: restores the clip, frames it and draws the scrollbar.
     fn scroll_end(mut self, sc: Scroll) {
         self.canvas.clip_pop()
-        self.canvas.rect_outline(sc.x, sc.y, sc.w, sc.h, Theme { }.border())
+        self.canvas.rect_outline(sc.x, sc.y, sc.w, sc.h, self.theme.border)
         if sc.content_h > sc.h {
             let track_h = sc.h - 4
             let mut thumb_h = track_h * sc.h / sc.content_h
@@ -486,8 +551,8 @@ impl Ui {
             if max_off > 0 {
                 pos = (track_h - thumb_h) * sc.offset / max_off
             }
-            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2, 4, track_h, Theme { }.track())
-            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2 + pos, 4, thumb_h, Theme { }.accent())
+            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2, 4, track_h, self.theme.track)
+            self.canvas.fill_rect(sc.x + sc.w - 6, sc.y + 2 + pos, 4, thumb_h, self.theme.accent)
         }
     }
 
@@ -541,22 +606,22 @@ impl Ui {
                 self.open_id = ""
             }
         }
-        let mut bg = Theme { }.button()
+        let mut bg = self.theme.button
         if hovered || is_open {
-            bg = Theme { }.button_hover()
+            bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, 20, bg)
-        self.canvas.rect_outline(x, y, w, 20, Theme { }.border())
+        self.canvas.rect_outline(x, y, w, 20, self.theme.border)
         let mut label = ""
         if items.length() > 0 {
             label = items[sel]
         }
-        self.canvas.text(x + 4, y + 6, label, Theme { }.foreground())
+        self.canvas.text(x + 4, y + 6, label, self.theme.fg)
         let mut arrow = "v"
         if is_open {
             arrow = "x"
         }
-        self.canvas.text(x + w - 10, y + 6, arrow, Theme { }.foreground())
+        self.canvas.text(x + w - 10, y + 6, arrow, self.theme.fg)
         let mut status = self.hover_state(hovered)
         if is_open {
             status = "open"
@@ -567,12 +632,12 @@ impl Ui {
             while i < items.length() {
                 let ry = y + 20 + i * row_h
                 let rhover = self.hit(x, ry, w, row_h)
-                let mut rbg = Theme { }.background()
+                let mut rbg = self.theme.bg
                 if rhover {
-                    rbg = Theme { }.button_hover()
+                    rbg = self.theme.button_hover
                 }
                 self.canvas.fill_rect(x, ry, w, row_h, rbg)
-                self.canvas.text(x + 4, ry + 4, items[i], Theme { }.foreground())
+                self.canvas.text(x + 4, ry + 4, items[i], self.theme.fg)
                 self.push(Element { id: id + "." + str(i), kind: "dropdown_item", x: x, y: ry, w: w, h: row_h, label: items[i], value: str(i), status: self.hover_state(rhover) })
                 i = i + 1
             }
@@ -670,28 +735,28 @@ impl Ui {
         if cur_line >= rows {
             top = cur_line - rows + 1
         }
-        let mut bg = Theme { }.button()
+        let mut bg = self.theme.button
         if hovered {
-            bg = Theme { }.button_hover()
+            bg = self.theme.button_hover
         }
         self.canvas.fill_rect(x, y, w, h, bg)
-        let mut border = Theme { }.border()
+        let mut border = self.theme.border
         if focused {
-            border = Theme { }.accent()
+            border = self.theme.accent
         }
         self.canvas.rect_outline(x, y, w, h, border)
         self.canvas.clip_push(x + 2, y + 2, w - 4, h - 4)
         let lines = t.split("\n")
         let mut i = top
         while i < lines.length() && i - top < rows {
-            self.canvas.text(x + 4, y + 3 + (i - top) * line_h, lines[i], Theme { }.foreground())
+            self.canvas.text(x + 4, y + 3 + (i - top) * line_h, lines[i], self.theme.fg)
             i = i + 1
         }
         if focused && cur_line >= top {
             let ls = self.line_start(t, cur)
             let cx = x + 4 + (cur - ls) * 6
             let cy = y + 3 + (cur_line - top) * line_h
-            self.canvas.fill_rect(cx, cy, 1, 7, Theme { }.accent())
+            self.canvas.fill_rect(cx, cy, 1, 7, self.theme.accent)
         }
         self.canvas.clip_pop()
         let mut status = self.hover_state(hovered)
