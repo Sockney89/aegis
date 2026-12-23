@@ -482,9 +482,10 @@ echo "ok: enum slot suite"
 # --- gui window backend: the demo compiles (no window is opened) ---
 
 guiDemo="$root/examples/gui_demo.aegis"
+guiApp="$root/examples/gui_app.aegis"
 guiDemoObj="$tmp/gui_demo.o"
 rm -f "$guiDemoObj"
-run_ok compile-gui-demo "$compiler" "$guiDemo" --main Demo::main --emit-obj "$guiDemoObj"
+run_ok compile-gui-demo "$compiler" "$guiApp" "$guiDemo" --main Demo::main --emit-obj "$guiDemoObj"
 echo "ok: gui window demo compiles"
 
 # --- gui golden frame: renders a fixed form and compares its hash ---
@@ -496,6 +497,16 @@ run_ok compile-gg "$compiler" "$ggSuite" --main Suite::run --emit-exe "$ggExe"
 run_ok run-gg "$ggExe"
 out_of run-gg | grep -q "gui golden suite OK" || die "gui_golden_suite unexpected output: $(out_of run-gg)"
 echo "ok: gui golden suite"
+
+# --- gui app golden: the demo app driven by a scenario, frame hashes gated ---
+
+gaSuite="$root/tests/e2e/gui_app_golden_suite.aegis"
+gaExe="$tmp/gui_app_golden_suite"
+rm -f "$gaExe"
+run_ok compile-ga "$compiler" "$guiApp" "$gaSuite" --main Suite::run --emit-exe "$gaExe"
+run_ok run-ga "$gaExe"
+out_of run-ga | grep -q "gui app golden suite OK" || die "gui_app_golden_suite unexpected output: $(out_of run-ga)"
+echo "ok: gui app golden suite"
 
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 

@@ -167,12 +167,16 @@ click 20 20
 expect submit status active
 missing nope
 snapshot frame1
+key enter
+frame after-enter
 ```
 
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `Scenario.parse(script)` | `List[Str]` | normalized lines (trimmed, comments and blanks dropped) |
 | `Scenario.step(line)` | `Step` | tokenized command: `kind`, `x`, `y`, `id`, `key`, `value`, `name` |
+| `Scenario.is_input(step)` | `Bool` | `click`, `move`, `text` or `key` |
+| `Scenario.event(step)` | `Event` | the input event for a step (empty event otherwise) |
 | `Scenario.int_of(s, fallback)` | `Int` | parse a token, else `fallback` |
 | `Scenario.rest(parts, from)` | `Str` | tokens from `from` on, rejoined |
 | `Scenario.transcript()` | `Transcript` | a fresh transcript |
@@ -183,13 +187,24 @@ snapshot frame1
 | `Transcript.text()` | `Str` | all lines plus `N passed, M failed` |
 | `Golden.check(path, actual)` | `Result[Empty, Str]` | compare (whitespace-insensitive) with a committed file |
 | `Golden.update(path, actual)` | `Result[Empty, Str]` | write the new golden |
+| `Frames.new(dir, updating)` | `Frames` | a frame log; `updating` also writes the PNGs |
+| `Frames.capture(name, canvas)` | `Empty` | record `frame <name> <hash>` (and `<dir>/<name>.png` while updating) |
+| `Frames.text()` | `Str` | the recorded frames, one per line |
+| `Frames.check()` | `Result[Empty, Str]` | compare with `<dir>/frames.txt` (the got text is in the error) |
+| `Frames.update()` | `Result[Empty, Str]` | write `<dir>/frames.txt` |
 
-The caller owns the loop: it applies `move`/`click`/`text` steps to a `Ui`
+The caller owns the loop: it applies `move`/`click`/`text`/`key` steps to a `Ui`
 (redrawing its screen) and feeds `expect`/`missing`/`snapshot` to a `Checker`
 and `Transcript`. An unknown command is a `bad` step, which a transcript
 records as a failure. Steps are kept as text because a struct stored in a
 container slot is not safe today; `Scenario.step` returns a `Step` in the
 caller's frame instead.
+
+`Frames` is the app-level golden workflow: drive a real app with a script,
+capture a hash per `frame <name>` step, and gate the whole run against one
+committed text file. With `AEGIS_UPDATE_GOLDEN=1` the PNGs and `frames.txt` are
+rewritten for inspection - e.g. `tests/e2e/gui_app_golden_suite.aegis`, whose
+goldens live in `tests/gui/golden/app/`.
 
 ## Window backend
 

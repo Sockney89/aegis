@@ -454,7 +454,8 @@ if (($esOut -join ",") -notmatch "enum slot suite OK") { throw "enum_slot_suite.
 
 # --- gui window backend: the demo compiles (no window is opened) ---
 $guiDemo = Join-Path $root "examples\gui_demo.aegis"
-& $compiler $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null
+$guiApp = Join-Path $root "examples\gui_app.aegis"
+& $compiler $guiApp $guiDemo --main Demo::main --emit-obj (Join-Path $tmp "gui_demo.o") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-obj (gui_demo.aegis) failed" }
 
 # --- gui golden frame: renders a fixed form and compares its hash ---
@@ -466,6 +467,16 @@ if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (gui_golden_suite.aegis) fail
 $ggOut = & $ggExe
 if ($LASTEXITCODE -ne 0) { throw "gui_golden_suite.exe failed with exit $LASTEXITCODE" }
 if (($ggOut -join ",") -notmatch "gui golden suite OK") { throw "gui_golden_suite.exe unexpected output: $ggOut" }
+
+# --- gui app golden: the demo app driven by a scenario, frame hashes gated ---
+$gaSuite = Join-Path $root "tests\e2e\gui_app_golden_suite.aegis"
+$gaExe = Join-Path $tmp "gui_app_golden_suite.exe"
+Remove-Item $gaExe -ErrorAction SilentlyContinue
+& $compiler $guiApp $gaSuite --main Suite::run --emit-exe $gaExe | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (gui_app_golden_suite.aegis) failed" }
+$gaOut = & $gaExe
+if ($LASTEXITCODE -ne 0) { throw "gui_app_golden_suite.exe failed with exit $LASTEXITCODE" }
+if (($gaOut -join ",") -notmatch "gui app golden suite OK") { throw "gui_app_golden_suite.exe unexpected output: $gaOut" }
 
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"

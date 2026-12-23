@@ -269,7 +269,7 @@ impl Ui {
                 self.focus = ""
             }
         }
-        let focused = self.focus == id
+        let mut focused = self.focus == id
         let mut v = value
         if focused {
             v = v + self.typed
@@ -282,6 +282,7 @@ impl Ui {
             self.backspaces = n
             if self.enter_pressed {
                 self.focus = ""
+                focused = false
             }
         }
         let mut bg = Theme { }.button()

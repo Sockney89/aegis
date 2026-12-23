@@ -1,0 +1,56 @@
+// App-level golden: the demo app (examples/gui_app.aegis) driven by a scenario
+// script. Every `frame` step records the canvas hash; one PNG per frame is
+// written while updating. tests/gui/golden/app/frames.txt is the gate.
+// Run with AEGIS_UPDATE_GOLDEN=1 (from the repo root) to refresh.
+
+struct Suite {}
+
+impl Suite {
+    fn script(self) -> Str {
+        return "# drive the demo app\nmove 30 40\nframe hover-ok\nclick 30 40\nframe clicked-ok\nclick 15 70\nframe checkbox-off\nclick 70 100\nframe slider-50\nclick 20 134\ntext aegis\nframe typed\nkey enter\nframe after-enter"
+    }
+
+    fn run(self) -> Int {
+        let gui = Gui { }
+        let c = gui.canvas(400, 300)
+        let mut app = DemoApp { }.new(c)
+        let updating = Os { }.env("AEGIS_UPDATE_GOLDEN") != ""
+        let mut frames = Frames { }.new("tests/gui/golden/app", updating)
+        app.begin()
+        app.draw()
+        frames.capture("initial", c)
+        let scenario = Scenario { }
+        let lines = scenario.parse(self.script())
+        loop line in lines {
+            let st = scenario.step(line)
+            if scenario.is_input(st) {
+                app.begin()
+                app.handle(scenario.event(st))
+                app.draw()
+            } else if st.kind == "frame" {
+                frames.capture(st.name, c)
+            } else if st.kind == "bad" {
+                println("bad step: " + st.value)
+                c.free()
+                return 1
+            }
+        }
+        if updating {
+            match frames.update() {
+                ok => { }
+                err(e) => { println("update failed: " + e) }
+            }
+        }
+        match frames.check() {
+            ok => { }
+            err(e) => {
+                println("app golden FAILED: " + e)
+                c.free()
+                return 1
+            }
+        }
+        c.free()
+        println("gui app golden suite OK")
+        return 0
+    }
+}

@@ -1,0 +1,53 @@
+// The interactive demo application, kept separate from its window shell so the
+// same code runs both in examples/gui_demo.aegis and headlessly in the
+// app-level golden suite. The app owns its widget context (`Ui`) because a
+// `Ui` passed as a plain parameter is a copy: focus and other scalar state
+// would not survive into the next frame.
+//
+// One frame is: begin() -> handle(event) -> draw(). `begin` must come first:
+// it resets the per-frame input, so an event handled before it would be lost.
+
+struct DemoApp {
+    mut ui: Ui,
+    mut mx: Int,
+    mut my: Int,
+    mut clicks: Int,
+    mut agree: Bool,
+    mut vol: Int,
+    mut name: Str,
+}
+
+impl DemoApp {
+    fn new(self, c: Canvas) -> DemoApp {
+        return DemoApp { ui: Widgets { }.ui(c), mx: 100, my: 100, clicks: 0, agree: true, vol: 40, name: "" }
+    }
+
+// Start a frame (resets the per-frame input state).
+    fn begin(mut self) {
+        self.ui.begin()
+    }
+
+// Apply one input event (the window shell or a scenario script produces them).
+    fn handle(mut self, ev: Event) {
+        self.ui.handle(ev)
+        if ev.kind == "move" || ev.kind == "click" {
+            self.mx = ev.x
+            self.my = ev.y
+        }
+    }
+
+// Redraw the whole screen for this frame.
+    fn draw(mut self) {
+        self.ui.panel("body", 0, 0, 400, 300)
+        self.ui.label("title", "Aegis GUI demo", 10, 10)
+        if self.ui.button("ok", "OK", 10, 30, 80, 24) {
+            self.clicks = self.clicks + 1
+        }
+        self.agree = self.ui.checkbox("agree", "Agree", 10, 64, self.agree)
+        self.vol = self.ui.slider("vol", 10, 94, 120, self.vol, 0, 100)
+        self.name = self.ui.text_field("name", 10, 124, 160, self.name)
+        self.ui.label("clicks", "clicks " + str(self.clicks), 10, 154)
+        self.ui.label("volume", "volume " + str(self.vol), 10, 166)
+        self.ui.canvas.fill_rect(self.mx, self.my, 16, 16, Theme { }.accent())
+    }
+}

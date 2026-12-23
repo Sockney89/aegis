@@ -8,12 +8,14 @@
 //     expect submit status active
 //     missing nope
 //     snapshot frame1
+//     key enter
+//     frame after-enter
 //
 // `Scenario.parse` normalizes it to a list of lines; `Scenario.step` turns a
 // line into a typed `Step`. The caller applies the input steps to a `Ui`
 // (redrawing its screen), then feeds the assertion steps to a `Checker` and a
-// `Transcript`. `Golden` compares a transcript against a committed file (or
-// updates it).
+// `Transcript`. `Frames` records rendered frames for app-level golden checks;
+// `Golden` compares a transcript against a committed file (or updates it).
 //
 // Steps are kept as text because a struct stored in a container slot is not
 // safe today; a `Step` returned by `step()` lives in the caller's frame and is.
@@ -86,11 +88,47 @@ impl Scenario {
                 st.kind = "bad"
                 st.value = line
             }
+        } else if cmd == "frame" {
+            if parts.length() >= 2 {
+                st.name = parts[1]
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
+        } else if cmd == "key" {
+            if parts.length() >= 2 {
+                st.name = parts[1]
+            } else {
+                st.kind = "bad"
+                st.value = line
+            }
         } else {
             st.kind = "bad"
             st.value = line
         }
         return st
+    }
+
+// True when `st` is an input step (something a `Ui` should handle).
+    fn is_input(self, st: Step) -> Bool {
+        return st.kind == "click" || st.kind == "move" || st.kind == "text" || st.kind == "key"
+    }
+
+// The input event for an input step (an empty event otherwise).
+    fn event(self, st: Step) -> Event {
+        if st.kind == "click" {
+            return Event { kind: "click", x: st.x, y: st.y, key: "", text: "" }
+        }
+        if st.kind == "move" {
+            return Event { kind: "move", x: st.x, y: st.y, key: "", text: "" }
+        }
+        if st.kind == "text" {
+            return Event { kind: "text", x: 0, y: 0, key: "", text: st.value }
+        }
+        if st.kind == "key" {
+            return Event { kind: "key", x: 0, y: 0, key: st.name, text: "" }
+        }
+        return Event { kind: "", x: 0, y: 0, key: "", text: "" }
     }
 
     fn int_of(self, s: Str, fallback: Int) -> Int {
@@ -203,5 +241,53 @@ impl Golden {
             err(e) => { return err(e) }
         }
         return f.close()
+    }
+}
+
+// App-level golden frames: each `capture` appends `frame <name> <hash>` and,
+// while updating, writes `<dir>/<name>.png` for inspection. The whole run is
+// gated by one text golden (`<dir>/frames.txt`) so a failure names the frame.
+struct Frames {
+    mut lines: List[Str],
+    mut dir: Str,
+    mut updating: Bool,
+}
+
+impl Frames {
+// A frame log for `dir`; `updating` also writes the PNGs.
+    fn new(self, dir: Str, updating: Bool) -> Frames {
+        return Frames { lines: [], dir: dir, updating: updating }
+    }
+
+// Record the current canvas as frame `name`.
+    fn capture(mut self, name: Str, c: Canvas) {
+        self.lines.append("frame " + name + " " + str(c.hash()))
+        if self.updating {
+            match c.save_png(self.dir + "/" + name + ".png") {
+                ok => { }
+                err(e) => { println("png " + name + ": " + e) }
+            }
+        }
+    }
+
+// The recorded frames, one per line.
+    fn text(self) -> Str {
+        return self.lines.join("\n")
+    }
+
+// Compare against the committed golden (the got text is part of the error).
+    fn check(self) -> Result[Empty, Str] {
+        let path = self.dir + "/frames.txt"
+        let golden = Golden { }
+        match golden.check(path, self.text()) {
+            ok => { return ok }
+            err(e) => { return err(e + " (got:\n" + self.text() + ")") }
+        }
+    }
+
+// Write the committed golden (and the PNGs were already written).
+    fn update(self) -> Result[Empty, Str] {
+        let golden = Golden { }
+        return golden.update(self.dir + "/frames.txt", self.text() + "\n")
     }
 }

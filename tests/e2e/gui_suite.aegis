@@ -362,6 +362,61 @@ impl Suite {
             ok(v) => { }
             err(e) => { }
         }
+
+        // frame/key steps and the step -> event mapping
+        let sc = Scenario { }
+        let more = sc.parse("key enter\nframe shot")
+        let ks = sc.step(more[0])
+        self.expect(ks.kind == "key" && ks.name == "enter")
+        let fs = sc.step(more[1])
+        self.expect(fs.kind == "frame" && fs.name == "shot")
+        self.expect(sc.is_input(ks))
+        self.expect(!sc.is_input(fs))
+        let kev = sc.event(ks)
+        self.expect(kev.kind == "key" && kev.key == "enter")
+        let cev = sc.event(sc.step("click 3 4"))
+        self.expect(cev.kind == "click" && cev.x == 3 && cev.y == 4)
+
+        // app-level frames: capture, missing golden, update, matched golden
+        let fdir = Platform {}.temp_dir() + "/aegis_gui_frames"
+        match os.mkdir(fdir) {
+            ok(v) => { }
+            err(e) => { }
+        }
+        let mut fr = Frames { }.new(fdir, true)
+        fr.capture("one", c)
+        fr.capture("two", c)
+        self.expect(fr.text().contains("frame one "))
+        match fr.check() {
+            ok => { self.expect(false) }
+            err(e) => { self.expect(e.contains("no golden")) }
+        }
+        match fr.update() {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        match fr.check() {
+            ok => { self.expect(true) }
+            err(e) => { self.expect(false) }
+        }
+        let mut fr2 = Frames { }.new(fdir, false)
+        fr2.capture("one", c)
+        match fr2.check() {
+            ok => { self.expect(false) }
+            err(e) => { self.expect(e.contains("mismatch")) }
+        }
+        match os.remove(fdir + "/frames.txt") {
+            ok(v) => { }
+            err(e) => { }
+        }
+        match os.remove(fdir + "/one.png") {
+            ok(v) => { }
+            err(e) => { }
+        }
+        match os.remove(fdir + "/two.png") {
+            ok(v) => { }
+            err(e) => { }
+        }
         c.free()
     }
 }

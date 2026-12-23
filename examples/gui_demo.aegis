@@ -1,8 +1,8 @@
-// Interactive GUI demo: a window, a canvas, a box that follows the mouse and
-// a click counter. Optional argument: a frame cap (0 = run until closed),
-// which makes it smoke-testable without a user.
+// Interactive GUI demo: a window presenting the DemoApp screen from
+// examples/gui_app.aegis. Optional argument: a frame cap (0 = run until
+// closed), which makes it smoke-testable without a user.
 //
-//   compiler examples/gui_demo.aegis --main Demo::main --emit-exe gui_demo.exe
+//   compiler examples/gui_app.aegis examples/gui_demo.aegis --main Demo::main --emit-exe gui_demo.exe
 //   gui_demo.exe 0
 
 struct Demo {}
@@ -19,28 +19,26 @@ impl Demo {
             println("no window backend on this platform")
             return
         }
-        let c = Gui { }.canvas(400, 300)
-        let mut mx = 100
-        let mut my = 100
-        let mut clicks = 0
+        let gui = Gui { }
+        let c = gui.canvas(400, 300)
+        let mut app = DemoApp { }.new(c)
         let mut frames = 0
         let mut running = true
         while running {
             let kind = win.poll(1)
+            app.begin()
             if kind == "quit" {
                 running = false
             } else if kind == "move" {
-                mx = win.event_x()
-                my = win.event_y()
+                app.handle(gui.mouse_move(win.event_x(), win.event_y()))
             } else if kind == "click" {
-                clicks = clicks + 1
-                mx = win.event_x()
-                my = win.event_y()
+                app.handle(gui.click(win.event_x(), win.event_y()))
+            } else if kind == "key" {
+                app.handle(gui.key(win.event_key()))
+            } else if kind == "text" {
+                app.handle(gui.typed(win.event_text()))
             }
-            c.fill_rect(0, 0, 400, 300, Gui { }.rgb(30, 30, 46))
-            c.fill_rect(mx, my, 24, 24, Gui { }.rgb(137, 180, 250))
-            c.text(10, 10, "move the mouse, click", Gui { }.rgb(205, 214, 244))
-            c.text(10, 26, "clicks " + str(clicks), Gui { }.rgb(205, 214, 244))
+            app.draw()
             win.present(c)
             frames = frames + 1
             if max_frames > 0 && frames >= max_frames {
