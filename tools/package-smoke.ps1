@@ -7,13 +7,13 @@
 #      exe-relative runtime/prebuilt resolution is exercised),
 #   4. runs `aegis init` for every supported host and checks the configs,
 #   5. drives the full MCP loop (create_session -> ... -> run_object) over stdio,
-#   6. runs the real dist-repo\install.ps1 against a local file:// base URL,
+#   6. runs the real install.ps1 against a local file:// base URL,
 #      then restores the user PATH / AEGIS_CC it mutates.
 #
 # Usage: & .\tools\package-smoke.ps1 [-AssetsDir dist\assets] [-SkipInstall] [-SkipLink]
 param(
     [string]$AssetsDir = "",
-    [string]$DistRepo = "",
+    [string]$InstallScript = "",
     [string]$Cc = "",
     [switch]$SkipInstall,
     [switch]$SkipLink
@@ -24,7 +24,7 @@ Set-StrictMode -Version Latest
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $assets = if ($AssetsDir) { (Resolve-Path -LiteralPath $AssetsDir).Path } else { Join-Path $root "dist\assets" }
-$distRepo = if ($DistRepo) { (Resolve-Path -LiteralPath $DistRepo).Path } else { Join-Path $root "dist-repo" }
+$installScript = if ($InstallScript) { (Resolve-Path -LiteralPath $InstallScript).Path } else { Join-Path $root "tools\install.ps1" }
 
 $triple = "x86_64-pc-windows-msvc"
 $assetName = "aegis-$triple.zip"
@@ -125,7 +125,7 @@ try {
         $zip.Dispose()
         Need (@($entryNames | Where-Object { $_ -like '*\*' }).Count -eq 0) "zip entry names use '/' separators"
         foreach ($rel in @("bin/compiler.exe", "bin/aegis.exe", "bin/aegis-mcp.exe", "bin/aegis-daemon.exe", "bin/aegis-ws.exe",
-                           "runtime/prebuilt/runtime-x86_64-pc-windows-msvc.obj", "llms.txt", "llms-full.txt", "LICENSE", "NOTICE", "EULA")) {
+                           "runtime/prebuilt/runtime-x86_64-pc-windows-msvc.obj", "llms.txt", "llms-full.txt", "LICENSE", "LICENSE-DOCS", "NOTICE")) {
             Need (Test-Path -LiteralPath (Join-Path $ex ($rel -replace '/', '\'))) "packaged $rel"
         }
         Need (Test-Path -LiteralPath (Join-Path $ex "docs\src")) "packaged docs/src"
@@ -267,7 +267,7 @@ try {
         $installDir = Join-Path $tmp "install"
         $baseUrl = "file:///" + ($assets -replace '\\', '/')
         try {
-            $r = Invoke-Captured "powershell" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $distRepo "install.ps1"), "-BaseUrl", $baseUrl, "-Dir", $installDir) $tmp
+            $r = Invoke-Captured "powershell" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript, "-BaseUrl", $baseUrl, "-Dir", $installDir) $tmp
             Write-Host ($r.Out.Trim() -split "`n" | ForEach-Object { "       | $_" } | Out-String)
             Need ($r.Code -eq 0) "install.ps1 exit 0 (got $($r.Code))"
             Need (Test-Path -LiteralPath (Join-Path $installDir "bin\compiler.exe")) "installed bin/compiler.exe"

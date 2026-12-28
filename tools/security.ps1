@@ -30,7 +30,7 @@ $notice = Join-Path $root "NOTICE"
 $allow = @(
     "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense",
-    "0BSD", "CC0-1.0", "Unicode-3.0", "LicenseRef-Proprietary"
+    "0BSD", "CC0-1.0", "Unicode-3.0"
 )
 
 $problems = New-Object System.Collections.Generic.List[string]
@@ -201,7 +201,7 @@ if ($StageDir -ne "") {
         } else {
             Write-Output "  ok       no dev-only tooling in $StageDir"
         }
-        foreach ($required in @("LICENSE", "NOTICE", "EULA")) {
+        foreach ($required in @("LICENSE", "NOTICE")) {
             if (-not (Test-Path -LiteralPath (Join-Path $StageDir $required))) {
                 $problems.Add("dist missing $required")
                 Write-Output "  MISSING  $required"

@@ -20,7 +20,6 @@ allow = [
     "Zlib",
     "Unlicense",
     "Unicode-3.0",
-    "LicenseRef-Proprietary",
 ]
 
 [licenses.private]

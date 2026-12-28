@@ -6,10 +6,10 @@
 #   3. compiles + links + runs a program from the extracted bin/,
 #   4. runs `aegis init` for every supported host and checks the configs,
 #   5. drives the full MCP loop (create_session -> ... -> run_object) over stdio,
-#   6. runs the real dist-repo/install.sh against a file:// base URL under a
+#   6. runs the real tools/install.sh against a file:// base URL under a
 #      throwaway $HOME, then checks the installed layout + symlinks.
 #
-# Usage: bash tools/package-smoke.sh [--assets DIR] [--dist-repo DIR]
+# Usage: bash tools/package-smoke.sh [--assets DIR] [--install-script PATH]
 #                                    [--skip-install] [--skip-link]
 set -u
 
@@ -17,13 +17,13 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 
 assets="$root/dist/assets"
-dist_repo="$root/dist-repo"
+install_script="$root/tools/install.sh"
 skip_install=0
 skip_link=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --assets) assets="$2"; shift 2 ;;
-    --dist-repo) dist_repo="$2"; shift 2 ;;
+    --install-script) install_script="$2"; shift 2 ;;
     --skip-install) skip_install=1; shift ;;
     --skip-link) skip_link=1; shift ;;
     -h|--help) echo "usage: package-smoke.sh [--assets DIR] [--skip-install] [--skip-link]"; exit 0 ;;
@@ -195,7 +195,7 @@ section "install.sh"
 if [ "$skip_install" = "0" ]; then
   fakehome="$tmp/home"; mkdir -p "$fakehome/.local/bin"
   base="file://$assets"
-  HOME="$fakehome" AEGIS_DIR="$fakehome/.aegis" sh "$dist_repo/install.sh" --base-url "$base" --dir "$fakehome/.aegis" \
+  HOME="$fakehome" AEGIS_DIR="$fakehome/.aegis" sh "$install_script" --base-url "$base" --dir "$fakehome/.aegis" \
     > "$tmp/install.out" 2> "$tmp/install.err"
   code=$?
   sed 's/^/       | /' "$tmp/install.out"

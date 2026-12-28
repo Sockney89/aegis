@@ -1,17 +1,9 @@
-# Aegis internal documentation (private)
+# Aegis documentation
 
-This tree is for contributors and is never published. It holds compiler
-internals and planning notes that describe the private source layout.
+This tree is the single public documentation source. It contains both the
+user-facing language reference and the compiler internals. The mdBook source
+is `book.toml` + `src/`; render with `mdbook build docs`.
 
-- `docs/src/internals/` - pipeline, targets, runtime ABI, streaming daemon, MCP server internals
-- `docs/src/backend-http-roadmap.md` - backend HTTP plan
-- `docs/src/internals/post-0.4-roadmap.md` - detailed implementation program for the nine post-0.4 workstreams
-- `docs/src/internals/formalization-roadmap.md` - optional formal language, CoreIR, proof, and FFI research track
-- `docs/src/internals/agent-executable-reliability-roadmap.md` - build, runtime, packaging, and agent verification reliability program
-
-The user-facing documentation lives in `public-docs/` and is the only tree that
-ships to the public site (`Sockney89/aegis-dist`), into the release archives,
-and into the generated `llms.txt` / `llms-full.txt` corpora.
-
-Do not add content here that a user needs to install or use Aegis. Put that in
-`public-docs/src/` instead.
+- `docs/src/` - all pages (language reference, stdlib, internals)
+- `docs/src/internals/` - compiler internals and planning notes
+- `docs/src/SUMMARY.md` - the mdBook page index

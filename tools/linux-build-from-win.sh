@@ -25,7 +25,6 @@ tar -C "$repo" \
     --exclude=./compiler/.cargo \
     --exclude=./.git \
     --exclude=./dist \
-    --exclude=./public-docs/book \
     --exclude=./docs/book \
     -cf - . | tar -C "$work" -xf -
 

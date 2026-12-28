@@ -8,7 +8,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [Parameter(Mandatory = $true)][string]$Assets,
-    [string]$Repo = "Sockney89/aegis-dist",
+    [string]$Repo = "Sockney89/aegis",
     [Parameter(Mandatory = $true)][string]$NotesFile,
     [string]$Title = "",
     [switch]$Draft

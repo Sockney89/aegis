@@ -4,7 +4,7 @@
 #   .\tools\audit-stdlib-docs.ps1 -Strict  # fail on drift
 #
 # MISSING: a stdlib function that carries a comment in the source (hover text)
-#          but is not mentioned anywhere under public-docs/.
+#          but is not mentioned anywhere under docs/.
 # STALE:   a `name(...)` code span in a stdlib doc page that names no stdlib
 #          function and no compiler-known symbol.
 
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $stdlibDir = Join-Path $root "stdlib"
-$docsDir = Join-Path $root "public-docs\src"
+$docsDir = Join-Path $root "docs\src"
 $mapFile = Join-Path $root "tools\stdlib-doc-map.txt"
 
 $map = @()

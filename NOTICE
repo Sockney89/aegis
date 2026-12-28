@@ -3,12 +3,11 @@ Aegis - third-party notices
 ================================================================================
 
 Aegis
-Copyright (c) 2026 Bela Csontos. All Rights Reserved.
+Copyright (c) 2026 Bela Csontos.
 
-Aegis is proprietary software (see LICENSE). It statically embeds or links
-against the third-party components listed below. This file reproduces their
-attribution and license notices as required by their terms. The notices below
-do not modify, and are not part of, the Aegis license.
+Aegis is licensed under the MIT License (see LICENSE). It statically embeds or
+links against the third-party components listed below. This file reproduces
+their attribution and license notices as required by their terms.
 
 --------------------------------------------------------------------------------
 LLVM / Clang / compiler-rt

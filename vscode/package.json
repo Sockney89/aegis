@@ -2,9 +2,13 @@
   "name": "aegis",
   "displayName": "Aegis",
   "description": "Aegis language support: LSP client (diagnostics, hover, completion, signature help, semantic tokens, go-to-definition), TextMate grammar, snippets, and build commands.",
-  "version": "0.5.0",
+  "version": "0.9.0",
   "publisher": "sockney89",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sockney89/aegis.git"
+  },
   "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages"],
   "keywords": ["aegis", "language server", "lsp", "aegis-lsp"],

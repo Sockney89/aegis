@@ -1,21 +1,21 @@
-# Generates the AI-readable corpus at the repo root from the PUBLIC documentation
-# under public-docs/src/ (the only docs that ship publicly):
+# Generates the AI-readable corpus at the repo root from the documentation
+# under docs/src/:
 #   llms.txt       - the linked index (llmstxt.org convention)
 #   llms-full.txt  - the same pages concatenated into one file
 #
 # Internal pages under docs/ are never included. Run from anywhere:
 #   powershell -File tools/gen-llms-txt.ps1
-# The outputs must be regenerated whenever public-docs/src/ or stdlib/ changes.
+# The outputs must be regenerated whenever docs/src/ or stdlib/ changes.
 
 param([switch]$Check)
 
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$src  = Join-Path $root "public-docs\src"
+$src  = Join-Path $root "docs\src"
 $utf8 = [Text.UTF8Encoding]::new($false)
 
-# Ordered pages: Section groups the index; Path is relative to public-docs/src.
+# Ordered pages: Section groups the index; Path is relative to docs/src.
 $pages = @(
     [pscustomobject]@{ Section = "Overview"; Path = "introduction.md"; Summary = "What Aegis is, its design principles, and current status" }
 
@@ -63,7 +63,7 @@ $pages = @(
 
 foreach ($page in $pages) {
     if (-not (Test-Path -LiteralPath (Join-Path $src ($page.Path -replace '/', '\')))) {
-        throw "corpus page missing from public-docs/src: $($page.Path)"
+        throw "corpus page missing from docs/src: $($page.Path)"
     }
 }
 

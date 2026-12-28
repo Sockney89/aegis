@@ -92,10 +92,9 @@ Follow this order when adding a language feature:
    self-checked `tests/e2e/*_suite.aegis` that prints a "suite OK" banner.
 8. **Formatter sample** in `compiler/tests/formatter.rs` (`clean=true` if the
    fixture compiles standalone).
-9. Update `LANG_ROADMAP.md` and the docs (`public-docs/src/` for user-facing
-   pages; `docs/src/internals/` only for internals). For stdlib changes: add the
+9. Update `LANG_ROADMAP.md` and the docs (`docs/src/`). For stdlib changes: add the
    module to `tools/stdlib-doc-map.txt`, list its page in
-   `public-docs/src/SUMMARY.md`, add it to `$pages` in
+   `docs/src/SUMMARY.md`, add it to `$pages` in
    `tools/gen-llms-txt.ps1`, run `tools/gen-llms-txt.ps1`, and verify with
    `tools/check-docs-sync.ps1` (also gated by `cargo test --test docs_sync`).
 
@@ -139,22 +138,15 @@ on Linux.
 
 ## Documentation
 
-The docs are split into two trees:
-
-- `public-docs/` - user-facing docs (language reference, stdlib, install).
-  This is the only tree that ships: it is mirrored into the public
-  `aegis-dist` repo by `tools/sync-dist-docs.ps1` and packaged into every
-  release.
-- `docs/` - private compiler-internals notes (`docs/src/internals/`), for
-  contributors only. Never published.
+Single docs tree: `docs/` (mdBook source in `docs/book.toml` + `docs/src/`).
+User-facing pages and compiler internals live side by side; the whole tree
+ships with the project.
 
 - `tools/gen-llms-txt.ps1` builds `llms.txt` + `llms-full.txt` at the repo
-  root from `public-docs/src/` (never `docs/`).
-- `mdbook build public-docs` renders the HTML book at `public-docs/book/`.
-- After changing public docs or the stdlib surface, run the generator and the
-  sync script, then commit the refreshed corpus and mirror.
-- Never put user-facing content under `docs/`, and never let a source-build or
-  compiler-internals reference into `public-docs/`.
+  root from `docs/src/`.
+- `mdbook build docs` renders the HTML book at `docs/book/`.
+- After changing docs or the stdlib surface, regenerate the corpora and run
+  `tools/check-docs-sync.ps1`.
 
 ## Where things live
 
@@ -185,7 +177,7 @@ The docs are split into two trees:
 
 Use these levels to decide what a green result actually proves:
 
-- **V0 static consistency:** check-version-sync.ps1, check-docs-sync.ps1, check-public-docs.ps1
+- **V0 static consistency:** check-version-sync.ps1, check-docs-sync.ps1
 - **V1 compiler build:** cargo build --release from compiler/
 - **V2 unit/integration:** cargo test (native tests may skip when clang/LLVM tools are absent)
 - **V3 native artifact sanity:** compile representative programs to object/archive/dylib and inspect format/symbols

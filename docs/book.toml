@@ -1,0 +1,16 @@
+# mdBook configuration for the public Aegis documentation.
+#
+# Source of truth: docs/src/. Render with `mdbook build docs`.
+#
+# Build locally: download the mdBook binary (v0.4.x) and run `mdbook build docs`.
+
+[book]
+title = "Aegis Language"
+authors = ["Aegis contributors"]
+language = "en"
+src = "src"
+description = "Aegis: a contract-aware, event-driven systems language with stack-by-default memory, a deliberately tiny grammar, and a compiler that treats AI as a first-class authoring mode."
+
+[output.html]
+default-theme = "ayu"
+git-repository-url = "https://github.com/Sockney89/aegis"

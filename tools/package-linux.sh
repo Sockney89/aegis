@@ -17,7 +17,7 @@ out="${AEGIS_OUT_DIR:-$root/dist/assets}"
 for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
   [ -x "$release/$b" ] || { echo "missing release binary: $release/$b" >&2; exit 1; }
 done
-for f in "$root/LICENSE" "$root/NOTICE" "$root/EULA" "$root/llms.txt" "$root/llms-full.txt"; do
+for f in "$root/LICENSE" "$root/LICENSE-DOCS" "$root/NOTICE" "$root/llms.txt" "$root/llms-full.txt"; do
   [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
 done
 
@@ -28,8 +28,8 @@ for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
 done
 cp -r "$root/compiler/runtime/prebuilt" "$stage/runtime/prebuilt"
 cp -r "$root/stdlib" "$stage/stdlib"
-cp -r "$root/public-docs/src" "$stage/docs/src"
-cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/NOTICE" "$root/EULA" "$stage/"
+cp -r "$root/docs/src" "$stage/docs/src"
+cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/LICENSE-DOCS" "$root/NOTICE" "$stage/"
 
 cat > "$stage/README.txt" <<EOF
 Aegis $version - portable toolchain (Linux x86_64)

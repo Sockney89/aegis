@@ -330,11 +330,11 @@ See `DEPENDENCIES.md` for full environment reproduction.
 From rel-test feedback; prioritize discoverability and bridging stdlib/runtime boundaries.
 
 ### MCP / Corpus Discovery
-- [x] Expose resource index in MCP: ensure resources/list is discoverable and document exact aegis:// URIs in public-docs/src/tooling.md
+- [x] Expose resource index in MCP: ensure resources/list is discoverable and document exact aegis:// URIs in docs/src/tooling.md
 - [x] Add "list resources" example and note initialization requirement
 
 ### Stdlib Provenance
-- [x] Add seed-modules vs builtins table in public-docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)
+- [x] Add seed-modules vs builtins table in docs/src/stdlib/index.md (compiler builtins vs methods in stdlib/*.aegis)
 - [x] Document when seed modules must be included (e.g. index_of on String/List in certain contexts)
 
 ### Language & Interop Docs
@@ -485,7 +485,7 @@ File-based imports (`mod foo;`) are deferred (see "Deferred" below).
 
 ### PE3 - Default entry point
 - [x] If `main` is omitted, look for `App::main`, then `Main::run`, then `App::run`, then any `main(self)` method.
-- [x] Documented in public-docs/tooling.md.
+- [x] Documented in docs/src/tooling.md.
 
 ### PE4 - Directory discovery for CLI
 - [x] `aegis <dir>` expands to its top-level `.aegis` files (sorted).
@@ -527,7 +527,7 @@ C runtime (`compiler/runtime/runtime.c`) improvements. Rust rewrite deferred.
 ### R2 - Bounds & overflow (P0)
 - [x] String repeat/replace/from_chars/file_read/read_line overflow checks. Central guard in `aegis_str_alloc`, plus `str_cat`/`str_repeat`/`list_join` size guards and the `read_line` growth cap (file_read/replace guards pre-existing; from_chars covered by the alloc guard).
 - [x] `aegis_str_to_float` reject +/-Inf.
-- [x] `aegis_math_sqrt` contract (document or sentinel). Documented: negative input returns NaN, noted in public-docs/src/stdlib/math.md.
+- [x] `aegis_math_sqrt` contract (document or sentinel). Documented: negative input returns NaN, noted in docs/src/stdlib/math.md.
 - [x] `aegis_str_ord`/`chr` clamping. (Implemented earlier: chr clamps to 0..255, ord returns 0 for empty/NULL - checkbox was stale.)
 
 ### R3 - Security (P1)

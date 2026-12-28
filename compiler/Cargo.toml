@@ -2,7 +2,7 @@
 name = "compiler"
 version = "0.9.0"
 edition = "2024"
-license = "LicenseRef-Proprietary"
+license = "MIT"
 publish = false
 
 [profile.release]

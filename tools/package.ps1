@@ -2,8 +2,7 @@
 #
 #   dist/Aegis-<version>/
 #     bin/            compiler.exe, aegis-daemon.exe, aegis-ws.exe, aegis-mcp.exe
-#     runtime/prebuilt/  runtime-<triple>.obj|o (the C runtime, prebuilt per
-#                     target; no C source ships, so the toolchain is closed-source)
+#     runtime/prebuilt/  runtime-<triple>.obj|o (the C runtime, prebuilt per target)
 #     stdlib/         the in-Aegis seed modules
 #     docs/src/       markdown spec (the MCP --docs resource tree)
 #     llms.txt
@@ -11,7 +10,7 @@
 #     opencode.sample.json  copy into a project root to use the MCP server
 #     README.txt
 #     register-opencode.ps1
-#     LICENSE, NOTICE  proprietary license + third-party attribution
+#     LICENSE, NOTICE  license + third-party attribution
 #
 # The binaries are self contained (static LLVM + static CRT), and both the MCP
 # server (docs/stdlib/llms) and the compiler (runtime/prebuilt) resolve their
@@ -65,13 +64,13 @@ foreach ($b in $bins) {
 
 Copy-Required (Join-Path $root "compiler\runtime\prebuilt") (Join-Path $stage "runtime\prebuilt")
 Copy-Required (Join-Path $root "stdlib") (Join-Path $stage "stdlib")
-Copy-Required (Join-Path $root "public-docs\src") (Join-Path $stage "docs\src")
+Copy-Required (Join-Path $root "docs\src") (Join-Path $stage "docs\src")
 Copy-Required (Join-Path $root "llms.txt") (Join-Path $stage "llms.txt")
 Copy-Required (Join-Path $root "llms-full.txt") (Join-Path $stage "llms-full.txt")
 Copy-Required (Join-Path $root "tools\register-opencode.ps1") (Join-Path $stage "register-opencode.ps1")
 Copy-Required (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE")
+Copy-Required (Join-Path $root "LICENSE-DOCS") (Join-Path $stage "LICENSE-DOCS")
 Copy-Required (Join-Path $root "NOTICE") (Join-Path $stage "NOTICE")
-Copy-Required (Join-Path $root "EULA") (Join-Path $stage "EULA")
 
 @"
 Aegis $Version - portable toolchain
@@ -81,20 +80,17 @@ Layout
                   aegis-daemon (WS streaming server), aegis-ws (its thin
                   client), aegis-mcp (MCP stdio server for AI agents)
   runtime/prebuilt/  runtime-<triple>.obj|o - the C runtime, prebuilt per target.
-                  The compiler links against these, so no C source ships and the
-                  toolchain stays closed-source.
-  stdlib/         in-Aegis seed modules (mathstr, stack, set, queue)
+  stdlib/         in-Aegis seed modules
   docs/src, llms.txt, llms-full.txt   the language corpus; aegis-mcp serves
                   them as MCP resources (aegis://docs/*, aegis://stdlib/*,
                   aegis://llms.txt, aegis://llms-full.txt)
 
 Requirements
-  Windows x64 only. The binaries statically embed LLVM and the CRT, so there is
-  no LLVM.dll or VC redist to install.
+  Windows x64 or Linux x86_64. The binaries statically embed LLVM.
 
   The one external need is a clang-compatible C compiler for the final link
   step (--emit-exe / the MCP link_object tool). It is selected via the AEGIS_CC
-  environment variable, e.g. C:\LLVM\bin\clang.exe.
+  environment variable (e.g. C:\LLVM\bin\clang.exe on Windows, /usr/bin/clang on Linux).
 
 Quick start (batch)
   bin\compiler.exe hello.aegis --emit-exe hello.exe

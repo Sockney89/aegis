@@ -1,7 +1,7 @@
 # Project Aegis: AI-First Programming Language
 
 > **Historical origin draft.** Current contract lives in `LANG_ROADMAP.md`,
-> `ROADMAP.md`, `AGENTS.md`, `docs/src/internals/`, `public-docs/src/`, and the
+> `ROADMAP.md`, `AGENTS.md`, `docs/src/`, and the
 > compiler + tests. This document preserves original pillars; corrections below
 > track verified current reality.
 

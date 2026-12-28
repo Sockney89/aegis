@@ -4,7 +4,7 @@ aegis_failed.ll
 /examples/apps/wordfreq/*.exe
 /compiler/src/bin/*.o
 /compiler/.cargo/config.toml
-/public-docs/book/
+/docs/book/
 /docs/book/
 /dist/
 /.opencode/
@@ -12,4 +12,3 @@ aegis_failed.ll
 /opencode.jsonc
 
 
-/dist-repo/

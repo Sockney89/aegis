@@ -8,5 +8,4 @@
 # turn every regeneration into a whole-file diff.
 llms.txt text eol=lf
 llms-full.txt text eol=lf
-dist-repo/llms.txt text eol=lf
-dist-repo/llms-full.txt text eol=lf
+

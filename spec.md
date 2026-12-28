@@ -1,7 +1,7 @@
 # Aegis Language Specification (v0.1 + verified corrections)
 
 > **Historical draft; current contract** = `LANG_ROADMAP.md`, `ROADMAP.md`,
-> `AGENTS.md`, `docs/src/internals/abi.md`, `public-docs/src/`, compiler + tests.
+> `AGENTS.md`, `docs/src/`, compiler + tests.
 > Corrections marked. `spec.md` (v0.1) original pillars retained; verified
 > contradictions adjusted.
 

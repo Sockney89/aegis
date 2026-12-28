@@ -51,25 +51,18 @@ sync/rollback snapshots) for IDE-style and agentic integration. See
 
 ## How the doc set is produced
 
-- `public-docs/src/` Markdown is the only published docs source; `docs/src/`
-  (this tree) holds contributor-only internals.
-- `mdbook build public-docs` renders the HTML book (`public-docs/book/`).
-- `tools/gen-llms-txt.ps1` concatenates the public sources into the AI corpus
+- `docs/src/` is the single documentation source (user-facing + internals).
+- `mdbook build docs` renders the HTML book (`docs/book/`).
+- `tools/gen-llms-txt.ps1` concatenates the sources into the AI corpus
   (`llms.txt` + `llms-full.txt`). No doc content is duplicated by hand.
-- `tools/check-public-docs.ps1` gates the publishable tree: the page set is the
-  allowlist linked from `public-docs/src/SUMMARY.md` (any other `*.md` is a hard
-  error), and every allowlisted page is scanned against
-  `tools/public-docs-denylist.txt` for compiler internals, environment
-  variables, track labels, and strategy. `-Mirror dist-repo` also scans the
-  generated `dist-repo/docs/src/**` and `llms*.txt`.
-- `tools/sync-dist-docs.ps1` mirrors `public-docs/` and the corpora into the
-  public `dist-repo/`.
+- `tools/check-docs-sync.ps1` runs the docs sync gate (version sync, llms
+  corpus freshness, stdlib docs audit, ROADMAP coverage).
 
 ## Release flow
 
 `tools/release.ps1 -Version X.Y.Z [-Build]` drives one release end to end:
 
-0. `tools/check-public-docs.ps1` fails fast if the public docs leak internals.
+0. `tools/check-docs-sync.ps1` runs the docs sync gate.
 1. `tools/make-release.ps1` builds and zips the Windows toolchain into
    `dist/assets/` (`aegis-x86_64-pc-windows-msvc.zip` + `release.json`).
 2. `tools/linux-build-from-win.sh` (run via WSL) syncs a clean copy into
@@ -81,17 +74,13 @@ sync/rollback snapshots) for IDE-style and agentic integration. See
    --tool all`, a full MCP stdio loop, and the real `install.ps1`/`install.sh`
    against a `file://` base URL.
 5. `-Publish`: `tools/update-bucket.ps1`, `tools/publish-release.ps1`
-   (`gh release create`), then `tools/publish-dist.ps1` (unless `-SkipDist`).
+   (`gh release create`).
 
-## Publishing the public repo
+## Publishing
 
-`tools/publish-dist.ps1 [-DryRun]` is the only path that writes the public
-`aegis-dist` repository. It regenerates the corpora, runs the docs gate on both
-the source tree and the mirror, runs `sync-dist-docs.ps1`, then clones the
-public repo, mirrors `dist-repo/` over it (robocopy `/MIR`, `.git` excluded),
-commits, and pushes. `dist-repo/` is a plain directory (no `.git`); the script
-is what turns it into a commit. `-DryRun` stops after staging and prints the
-would-be commit. Never push by hand — that bypasses the gate.
+The docs tree (`docs/`) is the single public source. `tools/publish-dist.ps1`
+regenerates the corpora and runs the docs sync gate. There is no separate dist
+repo.
 
 `install.sh` and `aegis-checksums.txt` must stay LF; the clone sets
 `core.autocrlf false` so the mirror commits LF verbatim.

@@ -6,7 +6,7 @@
 #   & .\tools\release.ps1 -Version 0.1.0 -SkipLinux -SkipSmoke
 #
 # Steps:
-#   0. check-public-docs.ps1 -> fail fast if the public docs leak internals
+#   0. check-docs-sync.ps1 -> docs sync gate
 #   1. make-release.ps1   -> Windows zip + release.json (checksums/smoke deferred)
 #   2. WSL: linux-build-from-win.sh -> Linux tarball copied into dist/assets
 #   3. regenerate aegis-checksums.txt over every asset
@@ -19,7 +19,6 @@ param(
     [switch]$SkipSmoke,
     [switch]$Publish,
     [switch]$Draft,
-    [switch]$SkipDist,
     [string]$NotesFile = ""
 )
 
@@ -41,9 +40,7 @@ if ($root -notmatch '^[A-Za-z]:\\') {
 $repoWsl = '/mnt/' + $root.Substring(0, 1).ToLower() + $root.Substring(2).Replace('\', '/')
 $assetsWsl = "$repoWsl/dist/assets"
 
-Write-Output "== check-public-docs.ps1 =="
-& (Join-Path $root "tools\check-public-docs.ps1")
-if (-not $?) { throw "public-docs gate failed" }
+# (docs tree is now the single public source)
 
 Write-Output "== make-release.ps1 (Windows) =="
 & (Join-Path $root "tools\make-release.ps1") -Version $Version -Build:$Build -SkipSmoke
@@ -71,9 +68,7 @@ if (-not $SkipSmoke) {
 }
 
 if ($Publish) {
-    Write-Output "== update-bucket.ps1 =="
-    & (Join-Path $root "tools\update-bucket.ps1") -Version $Version -Assets $assets
-    if (-not $?) { throw "update-bucket.ps1 failed" }
+    # (Scoop bucket removed)
 
     Write-Output "== publish-release.ps1 =="
     $pubArgs = @{ Tag = $tags; Assets = $assets }
@@ -86,11 +81,7 @@ if ($Publish) {
         throw "release requires -NotesFile (release notes are mandatory)"
     }
 
-    if (-not $SkipDist) {
-        Write-Output "== publish-dist.ps1 =="
-        & (Join-Path $root "tools\publish-dist.ps1") -Message "release $tags"
-        if (-not $?) { throw "publish-dist.ps1 failed" }
-    }
+    # (docs/ is the single public source)
     Write-Output ""
     Write-Output "published $tags."
 } else {

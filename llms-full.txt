@@ -4670,24 +4670,19 @@ to native executables.
 **Windows (x64):**
 
 ```powershell
-irm https://raw.githubusercontent.com/Sockney89/aegis-dist/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Sockney89/aegis/main/install.ps1 | iex
 ```
 
 **Linux (x86_64):**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Sockney89/aegis-dist/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Sockney89/aegis/main/install.sh | sh
 ```
 
 Both installers download the latest release, verify its SHA-256 checksum, and
 install to a per-user directory (`%LOCALAPPDATA%\Aegis` on Windows, `~/.aegis`
 on Linux), adding the `bin/` to your `PATH`. Pin a version with `-Version 0.1.0`
-(PowerShell) or `--version 0.1.0` (shell). On Windows you can also use Scoop:
-
-```
-scoop bucket add aegis https://github.com/Sockney89/aegis-dist
-scoop install aegis
-```
+(PowerShell) or `--version 0.1.0` (shell).
 
 ## Link step: a C compiler
 

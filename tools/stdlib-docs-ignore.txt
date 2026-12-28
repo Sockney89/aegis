@@ -3,9 +3,9 @@
 #
 # Consumed by two gates:
 #   - tools/audit-stdlib-docs.ps1: a commented fn listed here may stay absent
-#     from public-docs/ (it is internal, not user-facing API).
+#     from docs/ (it is internal, not user-facing API).
 #   - compiler/tests/stdlib_docs.rs: a fn listed here may stay uncommented.
-# Remove an entry once the function is documented in public-docs/ (and then
+# Remove an entry once the function is documented in docs/ (and then
 # give it a hover comment too).
 http.aegis: read_request_on
 http.aegis: request_end
