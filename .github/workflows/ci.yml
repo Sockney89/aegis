@@ -7,44 +7,100 @@ on:
 
 jobs:
   docs:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Docs sync gate
         shell: pwsh
         run: ./tools/check-docs-sync.ps1
 
-  test:
+  test-and-package:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            asset: aegis-x86_64-unknown-linux-gnu.tar.gz
+          - os: windows-2022
+            triple: x86_64-pc-windows-msvc
+            asset: aegis-x86_64-pc-windows-msvc.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Install LLVM 22 (Linux)
         if: runner.os == 'Linux'
         run: |
           wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 22
           sudo apt-get update
-          sudo apt-get install -y clang-22 lld-22 llvm-22-dev
+          sudo apt-get install -y clang-22 lld-22 llvm-22-dev libpolly-22-dev zlib1g-dev libzstd-dev
           echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
           echo "AEGIS_CC=/usr/lib/llvm-22/bin/clang" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
+
       - name: Install LLVM 22 (Windows)
+        if: runner.os == 'Windows'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "22.1.0"
+          directory: ${{ runner.temp }}/llvm
+
+      - name: Configure LLVM env (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install llvm --version=22.1.0 -y --no-progress
-          "LLVM_SYS_221_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
-          "AEGIS_CC=C:\Program Files\LLVM\bin\clang.exe" >> $env:GITHUB_ENV
+          "LLVM_SYS_221_PREFIX=$env:LLVM_PATH" >> $env:GITHUB_ENV
+          "AEGIS_CC=$env:LLVM_PATH\bin\clang.exe" >> $env:GITHUB_ENV
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          clang --version | head -1
+          echo "LLVM_SYS_221_PREFIX=${LLVM_SYS_221_PREFIX}"
+          echo "AEGIS_CC=${AEGIS_CC}"
+
       - name: Cargo test
         working-directory: compiler
         run: cargo test
+
       - name: E2E (Linux)
         if: runner.os == 'Linux'
         run: bash tests/e2e.sh
+
       - name: E2E (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/e2e.ps1
+
+      - name: Build release compiler
+        working-directory: compiler
+        run: cargo build --release
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-linux.sh 0.0.0-ci
+        env:
+          AEGIS_SKIP_SMOKE: "1"
+          AEGIS_SKIP_CHECKSUMS: "1"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/make-release.ps1 -Version 0.0.0-ci -SkipSmoke
+
+      - name: Package smoke (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-smoke.sh --assets dist/assets
+
+      - name: Package smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/package-smoke.ps1 -AssetsDir dist/assets
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-${{ matrix.triple }}
+          path: dist/assets/${{ matrix.asset }}
