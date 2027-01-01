@@ -1,0 +1,50 @@
+﻿name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docs sync gate
+        shell: pwsh
+        run: ./tools/check-docs-sync.ps1
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install LLVM 22 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 22
+          sudo apt-get update
+          sudo apt-get install -y clang-22 lld-22 llvm-22-dev
+          echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
+          echo "AEGIS_CC=/usr/lib/llvm-22/bin/clang" >> "$GITHUB_ENV"
+      - name: Install LLVM 22 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install llvm --version=22.1.0 -y --no-progress
+          "LLVM_SYS_221_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+          "AEGIS_CC=C:\Program Files\LLVM\bin\clang.exe" >> $env:GITHUB_ENV
+      - name: Cargo test
+        working-directory: compiler
+        run: cargo test
+      - name: E2E (Linux)
+        if: runner.os == 'Linux'
+        run: bash tests/e2e.sh
+      - name: E2E (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/e2e.ps1
