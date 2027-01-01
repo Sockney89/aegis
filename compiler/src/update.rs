@@ -83,10 +83,23 @@ fn sha256(path: &Path) -> Result<String, String> {
             .unwrap_or("")
             .to_string()
     };
-    if text.len() != 64 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("invalid SHA-256 output for {}", path.display()));
+    // Strip a leading BOM (Windows PowerShell sometimes emits one) and any
+    // surrounding whitespace, then accept either a bare 64-hex digest or the
+    // first 64-hex run embedded in the output.
+    let cleaned: String = text.trim_start_matches('\u{feff}').trim().to_string();
+    let hex: String = if cleaned.len() == 64 && cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+        cleaned
+    } else {
+        cleaned
+            .split(|c: char| !c.is_ascii_hexdigit())
+            .find(|s| s.len() == 64)
+            .unwrap_or("")
+            .to_string()
+    };
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("invalid SHA-256 output for {}: {:?}", path.display(), text));
     }
-    Ok(text.to_ascii_lowercase())
+    Ok(hex.to_ascii_lowercase())
 }
 
 fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
