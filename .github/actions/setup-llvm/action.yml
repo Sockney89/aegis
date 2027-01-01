@@ -35,6 +35,26 @@ runs:
         "AEGIS_LLVM_PREFIX=$prefix" >> $env:GITHUB_ENV
         Write-Host "LLVM prefix: $prefix"
 
+    - name: Update MSVC toolset (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $installer = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vs_installer.exe"
+        if (Test-Path -LiteralPath $installer) {
+          $vsPath = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise"
+          if (-not (Test-Path -LiteralPath $vsPath)) {
+            $vsPath = "C:\Program Files\Microsoft Visual Studio\2022\Professional"
+          }
+          if (-not (Test-Path -LiteralPath $vsPath)) {
+            $vsPath = "C:\Program Files\Microsoft Visual Studio\2022\Community"
+          }
+          Write-Host "Updating VS at $vsPath"
+          & $installer modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --quiet --norestart --force 2>&1 | Select-Object -Last 5
+          Write-Host "vs_installer exit: $LASTEXITCODE"
+        } else {
+          Write-Host "vs_installer not found; skipping"
+        }
+
     - name: Prepare LLVM prefix (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
