@@ -99,19 +99,12 @@ runs:
         $outLib = Join-Path $prefix "lib\xml2s.lib"
         & $libExe.FullName /NOLOGO "/OUT:$outLib" $emptyObj
         if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to create xml2s.lib" }
-        # Comprehensive stub for C++ runtime symbols referenced by LLVM 22 but
-        # absent from the runner's older MSVC C++ standard library.
-        $stubC = Join-Path $env:TEMP "aegis_cpp_stub.c"
-        Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "tools/cpp_runtime_stub.c") -Destination $stubC -Force
-        $stubObj = Join-Path $env:TEMP "aegis_cpp_stub.obj"
-        & (Join-Path $prefix "bin\clang.exe") -c $stubC -o $stubObj
-        if ($LASTEXITCODE -ne 0) { throw "clang failed to compile cpp stub" }
-        $stubLib = Join-Path $prefix "lib\aegis_cpp_stub.lib"
-        & $libExe.FullName /NOLOGO "/OUT:$stubLib" $stubObj
-        if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to create cpp stub lib" }
-        "AEGIS_CPP_STUB_LIB=$stubLib" >> $env:GITHUB_ENV
+        # Diagnostic: check for dynamic C++ runtime import lib
+        $msvcp = Get-ChildItem -Path $msvcLib -Filter "msvcp140*.lib" -ErrorAction SilentlyContinue
+        if ($msvcp) { Write-Host "msvcp140.lib found: $($msvcp.FullName)" } else { Write-Host "msvcp140.lib NOT found in $msvcLib" }
+        Get-ChildItem -Path $msvcLib -Filter "msvcp*.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
 
-        # Env for rustc/llvm-sys (include the LLVM lib dir for the stubs)
+        # Env for rustc/llvm-sys
         $lib = "$prefix\lib;$um;$ucrt;$msvcLib"
         "LIB=$lib" >> $env:GITHUB_ENV
         "LIBRARY_PATH=$lib" >> $env:GITHUB_ENV
