@@ -78,8 +78,9 @@ jobs:
           if (-not $msvc) { throw "MSVC lib not found" }
           $lib = "$um;$ucrt;$msvc"
           "LIB=$lib" >> $env:GITHUB_ENV
+          "LIBRARY_PATH=$lib" >> $env:GITHUB_ENV
           Write-Host "LIB: $lib"
-
+          Write-Host "psapi.lib exists: $(Test-Path (Join-Path $um 'psapi.lib'))"
       - name: Cargo test
         working-directory: compiler
         run: cargo test
