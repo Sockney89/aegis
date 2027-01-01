@@ -63,6 +63,71 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $psapi = Get-ChildItem "C:\Program Files (x86)\Windows Kits" -Recurse -Filter "psapi.lib" -ErrorAction SilentlyContinue | Where-Object { name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docs sync gate
+        shell: pwsh
+        run: ./tools/check-docs-sync.ps1
+
+  test-and-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            asset: aegis-x86_64-unknown-linux-gnu.tar.gz
+          - os: windows-2022
+            triple: x86_64-pc-windows-msvc
+            asset: aegis-x86_64-pc-windows-msvc.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM 22 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 22
+          sudo apt-get update
+          sudo apt-get install -y clang-22 lld-22 llvm-22-dev libpolly-22-dev zlib1g-dev libzstd-dev
+          echo "LLVM_SYS_221_PREFIX=/usr/lib/llvm-22" >> "$GITHUB_ENV"
+          echo "AEGIS_CC=/usr/lib/llvm-22/bin/clang" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
+
+      - name: Install LLVM 22 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "22.1.0"
+          $name = "clang+llvm-$version-x86_64-pc-windows-msvc"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$name.tar.xz"
+          $archive = Join-Path $env:TEMP "$name.tar.xz"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          & $sevenZip x $archive -o"$env:TEMP" -y -bd | Out-Null
+          & $sevenZip x ($archive -replace '\.xz$','') -o"$env:TEMP" -y -bd | Out-Null
+          $prefix = Join-Path $env:TEMP $name
+          if (-not (Test-Path "$prefix\bin\clang.exe")) { throw "LLVM not found at $prefix" }
+          echo "$prefix\bin" >> $env:GITHUB_PATH
+          "LLVM_SYS_221_PREFIX=$prefix" >> $env:GITHUB_ENV
+          "AEGIS_CC=$prefix\bin\clang.exe" >> $env:GITHUB_ENV
+          Write-Host "LLVM prefix: $prefix"
+
+      - name: Configure Windows SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
           $psapi = Get-ChildItem "C:\Program Files (x86)\Windows Kits" -Recurse -Filter "psapi.lib" -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -match 'um\\x64$' } | Select-Object -First 1
           if (-not $psapi) { throw "psapi.lib not found in um\x64" }
           $um = $psapi.DirectoryName
@@ -90,9 +155,115 @@ jobs:
         env:
           LIB: ${{ env.LIB }}
           LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
-          RUSTFLAGS: ${{ runner.os == 'Windows' && format('-L native={0}', env.LIB) || '' }}
         run: cargo test
+      - name: E2E (Linux)
+        if: runner.os == 'Linux'
+        run: bash tests/e2e.sh
 
+      - name: E2E (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/e2e.ps1
+
+      - name: Build release compiler
+        working-directory: compiler
+        run: cargo build --release
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-linux.sh 0.0.0-ci
+        env:
+          AEGIS_SKIP_SMOKE: "1"
+          AEGIS_SKIP_CHECKSUMS: "1"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/make-release.ps1 -Version 0.0.0-ci -SkipSmoke
+
+      - name: Package smoke (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-smoke.sh --assets dist/assets
+
+      - name: Package smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/package-smoke.ps1 -AssetsDir dist/assets
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-${{ matrix.triple }}
+          path: dist/assets/${{ matrix.asset }}
+.DirectoryName -match 'um\\x64      - name: Cargo test
+        working-directory: compiler
+        shell: pwsh
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+        run: cargo test
+      - name: E2E (Linux)
+        if: runner.os == 'Linux'
+        run: bash tests/e2e.sh
+
+      - name: E2E (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/e2e.ps1
+
+      - name: Build release compiler
+        working-directory: compiler
+        run: cargo build --release
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-linux.sh 0.0.0-ci
+        env:
+          AEGIS_SKIP_SMOKE: "1"
+          AEGIS_SKIP_CHECKSUMS: "1"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/make-release.ps1 -Version 0.0.0-ci -SkipSmoke
+
+      - name: Package smoke (Linux)
+        if: runner.os == 'Linux'
+        run: bash tools/package-smoke.sh --assets dist/assets
+
+      - name: Package smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/package-smoke.ps1 -AssetsDir dist/assets
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-${{ matrix.triple }}
+          path: dist/assets/${{ matrix.asset }}
+ } | Select-Object -First 1
+          if (-not $psapi) { throw "psapi.lib not found in um\x64" }
+          $um = $psapi.DirectoryName
+          $sdkRoot = (Get-Item $um).Parent.Parent.Parent.FullName
+          $ucrt = "$sdkRoot\ucrt\x64"
+          $msvc = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+          if (-not $msvc) { throw "MSVC lib not found" }
+          $lib = "$um;$ucrt;$msvc"
+          "LIB=$lib" >> $env:GITHUB_ENV
+          "LIBRARY_PATH=$lib" >> $env:GITHUB_ENV
+          # 8.3 short path for RUSTFLAGS (no spaces)
+          $shortLib = (cmd /c "for %I in (`"$um`") do @echo %~sI").Trim()
+          "RUSTFLAGS=-L native=$shortLib" >> $env:GITHUB_ENV
+          Write-Host "LIB: $lib"
+          Write-Host "Short LIB: $shortLib"
+          Write-Host "psapi.lib found: $(Test-Path (Join-Path $um 'psapi.lib'))"
+      - name: Cargo test
+        working-directory: compiler
+        shell: pwsh
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+        run: cargo test
       - name: E2E (Linux)
         if: runner.os == 'Linux'
         run: bash tests/e2e.sh
