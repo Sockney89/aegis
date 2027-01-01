@@ -69,7 +69,7 @@ runs:
         $um = $psapi.DirectoryName
         $sdkRoot = (Get-Item $um).Parent.Parent.Parent.FullName
         $ucrt = "$sdkRoot\ucrt\x64"
-        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
+        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'uwp' } | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
         Write-Host "All msvcrt.lib locations:"
         Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName)" }
         if (-not $msvcLib) { throw "MSVC lib dir not found" }
