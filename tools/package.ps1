@@ -2,7 +2,7 @@
 #
 #   dist/Aegis-<version>/
 #     bin/            compiler.exe, aegis-daemon.exe, aegis-ws.exe, aegis-mcp.exe
-#     runtime/prebuilt/  runtime-<triple>.obj|o (the C runtime, prebuilt per target)
+#     runtime/        runtime.c (the C runtime, compiled by the C driver at link time)
 #     stdlib/         the in-Aegis seed modules
 #     docs/src/       markdown spec (the MCP --docs resource tree)
 #     llms.txt
@@ -13,7 +13,7 @@
 #     LICENSE, NOTICE  license + third-party attribution
 #
 # The binaries are self contained (static LLVM + static CRT), and both the MCP
-# server (docs/stdlib/llms) and the compiler (runtime/prebuilt) resolve their
+# server (docs/stdlib/llms) and the compiler (runtime) resolve their
 # resources relative to their own executable, so the layout works from anywhere
 # with no flags: the registered opencode command is just <root>/bin/aegis-mcp.exe.
 #
@@ -62,7 +62,7 @@ foreach ($b in $bins) {
     Copy-Required (Join-Path $release "$b.exe") (Join-Path $stage "bin\$b.exe")
 }
 
-Copy-Required (Join-Path $root "compiler\runtime\prebuilt") (Join-Path $stage "runtime\prebuilt")
+Copy-Required (Join-Path $root "compiler\runtime\runtime.c") (Join-Path $stage "runtime\runtime.c")
 Copy-Required (Join-Path $root "stdlib") (Join-Path $stage "stdlib")
 Copy-Required (Join-Path $root "docs\src") (Join-Path $stage "docs\src")
 Copy-Required (Join-Path $root "llms.txt") (Join-Path $stage "llms.txt")
@@ -79,7 +79,7 @@ Layout
   bin/            aegis (front-end: init/mcp/daemon/ws + compiler), compiler,
                   aegis-daemon (WS streaming server), aegis-ws (its thin
                   client), aegis-mcp (MCP stdio server for AI agents)
-  runtime/prebuilt/  runtime-<triple>.obj|o - the C runtime, prebuilt per target.
+  runtime/        runtime.c - the C runtime, compiled by the C driver at link time.
   stdlib/         in-Aegis seed modules
   docs/src, llms.txt, llms-full.txt   the language corpus; aegis-mcp serves
                   them as MCP resources (aegis://docs/*, aegis://stdlib/*,

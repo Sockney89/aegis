@@ -1,4 +1,4 @@
-# Compilation targets & cross compilation
+﻿# Compilation targets & cross compilation
 
 Aegis lowers to LLVM and emits native objects. Compilation is
 *target-parameterized*: `--target <triple>` (or the `AEGIS_TARGET` env var)
@@ -9,7 +9,7 @@ selects the triple, and the emitted object follows that target's format
 
 The effective target is resolved once per compilation, highest priority first:
 
-1. an explicit target — CLI `--target`, or the `target` argument on the MCP
+1. an explicit target â€” CLI `--target`, or the `target` argument on the MCP
    `create_session` / `link_object` tools;
 2. the `AEGIS_TARGET` environment variable;
 3. the host triple (see `codegen::host_triple`).
@@ -25,42 +25,30 @@ Supported triples (`x86_64` only for now):
 | `x86_64-pc-windows-msvc` | COFF `.obj` | Windows (MSVC or clang-cl) |
 | `x86_64-unknown-linux-gnu` | ELF `.o` | Linux / WSL (clang + lld) |
 
-## Prebuilt runtime
+## Runtime
 
-The C runtime (`compiler/runtime/runtime.c`) normally compiles at link time.
-So the compiler can be *distributed as a binary* — without shipping C source —
-the runtime also ships as prebuilt per-target objects:
-
-```
-compiler/runtime/prebuilt/runtime-<triple>.obj   # COFF
-compiler/runtime/prebuilt/runtime-<triple>.o     # ELF
-```
-
-Build them in each native environment with:
-
-- `tools/build-runtime-objects.ps1` (Windows host -> MSVC triple)
-- `tools/build-runtime-objects.sh` (Linux/WSL host -> ELF triple)
+The C runtime (compiler/runtime/runtime.c) is shipped with the compiler and
+compiled by the target-aware C driver at link time. No prebuilt runtime object
+is required.
 
 At link time the runtime is resolved in this order:
 
-1. `AEGIS_RUNTIME` — an explicit override, kept for testing a modified
-   `runtime.c`;
-2. the prebuilt object matching the effective target;
-3. `runtime.c` beside the crate, or `./runtime/runtime.c`, compiled with the
-   target-aware C driver (the pre-X-track behavior; keeps ad-hoc triples working).
+1. AEGIS_RUNTIME - an explicit override (a .c, .obj, or .o path), kept
+   for testing a modified runtime;
+2. untime/runtime.c discovered relative to the compiler executable / crate.
 
 ## Linking
 
 `--emit-exe` links through the host `clang`-compatible driver (override with
 `AEGIS_CC`) using `--target=<triple> -fuse-ld=lld`. clang then picks the
-target-appropriate linker — `lld-link` for `-pc-windows-msvc`, mingw/lld for
+target-appropriate linker â€” `lld-link` for `-pc-windows-msvc`, mingw/lld for
 `-pc-windows-gnu`, `ld.lld` for `-unknown-linux-gnu`. Per-target system
 libraries follow the target too (`-lws2_32` on Windows, `-lm` on POSIX). FFI
 `.c` inputs still compile at link time with the same target-aware driver.
 
 Emitting an object for a foreign triple needs no foreign sysroot: the object
 format simply follows the requested target. Linking a *foreign* executable, by
-contrast, needs that target's libc/sysroot on the host — a toolchain
+contrast, needs that target's libc/sysroot on the host â€” a toolchain
 provisioning concern rather than a codegen one. In practice, build each
 platform's executable on that platform (or in a container/WSL with its
 toolchain).

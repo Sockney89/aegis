@@ -26,7 +26,7 @@ mkdir -p "$stage/bin" "$stage/runtime" "$stage/docs"
 for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
   cp "$release/$b" "$stage/bin/$b"
 done
-cp -r "$root/compiler/runtime/prebuilt" "$stage/runtime/prebuilt"
+cp "$root/compiler/runtime/runtime.c" "$stage/runtime/runtime.c"
 cp -r "$root/stdlib" "$stage/stdlib"
 cp -r "$root/docs/src" "$stage/docs/src"
 cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/LICENSE-DOCS" "$root/NOTICE" "$stage/"
@@ -37,7 +37,7 @@ Aegis $version - portable toolchain (Linux x86_64)
 Layout
   bin/               aegis (front-end: init/mcp/daemon/ws + compiler),
                      compiler, aegis-daemon, aegis-ws, aegis-mcp
-  runtime/prebuilt/  per-target runtime objects linked by the compiler
+  runtime/           runtime.c, compiled by the C driver at link time
   stdlib/            in-Aegis seed modules
   docs/src, llms*.txt  language corpus (aegis-mcp serves it)
 

@@ -4,7 +4,7 @@
 #   1. verifies every asset's sha256 against aegis-checksums.txt,
 #   2. extracts the Windows zip and checks the shipped layout,
 #   3. compiles + links + runs a program from the extracted bin/ (so the
-#      exe-relative runtime/prebuilt resolution is exercised),
+#      exe-relative runtime resolution is exercised),
 #   4. runs `aegis init` for every supported host and checks the configs,
 #   5. drives the full MCP loop (create_session -> ... -> run_object) over stdio,
 #   6. runs the real install.ps1 against a local file:// base URL,
@@ -125,7 +125,7 @@ try {
         $zip.Dispose()
         Need (@($entryNames | Where-Object { $_ -like '*\*' }).Count -eq 0) "zip entry names use '/' separators"
         foreach ($rel in @("bin/compiler.exe", "bin/aegis.exe", "bin/aegis-mcp.exe", "bin/aegis-daemon.exe", "bin/aegis-ws.exe",
-                           "runtime/prebuilt/runtime-x86_64-pc-windows-msvc.obj", "llms.txt", "llms-full.txt", "LICENSE", "LICENSE-DOCS", "NOTICE")) {
+                           "runtime/runtime.c", "llms.txt", "llms-full.txt", "LICENSE", "LICENSE-DOCS", "NOTICE")) {
             Need (Test-Path -LiteralPath (Join-Path $ex ($rel -replace '/', '\'))) "packaged $rel"
         }
         Need (Test-Path -LiteralPath (Join-Path $ex "docs\src")) "packaged docs/src"

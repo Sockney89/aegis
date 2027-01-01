@@ -352,12 +352,10 @@ fn runtime_roots() -> Vec<std::path::PathBuf> {
     roots
 }
 
-/// Locate a runtime artifact for the given target. Prefer a prebuilt object
-/// under runtime/prebuilt/runtime-<target>.(obj|o). If none exists, fall back
-/// to compiling runtime.c (env AEGIS_RUNTIME or beside the crate).
-fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
-    // An explicit AEGIS_RUNTIME wins: it is the escape hatch for testing a
-    // modified runtime.c against a shipped prebuilt object.
+/// Locate the runtime for the given target. An explicit `AEGIS_RUNTIME` wins
+/// (it may point to a .c, .obj, or .o). Otherwise we use the bundled
+/// `runtime/runtime.c` source, which the C driver compiles and links.
+fn runtime_artifact(_target: &str) -> Result<std::path::PathBuf, String> {
     if let Ok(p) = std::env::var("AEGIS_RUNTIME") {
         let p = std::path::PathBuf::from(p);
         if !p.exists() {
@@ -369,61 +367,13 @@ fn runtime_artifact(target: &str) -> Result<std::path::PathBuf, String> {
         }
         return Ok(p);
     }
-    let roots = runtime_roots();
-    // Prefer a prebuilt object for this target (X-track): no C source needed at
-    // link time, so a distributed compiler can ship as a binary.
-    for base in &roots {
-        for ext in ["obj", "o"] {
-            let c = base.join("runtime").join("prebuilt").join(format!("runtime-{}.{}", target, ext));
-            if c.exists() {
-                // Validate object format magic bytes match the target.
-                if let Ok(bytes) = std::fs::read(&c) {
-                    if target.contains("windows") && (bytes.len() < 2 || bytes[0] != 0x64 || bytes[1] != 0x86) {
-                        return Err(format!("runtime: prebuilt {} is not a valid COFF object", c.display()));
-                    }
-                    if target.contains("linux") && (bytes.len() < 4 || bytes[0] != 0x7F || bytes[1] != b'E' || bytes[2] != b'L' || bytes[3] != b'F') {
-                        return Err(format!("runtime: prebuilt {} is not a valid ELF object", c.display()));
-                    }
-                }
-                // Validate companion metadata if present.
-                let meta = c.with_extension(format!("{}.json", ext));
-                if meta.exists() {
-                    if let Ok(text) = std::fs::read_to_string(&meta) {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-                            if let Some(t) = val.get("target").and_then(|v| v.as_str()) {
-                                if t != target {
-                                    return Err(format!(
-                                        "runtime: prebuilt metadata target '{}' does not match requested '{}'",
-                                        t, target
-                                    ));
-                                }
-                            }
-                            if let Some(v) = val.get("abi_version").and_then(|v| v.as_i64()) {
-                                // The runtime ABI is versioned in runtime.c
-                                // (AEGIS_RUNTIME_ABI_VERSION): v2 moved Str to
-                                // aegis_str*, v3 added the box copy/size header
-                                // fields. A mismatch would crash emitted programs.
-                                if v != 3 {
-                                    return Err(format!("runtime: prebuilt ABI version {} is not supported", v));
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    eprintln!("runtime: warning: no metadata for prebuilt {} (stale?)", c.display());
-                }
-                return Ok(c);
-            }
-        }
-    }
-    // Fallback to compiling runtime.c source.
-    for base in &roots {
+    for base in &runtime_roots() {
         let c = base.join("runtime").join("runtime.c");
         if c.exists() {
             return Ok(c);
         }
     }
-    Err("runtime: neither prebuilt object nor runtime.c found (set AEGIS_RUNTIME to runtime.c path)".to_string())
+    Err("runtime: runtime.c not found (set AEGIS_RUNTIME to a runtime.c or object path)".to_string())
 }
 
 const EXE_SHIM: &str = "\

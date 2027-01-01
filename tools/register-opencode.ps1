@@ -10,8 +10,8 @@
 #   .\register-opencode.ps1 -Global -Cc C:\LLVM\bin\clang.exe
 #
 # Optional: -Cc fills the server's AEGIS_CC env (the C compiler for the final
-# link step). -Runtime is only needed for a source tree: a packaged distribution
-# links against the bundled runtime/prebuilt/ objects instead.
+# link step). -Runtime is only needed to override the runtime (defaults to the
+# runtime.c bundled with the toolchain).
 
 param(
     [string]$Config = "",

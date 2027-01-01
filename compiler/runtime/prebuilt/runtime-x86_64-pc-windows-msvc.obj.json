@@ -1,6 +1,0 @@
-{
-    "target": "x86_64-pc-windows-msvc",
-    "abi_version": 3,
-    "runtime_c": "runtime.c",
-    "build_mode": "clang -O2 (prebuilt)"
-}

@@ -83,7 +83,7 @@ mkdir -p "$ex"
 if [ -f "$asset" ]; then
   tar -xzf "$asset" -C "$ex"
   for rel in bin/compiler bin/aegis bin/aegis-mcp bin/aegis-daemon bin/aegis-ws \
-             runtime/prebuilt/runtime-x86_64-unknown-linux-gnu.o docs/src stdlib llms.txt llms-full.txt LICENSE NOTICE; do
+             runtime/runtime.c docs/src stdlib llms.txt llms-full.txt LICENSE NOTICE; do
     [ -e "$ex/$rel" ] && ok "packaged $rel" || fail "missing packaged $rel"
   done
 fi

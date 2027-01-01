@@ -1,4 +1,4 @@
-# Agent and Executable Reliability Roadmap
+﻿# Agent and Executable Reliability Roadmap
 
 This roadmap addresses a recurring failure mode: an agent reports a successful
 build or test while the produced executable is stale, never executed, linked
@@ -39,12 +39,12 @@ Executable:
   output checks: <summary>
 Runtime:
   target: <triple>
-  source/prebuilt: <path and kind>
+  source: <path and kind>
   runtime fingerprint: <value or unavailable>
 Package/install validation: PASS/FAIL/SKIPPED
 ```
 
-An agent must not describe a result as “working” when only `cargo build`,
+An agent must not describe a result as â€œworkingâ€ when only `cargo build`,
 `--emit-obj`, link success, or a skipped native test has been observed.
 
 ## AR1 - Fresh Artifact and Execution Semantics
@@ -85,8 +85,8 @@ An agent must not describe a result as “working” when only `cargo build`,
 
 - `AEGIS_RUNTIME` wins based on existence alone.
 - Prebuilt runtime objects are selected by filename only.
-- Runtime changes do not automatically invalidate prebuilt objects.
-- Packaging copies existing prebuilt files without proving freshness.
+- Runtime source changes must be picked up by the shipped runtime.c.
+- Packaging must include the runtime source and prove it resolves.
 
 ### Work
 
@@ -98,10 +98,10 @@ An agent must not describe a result as “working” when only `cargo build`,
   - compiler/CRT build mode where relevant.
 - Store the identity in a companion metadata file or a runtime-exported symbol.
 - Validate `AEGIS_RUNTIME` target, object format, architecture, and ABI revision.
-- Validate that the selected prebuilt runtime matches the requested target.
+- Validate that the selected runtime source/object matches the requested target.
 - Make a changed runtime source require an explicit prebuilt rebuild or use the
   source fallback with a visible warning.
-- Make packaging fail when the prebuilt runtime is stale or metadata is absent.
+- Make packaging fail when the runtime source is missing.
 - Include runtime provenance in compiler JSON reports and package diagnostics.
 
 ### Acceptance
@@ -125,7 +125,7 @@ An agent must not describe a result as “working” when only `cargo build`,
 ### Work
 
 - Choose and document one supported Windows runtime build strategy.
-- Build the prebuilt runtime, generated shim, and C inputs with compatible
+- Build the runtime, generated shim, and C inputs with compatible
   clang/CRT settings.
 - Add a compiler toolchain probe that checks:
   - driver identity and version;
