@@ -74,7 +74,7 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
 fn sha256(path: &Path) -> Result<String, String> {
     let text = if cfg!(windows) {
         let p = path.to_string_lossy().to_string();
-        run_capture("powershell", &["-NoProfile", "-Command", "& { (Get-FileHash -Algorithm SHA256 -LiteralPath $args[0]).Hash }", &p])?
+        run_capture("certutil", &["-hashfile", &p, "SHA256"])?
     } else {
         let p = path.to_string_lossy().to_string();
         run_capture("sha256sum", &[&p])?
