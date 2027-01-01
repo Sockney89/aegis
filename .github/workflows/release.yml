@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-windows:
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,7 +26,6 @@ jobs:
         env:
           LIB: ${{ env.LIB }}
           LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
-          AEGIS_CPP_STUB_LIB: ${{ env.AEGIS_CPP_STUB_LIB }}
         run: cargo build --release
       - name: Package
         shell: pwsh
