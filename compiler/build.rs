@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=AEGIS_CPP_STUB_LIB");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if target.contains("windows") {
         if let Ok(stub) = std::env::var("AEGIS_CPP_STUB_LIB") {
             let p = std::path::Path::new(&stub);
             if let Some(dir) = p.parent() {
