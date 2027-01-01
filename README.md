@@ -1,8 +1,7 @@
 # Aegis
 
-> **Aegis is now open source.** Previously distributed as proprietary binaries
-> via a separate `aegis-dist` repository; the compiler source, runtime, standard
-> library, documentation, and tooling now live in this repository under the MIT
+> **Aegis is now open source.** The compiler source, runtime, standard
+> library, documentation, and tooling live in this repository under the MIT
 > license. See [License](#license) for details.
 
 Aegis is a contract-aware, event-driven systems language: a deliberately tiny

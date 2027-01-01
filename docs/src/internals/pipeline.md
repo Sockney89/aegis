@@ -1,4 +1,4 @@
-# Pipeline
+﻿# Pipeline
 
 The compiler is a Rust crate in `compiler/` with a classic single-pass chain:
 
@@ -39,7 +39,7 @@ apply to `--emit-exe`/`--emit-dylib` only. See
 and [Calling Aegis from C](../../language/grammar.md#calling-aegis-from-c-export-fn).
 
 `--emit-dylib` on Windows also writes an import library next to the DLL
-(`aegis.dll` → `aegis.lib`) with `llvm-dlltool -m <machine> -d exports.def`,
+(`aegis.dll` â†’ `aegis.lib`) with `llvm-dlltool -m <machine> -d exports.def`,
 because lld cannot link a raw DLL; `LLVM_SYS_221_PREFIX`/`LLVM_DIR` or
 `PATH` locate the tool. `export fn` symbols are emitted verbatim (no `aegis_`
 prefix) with the C calling convention, and carry `dllexport` in dylib mode.
@@ -78,7 +78,7 @@ sync/rollback snapshots) for IDE-style and agentic integration. See
 
 ## Publishing
 
-The docs tree (`docs/`) is the single public source. `tools/publish-dist.ps1`
+The docs tree (`docs/`) is the single public source.
 regenerates the corpora and runs the docs sync gate. There is no separate dist
 repo.
 

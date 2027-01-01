@@ -1,8 +1,8 @@
 # One-shot release driver: build both platform archives, checksum them, smoke
-# test the real artifacts, and (optionally) publish to the public dist repo.
+# test the real artifacts, and (optionally) publish the GitHub release.
 #
 #   & .\tools\release.ps1 -Version 0.1.0 -Build
-#   & .\tools\release.ps1 -Version 0.1.0 -Publish
+#   & .\tools\release.ps1 -Version 0.1.0 -Publish -NotesFile dist\notes.md
 #   & .\tools\release.ps1 -Version 0.1.0 -SkipLinux -SkipSmoke
 #
 # Steps:
@@ -11,7 +11,7 @@
 #   2. WSL: linux-build-from-win.sh -> Linux tarball copied into dist/assets
 #   3. regenerate aegis-checksums.txt over every asset
 #   4. package-smoke.ps1 (Windows) + package-smoke.sh (WSL) verify + install
-#   5. publish-release.ps1 + publish-dist.ps1 (only with -Publish)
+#   5. publish-release.ps1 (only with -Publish; -NotesFile required)
 param(
     [string]$Version = "",
     [switch]$Build,
@@ -68,23 +68,19 @@ if (-not $SkipSmoke) {
 }
 
 if ($Publish) {
-    # (Scoop bucket removed)
-
-    Write-Output "== publish-release.ps1 =="
-    $pubArgs = @{ Tag = $tags; Assets = $assets }
-    if ($NotesFile) { $pubArgs["NotesFile"] = $NotesFile }
-    if ($Draft) { $pubArgs["Draft"] = $true }
-    & (Join-Path $root "tools\publish-release.ps1") @pubArgs
-    if (-not $?) { throw "publish-release.ps1 failed" }
-
     if (-not $NotesFile) {
         throw "release requires -NotesFile (release notes are mandatory)"
     }
 
-    # (docs/ is the single public source)
+    Write-Output "== publish-release.ps1 =="
+    $pubArgs = @{ Tag = $tags; Assets = $assets; NotesFile = $NotesFile }
+    if ($Draft) { $pubArgs["Draft"] = $true }
+    & (Join-Path $root "tools\publish-release.ps1") @pubArgs
+    if (-not $?) { throw "publish-release.ps1 failed" }
+
     Write-Output ""
     Write-Output "published $tags."
 } else {
     Write-Output ""
-    Write-Output "publish held: re-run with -Publish to cut $tags."
+    Write-Output "publish held: re-run with -Publish -NotesFile <path> to cut $tags."
 }
