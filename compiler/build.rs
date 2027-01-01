@@ -1,4 +1,5 @@
 fn main() {
+    eprintln!("BUILD_RS: TARGET={:?} AEGIS_CPP_STUB_LIB={:?}", std::env::var("TARGET"), std::env::var("AEGIS_CPP_STUB_LIB"));
     println!("cargo:rerun-if-env-changed=AEGIS_CPP_STUB_LIB");
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.contains("windows") {
