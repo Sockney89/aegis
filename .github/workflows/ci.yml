@@ -66,6 +66,20 @@ jobs:
           echo "LLVM_SYS_221_PREFIX=${LLVM_SYS_221_PREFIX}"
           echo "AEGIS_CC=${AEGIS_CC}"
 
+      - name: Configure Windows SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw "Windows SDK not found" }
+          $um = "$($sdk.FullName)\um\x64"
+          $ucrt = "$($sdk.FullName)\ucrt\x64"
+          $msvc = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+          if (-not $msvc) { throw "MSVC lib not found" }
+          $lib = "$um;$ucrt;$msvc"
+          "LIB=$lib" >> $env:GITHUB_ENV
+          Write-Host "LIB: $lib"
+
       - name: Cargo test
         working-directory: compiler
         run: cargo test
