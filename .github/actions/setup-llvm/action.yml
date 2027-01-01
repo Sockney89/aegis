@@ -49,7 +49,7 @@ runs:
             $vsPath = "C:\Program Files\Microsoft Visual Studio\2022\Community"
           }
           Write-Host "Updating VS at $vsPath"
-          & $installer modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --quiet --norestart --force 2>&1 | Select-Object -Last 5
+          & $installer modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --quiet --norestart --wait 2>&1 | Select-Object -Last 5
           Write-Host "vs_installer exit: $LASTEXITCODE"
         } else {
           Write-Host "vs_installer not found; skipping"
@@ -68,7 +68,9 @@ runs:
         $um = $psapi.DirectoryName
         $sdkRoot = (Get-Item $um).Parent.Parent.Parent.FullName
         $ucrt = "$sdkRoot\ucrt\x64"
-        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'VC\\\\Tools\\\\MSVC' } | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
+        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
+        Write-Host "All msvcrt.lib locations:"
+        Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName)" }
         if (-not $msvcLib) { throw "MSVC lib dir not found" }
         # Copy SDK import libs (and the UCRT/MSVC runtime libs) into the LLVM lib
         # dir so the bare clang driver on the runner can find them.
