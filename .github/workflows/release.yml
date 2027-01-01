@@ -17,13 +17,18 @@ jobs:
       - name: Install LLVM 22
         shell: pwsh
         run: |
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-win64.exe"
-          Invoke-WebRequest -Uri $url -OutFile $env:TEMP\llvm.exe
-          Start-Process -FilePath $env:TEMP\llvm.exe -ArgumentList "/S" -Wait
-          $prefix = if (Test-Path "C:\Program Files\LLVM\bin\clang.exe") { "C:\Program Files\LLVM" } elseif (Test-Path "C:\LLVM\bin\clang.exe") { "C:\LLVM" } else { throw "LLVM install not found" }
+          $version = "22.1.0"
+          $name = "clang+llvm-$version-x86_64-pc-windows-msvc"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$name.tar.xz"
+          $archive = Join-Path $env:TEMP "$name.tar.xz"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          tar -xf $archive -C $env:TEMP
+          $prefix = Join-Path $env:TEMP $name
+          if (-not (Test-Path "$prefix\bin\clang.exe")) { throw "LLVM not found at $prefix" }
           echo "$prefix\bin" >> $env:GITHUB_PATH
           "LLVM_SYS_221_PREFIX=$prefix" >> $env:GITHUB_ENV
           "AEGIS_CC=$prefix\bin\clang.exe" >> $env:GITHUB_ENV
+          Write-Host "LLVM prefix: $prefix"
       - name: Build release assets
         shell: pwsh
         run: ./tools/make-release.ps1 -Build -SkipSmoke
