@@ -68,7 +68,8 @@ runs:
         $libExe = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "lib.exe" -ErrorAction SilentlyContinue |
           Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
         if (-not $libExe) { throw "lib.exe not found" }
-        & $libExe.FullName /NOLOGO /OUT:(Join-Path $prefix "lib\xml2s.lib") $emptyObj
+        $outLib = Join-Path $prefix "lib\xml2s.lib"
+        & $libExe.FullName /NOLOGO "/OUT:$outLib" $emptyObj
         if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to create xml2s.lib" }
         # Env for rustc/llvm-sys
         $lib = "$um;$ucrt;$msvcLib"
