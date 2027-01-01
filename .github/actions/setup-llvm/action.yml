@@ -68,7 +68,7 @@ runs:
         $um = $psapi.DirectoryName
         $sdkRoot = (Get-Item $um).Parent.Parent.Parent.FullName
         $ucrt = "$sdkRoot\ucrt\x64"
-        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+        $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'VC\\\\Tools\\\\MSVC' } | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
         if (-not $msvcLib) { throw "MSVC lib dir not found" }
         # Copy SDK import libs (and the UCRT/MSVC runtime libs) into the LLVM lib
         # dir so the bare clang driver on the runner can find them.
