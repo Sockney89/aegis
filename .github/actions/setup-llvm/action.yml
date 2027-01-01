@@ -50,7 +50,8 @@ runs:
         $ucrt = "$sdkRoot\ucrt\x64"
         $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
         if (-not $msvcLib) { throw "MSVC lib dir not found" }
-        # Copy SDK import libs into the LLVM lib dir
+        # Copy SDK import libs (and the UCRT/MSVC runtime libs) into the LLVM lib
+        # dir so the bare clang driver on the runner can find them.
         foreach ($l in @('psapi','shell32','ole32','uuid','advapi32','ws2_32','ntdll')) {
           $src = $null
           foreach ($d in @($um, $ucrt)) {
@@ -58,6 +59,13 @@ runs:
             if (Test-Path -LiteralPath $cand) { $src = $cand; break }
           }
           if ($src) { Copy-Item -LiteralPath $src -Destination (Join-Path $prefix "lib\$l.lib") -Force }
+        }
+        foreach ($d in @($ucrt, $msvcLib)) {
+          if (Test-Path -LiteralPath $d) {
+            Get-ChildItem -LiteralPath $d -Filter '*.lib' | ForEach-Object {
+              Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $prefix "lib\$($_.Name)") -Force
+            }
+          }
         }
         # xml2s.lib stub
         $emptyC = Join-Path $env:TEMP "aegis_empty.c"
