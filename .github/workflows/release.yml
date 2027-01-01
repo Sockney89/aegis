@@ -134,7 +134,11 @@ jobs:
           Write-Host "LIB: $lib"
           Write-Host "psapi.lib found: $(Test-Path (Join-Path $um 'psapi.lib'))"
       - name: Build release compiler
-        run: cd compiler && cargo build --release
+        working-directory: compiler
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+        run: cargo build --release
       - name: Package Linux asset
         run: bash tools/package-linux.sh ${GITHUB_REF_NAME#v}
         env:
@@ -168,7 +172,11 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/assets/* --repo "$GITHUB_REPOSITORY" --title "Aegis $GITHUB_REF_NAME" --generate-notes
 .DirectoryName -match 'um\\x64      - name: Build release compiler
-        run: cd compiler && cargo build --release
+        working-directory: compiler
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+        run: cargo build --release
       - name: Package Linux asset
         run: bash tools/package-linux.sh ${GITHUB_REF_NAME#v}
         env:
@@ -213,7 +221,11 @@ jobs:
           Write-Host "LIB: $lib"
           Write-Host "psapi.lib found: $(Test-Path (Join-Path $um 'psapi.lib'))"
       - name: Build release compiler
-        run: cd compiler && cargo build --release
+        working-directory: compiler
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+        run: cargo build --release
       - name: Package Linux asset
         run: bash tools/package-linux.sh ${GITHUB_REF_NAME#v}
         env:

@@ -84,8 +84,11 @@ jobs:
 
       - name: Cargo test
         working-directory: compiler
+        shell: pwsh
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
         run: cargo test
-
       - name: E2E (Linux)
         if: runner.os == 'Linux'
         run: bash tests/e2e.sh
