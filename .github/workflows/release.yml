@@ -15,15 +15,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Install LLVM 22
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "22.1.0"
-          directory: ${{ runner.temp }}/llvm
-      - name: Configure LLVM env
         shell: pwsh
         run: |
-          "LLVM_SYS_221_PREFIX=$env:LLVM_PATH" >> $env:GITHUB_ENV
-          "AEGIS_CC=$env:LLVM_PATH\bin\clang.exe" >> $env:GITHUB_ENV
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-win64.exe"
+          Invoke-WebRequest -Uri $url -OutFile $env:TEMP\llvm.exe
+          Start-Process -FilePath $env:TEMP\llvm.exe -ArgumentList "/S" -Wait
+          $prefix = if (Test-Path "C:\Program Files\LLVM\bin\clang.exe") { "C:\Program Files\LLVM" } elseif (Test-Path "C:\LLVM\bin\clang.exe") { "C:\LLVM" } else { throw "LLVM install not found" }
+          echo "$prefix\bin" >> $env:GITHUB_PATH
+          "LLVM_SYS_221_PREFIX=$prefix" >> $env:GITHUB_ENV
+          "AEGIS_CC=$prefix\bin\clang.exe" >> $env:GITHUB_ENV
       - name: Build release assets
         shell: pwsh
         run: ./tools/make-release.ps1 -Build -SkipSmoke
