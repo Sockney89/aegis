@@ -88,11 +88,9 @@ jobs:
         env:
           LIB: ${{ env.LIB }}
           LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
-        run: |
-          $lib = $env:LIB
-          $rustflags = "-L native=$lib"
-          $env:RUSTFLAGS = $rustflags
-          cargo test
+          RUSTFLAGS: ${{ runner.os == 'Windows' && format('-L native={0}', env.LIB) || '' }}
+        run: cargo test
+
       - name: E2E (Linux)
         if: runner.os == 'Linux'
         run: bash tests/e2e.sh
