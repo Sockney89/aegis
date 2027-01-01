@@ -22,7 +22,9 @@ jobs:
           $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$name.tar.xz"
           $archive = Join-Path $env:TEMP "$name.tar.xz"
           Invoke-WebRequest -Uri $url -OutFile $archive
-          tar -xf $archive -C $env:TEMP
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          & $sevenZip x $archive -o"$env:TEMP" -y -bd | Out-Null
+          & $sevenZip x ($archive -replace '\.xz$','') -o"$env:TEMP" -y -bd | Out-Null
           $prefix = Join-Path $env:TEMP $name
           if (-not (Test-Path "$prefix\bin\clang.exe")) { throw "LLVM not found at $prefix" }
           echo "$prefix\bin" >> $env:GITHUB_PATH
