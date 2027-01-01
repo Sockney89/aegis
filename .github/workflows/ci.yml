@@ -70,17 +70,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-          if (-not $sdk) { throw "Windows SDK not found" }
-          $um = "$($sdk.FullName)\um\x64"
-          $ucrt = "$($sdk.FullName)\ucrt\x64"
+          $psapi = Get-ChildItem "C:\Program Files (x86)\Windows Kits" -Recurse -Filter "psapi.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $psapi) { throw "psapi.lib not found" }
+          $um = $psapi.DirectoryName
+          $ucrt = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1).FullName + "\ucrt\x64"
           $msvc = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
           if (-not $msvc) { throw "MSVC lib not found" }
           $lib = "$um;$ucrt;$msvc"
           "LIB=$lib" >> $env:GITHUB_ENV
           "LIBRARY_PATH=$lib" >> $env:GITHUB_ENV
           Write-Host "LIB: $lib"
-          Write-Host "psapi.lib exists: $(Test-Path (Join-Path $um 'psapi.lib'))"
+          Write-Host "psapi.lib found: $(Test-Path (Join-Path $um 'psapi.lib'))"
       - name: Cargo test
         working-directory: compiler
         run: cargo test
