@@ -49,7 +49,8 @@ runs:
             $vsPath = "C:\Program Files\Microsoft Visual Studio\2022\Community"
           }
           Write-Host "Updating VS at $vsPath"
-          & $installer modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --quiet --norestart --wait 2>&1 | Select-Object -Last 5
+          $proc = Start-Process -FilePath $installer -ArgumentList "modify","--installPath",$vsPath,"--add","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","--quiet","--norestart" -Wait -PassThru
+          Write-Host "vs_installer exit: $($proc.ExitCode)"
           Write-Host "vs_installer exit: $LASTEXITCODE"
         } else {
           Write-Host "vs_installer not found; skipping"
