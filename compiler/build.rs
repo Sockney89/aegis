@@ -8,8 +8,8 @@ fn main() {
                 println!("cargo:warning=link-search={}", dir.display());
                 println!("cargo:rustc-link-search=native={}", dir.display());
             }
-            println!("cargo:warning=link-lib=static:aegis_cpp_stub");
-            println!("cargo:rustc-link-lib=static=aegis_cpp_stub");
+            println!("cargo:warning=link-arg={}", stub);
+            println!("cargo:rustc-link-arg={}", stub);
         }
     }
 }
