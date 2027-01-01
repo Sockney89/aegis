@@ -688,7 +688,9 @@ pub fn link_dylib(
         .arg("-shared");
     if !target_is_windows(target) {
         // floor/sqrt live in libm on POSIX; the Windows CRT provides them.
-        cmd.arg("-lm");
+        // -fPIC is required so runtime.c (thread-local region stack, etc.)
+        // can be compiled into a shared object.
+        cmd.arg("-lm").arg("-fPIC");
     } else {
         // M5: the TCP helpers in runtime.c resolve against WinSock.
         cmd.arg("-lws2_32").arg("-fms-runtime-lib=static");
