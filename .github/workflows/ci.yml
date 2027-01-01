@@ -27,7 +27,7 @@ jobs:
           - os: ubuntu-24.04
             triple: x86_64-unknown-linux-gnu
             asset: aegis-x86_64-unknown-linux-gnu.tar.gz
-          - os: windows-2025
+          - os: windows-2022
             triple: x86_64-pc-windows-msvc
             asset: aegis-x86_64-pc-windows-msvc.zip
     runs-on: ${{ matrix.os }}

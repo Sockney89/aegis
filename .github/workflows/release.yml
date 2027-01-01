@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-windows:
-    runs-on: windows-2025
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
