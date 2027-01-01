@@ -89,6 +89,7 @@ runs:
         $stubLib = Join-Path $prefix "lib\aegis_cpp_stub.lib"
         & $libExe.FullName /NOLOGO "/OUT:$stubLib" $stubObj
         if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to create cpp stub lib" }
+        "AEGIS_CPP_STUB_LIB=$stubLib" >> $env:GITHUB_ENV
 
         # Env for rustc/llvm-sys (include the LLVM lib dir for the stubs)
         $lib = "$prefix\lib;$um;$ucrt;$msvcLib"

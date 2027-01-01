@@ -23,6 +23,10 @@ jobs:
       - name: Build release assets
         shell: pwsh
         working-directory: compiler
+        env:
+          LIB: ${{ env.LIB }}
+          LIBRARY_PATH: ${{ env.LIBRARY_PATH }}
+          AEGIS_CPP_STUB_LIB: ${{ env.AEGIS_CPP_STUB_LIB }}
         run: cargo build --release
       - name: Package
         shell: pwsh
