@@ -309,6 +309,17 @@ fn host_links_against_emit_lib_and_calls_exports() {
         // the runtime's math helpers (floor/sqrt) live in libm on POSIX
         link.arg("-lm");
     }
+    // On Windows, the bare clang driver on CI may not know where the UCRT/MSVC
+    // import libs live; pull them from the LIB env var so lld-link can find them.
+    if cfg!(windows) {
+        if let Ok(lib) = std::env::var("LIB") {
+            for dir in lib.split(';') {
+                if !dir.is_empty() {
+                    link.arg(format!("-L{}", dir));
+                }
+            }
+        }
+    }
     let link = link
         .arg("-o")
         .arg(&exe)
@@ -381,6 +392,15 @@ fn emit_dylib_builds_shared_library_and_host_calls_through_it() {
         link.arg(dylib.with_file_name("dyn.lib"));
     } else {
         link.arg(format!("-L{}", dir.display())).arg("-ldyn");
+    }
+    if cfg!(windows) {
+        if let Ok(lib) = std::env::var("LIB") {
+            for dir in lib.split(';') {
+                if !dir.is_empty() {
+                    link.arg(format!("-L{}", dir));
+                }
+            }
+        }
     }
     let out = link
         .arg("-o")
