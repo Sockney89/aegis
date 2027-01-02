@@ -1,3 +1,9 @@
+## v0.10.0
+
+- Archive-first distribution: download, verify checksum, extract, and add bin/ to PATH.
+- egis update remains the supported updater for existing installs.
+- Installer scripts are deprecated legacy convenience wrappers.
+
 ## v0.9.0
 
 Region scopes with value promotion, match expressions, lower memory use, and runtime hardening. region { ... } arena scopes reclaim allocations at block exit and deep-copy values that escape; match works as an expression; some(_)/ok(_)/err(_) pattern wildcards; typed container release and box reclamation reduce memory; HTTP middleware/multipart/static serving, streaming child processes, and a Db/Stmt/Rows facade over SQLite; modern coloured CLI output.
