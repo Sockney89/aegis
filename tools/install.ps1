@@ -72,7 +72,9 @@ try {
     Write-Host "checksum ok ($actual)"
 
     if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $Dir -Force
+    New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $Dir)
 
     $bin = Join-Path $Dir "bin"
     if (-not (Test-Path -LiteralPath (Join-Path $bin "compiler.exe"))) {
