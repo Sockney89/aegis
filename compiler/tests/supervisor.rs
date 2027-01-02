@@ -76,7 +76,10 @@ impl Drop for ServerGuard {
         }
         #[cfg(unix)]
         {
-            let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).output();
+            let _ = Command::new("kill")
+                .args(["-s", "TERM", "--", &format!("-{pid}")])
+                .output();
+            let _ = self.child.kill();
             let _ = self.child.wait();
         }
     }

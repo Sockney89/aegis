@@ -1041,7 +1041,7 @@ if ($LASTEXITCODE -eq 0) { throw "structbad4.aegis compiled but nested fields mu
 
 # (d) I7: -L/-l resolve a static archive at the final link
 $helperLib = Join-Path $tmp "helper.lib"
-& "C:\LLVM\bin\llvm-ar.exe" rcs $helperLib $externC
+& (Join-Path $env:LLVM_SYS_221_PREFIX "bin\llvm-ar.exe") rcs $helperLib $externC
 if ($LASTEXITCODE -ne 0) { throw "llvm-ar rcs (helper.lib) failed" }
 $archExe = Join-Path $tmp "extern_arch.exe"
 & $compiler (Join-Path $root "tests\e2e\extern_suite.aegis") --main Suite::run -L $tmp -l helper --emit-exe $archExe | Out-Null
