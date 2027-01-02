@@ -27,6 +27,7 @@ for b in aegis compiler aegis-daemon aegis-ws aegis-mcp; do
   cp "$release/$b" "$stage/bin/$b"
 done
 cp "$root/compiler/runtime/runtime.c" "$stage/runtime/runtime.c"
+cp "$root/compiler/runtime/unicode_case.inc" "$stage/runtime/unicode_case.inc"
 cp -r "$root/stdlib" "$stage/stdlib"
 cp -r "$root/docs/src" "$stage/docs/src"
 cp "$root/llms.txt" "$root/llms-full.txt" "$root/LICENSE" "$root/LICENSE-DOCS" "$root/NOTICE" "$stage/"
@@ -37,7 +38,7 @@ Aegis $version - portable toolchain (Linux x86_64)
 Layout
   bin/               aegis (front-end: init/mcp/daemon/ws + compiler),
                      compiler, aegis-daemon, aegis-ws, aegis-mcp
-  runtime/           runtime.c, compiled by the C driver at link time
+  runtime/           runtime.c + unicode_case.inc, compiled by the C driver at link time
   stdlib/            in-Aegis seed modules
   docs/src, llms*.txt  language corpus (aegis-mcp serves it)
 

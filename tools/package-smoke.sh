@@ -30,6 +30,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+assets="$(cd "$assets" && pwd)"
 
 triple="x86_64-unknown-linux-gnu"
 asset="$assets/aegis-$triple.tar.gz"
@@ -83,7 +84,7 @@ mkdir -p "$ex"
 if [ -f "$asset" ]; then
   tar -xzf "$asset" -C "$ex"
   for rel in bin/compiler bin/aegis bin/aegis-mcp bin/aegis-daemon bin/aegis-ws \
-             runtime/runtime.c docs/src stdlib llms.txt llms-full.txt LICENSE NOTICE; do
+             runtime/runtime.c runtime/unicode_case.inc docs/src stdlib llms.txt llms-full.txt LICENSE NOTICE; do
     [ -e "$ex/$rel" ] && ok "packaged $rel" || fail "missing packaged $rel"
   done
 fi

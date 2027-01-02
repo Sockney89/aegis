@@ -166,7 +166,7 @@ fn verify_checksum(archive: &Path, sums: &Path, asset: &str) -> Result<(), Strin
 }
 
 fn validate_stage(stage: &Path) -> Result<(), String> {
-    for rel in ["bin/aegis", "bin/compiler", "stdlib", "runtime/runtime.c"] {
+    for rel in ["bin/aegis", "bin/compiler", "stdlib", "runtime/runtime.c", "runtime/unicode_case.inc"] {
         let path = if cfg!(windows) && rel.starts_with("bin/") {
             stage.join(format!("{}.exe", rel.replace('/', "\\")))
         } else {

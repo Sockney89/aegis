@@ -72,7 +72,6 @@ jobs:
         run: bash tools/package-linux.sh 0.0.0-ci
         env:
           AEGIS_SKIP_SMOKE: "1"
-          AEGIS_SKIP_CHECKSUMS: "1"
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

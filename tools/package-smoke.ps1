@@ -125,7 +125,7 @@ try {
         $zip.Dispose()
         Need (@($entryNames | Where-Object { $_ -like '*\*' }).Count -eq 0) "zip entry names use '/' separators"
         foreach ($rel in @("bin/compiler.exe", "bin/aegis.exe", "bin/aegis-mcp.exe", "bin/aegis-daemon.exe", "bin/aegis-ws.exe",
-                           "runtime/runtime.c", "llms.txt", "llms-full.txt", "LICENSE", "LICENSE-DOCS", "NOTICE")) {
+                           "runtime/runtime.c", "runtime/unicode_case.inc", "llms.txt", "llms-full.txt", "LICENSE", "LICENSE-DOCS", "NOTICE")) {
             Need (Test-Path -LiteralPath (Join-Path $ex ($rel -replace '/', '\'))) "packaged $rel"
         }
         Need (Test-Path -LiteralPath (Join-Path $ex "docs\src")) "packaged docs/src"

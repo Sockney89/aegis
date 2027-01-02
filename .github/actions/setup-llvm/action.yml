@@ -51,7 +51,6 @@ runs:
           Write-Host "Updating VS at $vsPath"
           $proc = Start-Process -FilePath $installer -ArgumentList "modify","--installPath",$vsPath,"--add","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","--quiet","--norestart" -Wait -PassThru
           Write-Host "vs_installer exit: $($proc.ExitCode)"
-          Write-Host "vs_installer exit: $LASTEXITCODE"
         } else {
           Write-Host "vs_installer not found; skipping"
         }
@@ -70,8 +69,6 @@ runs:
         $sdkRoot = (Get-Item $um).Parent.Parent.FullName
         $ucrt = "$sdkRoot\ucrt\x64"
         $msvcLib = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'uwp|store' } | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName
-        Write-Host "All msvcrt.lib locations:"
-        Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "msvcrt.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.FullName)" }
         if (-not $msvcLib) { throw "MSVC lib dir not found" }
         # Copy SDK import libs (and the UCRT/MSVC runtime libs) into the LLVM lib
         # dir so the bare clang driver on the runner can find them.
@@ -102,19 +99,6 @@ runs:
         $outLib = Join-Path $prefix "lib\xml2s.lib"
         & $libExe.FullName /NOLOGO "/OUT:$outLib" $emptyObj
         if ($LASTEXITCODE -ne 0) { throw "lib.exe failed to create xml2s.lib" }
-        # Diagnostic: check for dynamic C++ runtime import lib
-        $msvcp = Get-ChildItem -Path $msvcLib -Filter "msvcp140*.lib" -ErrorAction SilentlyContinue
-        if ($msvcp) { Write-Host "msvcp140.lib found: $($msvcp.FullName)" } else { Write-Host "msvcp140.lib NOT found in $msvcLib" }
-        Get-ChildItem -Path $msvcLib -Filter "msvcp*.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
-
-        # Diagnostics for ucrt
-        Write-Host "um=$um"
-        Write-Host "sdkRoot=$sdkRoot"
-        Write-Host "ucrt=$ucrt exists=$(Test-Path -LiteralPath $ucrt)"
-        if (Test-Path -LiteralPath $ucrt) {
-          Write-Host "ucrt libucrt.lib present: $(Test-Path -LiteralPath (Join-Path $ucrt 'libucrt.lib'))"
-          Write-Host "ucrt contents: $((Get-ChildItem -LiteralPath $ucrt -Filter '*.lib' | Measure-Object).Count) .lib files"
-        }
         # Verify key libs landed in the LLVM lib dir
         foreach ($k in @('libucrt.lib','msvcrt.lib','xml2s.lib')) {
           $kp = Join-Path $prefix "lib\$k"

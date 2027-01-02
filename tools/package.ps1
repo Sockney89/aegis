@@ -63,6 +63,7 @@ foreach ($b in $bins) {
 }
 
 Copy-Required (Join-Path $root "compiler\runtime\runtime.c") (Join-Path $stage "runtime\runtime.c")
+Copy-Required (Join-Path $root "compiler\runtime\unicode_case.inc") (Join-Path $stage "runtime\unicode_case.inc")
 Copy-Required (Join-Path $root "stdlib") (Join-Path $stage "stdlib")
 Copy-Required (Join-Path $root "docs\src") (Join-Path $stage "docs\src")
 Copy-Required (Join-Path $root "llms.txt") (Join-Path $stage "llms.txt")
@@ -79,7 +80,8 @@ Layout
   bin/            aegis (front-end: init/mcp/daemon/ws + compiler), compiler,
                   aegis-daemon (WS streaming server), aegis-ws (its thin
                   client), aegis-mcp (MCP stdio server for AI agents)
-  runtime/        runtime.c - the C runtime, compiled by the C driver at link time.
+  runtime/        runtime.c + unicode_case.inc - the C runtime, compiled by the C
+                  driver at link time.
   stdlib/         in-Aegis seed modules
   docs/src, llms.txt, llms-full.txt   the language corpus; aegis-mcp serves
                   them as MCP resources (aegis://docs/*, aegis://stdlib/*,

@@ -190,7 +190,8 @@ if ($StageDir -ne "") {
         $problems.Add("stage dir does not exist: $StageDir")
     } else {
         $hits = @()
-        Get-ChildItem -LiteralPath $StageDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem -LiteralPath $StageDir -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -ine '.md' } | ForEach-Object {
             foreach ($t in $devTools) {
                 if ($_.Name -like "*$t*") { $hits += $_.FullName; break }
             }

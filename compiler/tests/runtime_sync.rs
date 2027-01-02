@@ -71,3 +71,17 @@ fn every_stdlib_runtime_extern_is_defined() {
         missing.join("\n")
     );
 }
+
+#[test]
+fn runtime_local_includes_exist() {
+    let runtime_dir = root().join("compiler/runtime");
+    let runtime = read(&runtime_dir.join("runtime.c"));
+    for line in runtime.lines() {
+        let Some(rest) = line.strip_prefix("#include \"") else { continue };
+        let Some(name) = rest.split('"').next() else { continue };
+        assert!(
+            runtime_dir.join(name).exists(),
+            "runtime.c includes missing file: {name}"
+        );
+    }
+}

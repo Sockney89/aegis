@@ -37,7 +37,7 @@ aegis-mcp [--docs DIR] [--stdlib DIR] [--llms PATH] [--llms-full PATH] [--compil
 ```
 
 The bundle is a folder that works from anywhere - `bin/` (all four binaries),
-`runtime/runtime.c`, `stdlib/`, `docs/src/`, `llms.txt`, `llms-full.txt`,
+`runtime/runtime.c` + `runtime/unicode_case.inc`, `stdlib/`, `docs/src/`, `llms.txt`, `llms-full.txt`,
 `README.txt` and `register-opencode.ps1`. The binaries statically embed LLVM
 and the CRT, so there is nothing else to install; the only external
 requirement, clang for the final `--emit-exe` link, is selected through
