@@ -248,7 +248,7 @@ fn daemon_sync_then_rollback_restores_freeze_snapshot() {
     let mut c = WsClient::connect(&addr, child, log);
 
     let chunks = chunks_of(&ws, "struct G { }\nimpl G { fn f(self) { self.pow() } }");
-    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks.len(), 2, "unexpected --ast-json chunks: {chunks:?}");
 
     c.send(&chunks[0]);
     let r = c.recv();
