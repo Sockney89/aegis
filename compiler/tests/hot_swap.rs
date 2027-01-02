@@ -8,11 +8,13 @@ const ECDSA_VECTOR_SIG: &str = "cdffcacbf1e498c1189cdca3bde0fbd52db55ed57abe86bc
 const HMAC_TEST_KEY_HEX: &str = "746573742d6b6579"; /* "test-key" */
 
 fn temp_dir() -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let d = std::env::temp_dir().join(format!("aegis-hotswap-{}-{}", std::process::id(), nanos));
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("aegis-hotswap-{}-{}-{}", std::process::id(), nanos, n));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
