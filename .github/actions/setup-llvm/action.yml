@@ -107,6 +107,12 @@ runs:
         if ($msvcp) { Write-Host "msvcp140.lib found: $($msvcp.FullName)" } else { Write-Host "msvcp140.lib NOT found in $msvcLib" }
         Get-ChildItem -Path $msvcLib -Filter "msvcp*.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
 
+        # Verify key libs landed in the LLVM lib dir
+        foreach ($k in @('libucrt.lib','msvcrt.lib','xml2s.lib')) {
+          $kp = Join-Path $prefix "lib\$k"
+          Write-Host "$k present: $(Test-Path -LiteralPath $kp)"
+        }
+
         # Env for rustc/llvm-sys
         $lib = "$prefix\lib;$um;$ucrt;$msvcLib"
         "LIB=$lib" >> $env:GITHUB_ENV
