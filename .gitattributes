@@ -9,3 +9,8 @@
 llms.txt text eol=lf
 llms-full.txt text eol=lf
 
+# GUI golden text fixtures are compared byte-for-byte by the Aegis suites;
+# keep them LF so a Windows checkout cannot turn them into CRLF mismatches.
+tests/gui/golden/**/*.txt text eol=lf
+tests/gui/golden/**/*.hash text eol=lf
+

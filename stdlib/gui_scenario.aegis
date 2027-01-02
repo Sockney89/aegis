@@ -221,7 +221,8 @@ impl Transcript {
 struct Golden { }
 
 impl Golden {
-// Compare `actual` with the file at `path` (surrounding whitespace ignored).
+// Compare `actual` with the file at `path` (surrounding whitespace and
+    // line-ending style ignored, so Windows CRLF checkouts match LF goldens).
     fn check(self, path: Str, actual: Str) -> Result[Empty, Str] {
         let mut f = File { handle: 0 }
         match f.open(path) {
@@ -234,7 +235,9 @@ impl Golden {
             err(e) => { return err(e) }
         }
         let closed = f.close()
-        if want.trim() != actual.trim() {
+        let want_n = want.replace("\r\n", "\n").replace("\r", "\n").trim()
+        let actual_n = actual.replace("\r\n", "\n").replace("\r", "\n").trim()
+        if want_n != actual_n {
             return err("golden mismatch at " + path)
         }
         return ok
