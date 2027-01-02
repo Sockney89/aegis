@@ -60,7 +60,12 @@ try {
     }
     if (-not $expected) { throw "no checksum for $($AssetName) in the published checksums" }
 
-    $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
+    $stream = [System.IO.File]::OpenRead($zipPath)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try { $actual = ([System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')) }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
     if ($actual.ToLower() -ne $expected.ToLower()) {
         throw "checksum mismatch for $AssetName (expected $expected, got $actual)"
     }
