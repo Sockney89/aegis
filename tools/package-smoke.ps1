@@ -58,10 +58,11 @@ function Invoke-Captured($exe, [string[]]$exeArgs, [string]$cwd) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
     $out = $p.StandardOutput.ReadToEnd()
     $p.WaitForExit(120000) | Out-Null
     if (-not $p.HasExited) { try { $p.Kill() } catch {} }
-    return @{ Out = $out; Code = $p.ExitCode }
+    return @{ Out = $out; Err = $errTask.GetAwaiter().GetResult(); Code = $p.ExitCode }
 }
 
 function Invoke-Mcp([string]$exe, [string]$cwd, [string[]]$lines, [hashtable]$env) {
@@ -269,6 +270,7 @@ try {
         try {
             $r = Invoke-Captured "powershell" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript, "-BaseUrl", $baseUrl, "-Dir", $installDir) $tmp
             Write-Host ($r.Out.Trim() -split "`n" | ForEach-Object { "       | $_" } | Out-String)
+            if ($r.Err.Trim()) { Write-Host ($r.Err.Trim() -split "`n" | ForEach-Object { "       ! $_" } | Out-String) }
             Need ($r.Code -eq 0) "install.ps1 exit 0 (got $($r.Code))"
             Need (Test-Path -LiteralPath (Join-Path $installDir "bin\compiler.exe")) "installed bin/compiler.exe"
             Need (Test-Path -LiteralPath (Join-Path $installDir "bin\aegis.exe")) "installed bin/aegis.exe"

@@ -36,13 +36,23 @@ $base = if ($BaseUrl) { $BaseUrl }
 
 Write-Host "Aegis installer: $AssetName from $base"
 
+function Get-InstallAsset([string]$Uri, [string]$OutFile) {
+    if ($Uri -like 'file://*') {
+        $src = ([System.Uri]$Uri).LocalPath
+        if (-not (Test-Path -LiteralPath $src)) { throw "local asset not found: $src" }
+        Copy-Item -LiteralPath $src -Destination $OutFile -Force
+    } else {
+        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
+    }
+}
+
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("aegis-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
     $zipPath = Join-Path $tmp $AssetName
     $sumPath = Join-Path $tmp "aegis-checksums.txt"
-    Invoke-WebRequest -Uri "$base/$AssetName" -OutFile $zipPath -UseBasicParsing
-    Invoke-WebRequest -Uri "$base/$ChecksumName" -OutFile $sumPath -UseBasicParsing
+    Get-InstallAsset "$base/$AssetName" $zipPath
+    Get-InstallAsset "$base/$ChecksumName" $sumPath
 
     $expected = $null
     foreach ($line in Get-Content -LiteralPath $sumPath) {
