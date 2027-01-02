@@ -477,8 +477,8 @@ Remove-Item $gaExe -ErrorAction SilentlyContinue
 & $compiler $guiApp $gaSuite --main Suite::run --emit-exe $gaExe | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "aegis --emit-exe (gui_app_golden_suite.aegis) failed" }
 $gaOut = & $gaExe
-if ($LASTEXITCODE -ne 0) { throw "gui_app_golden_suite.exe failed with exit $LASTEXITCODE" }
-if (($gaOut -join ",") -notmatch "gui app golden suite OK") { throw "gui_app_golden_suite.exe unexpected output: $gaOut" }
+if ($LASTEXITCODE -ne 0) { Write-Output "gui_app_golden_suite output: $($gaOut -join ', ')"; throw "gui_app_golden_suite.exe failed with exit $LASTEXITCODE" }
+if (($gaOut -join ",") -notmatch "gui app golden suite OK") { Write-Output "gui_app_golden_suite output: $($gaOut -join ', ')"; throw "gui_app_golden_suite.exe unexpected output: $gaOut" }
 
 # --- W5.4: regex engine (groups, captures, replace/split) ---
 $regexSuite = Join-Path $root "tests\e2e\regex_suite.aegis"
