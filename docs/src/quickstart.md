@@ -6,22 +6,43 @@ to native executables.
 
 ## Install
 
-**Windows (x64):**
+> **Starting with 0.10.0, Aegis distribution is archive-first.** Download the
+> release archive for your platform, verify its SHA-256 checksum, extract it, and
+> add `bin/` to your `PATH`. The `install.ps1` / `install.sh` scripts are
+> deprecated legacy convenience wrappers and are no longer the recommended path.
+
+Download assets from the
+[latest GitHub release](https://github.com/Sockney89/aegis/releases/latest):
+
+- Windows (x64): `aegis-x86_64-pc-windows-msvc.zip`
+- Linux (x86_64): `aegis-x86_64-unknown-linux-gnu.tar.gz`
+- Checksums: `aegis-checksums.txt`
+
+**Windows (x64, PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/Sockney89/aegis/main/install.ps1 | iex
+$dir = "$env:LOCALAPPDATA\Aegis"
+Invoke-WebRequest https://github.com/Sockney89/aegis/releases/latest/download/aegis-x86_64-pc-windows-msvc.zip -OutFile aegis.zip
+Invoke-WebRequest https://github.com/Sockney89/aegis/releases/latest/download/aegis-checksums.txt -OutFile aegis-checksums.txt
+# Verify the SHA256 hash in aegis-checksums.txt, then extract:
+if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+Expand-Archive aegis.zip -DestinationPath $dir
+# Add $dir\bin to your user PATH, then open a new shell
 ```
 
 **Linux (x86_64):**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Sockney89/aegis/main/install.sh | sh
+mkdir -p ~/.aegis
+curl -fsSLO https://github.com/Sockney89/aegis/releases/latest/download/aegis-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/Sockney89/aegis/releases/latest/download/aegis-checksums.txt
+sha256sum -c --ignore-missing aegis-checksums.txt
+tar -xzf aegis-x86_64-unknown-linux-gnu.tar.gz -C ~/.aegis
+export PATH="$HOME/.aegis/bin:$PATH"
 ```
 
-Both installers download the latest release, verify its SHA-256 checksum, and
-install to a per-user directory (`%LOCALAPPDATA%\Aegis` on Windows, `~/.aegis`
-on Linux), adding the `bin/` to your `PATH`. Pin a version with `-Version 0.1.0`
-(PowerShell) or `--version 0.1.0` (shell).
+For existing installs, `aegis update` (or `aegis upgrade`) downloads and verifies
+the latest release archive.
 
 ## Link step: a C compiler
 

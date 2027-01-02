@@ -1,7 +1,12 @@
 <#
+  DEPRECATED (legacy convenience wrapper). Starting with Aegis 0.10.0, the
+  recommended install path is to download the release archive from GitHub
+  Releases, verify its checksum, extract it, and add bin/ to PATH manually.
+  `aegis update` remains supported for existing installs.
+
   Aegis toolchain installer (Windows x64).
 
-  One-liner:
+  One-liner (legacy):
     irm https://raw.githubusercontent.com/Sockney89/aegis/main/tools/install.ps1 | iex
 
   When run as a saved script:
@@ -35,6 +40,7 @@ $base = if ($BaseUrl) { $BaseUrl }
         else { "https://github.com/$Owner/$Repo/releases/latest/download" }
 
 Write-Host "Aegis installer: $AssetName from $base"
+Write-Warning "install.ps1 is deprecated; prefer downloading the release archive from GitHub Releases (archive-first install)."
 
 function Get-InstallAsset([string]$Uri, [string]$OutFile) {
     if ($Uri -like 'file://*') {

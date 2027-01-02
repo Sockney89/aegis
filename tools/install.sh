@@ -1,4 +1,9 @@
 #!/usr/bin/env sh
+# DEPRECATED (legacy convenience wrapper). Starting with Aegis 0.10.0, the
+# recommended install path is to download the release archive from GitHub
+# Releases, verify its checksum, extract it, and add bin/ to PATH manually.
+# `aegis update` remains supported for existing installs.
+#
 # Aegis toolchain installer (Linux x86_64).
 #
 #   curl -fsSL https://raw.githubusercontent.com/Sockney89/aegis/main/tools/install.sh | sh
@@ -51,6 +56,7 @@ else
 fi
 
 echo "Aegis installer: $ASSET from $BASE"
+echo "warning: install.sh is deprecated; prefer downloading the release archive from GitHub Releases (archive-first install)." >&2
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing required tool: $1" >&2; exit 1; }; }
 need curl
