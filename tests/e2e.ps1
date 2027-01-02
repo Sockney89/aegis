@@ -7,7 +7,9 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 Remove-Item (Join-Path $tmp "aegis_e2e.exe") -ErrorAction SilentlyContinue
 
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-$env:LLVM_SYS_221_PREFIX = if ($env:LLVM_PREFIX) { $env:LLVM_PREFIX } else { "C:\LLVM" }
+if (-not $env:LLVM_SYS_221_PREFIX) {
+    $env:LLVM_SYS_221_PREFIX = if ($env:LLVM_PREFIX) { $env:LLVM_PREFIX } else { "C:\LLVM" }
+}
 $compiler = Join-Path $compilerDir "target\debug\compiler.exe"
 
 if (-not (Test-Path $compiler)) {
