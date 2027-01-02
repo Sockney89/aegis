@@ -107,6 +107,14 @@ runs:
         if ($msvcp) { Write-Host "msvcp140.lib found: $($msvcp.FullName)" } else { Write-Host "msvcp140.lib NOT found in $msvcLib" }
         Get-ChildItem -Path $msvcLib -Filter "msvcp*.lib" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
 
+        # Diagnostics for ucrt
+        Write-Host "um=$um"
+        Write-Host "sdkRoot=$sdkRoot"
+        Write-Host "ucrt=$ucrt exists=$(Test-Path -LiteralPath $ucrt)"
+        if (Test-Path -LiteralPath $ucrt) {
+          Write-Host "ucrt libucrt.lib present: $(Test-Path -LiteralPath (Join-Path $ucrt 'libucrt.lib'))"
+          Write-Host "ucrt contents: $((Get-ChildItem -LiteralPath $ucrt -Filter '*.lib' | Measure-Object).Count) .lib files"
+        }
         # Verify key libs landed in the LLVM lib dir
         foreach ($k in @('libucrt.lib','msvcrt.lib','xml2s.lib')) {
           $kp = Join-Path $prefix "lib\$k"
